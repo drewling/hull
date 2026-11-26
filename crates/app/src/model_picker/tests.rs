@@ -2,7 +2,7 @@ use super::menu::{selection_notice, unavailable_saved_model_label};
 use super::{MODEL_DISCOVERY_FAILED, discovery, has_no_configured_model};
 use crate::model_picker::pending_failure_message;
 use gpui::AppContext;
-use hull_core::{ContentHash, ProjectRelativePath, SeatModelRoute, SourceRevision};
+use hull_core::SeatModelRoute;
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};
 use tokio_util::sync::CancellationToken;
 
@@ -27,14 +27,9 @@ fn empty_route_snapshot_identifies_no_model_before_selection_loads() {
 
 #[test]
 fn unavailable_selection_keeps_only_a_still_configured_saved_model_label() {
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("routes/test.toml").expect("valid path"),
-        ContentHash::sha256(b"config-v1"),
-    );
     let route_id = RouteId::from("openai:standard");
     let settings = HostProviderRouteSettings {
         default_route: Some(route_id.clone()),
-        route_source: Some(source.clone()),
         route_summaries: vec![ConfiguredRouteSummary {
             enabled: true,
             id: route_id.clone(),

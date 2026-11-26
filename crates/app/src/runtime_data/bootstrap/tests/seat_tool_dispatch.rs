@@ -1,9 +1,8 @@
 use super::super::{RuntimeProjectData, WorkStartPlan};
 use hull_core::CreateWorkInput;
 use hull_core::{
-    ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId,
-    Scope, SeatId, SourceRevision, TaskId, TodoItem, TodoItemId, TodoStatus, ToolCall, ToolOutcome,
-    ToolSchema,
+    ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
+    TodoItem, TodoItemId, TodoStatus, ToolCall, ToolOutcome, ToolSchema,
 };
 use hull_runtime::Store;
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
@@ -204,10 +203,6 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
     );
     data.route_settings = HostProviderRouteSettings {
         default_route: Some(route_id.clone()),
-        route_source: Some(SourceRevision::new(
-            ProjectRelativePath::new("routes/app-tool-flow.toml").unwrap(),
-            ContentHash::sha256(b"app tool flow route"),
-        )),
         request_defaults: Vec::new(),
         configured_routes: vec![route_id.clone()],
         route_summaries: vec![ConfiguredRouteSummary {
@@ -471,10 +466,6 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
     );
     data.route_settings = HostProviderRouteSettings {
         default_route: Some(route_id.clone()),
-        route_source: Some(SourceRevision::new(
-            ProjectRelativePath::new("routes/parallel-seat.toml").unwrap(),
-            ContentHash::sha256(b"parallel seat route"),
-        )),
         request_defaults: Vec::new(),
         configured_routes: vec![route_id.clone()],
         route_summaries: vec![ConfiguredRouteSummary {
