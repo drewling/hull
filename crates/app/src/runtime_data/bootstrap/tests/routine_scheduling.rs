@@ -507,13 +507,7 @@ async fn assert_routine_result_after_reopen(
     interval: AwayIntervalId,
 ) {
     let root = fixture._directory.path();
-    let reopened = Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let reopened = Runtime::open_local(root).await.unwrap();
     let snapshot = reopened
         .work_snapshot(fixture.project, task, 100)
         .await
