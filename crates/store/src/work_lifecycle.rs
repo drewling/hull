@@ -77,7 +77,7 @@ impl Store {
             }
             if old_reason != reason {
                 transaction.execute(
-                    "UPDATE tasks SET blocked_reason=?2 WHERE id=?1 AND state='pending'",
+                    "UPDATE tasks SET blocked_reason=?2 WHERE id=?1",
                     params![task.to_string(), reason],
                 )?;
                 let activity = if reason.is_some() {
