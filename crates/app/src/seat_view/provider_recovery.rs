@@ -69,7 +69,8 @@ fn report_operation_failure(
 
 fn provider_connection_error_class(error: &ProviderConnectionError) -> &'static str {
     match error {
-        ProviderConnectionError::Authentication(_) => "authentication",
+        ProviderConnectionError::Authentication(_)
+        | ProviderConnectionError::MetadataSave { .. } => "authentication",
         ProviderConnectionError::Configuration(_) => "configuration",
         ProviderConnectionError::ProfileUnavailable => "profile_unavailable",
         ProviderConnectionError::SafeUpdateUnavailable => "safe_update",
