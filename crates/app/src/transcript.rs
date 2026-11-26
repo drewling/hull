@@ -724,6 +724,12 @@ impl TranscriptView {
     ) {
         self.stream_task = Some(cx.spawn(async move |this, cx| {
             let per_run_stream = provisional.is_per_run();
+            if !per_run_stream {
+                this.update(cx, |this, cx| {
+                    this.recover_after_stream_lag(target, run, cx)
+                })
+                .ok();
+            }
             let mut provisional_closed = false;
             loop {
                 // Completion is terminal; settle published provisional state before refreshing rows.
@@ -882,6 +888,17 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         if self.target != target || self.run != Some(run) {
+            return;
+        }
+        if let Some(snapshot) = self.data.runtime.live_response(run) {
+            self.provisional_attempt = Some(snapshot.attempt);
+            self.provisional_sequence = snapshot.sequence;
+            self.active_run_waiting = snapshot.text.is_empty();
+            self.provisional_text = snapshot.text;
+            self.set_context_usage(snapshot.context_usage.unwrap_or_default(), cx);
+            self.remeasure_provisional_row();
+            self.refresh_run_content(run, cx);
+            cx.notify();
             return;
         }
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
