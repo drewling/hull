@@ -81,9 +81,9 @@ impl Store {
 
     /// Marks the matching pending model route failed without replacing the current route.
     ///
-    /// The Runtime calls this after it observes that a pending target is unavailable. Revision
-    /// and target are checked again inside the write transaction so a newer selection always
-    /// wins. `Ok(None)` means the observation became stale or the seat is still active.
+    /// Runtime calls this after observing that the pending route is unavailable. The revision is
+    /// checked inside the write transaction so a newer selection wins. `Ok(None)` means the
+    /// observation became stale or the seat is still active.
     ///
     /// # Errors
     ///
