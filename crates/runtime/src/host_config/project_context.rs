@@ -2,68 +2,8 @@ use super::OpenHostRuntimeError;
 use crate::project_mcp_config::load_project_mcp_startup_data;
 use crate::{Runtime, RuntimeError, ToolRegistration};
 use hull_core::{ContentHash, ProjectId};
-use std::{
-    collections::HashMap,
-    path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
-use tokio::sync::Notify;
-
-pub(crate) struct ProjectContextRegistrationGate {
-    // why: same-project registrations must serialize MCP startup without holding a mutex across awaits.
-    registering: AtomicBool,
-    released: Notify,
-    #[cfg(test)]
-    pub(super) contention_observed: AtomicBool,
-}
-
-impl ProjectContextRegistrationGate {
-    fn new() -> Self {
-        Self {
-            registering: AtomicBool::new(false),
-            released: Notify::new(),
-            #[cfg(test)]
-            contention_observed: AtomicBool::new(false),
-        }
-    }
-
-    async fn reserve(&self) -> ProjectContextRegistrationReservation<'_> {
-        #[cfg(test)]
-        let mut observed_contention = false;
-        loop {
-            let notified = self.released.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if self
-                .registering
-                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-                .is_ok()
-            {
-                return ProjectContextRegistrationReservation { gate: self };
-            }
-            #[cfg(test)]
-            if !observed_contention {
-                self.contention_observed.store(true, Ordering::Release);
-                observed_contention = true;
-            }
-            notified.await;
-        }
-    }
-}
-
-struct ProjectContextRegistrationReservation<'a> {
-    gate: &'a ProjectContextRegistrationGate,
-}
-
-impl Drop for ProjectContextRegistrationReservation<'_> {
-    fn drop(&mut self) {
-        self.gate.registering.store(false, Ordering::Release);
-        self.gate.released.notify_one();
-    }
-}
+use std::{collections::HashMap, path::Path, sync::Arc};
+use tokio::sync::Semaphore;
 
 impl Runtime {
     pub(super) fn set_host_project(&self, project: ProjectId) -> Result<(), RuntimeError> {
@@ -91,7 +31,11 @@ impl Runtime {
             .begin_public_operation()
             .map_err(OpenHostRuntimeError::Runtime)?;
         let registration_gate = self.project_context_registration_gate(project).await;
-        let _registration = registration_gate.reserve().await;
+        // Keep one MCP startup or update in flight per project.
+        let _registration = registration_gate
+            .acquire()
+            .await
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::InvalidToolRegistration))?;
         let root = self
             .pin_registered_project_root(project)
             .await
@@ -179,7 +123,7 @@ impl Runtime {
         }
         let gate = self.project_context_registration_gate(project).await;
         let _reservation = tokio::select! {
-            reservation = gate.reserve() => reservation,
+            permit = gate.acquire() => permit.map_err(|_| "Project context is unavailable.")?,
             () = cancellation.cancelled() => return Err("MCP update was cancelled before saving.".into()),
         };
         if cancellation.is_cancelled() {
@@ -372,13 +316,13 @@ impl Runtime {
     pub(super) async fn project_context_registration_gate(
         &self,
         project: ProjectId,
-    ) -> Arc<ProjectContextRegistrationGate> {
+    ) -> Arc<Semaphore> {
         let mut gates = self.inner.project_context_registration_gates.lock().await;
         gates.retain(|_, gate| gate.strong_count() > 0);
         if let Some(gate) = gates.get(&project).and_then(std::sync::Weak::upgrade) {
             return gate;
         }
-        let gate = Arc::new(ProjectContextRegistrationGate::new());
+        let gate = Arc::new(Semaphore::new(1));
         gates.insert(project, Arc::downgrade(&gate));
         gate
     }
