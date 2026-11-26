@@ -189,7 +189,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
 - Remaining: Replace remaining custom shortcut dispatch with GPUI actions while preserving editable shortcuts: 25 key-down handler matches and 7 key-context matches in App source.
 
-**P2-70 Interrupted runs:** Verify killed chat-wake and tool side effects, explicit continuation, and answer idempotency. #4318 covers only the bounded synthetic routine sentinel. Preserve explicit answer Retry with the same `CommandId`; add no recovery machinery.
+**P2-70 Interrupted runs:** Verify the remaining project-chat wake interruption path. Synthetic subprocess tests cover admitted routine and host-chat wakes, a mid-tool kill, explicit continuation and answer Retry after reopen; their no-replay observations are bounded, not long-term proof. Preserve explicit answer Retry with the same `CommandId`; add no recovery machinery.
 
 **P2-71 Missions, slices and pods:** Simplify definitions and remove extra state, admission and revision machinery while keeping the team-file UX; 3 separate mission, slice and pod tables remain.
 
