@@ -200,9 +200,8 @@ impl Store {
             advanced.next_due.clone_from(&input.following_due);
             validate_routine_definition(&advanced)?;
             transaction.execute(
-                "UPDATE routines SET definition_json=?3,updated_at=?4 WHERE project_id=?1 AND routine_id=?2",
+                "UPDATE routines SET definition_json=?2,updated_at=?3 WHERE routine_id=?1",
                 params![
-                    project.to_string(),
                     routine.to_string(),
                     serde_json::to_string(&advanced)?,
                     timestamp_text(input.occurrence.created_at),
