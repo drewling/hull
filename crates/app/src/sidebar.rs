@@ -175,6 +175,10 @@ impl Sidebar {
         self.data.is_some() && !self.loading && !self.error && self.projects.is_empty()
     }
 
+    pub(crate) fn width(&self) -> f32 {
+        self.width
+    }
+
     pub(crate) fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
         if self.width != width {
             self.width = width;
