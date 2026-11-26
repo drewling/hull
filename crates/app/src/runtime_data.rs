@@ -3,7 +3,7 @@ mod bootstrap;
 pub(crate) use bootstrap::test_support;
 pub(crate) use bootstrap::{
     AnswerSubmissionError, AttachmentContent, HostStartupError, HostStartupIssue, InboxQuery,
-    PendingAttachment, TriageRetryError,
+    PendingAttachment,
 };
 pub(crate) use bootstrap::{McpStartupSnapshotState, RuntimeModelData, TranscriptFragmentAssembly};
 pub(crate) use bootstrap::{

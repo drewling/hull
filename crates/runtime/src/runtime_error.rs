@@ -235,22 +235,6 @@ impl RuntimeError {
         }
     }
 
-    /// Returns whether a triage retry was rejected before making a new claim.
-    /// A command conflict can still reflect earlier activity; refresh before a new choice.
-    /// Other errors may have an unknown outcome and must retain the original command.
-    #[must_use]
-    pub fn triage_retry_needs_refresh(&self) -> bool {
-        matches!(
-            self,
-            Self::Store(
-                StoreError::RevisionConflict
-                    | StoreError::DecisionNotFound
-                    | StoreError::DecisionNotAuthorized
-                    | StoreError::CommandPayloadConflict
-            )
-        )
-    }
-
     /// Returns whether this error means the target project is archived.
     ///
     /// This lets callers present a recovery action without depending on Store internals.
