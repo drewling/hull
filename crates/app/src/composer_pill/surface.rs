@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::{
     COMPOSER_ATTACHMENT_CHIP_WIDTH, COMPOSER_RADIUS, CONTROL_RADIUS, INLINE_ICON_SIZE, LABEL_SIZE,
-    META_SIZE, spacing,
+    META_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::AnyElement;
 use gpui_component::{
@@ -28,10 +28,10 @@ impl Composer {
             .max_w(px(crate::theme::WELCOME_CARD_WIDTH))
             .justify_start()
             .px(px(crate::theme::WELCOME_CARD_PADDING))
-            .rounded(px(CONTROL_RADIUS))
+            .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.surface)
+            .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
             .hover(|style| style.bg(theme.hover))
@@ -48,14 +48,17 @@ impl Composer {
                             .flex()
                             .flex_col()
                             .items_start()
+                            .gap(px(spacing::ICON_GAP))
                             .child(
                                 div()
+                                    .line_height(px(spacing::MD))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child("Open a project folder"),
                             )
                             .child(
                                 div()
                                     .text_size(px(META_SIZE))
+                                    .line_height(px(spacing::MD))
                                     .text_color(theme.text_muted)
                                     .child("Give your team a workspace."),
                             ),
