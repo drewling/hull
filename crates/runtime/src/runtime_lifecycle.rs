@@ -113,6 +113,36 @@ impl Runtime {
         }
     }
 
+    /// Waits for the durable outcome of an externally admitted run using its activity watch.
+    ///
+    /// # Errors
+    /// Returns an error if the run cannot be read or its activity watch closes before completion.
+    pub async fn wait_for_observed_run(
+        &self,
+        admitted: crate::RunAdmitted,
+        mut changed: tokio::sync::watch::Receiver<crate::ToolActivitySnapshot>,
+    ) -> Result<RunState, RuntimeError> {
+        loop {
+            let record = self.run_record(admitted.project, admitted.run).await?;
+            match record.map(|record| record.state) {
+                Some(RunState::Running) => {}
+                Some(state) => return Ok(state),
+                None => return Err(RuntimeError::StoreWorkerFailed),
+            }
+            if changed.borrow_and_update().phase == crate::ToolActivityPhase::Finished {
+                let record = self.run_record(admitted.project, admitted.run).await?;
+                return match record.map(|record| record.state) {
+                    Some(state) if state != RunState::Running => Ok(state),
+                    _ => Err(RuntimeError::StoreWorkerFailed),
+                };
+            }
+            changed
+                .changed()
+                .await
+                .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        }
+    }
+
     pub(super) fn begin_public_operation(&self) -> Result<TaskTrackerToken, RuntimeError> {
         let shutting_down = self
             .inner
