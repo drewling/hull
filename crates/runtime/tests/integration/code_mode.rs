@@ -18,7 +18,7 @@ async fn code_mode_dispatches_available_tools_and_rejects_terminal_calls() {
         tool_turn(
             "code",
             "code_mode",
-            serde_json::json!({"code": "text(await tools['list_projects']({})); text(await tools['project.ask_user']({})); text(await tools['answer_decision']({}));"}),
+            serde_json::json!({"code": "text(await tools['list_projects']({})); text(await tools['project.ask_user']({})); text(await tools['project.complete_work']({})); text(await tools['answer_decision']({}));"}),
         ),
         text_turn("Done"),
         tool_turn(
@@ -99,7 +99,7 @@ async fn code_mode_dispatches_available_tools_and_rejects_terminal_calls() {
             })
             .expect("code mode result");
         assert!(text.contains("\"status\":\"success\""), "{text}");
-        assert_eq!(text.matches("tool_unavailable").count(), 2, "{text}");
+        assert_eq!(text.matches("tool_unavailable").count(), 3, "{text}");
         assert!(requests[3].messages.iter().flat_map(Message::content).any(|block| matches!(block,
             ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, message } if code == "code_mode_failed" && message.contains("script failed") && message.contains("list_projects: success"))
         )));
