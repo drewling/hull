@@ -375,13 +375,14 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let data_dir = directory.path().join("data");
         fs::create_dir(&data_dir).unwrap();
-        let existing_store = hull_runtime::Store::open(data_dir.join("hull.sqlite"))
+        let mut first_host = crate::runtime_data::test_support::start_test_host(data_dir.clone())
             .expect("first Hull owns the Store coordinator");
         let Err(error) = crate::runtime_data::test_support::start_test_host(data_dir) else {
             panic!("second Hull startup must fail while the first owns the Store");
         };
         assert_eq!(error.issue, HostStartupIssue::CoordinatorBusy);
-        drop(existing_store);
+        crate::runtime_data::test_support::shutdown_test_host(&mut first_host);
+        drop(first_host);
 
         let sqlite_error = OpenHostRuntimeError::SqliteTooOld {
             source: Box::new(std::io::Error::other("private-version-detail")),
