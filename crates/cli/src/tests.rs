@@ -80,7 +80,9 @@ async fn init_rejects_a_project_root_replaced_by_a_symlink() {
 #[tokio::test]
 async fn cli_reports_when_another_hull_owns_the_store() {
     let directory = tempfile::tempdir().unwrap();
-    let store = hull_runtime::Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let first = hull_runtime::Runtime::open_local(directory.path())
+        .await
+        .unwrap();
 
     let error = match open_runtime(directory.path()).await {
         Err(error) => error,
@@ -98,7 +100,8 @@ async fn cli_reports_when_another_hull_owns_the_store() {
         }
     };
     assert_eq!(help_error.to_string(), STORE_COORDINATOR_BUSY_MESSAGE);
-    drop(store);
+    first.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(first);
 }
 
 #[tokio::test]
