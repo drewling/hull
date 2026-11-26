@@ -1,8 +1,5 @@
 use hull_core::CreateWorkInput;
-use hull_core::{
-    ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId,
-    Scope, SeatId, SourceRevision, TaskId,
-};
+use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
 use hull_runtime::Store;
 use hull_runtime::testing::{ScriptedProvider, text_turn};
 use hull_runtime::{
@@ -46,10 +43,6 @@ impl ComposerStartFixture {
         let owner = SeatId::new();
         let task = TaskId::new();
         let route_id = RouteId::from("composer-start-proof-route");
-        let source = SourceRevision::new(
-            ProjectRelativePath::new("routes/composer-start-proof.toml").unwrap(),
-            ContentHash::sha256(b"composer start route"),
-        );
         let provider_started = Arc::new(tokio::sync::Notify::new());
         let provider_release = Arc::new(tokio::sync::Notify::new());
         let provider = Arc::new(
@@ -61,7 +54,6 @@ impl ComposerStartFixture {
             Self::runtime(&root, project, route_id.clone(), provider.clone());
         let route_settings = HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
-            route_source: Some(source),
             request_defaults: Vec::new(),
             configured_routes: vec![route_id.clone()],
             route_summaries: vec![ConfiguredRouteSummary {

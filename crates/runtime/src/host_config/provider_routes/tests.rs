@@ -413,7 +413,6 @@ fn loads_default_route_without_persisting_credentials() {
     assert_eq!(routes.routes.len(), 1);
     assert_eq!(routes.providers.len(), 1);
     assert_eq!(routes.default_route.unwrap().as_str(), "main");
-    assert!(routes.route_source.is_some());
     assert_eq!(routes.request_defaults.len(), 1);
     assert_eq!(routes.route_summaries.len(), 1);
     assert_eq!(routes.route_summaries[0].model, "gpt-6");

@@ -1,13 +1,11 @@
 use super::route_config::read_route_config;
 use super::{HostProviderConfigError, RouteId, read_routes, write_route_config_atomically};
-use hull_core::{ContentHash, SourceRevision};
 use std::path::Path;
 
 pub(crate) fn ensure_catalog_route(
     data_dir: &Path,
     base_id: &RouteId,
     model: &str,
-    expected: &SourceRevision,
 ) -> Result<RouteId, HostProviderConfigError> {
     let path = super::host_provider_routes_path(data_dir);
     if std::fs::symlink_metadata(&path)
@@ -18,11 +16,6 @@ pub(crate) fn ensure_catalog_route(
         return Err(HostProviderConfigError::Invalid);
     }
     let (file, original) = read_routes(&path)?.ok_or(HostProviderConfigError::Invalid)?;
-    if expected.path.as_str() != super::CONFIG_SOURCE
-        || ContentHash::sha256(&original) != expected.content_hash
-    {
-        return Err(HostProviderConfigError::Invalid);
-    }
     let base = file
         .routes
         .iter()
@@ -109,13 +102,8 @@ mod tests {
         let candidate = models.get(1).expect("another model").id;
         let document = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"provider","credential_ref":"synthetic-key-ref","provider":"openai","endpoint":"https://api.openai.com/v1","model":base}]});
         std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
-        let source = load_host_provider_routes(root.path())
-            .unwrap()
-            .route_source
-            .unwrap();
-
         let alias_id =
-            ensure_catalog_route(root.path(), &RouteId::from("base"), candidate, &source).unwrap();
+            ensure_catalog_route(root.path(), &RouteId::from("base"), candidate).unwrap();
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let alias = saved["routes"]
@@ -171,42 +159,34 @@ mod tests {
         assert!(original.len() <= crate::MAX_PROJECT_FILE_BYTES);
         assert!(oversized_alias.len() > crate::MAX_PROJECT_FILE_BYTES);
         std::fs::write(&path, &original).unwrap();
-        let source = load_host_provider_routes(root.path())
-            .unwrap()
-            .route_source
-            .unwrap();
-
-        assert!(ensure_catalog_route(root.path(), &base_id, candidate, &source).is_err());
+        assert!(ensure_catalog_route(root.path(), &base_id, candidate).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), original);
         assert!(load_host_provider_routes(root.path()).is_ok());
     }
 
     #[test]
-    fn catalog_route_reuses_existing_alias_and_rejects_stale_configuration() {
+    fn catalog_route_uses_latest_provider_and_reuses_existing_alias() {
         let root = tempfile::tempdir().unwrap();
         let path = host_provider_routes_path(root.path());
         let models = hull_providers::models_for_provider("openai").collect::<Vec<_>>();
         let base = models.first().expect("default model").id;
         let candidate = models.get(1).expect("another model").id;
-        let document = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"provider","provider":"openai","endpoint":"https://api.openai.com/v1","model":base}]});
+        let mut document = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"provider","provider":"openai","endpoint":"https://api.openai.com/v1","model":base}]});
         std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
-        let source = load_host_provider_routes(root.path())
-            .unwrap()
-            .route_source
-            .unwrap();
-        let id =
-            ensure_catalog_route(root.path(), &RouteId::from("base"), candidate, &source).unwrap();
+        load_host_provider_routes(root.path()).unwrap();
+        document["routes"][0]["endpoint"] = "https://example.com/v1".into();
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+        let id = ensure_catalog_route(root.path(), &RouteId::from("base"), candidate).unwrap();
         let after = std::fs::read(&path).unwrap();
-        assert!(
-            ensure_catalog_route(root.path(), &RouteId::from("base"), candidate, &source).is_err()
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), after);
-        let source = load_host_provider_routes(root.path())
+        let saved: serde_json::Value = serde_json::from_slice(&after).unwrap();
+        let alias = saved["routes"]
+            .as_array()
             .unwrap()
-            .route_source
+            .iter()
+            .find(|route| route["id"] == id.as_str())
             .unwrap();
-        let reused =
-            ensure_catalog_route(root.path(), &RouteId::from("base"), candidate, &source).unwrap();
+        assert_eq!(alias["endpoint"], "https://example.com/v1");
+        let reused = ensure_catalog_route(root.path(), &RouteId::from("base"), candidate).unwrap();
         assert_eq!(reused, id);
         assert_eq!(std::fs::read(&path).unwrap(), after);
     }
