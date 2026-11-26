@@ -173,7 +173,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-23 One tool system:** Finish collapsing `Host`, `BuiltinWeb`, `Mcp` and `Skill` dispatch into the shared tool system. File, process and team commands now use host dispatch; preserve hooks, targets, cancellation, read-before-edit and MCP/skill validation.
 
-**P2-51 One seat kind and common tools:** Finish catalog parity and the default-off project-folder file-tool limit with cross-seat acceptance; 0 `requires_project_lead` references remain.
+**P2-51 One seat kind and common tools:** Finish catalog parity with cross-seat acceptance; 0 `requires_project_lead` references remain. The refusal-labelled project-folder file-tool limit (#3283) is outside alpha scope.
 
 **P2-53 Work-size limits:** Outcome declarations and finalization no longer have the former 64 KiB cap. Outcome evidence paging retains only the requested page and one decoded reference, but scans the full array on each page and a single reference remains unbounded. Preserve authorization, continuation and explicit resource errors.
 
