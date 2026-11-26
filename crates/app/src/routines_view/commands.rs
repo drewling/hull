@@ -42,13 +42,18 @@ impl RoutinesView {
     fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
         self.outcome_input.read(cx).value().trim() == author.title
             && self.instruction_input.read(cx).value() == author.instruction
-            && parse_clock(&self.time_input.read(cx).value()) == Some((author.hour, author.minute))
+            && parse_clock(&self.time_input.read(cx).value())
+                == parse_clock(&recurrence_time(&author.recurrence))
             && self.selected_target == Some(author.target)
-            && self.weekly.unwrap_or(false) == author.weekly
+            && self.weekly == frequency_for_recurrence(&author.recurrence)
     }
 
     fn matches_edit_draft(&self, input: &EditRoutineInput, cx: &Context<Self>) -> bool {
         self.outcome_input.read(cx).value().trim() == input.definition.work.outcome
+            && self
+                .pending_author
+                .as_ref()
+                .is_none_or(|author| self.matches_author_draft(author, cx))
             && self.selected_target == Some(input.definition.target)
             && parse_clock(&self.time_input.read(cx).value())
                 == parse_clock(&recurrence_time(&input.definition.recurrence))
@@ -161,59 +166,33 @@ impl RoutinesView {
             return;
         };
         let instruction = self.instruction_input.read(cx).value().to_string();
-        if self.editing.is_none() && instruction.trim().is_empty() {
+        if instruction.trim().is_empty() {
             self.editor_error = Some("Describe the work this routine should run.");
             cx.notify();
             return;
         }
-        self.pending_command = None;
-        self.pending_author = None;
-        self.editor_error = None;
-        window.remove_notification::<Self>(cx);
-        if let Some(original) = self.editing.clone() {
-            self.save_edit(&original, target, title.trim(), recurrence, cx);
-        } else {
-            let author = PendingAuthor {
-                selection: self.selection,
-                request: CommandId::new(),
-                instruction,
-                target,
-                title: title.trim().to_owned(),
-                hour,
-                minute,
-                weekly: self.weekly.unwrap_or(false),
-            };
-            self.pending_author = Some(author.clone());
-            self.author_new_routine(author, cx);
-        }
-    }
-
-    pub(super) fn save_edit(
-        &mut self,
-        original: &RoutineDefinition,
-        target: SeatId,
-        title: &str,
-        recurrence: Recurrence,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(revision) = original.revision.next() else {
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|item| item.revision.next().is_none())
+        {
             self.editor_error = Some("This routine has reached its revision limit.");
             cx.notify();
             return;
+        }
+        self.discard_failed_save(window, cx);
+        self.editor_error = None;
+        let author = PendingAuthor {
+            selection: self.selection,
+            request: CommandId::new(),
+            instruction,
+            target,
+            title: title.trim().to_owned(),
+            recurrence,
+            editing: self.editing.clone(),
         };
-        let mut definition = (*original).clone();
-        definition.revision = revision;
-        definition.target = target;
-        title.clone_into(&mut definition.work.outcome);
-        definition.recurrence = recurrence;
-        definition.next_due = None;
-        let input = EditRoutineInput {
-            routine: original.id,
-            expected_revision: original.revision,
-            scheduled_at: Timestamp::now(),
-            definition,
-        };
-        self.submit_command(PendingCommand::Edit(input), cx);
+        self.pending_author = Some(author.clone());
+        self.author_new_routine(author, cx);
     }
 
     pub(super) fn author_new_routine(&mut self, author: PendingAuthor, cx: &mut Context<Self>) {
@@ -245,41 +224,56 @@ impl RoutinesView {
                         cx.notify();
                         return Some(retry);
                     };
-                    let Ok(recurrence) = make_recurrence(author.weekly, author.hour, author.minute)
-                    else {
-                        view.mutation_busy = false;
-                        view.mutation_error = Some("Routine time zone is unavailable.");
-                        cx.notify();
-                        return None;
-                    };
-                    let Ok(scope) = Scope::new(project, None, None) else {
-                        view.mutation_busy = false;
-                        view.mutation_error = Some("Couldn't prepare the routine. Try again.");
-                        cx.notify();
-                        return None;
-                    };
-                    let definition = RoutineDefinition {
-                        id: RoutineId::new(),
-                        revision: RoutineRevision::FIRST,
-                        scope,
-                        target: author.target,
-                        work: PinnedRoutineWork {
-                            outcome: author.title,
-                            done_condition: "The requested work is complete.".to_owned(),
-                            payload: pins,
-                        },
-                        recurrence,
-                        enabled: true,
-                        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-                        paused_ranges: Vec::new(),
-                        next_due: None,
-                    };
-                    let input = CreateRoutineInput {
-                        scheduled_at: Timestamp::now(),
-                        definition,
+                    let command = if let Some(mut original) = author.editing {
+                        let Some(revision) = original.revision.next() else {
+                            view.mutation_busy = false;
+                            view.editor_error =
+                                Some("This routine has reached its revision limit.");
+                            cx.notify();
+                            return None;
+                        };
+                        let expected_revision = original.revision;
+                        original.revision = revision;
+                        original.target = author.target;
+                        original.work.outcome = author.title;
+                        original.work.payload = pins;
+                        original.recurrence = author.recurrence;
+                        original.next_due = None;
+                        PendingCommand::Edit(EditRoutineInput {
+                            routine: original.id,
+                            expected_revision,
+                            scheduled_at: Timestamp::now(),
+                            definition: original,
+                        })
+                    } else {
+                        let Ok(scope) = Scope::new(project, None, None) else {
+                            view.mutation_busy = false;
+                            view.mutation_error = Some("Couldn't prepare the routine. Try again.");
+                            cx.notify();
+                            return None;
+                        };
+                        PendingCommand::Create(CreateRoutineInput {
+                            scheduled_at: Timestamp::now(),
+                            definition: RoutineDefinition {
+                                id: RoutineId::new(),
+                                revision: RoutineRevision::FIRST,
+                                scope,
+                                target: author.target,
+                                work: PinnedRoutineWork {
+                                    outcome: author.title,
+                                    done_condition: "The requested work is complete.".to_owned(),
+                                    payload: pins,
+                                },
+                                recurrence: author.recurrence,
+                                enabled: true,
+                                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                                paused_ranges: Vec::new(),
+                                next_due: None,
+                            },
+                        })
                     };
                     view.mutation_busy = false;
-                    view.submit_command(PendingCommand::Create(input), cx);
+                    view.submit_command(command, cx);
                     None
                 })
                 .ok()

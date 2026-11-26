@@ -41,8 +41,9 @@ impl RoutinesView {
             self.time_input.update(cx, |input, cx| {
                 input.set_value(draft.time, window, cx);
             });
-            self.instruction_input
-                .update(cx, |input, cx| input.set_value(String::new(), window, cx));
+            self.instruction_input.update(cx, |input, cx| {
+                input.set_value(draft.instruction, window, cx)
+            });
             self.edit_base_state = if self
                 .revision_conflict
                 .is_some_and(|notice| !notice.edit_rebased)
@@ -71,6 +72,7 @@ impl RoutinesView {
             frequency_change: self.frequency_change,
             title: self.outcome_input.read(cx).value().to_string(),
             time: self.time_input.read(cx).value().to_string(),
+            instruction: self.instruction_input.read(cx).value().to_string(),
         })
     }
 
