@@ -202,7 +202,7 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 - The jiff bundled tz and the DST rules in DECISIONS.
 
 **App and UX**
-- Major surfaces already as Entities. gpui-component Input, Button, PopupMenu, Tooltip and Kbd. `components/markdown.rs` on TextView.
+- Major surfaces already as Entities. gpui-component Input, Button, PopupMenu, Tooltip and Kbd. Transcript and file viewer Markdown use `gpui_kit::base::text::TextView` directly.
 - `format.rs`, `list_nav`, `list_state`, `theme.rs` tokens with increase-contrast, the token ratchet, and the editable keymap feature.
 - tokio confined to one runtime thread bridged into GPUI. `panic_log.rs`.
 - Offscreen capture as an opt-in feature, `scripts/ui-capture/dev.sh`, and the `capture_seed` example.
