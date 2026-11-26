@@ -213,6 +213,40 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
     ));
 }
 
+#[test]
+fn foreign_pod_id_conflict_rolls_back_team_import_even_when_name_also_exists() {
+    let data = tempfile::tempdir().unwrap();
+    let first_root = tempfile::tempdir().unwrap();
+    let second_root = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path().join("store.sqlite")).unwrap();
+    let first = team_definition();
+    let mut second = team_definition();
+    store
+        .sync_project_team_definition(first_root.path(), &first)
+        .unwrap();
+    store
+        .sync_project_team_definition(second_root.path(), &second)
+        .unwrap();
+    let first_before = store.project_team_definition(first.project).unwrap();
+    let second_before = store.project_team_definition(second.project).unwrap();
+
+    second.name = "Must roll back".into();
+    second.pods[0].id = first.pods[0].id;
+    second.seats[1].pod = Some(first.pods[0].id);
+    assert!(matches!(
+        store.sync_project_team_definition(second_root.path(), &second),
+        Err(StoreError::ProjectDefinitionConflict)
+    ));
+    assert_eq!(
+        store.project_team_definition(first.project).unwrap(),
+        first_before
+    );
+    assert_eq!(
+        store.project_team_definition(second.project).unwrap(),
+        second_before
+    );
+}
+
 fn team_definition() -> ProjectTeamDefinition {
     let lead = SeatId::new();
     let worker = SeatId::new();
