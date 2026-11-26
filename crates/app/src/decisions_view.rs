@@ -89,7 +89,7 @@ pub(crate) fn tab_bindings() -> [gpui::KeyBinding; 4] {
 }
 const INBOX_FILTER_ORDER: [&str; 2] = ["Needs you", "Answered"];
 const INBOX_DETAIL_BREAKPOINT: f32 = 1100.0;
-const INBOX_LIST_WIDTH: f32 = 350.0;
+const INBOX_LIST_WIDTH: f32 = 352.0;
 const INBOX_LIST_MIN_WIDTH: f32 = 280.0;
 const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
 const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;

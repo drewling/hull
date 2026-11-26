@@ -31,19 +31,17 @@ impl DecisionsView {
             request.origin.requester,
             &self.state.seat_names,
         );
-        let summary = request.blocked.summary.trim();
         let handling = self
             .state
             .handling_rows
             .iter()
             .any(|row| row.request.id == id);
-        let subtitle = if handling {
-            "Hull is handling this".to_owned()
-        } else if summary.is_empty() {
-            requester.to_owned()
-        } else {
-            format!("{requester} · {summary}")
-        };
+        let project = request.scope.project().map_or("Hull", |project| {
+            self.state
+                .project_names
+                .get(&project)
+                .map_or("Unknown project", String::as_str)
+        });
         let answered = self.state.filter == InboxTab::Answered;
         let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
@@ -56,12 +54,14 @@ impl DecisionsView {
             .selected(selected)
             .rounded(px(SURFACE_RADIUS))
             .border_1()
-            .border_color(theme.border)
-            .bg(if selected {
-                theme.selected
+            .border_color(if selected {
+                theme
+                    .focus
+                    .opacity(crate::theme::INBOX_SELECTED_BORDER_OPACITY)
             } else {
-                theme.raised
+                theme.border
             })
+            .bg(theme.bg)
             .accessibility_label(request.question.clone())
             .tooltip(format!(
                 "{}\n{}",
@@ -69,35 +69,29 @@ impl DecisionsView {
                 inbox_keyboard_hint_for(cx.try_global::<crate::keymap::KeymapState>()),
             ))
             .w_full()
-            .min_h(px(INBOX_DECISION_ROW_HEIGHT))
-            .px_3()
-            .py_2()
+            .px(px(spacing::SM + spacing::XXXS))
+            .py(px(LABEL_SIZE - spacing::XXXS))
             .flex()
             .flex_col()
-            .justify_center()
-            .gap_1()
+            .gap(px(spacing::XXS))
             .child(
                 div()
                     .w_full()
                     .flex()
                     .items_center()
-                    .text_size(px(BODY_SIZE))
+                    .gap(px(spacing::XS))
+                    .child(requester_icon(request.origin.requester, cx))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_color(if answered {
-                                theme.text_muted
-                            } else {
-                                theme.text
-                            })
-                            .child(request.question.clone()),
+                            .text_size(px(META_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(format!("{requester} · {project}")),
                     )
                     .child(
                         div()
-                            .flex_shrink_0()
-                            .ml(px(spacing::SM))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_faint)
                             .child(age),
@@ -105,13 +99,24 @@ impl DecisionsView {
             )
             .child(
                 div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(div().flex_1().min_w_0().truncate().child(subtitle)),
-            );
+                    .pl(px(ICON_SIZE + spacing::XS))
+                    .text_size(px(BODY_SIZE))
+                    .text_color(if answered {
+                        theme.text_muted
+                    } else {
+                        theme.text
+                    })
+                    .child(request.question.clone()),
+            )
+            .when(handling, |row| {
+                row.child(
+                    div()
+                        .pl(px(ICON_SIZE + spacing::XS))
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Hull is handling this"),
+                )
+            });
         if selected {
             row = row.track_focus(&self.row_focus_handle).focusable();
         }
@@ -124,7 +129,7 @@ impl DecisionsView {
             div()
                 .id(format!("inbox-row-reveal-{id}"))
                 .w_full()
-                .px(px(spacing::XS))
+                .px(px(spacing::MD))
                 .py(px(spacing::XXS))
                 .debug_selector(move || {
                     if handling {
@@ -165,9 +170,7 @@ impl DecisionsView {
             .min_w(px(INBOX_LIST_MIN_WIDTH))
             .h_full()
             .flex()
-            .flex_col()
-            .border_r_1()
-            .border_color(theme.border);
+            .flex_col();
         list = self.render_list_status(list, cx);
         if self.state.skeleton_visible(Instant::now()) {
             for _ in 0..3 {
@@ -203,38 +206,20 @@ impl DecisionsView {
                 });
             list = list.child(scroll_list);
         } else {
-            let mut entries = Vec::new();
-            for (name, ids) in self.state.grouped_visible_ids() {
-                entries.push((Some(name), None));
-                entries.extend(ids.into_iter().map(|id| (None, Some(id))));
-            }
-            let mut rows = Vec::with_capacity(entries.len());
-            for (index, (header, decision)) in entries.into_iter().enumerate() {
-                if let Some(name) = header {
-                    rows.push(
-                        div()
-                            .id(("decision-project", index))
-                            .h(px(LIST_ROW_HEIGHT))
-                            .px_3()
-                            .pt_2()
-                            .text_size(px(META_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(theme.text_muted)
-                            .child(name)
-                            .into_any_element(),
-                    );
-                    continue;
-                }
-                let Some(id) = decision else { continue };
-                if let Some(row) = self.render_decision_row(id, index, cx) {
-                    rows.push(row);
-                }
-            }
+            let rows = self
+                .state
+                .grouped_visible_ids()
+                .into_iter()
+                .flat_map(|(_, ids)| ids)
+                .enumerate()
+                .filter_map(|(index, id)| self.render_decision_row(id, index, cx))
+                .collect::<Vec<_>>();
             let scroll_list = div()
                 .id("inbox-list")
                 .flex_1()
                 .overflow_y_scroll()
                 .track_scroll(&self.list_scroll)
+                .pt(px(spacing::SM))
                 .children(rows)
                 .when_some(self.render_handling_group(cx), |list, group| {
                     list.child(group)
