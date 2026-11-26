@@ -378,7 +378,6 @@ async fn create_first_instruction_work(
                 done_condition:
                     "Read the instructions and be ready for the next delegated assignment.".into(),
                 owner: seat,
-                source_revision: None,
             },
             vec![message],
             run,

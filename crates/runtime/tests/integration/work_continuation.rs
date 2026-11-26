@@ -341,7 +341,6 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
             outcome: "Persist the result".into(),
             done_condition: "Record a completion".into(),
             owner: worker,
-            source_revision: None,
         })
         .await
         .unwrap();

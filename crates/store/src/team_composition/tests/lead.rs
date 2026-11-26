@@ -238,7 +238,6 @@ fn live_run_cannot_delegate_work_to_an_archived_target() {
             outcome: "Do the work".into(),
             done_condition: "Done".into(),
             owner: f.worker,
-            source_revision: None,
         },
         execution_input: hull_core::ArtifactRef {
             path: hull_core::ProjectRelativePath::new(format!(

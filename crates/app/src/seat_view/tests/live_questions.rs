@@ -97,7 +97,6 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
                     outcome: "Continue".into(),
                     done_condition: "Reply after the answer".into(),
                     owner: seat,
-                    source_revision: None,
                 })
                 .await
                 .unwrap();

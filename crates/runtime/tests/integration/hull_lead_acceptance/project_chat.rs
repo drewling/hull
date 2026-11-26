@@ -181,7 +181,6 @@ async fn completed_unpinned_task(garden: &Garden) -> TaskId {
             outcome: "Complete the earlier work".into(),
             done_condition: "Work completed".into(),
             owner: garden.lead,
-            source_revision: None,
         })
         .await
         .unwrap();

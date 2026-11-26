@@ -141,7 +141,6 @@ mod tests {
                 outcome: "The active seat sets its working directory".into(),
                 done_condition: "The preference is persisted".into(),
                 owner: seat,
-                source_revision: None,
             })
             .unwrap();
 

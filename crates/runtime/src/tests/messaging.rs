@@ -215,7 +215,6 @@ async fn two_seat_project(
             outcome: "Bravo answers Alpha".into(),
             done_condition: "Alpha has the answer".into(),
             owner: alpha,
-            source_revision: None,
         })
         .await
         .unwrap();
@@ -323,7 +322,6 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
                 outcome: "handle once".into(),
                 done_condition: "Done".into(),
                 owner: seat,
-                source_revision: None,
             }),
             None,
         )
@@ -400,7 +398,6 @@ async fn saved_message_is_delivered_after_restart_without_opening_the_project() 
                 outcome: "ping".into(),
                 done_condition: "Replied".into(),
                 owner: bravo,
-                source_revision: None,
             }),
             None,
         )

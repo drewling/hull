@@ -486,7 +486,6 @@ fn setup() -> (TempDir, Store, ProjectId, SeatId, TaskId, TaskId, SeatId) {
             outcome: "Outcome".to_owned(),
             done_condition: "Done".to_owned(),
             owner: requester,
-            source_revision: None,
         })
         .unwrap();
     super::ensure_test_seat(&store, project, requester).unwrap();
@@ -1364,7 +1363,6 @@ fn create_inbox_project_scope(
             outcome: "Answer the question".to_owned(),
             done_condition: "The choice is recorded".to_owned(),
             owner: requester,
-            source_revision: None,
         })
         .unwrap();
     super::ensure_test_seat(store, project, requester).unwrap();

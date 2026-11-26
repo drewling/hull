@@ -456,7 +456,6 @@ fn message_work(message: &PendingMessage) -> Result<Option<CreateWorkInput>, Run
         outcome: message.text.clone(),
         done_condition: "The message is handled and any reply it needs has been sent.".into(),
         owner: message.seat,
-        source_revision: None,
     }))
 }
 

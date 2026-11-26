@@ -445,7 +445,6 @@ impl RuntimeProjectData {
                     outcome: text,
                     done_condition: "The requested work is complete and verified.".to_owned(),
                     owner: seat.seat,
-                    source_revision: None,
                 },
                 explicit_seat: Some(seat.seat),
                 authored_message,

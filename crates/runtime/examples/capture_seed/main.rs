@@ -9,14 +9,13 @@ mod root_preflight;
 
 use hull_core::CreateWorkInput;
 use hull_core::{
-    Actor, AttemptId, AwayIntervalId, BlockedWorkContext, ContentBlock, ContentHash,
-    CreateMissionInput, CreatePodInput, CreateSliceInput, DecisionHopState, DecisionId,
-    DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
-    DecisionResponseKind, DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency,
-    Message, MessageId, MissionId, PodId, PresenceMode, ProjectId, ProjectRelativePath, Role,
-    RunId, RunState, Scope, SeatId, SetPresenceInput, SetSeatPodInput, SliceId, SourceRevision,
-    TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCall, ToolCallId,
-    ToolOutcome, ToolResult,
+    Actor, AttemptId, AwayIntervalId, BlockedWorkContext, ContentBlock, CreateMissionInput,
+    CreatePodInput, CreateSliceInput, DecisionHopState, DecisionId, DecisionOption,
+    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
+    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId,
+    MissionId, PodId, PresenceMode, ProjectId, Role, RunId, RunState, Scope, SeatId,
+    SetPresenceInput, SetSeatPodInput, SliceId, TaskId, Timestamp, TodoItem, TodoItemId,
+    TodoPlanContent, TodoStatus, ToolCall, ToolCallId, ToolOutcome, ToolResult,
 };
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
@@ -352,10 +351,6 @@ async fn seed(
         let failed_task = TaskId::new();
         let scope =
             project_home_scope.ok_or("project-home fixture is missing its mission scope")?;
-        let source_revision = SourceRevision::new(
-            ProjectRelativePath::new("review/checklist.md")?,
-            ContentHash::sha256(b"capture seed failed review checklist"),
-        );
         store.create_work(CreateWorkInput {
             task: failed_task,
             scope,
@@ -363,7 +358,6 @@ async fn seed(
             outcome: "Confirm the review checklist is complete".to_owned(),
             done_condition: "The checklist has a passing review result".to_owned(),
             owner: designer,
-            source_revision: Some(source_revision.clone()),
         })?;
         seed_failed_project_run(&store, designer, failed_task, scope)?;
     }

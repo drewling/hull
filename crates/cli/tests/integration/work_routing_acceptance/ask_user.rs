@@ -51,7 +51,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             outcome: "The user answer is applied once".into(),
             done_condition: "One continuation run completes".into(),
             owner,
-            source_revision: None,
         })
         .await
         .unwrap();

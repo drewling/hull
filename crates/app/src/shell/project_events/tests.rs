@@ -133,7 +133,6 @@ fn create_routed_decision(
             outcome: "The question is answered".to_owned(),
             done_condition: "The selected option is recorded".to_owned(),
             owner: requester,
-            source_revision: None,
         }))
         .expect("decision work is created");
 
@@ -961,7 +960,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             outcome: "A durable result".to_owned(),
             done_condition: "The result is accepted".to_owned(),
             owner,
-            source_revision: None,
         }))
         .expect("work is created");
     let run = hull_core::RunId::new();
@@ -1124,7 +1122,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             outcome: "A durable retry".to_owned(),
             done_condition: "The retry is accepted".to_owned(),
             owner,
-            source_revision: None,
         }))
         .unwrap();
     let retry_run = hull_core::RunId::new();
@@ -1180,7 +1177,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 outcome: "Done".into(),
                 done_condition: "Reviewed".into(),
                 owner,
-                source_revision: None,
             }))
             .unwrap();
         let run = hull_core::RunId::new();
@@ -1416,7 +1412,6 @@ fn create_race_result(
             outcome: "Done".into(),
             done_condition: "Reviewed".into(),
             owner,
-            source_revision: None,
         }))
         .unwrap();
     let run = hull_core::RunId::new();
