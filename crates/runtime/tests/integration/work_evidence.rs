@@ -322,42 +322,29 @@ async fn project_file_is_not_silently_accepted_as_completion_evidence() {
 }
 
 #[tokio::test]
-async fn oversized_work_outcomes_disclose_utf8_and_serialized_limits_without_mutation() {
-    for (tool, arguments, custom_error) in oversized_outcome_calls() {
-        assert_outcome_rejected(tool, arguments, custom_error).await;
+async fn large_unverified_outcome_evidence_is_rejected_without_mutation() {
+    for (tool, arguments) in oversized_outcome_calls() {
+        assert_outcome_rejected(tool, arguments).await;
     }
 }
 
-fn oversized_outcome_calls() -> Vec<(&'static str, serde_json::Value, bool)> {
-    let oversized_text = "é".repeat(hull_store::MAX_WORK_OUTCOME_BYTES / 2 + 1);
+fn oversized_outcome_calls() -> Vec<(&'static str, serde_json::Value)> {
     let evidence = serde_json::json!([{
         "path": "out.txt", "content_hash": ContentHash::sha256(b"out"), "media_type": "\\".repeat(40_000)
     }]);
     vec![
         (
             "project.complete_work",
-            serde_json::json!({"result": oversized_text}),
-            true,
-        ),
-        (
-            "project.cancel_work",
-            serde_json::json!({"reason": oversized_text}),
-            true,
-        ),
-        (
-            "project.complete_work",
             serde_json::json!({"result":"done", "evidence": evidence}),
-            true,
         ),
         (
             "project.cancel_work",
             serde_json::json!({"reason":"done", "evidence": evidence}),
-            true,
         ),
     ]
 }
 
-async fn assert_outcome_rejected(tool: &str, arguments: serde_json::Value, custom_error: bool) {
+async fn assert_outcome_rejected(tool: &str, arguments: serde_json::Value) {
     let root = tempfile::tempdir().unwrap();
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     let provider = Arc::new(ScriptedProvider::new(vec![
@@ -369,13 +356,13 @@ async fn assert_outcome_rejected(tool: &str, arguments: serde_json::Value, custo
         .await
         .unwrap()
         .unwrap();
-    assert_outcome_tool_error(&provider, tool, custom_error);
+    assert_outcome_tool_error(&provider, tool);
     let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
     assert!(snapshot.completion.is_none() && snapshot.cancellation.is_none());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str, custom_error: bool) {
+fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str) {
     provider.requests(|requests| {
         let schema = &requests[0]
             .tools
@@ -383,8 +370,6 @@ fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str, custom_err
             .find(|schema| schema.name == tool)
             .unwrap()
             .schema;
-        assert!(schema.to_string().contains("65536 UTF-8 bytes"));
-        assert!(schema.to_string().contains("65536 bytes"));
         assert!(!schema.to_string().contains("\"maxItems\""));
         let errors = requests[1]
             .messages
@@ -398,18 +383,9 @@ fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str, custom_err
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let has_expected_error = if custom_error {
-            errors.iter().any(|(_, message)| {
-                message.contains("65536 UTF-8 bytes")
-                    && message.contains("distinct attached evidence references")
-                    && message.contains("65536 bytes")
-                    && message.contains("this call recorded no outcome")
-            })
-        } else {
-            errors
-                .iter()
-                .any(|(code, _)| code == "invalid_tool_arguments")
-        };
+        let has_expected_error = errors
+            .iter()
+            .any(|(code, _)| code == "invalid_work_evidence");
         assert!(
             has_expected_error,
             "{tool} returned unexpected errors: {errors:?}"
@@ -423,6 +399,7 @@ async fn completion_round_trips_large_text_through_bounded_pages() {
         "project.complete_work",
         "result",
         WorkOutcomeKind::Completion,
+        40,
     )
     .await;
 }
@@ -433,6 +410,29 @@ async fn cancellation_round_trips_large_text_through_bounded_pages() {
         "project.cancel_work",
         "reason",
         WorkOutcomeKind::Cancellation,
+        40,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn completion_with_many_verified_artifacts_finishes_and_pages() {
+    assert_large_work_outcome_round_trips(
+        "project.complete_work",
+        "result",
+        WorkOutcomeKind::Completion,
+        600,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn cancellation_with_many_verified_artifacts_finishes_and_pages() {
+    assert_large_work_outcome_round_trips(
+        "project.cancel_work",
+        "reason",
+        WorkOutcomeKind::Cancellation,
+        600,
     )
     .await;
 }
@@ -451,6 +451,7 @@ async fn assert_large_work_outcome_round_trips(
     tool: &str,
     text_field: &str,
     kind: WorkOutcomeKind,
+    evidence_count: usize,
 ) {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -460,9 +461,12 @@ async fn assert_large_work_outcome_round_trips(
     let text_slot = Arc::new(Mutex::new(None::<String>));
     let provider = large_outcome_provider(tool, text_field, &evidence_slot, &text_slot);
     let runtime = fixture(&root, project, seat, task, provider.clone()).await;
-    let evidence = create_large_outcome_evidence(&runtime, project).await;
-    let text = "🧭".repeat(3_000);
-    assert!(text.len() > 8 * 1024);
+    let evidence = create_large_outcome_evidence(&runtime, project, evidence_count).await;
+    if evidence_count > 500 {
+        assert!(serde_json::to_vec(&evidence).unwrap().len() > 64 * 1024);
+    }
+    let text = "🧭".repeat(20_000);
+    assert!(text.len() > 64 * 1024);
     *evidence_slot.lock().unwrap() = Some(evidence.clone());
     *text_slot.lock().unwrap() = Some(text.clone());
     let expected = LargeOutcomeExpectation {
@@ -481,8 +485,17 @@ async fn assert_large_work_outcome_round_trips(
     assert_large_outcome_tool_succeeded(&provider, tool);
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let revision = collect_large_outcome_pages(&runtime, &context, &expected).await;
-    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
-    assert_large_outcome_snapshot(snapshot, &expected, revision);
+    if evidence_count > 500 {
+        assert!(matches!(
+            runtime.work_snapshot(project, task, 100).await,
+            Err(hull_runtime::RuntimeError::Store(
+                hull_store::StoreError::LimitExceeded
+            ))
+        ));
+    } else {
+        let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+        assert_large_outcome_snapshot(snapshot, &expected, revision);
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -513,9 +526,13 @@ fn large_outcome_provider(
     ))
 }
 
-async fn create_large_outcome_evidence(runtime: &Runtime, project: ProjectId) -> Vec<ArtifactRef> {
+async fn create_large_outcome_evidence(
+    runtime: &Runtime,
+    project: ProjectId,
+    count: usize,
+) -> Vec<ArtifactRef> {
     let mut evidence = Vec::new();
-    for index in 0..40 {
+    for index in 0..count {
         let message = Message::new(
             MessageId::new(),
             Role::Assistant,
@@ -541,7 +558,7 @@ fn assert_large_outcome_tool_succeeded(provider: &ScriptedProvider, tool: &str) 
             .find(|item| item.name == tool)
             .unwrap()
             .schema;
-        assert!(schema.to_string().contains("65536 UTF-8 bytes"));
+        assert!(!schema.to_string().contains("65536 UTF-8 bytes"));
         assert!(!schema.to_string().contains("\"maxItems\""));
         assert!(
             requests[1]
