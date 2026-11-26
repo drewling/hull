@@ -233,9 +233,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-28 Providers screen lists every model from Codex, Claude and any OpenAI-compatible provider**, medium, fix, S
 - Remaining: Complete the Settings provider model-list journey for configured OpenAI, Anthropic and OpenAI-compatible routes; 1 model-list renderer uses the shared latest filter.
 
-**P3-29 Base agent tools and tool/MCP/code-mode calls, learned from pi-rust and jcode**, medium, simplify, M
-- Code mode composes tool and MCP calls through the shared dispatch (#4164). Terminal and proposal actions `project.ask_user`, `project.complete_work` and `answer_decision` remain direct-only; nested calls return unavailable. Verify the direct-only behavior for all three, preserve authorization and cancellation, and add no second registry or lifecycle layer. Refusal-bound MCP paths stay out of alpha scope.
-
 **P3-30 Shared interaction animation from one timing set**, medium, build, M
 - Remaining: Verify native reduced-motion behavior at launch and window activation; transcript scrolling uses the shared timing set.
 
