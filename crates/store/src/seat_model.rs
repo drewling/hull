@@ -111,13 +111,15 @@ impl Store {
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
             selection.pending_failed = true;
-            persist_selection(
-                &transaction,
-                seat,
-                selection.revision,
-                selection.current.as_ref(),
-                selection.pending.as_ref(),
-                true,
+            transaction.execute(
+                "UPDATE seats SET model_route_revision=?2,model_route_outcome='failed' WHERE id=?1",
+                params![
+                    seat.to_string(),
+                    i64::try_from(selection.revision).map_err(|source| StoreError::caused(
+                        StoreError::MalformedRecord,
+                        source
+                    ))?,
+                ],
             )?;
             transaction.commit()?;
             Ok(Some(selection))
