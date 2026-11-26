@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use hull_core::{SeatModelRoute, SeatModelTarget};
+use hull_core::SeatModelRoute;
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelSelectionView};
 
 use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice, ModelTag};
@@ -19,14 +19,14 @@ pub(super) fn choices(
             .then_some(view.selection.pending.as_ref())
             .flatten()
     });
-    let selected = selection.map(|view| {
+    let selected = selection.and_then(|view| {
         if failed.is_some() {
-            &view.selection.current
+            view.selection.current.as_ref()
         } else {
             view.selection
                 .pending
                 .as_ref()
-                .unwrap_or(&view.selection.current)
+                .or(view.selection.current.as_ref())
         }
     });
     let selected_discovered =
@@ -54,7 +54,10 @@ pub(super) fn choices(
         .collect();
     let mut choices = provider_choices(
         settings,
-        (selected, selection.map(|view| &view.selection.current)),
+        (
+            selected,
+            selection.and_then(|view| view.selection.current.as_ref()),
+        ),
         include_catalog,
         &discovered_identities,
         &route_display_names,
@@ -70,11 +73,11 @@ pub(super) fn choices(
 fn retain_latest_models(
     choices: &mut Vec<ModelPickerChoice>,
     settings: &HostProviderRouteSettings,
-    selected: Option<&SeatModelTarget>,
+    selected: Option<&SeatModelRoute>,
 ) {
     let identity = |choice: &ModelPickerChoice| {
         let (route_id, model) = match choice.target.as_ref()? {
-            ModelChoiceTarget::Configured(SeatModelTarget::Explicit(route)) => {
+            ModelChoiceTarget::Configured(route) => {
                 let summary = settings
                     .route_summaries
                     .iter()
@@ -108,10 +111,10 @@ fn retain_latest_models(
                 .collect::<Vec<_>>()
         })
         .collect();
-    let selected_route = selected_route_id(settings, selected);
+    let selected_route = selected.map(|route| route.route_id.as_str());
     let mut pending_heading = None;
     choices.retain_mut(|choice| {
-        let saved = matches!(&choice.target, Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(route))) if Some(route.route_id.as_str()) == selected_route);
+        let saved = matches!(&choice.target, Some(ModelChoiceTarget::Configured(route)) if Some(route.route_id.as_str()) == selected_route);
         if choice.selected
             || saved
             || choice.tags.contains(&ModelTag::Active)
@@ -144,8 +147,8 @@ fn annotate_choices(
     choices: &mut Vec<ModelPickerChoice>,
     settings: &HostProviderRouteSettings,
     selection: Option<&SeatModelSelectionView>,
-    selected: Option<&SeatModelTarget>,
-    failed: Option<&SeatModelTarget>,
+    selected: Option<&SeatModelRoute>,
+    failed: Option<&SeatModelRoute>,
 ) {
     let running = selection.is_some_and(|view| {
         matches!(
@@ -155,8 +158,12 @@ fn annotate_choices(
     });
     if failed.is_none() && selection.is_some_and(|view| view.selection.pending.is_some()) {
         // The chosen model applies next turn; the model running now stays marked Active.
-        let current =
-            selection.map(|view| ModelChoiceTarget::Configured(view.selection.current.clone()));
+        let current = selection.and_then(|view| {
+            view.selection
+                .current
+                .clone()
+                .map(ModelChoiceTarget::Configured)
+        });
         for choice in choices.iter_mut() {
             if choice.selected {
                 choice.tags.push(ModelTag::Pending);
@@ -183,42 +190,36 @@ fn annotate_choices(
         }
     }
 
-    if selected.is_some_and(|selected| {
-        matches!(
-            selected,
-            SeatModelTarget::Explicit(route)
-                if !settings.route_summaries.iter().any(|summary| summary.id.as_str() == route.route_id)
-        )
+    if selected.is_some_and(|route| {
+        !settings
+            .route_summaries
+            .iter()
+            .any(|summary| summary.id.as_str() == route.route_id)
     }) {
-        choices.insert(0, ModelPickerChoice {
-            heading: None,
-            // Same shape as every unavailable saved row: what it was, why, then what to do. The
-            // menu appends "· Saved" to the label, so the label must not say "saved" itself.
-            label: REMOVED_MODEL_LABEL.to_owned(),
-            target: None,
-            selected: true,
-            disabled_reason: Some("Choose another configured model".to_owned()), ..Default::default() });
+        choices.insert(
+            0,
+            ModelPickerChoice {
+                heading: None,
+                // Same shape as every unavailable saved row: what it was, why, then what to do. The
+                // menu appends "· Saved" to the label, so the label must not say "saved" itself.
+                label: REMOVED_MODEL_LABEL.to_owned(),
+                target: None,
+                selected: true,
+                disabled_reason: Some("Choose another configured model".to_owned()),
+                ..Default::default()
+            },
+        );
     }
 }
 
 /// Label of the saved row whose route no longer exists. The menu keys its non-interactive block on it.
 pub(crate) const REMOVED_MODEL_LABEL: &str = "Removed model";
 
-fn selected_route_id<'a>(
-    settings: &'a HostProviderRouteSettings,
-    selected: Option<&'a SeatModelTarget>,
-) -> Option<&'a str> {
-    match selected? {
-        SeatModelTarget::Explicit(route) => Some(route.route_id.as_str()),
-        SeatModelTarget::HostDefault => settings.default_route.as_ref().map(|route| route.as_str()),
-    }
-}
-
 fn selected_discovered_identity(
     settings: &HostProviderRouteSettings,
-    selected: &SeatModelTarget,
+    selected: &SeatModelRoute,
 ) -> Option<ModelIdentity> {
-    let route_id = selected_route_id(settings, Some(selected))?;
+    let route_id = selected.route_id.as_str();
     let route = settings
         .route_summaries
         .iter()
@@ -240,20 +241,21 @@ fn model_identity(route: &ConfiguredRouteSummary, model: &str) -> ModelIdentity 
 
 fn disconnected_action(
     settings: &HostProviderRouteSettings,
-    selected: Option<&SeatModelTarget>,
+    selected: Option<&SeatModelRoute>,
     include_catalog: bool,
 ) -> Option<ModelPickerChoice> {
     // An unreadable route file is unknown, not evidence that no provider is connected.
     if !include_catalog || settings.provider_config_unavailable {
         return None;
     }
-    let selected_route_is_present = selected_route_id(settings, selected).is_some_and(|id| {
+    let selected_route_is_present = selected.is_some_and(|route| {
+        let id = route.route_id.as_str();
         settings
             .route_summaries
             .iter()
             .any(|route| route.id.as_str() == id)
     });
-    if matches!(selected, Some(SeatModelTarget::Explicit(_))) && !selected_route_is_present {
+    if selected.is_some() && !selected_route_is_present {
         return None;
     }
     if settings.route_summaries.is_empty() {
@@ -279,7 +281,7 @@ fn is_disconnected_route(route: &ConfiguredRouteSummary) -> bool {
 
 fn provider_choices(
     settings: &HostProviderRouteSettings,
-    (selected, current): (Option<&SeatModelTarget>, Option<&SeatModelTarget>),
+    (selected, current): (Option<&SeatModelRoute>, Option<&SeatModelRoute>),
     include_catalog: bool,
     discovered: &HashSet<ModelIdentity>,
     route_display_names: &HashMap<String, String>,
@@ -303,8 +305,8 @@ fn provider_choices(
         let disconnected = include_catalog && signed_out(&routes);
         let mut group_index = 0;
         for route in routes {
-            let saved = selected_route_id(settings, selected) == Some(route.id.as_str());
-            let current = selected_route_id(settings, current) == Some(route.id.as_str());
+            let saved = selected.is_some_and(|selected| selected.route_id == route.id.as_str());
+            let current = current.is_some_and(|current| current.route_id == route.id.as_str());
             if !route.enabled && !saved && !current {
                 continue;
             }
@@ -318,9 +320,9 @@ fn provider_choices(
             {
                 continue;
             }
-            let target = SeatModelTarget::Explicit(SeatModelRoute {
+            let target = SeatModelRoute {
                 route_id: route.id.as_str().to_owned(),
-            });
+            };
             choices.push(ModelPickerChoice {
                 heading: (include_catalog && group_index == 0).then(|| provider_name.to_owned()),
                 label: crate::model_display::name(&route.model),
