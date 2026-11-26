@@ -22,7 +22,7 @@ gpui_kit::assets::icon_assets!(
         CircleCheck,
         CircleX,
         LoaderCircle,
-        SlidersHorizontal
+        Settings2
     ]
 );
 
@@ -118,7 +118,7 @@ mod tests {
     fn model_picker_settings_icon_is_available_to_the_application() {
         assert!(
             AppAssets
-                .load(&IconName::SlidersHorizontal.path())
+                .load(&IconName::Settings2.path())
                 .unwrap()
                 .is_some()
         );
