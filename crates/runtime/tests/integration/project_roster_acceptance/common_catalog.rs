@@ -121,6 +121,13 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
                     text_turn("Read and updated the target project"),
                 ]
             })
+            .chain([
+                "project.cancel_own_routine", "project.cancel_work", "project.complete_work",
+                "project.create_own_routine", "project.create_routine", "project.list_missions",
+                "project.list_own_routines", "project.read_work_outcome", "project.rename_pod",
+                "project.set_seat_pod", "project.set_working_directory", "project.update_lead_seat_instructions",
+            ].into_iter().enumerate().map(|(index, name)| tool_turn(&format!("missing-project-{index}"), name, serde_json::json!({}))))
+            .chain([text_turn("A project is required.")])
             .collect(),
     ));
     let provider_id = ProviderId::from("common-catalog-provider");
@@ -132,6 +139,8 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     )
     .await
     .unwrap();
+    let mut tools = hull_runtime::host_tool_registrations(source, &source_root, root.path());
+    tools.push(ToolRegistration::skill(root.path()));
     let runtime = Runtime::new_with_tools(
         store,
         root.path().join("artifacts"),
@@ -147,18 +156,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![
-            ToolRegistration::project_list_seats(source),
-            ToolRegistration::project_list_active_work(source),
-            ToolRegistration::project_send_message(source),
-            ToolRegistration::project_file_read(source, source_root.clone()),
-            ToolRegistration::project_file_write(source, source_root.clone()),
-            ToolRegistration::project_edit(source, source_root.clone()),
-            ToolRegistration::project_apply_patch(source, source_root.clone()),
-            ToolRegistration::project_grep(source, source_root.clone()),
-            ToolRegistration::project_glob(source, source_root.clone()),
-            ToolRegistration::project_shell(source),
-        ],
+        tools,
         Some(shell_environment),
     )
     .unwrap();
@@ -186,6 +184,14 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     for seat in [lead, worker] {
         run_team_request(&runtime, source, seat, &route).await;
     }
+    send_host(&runtime, &route).await;
+    provider.requests(|requests| {
+        let final_request = requests.last().unwrap();
+        let missing = final_request.messages.iter().flat_map(Message::content).filter(|block| matches!(block,
+            ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "project_required")
+        )).count();
+        assert_eq!(missing, 12);
+    });
     assert_catalog_and_results(&provider, target, target_seat, &target_root);
     let roster = runtime.project_roster(target, 100).await.unwrap();
     assert!(
@@ -269,9 +275,18 @@ fn assert_catalog_and_results(
         assert!(called.is_subset(&names(0)), "scripted tools must be advertised");
         let schema = |index: usize, name: &str| requests[index].tools.iter().find(|tool| tool.name == name).unwrap().schema.clone();
         for name in names(0) {
-            assert_eq!(schema(0, name), schema(16, name));
-            assert_eq!(schema(0, name), schema(32, name));
+            if name != "project.read_task_result" {
+                assert_eq!(schema(0, name), schema(16, name), "{name}");
+                assert_eq!(schema(0, name), schema(32, name), "{name}");
+            }
         }
+        let host_result = schema(0, "project.read_task_result");
+        let project_result = schema(16, "project.read_task_result");
+        assert_eq!(project_result, schema(32, "project.read_task_result"));
+        assert!(host_result["required"].as_array().unwrap().contains(&serde_json::json!("project_id")));
+        assert!(project_result["properties"].get("project_id").is_none());
+        assert_eq!(host_result["properties"]["cursor"]["oneOf"][0]["properties"]["version"]["enum"], serde_json::json!([4]));
+        assert_eq!(project_result["properties"]["cursor"]["oneOf"][0]["properties"]["version"]["enum"], serde_json::json!([3]));
         for index in [1, 17, 33] {
             assert!(requests[index].messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
