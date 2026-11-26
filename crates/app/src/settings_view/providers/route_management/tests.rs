@@ -69,6 +69,63 @@ async fn configured_openrouter_route_is_visible_without_duplicate_subscription_r
 }
 
 #[gpui::test]
+async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestAppContext) {
+    let (root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
+    let provider = hull_runtime::auth::AuthProvider::Anthropic;
+    let reference = "synthetic-metadata-reference";
+    let route = window.update(|_, cx| {
+        settings.update(cx, |view, cx| {
+            let row = view
+                .provider_profiles
+                .rows
+                .iter_mut()
+                .find(|row| row.option.provider == provider)
+                .expect("Anthropic profile is available");
+            let route = row.option.route_id.clone();
+            row.feedback = Some(super::super::ProfileFeedback {
+                message: "Hull couldn't update provider connection details.",
+                is_error: true,
+                retry_sign_in: false,
+                retry_route_refresh: true,
+                retry_default: None,
+                retry_metadata: Some((
+                    provider,
+                    hull_runtime::CredentialRef::from(reference),
+                    None,
+                )),
+            });
+            cx.notify();
+            route
+        })
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    click_label(&mut window, "Retry saving Anthropic");
+    wait_for_route_management_state(&mut window, &settings, "metadata retry finishes", |view| {
+        view.provider_profiles
+            .rows
+            .iter()
+            .find(|row| row.option.route_id == route)
+            .is_some_and(|row| {
+                !row.busy
+                    && row
+                        .feedback
+                        .as_ref()
+                        .is_none_or(|feedback| feedback.retry_metadata.is_none())
+            })
+    })
+    .await;
+    let metadata: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root.path().join("provider-auth.json")).expect("metadata was saved"),
+    )
+    .unwrap();
+    assert_eq!(
+        metadata["profiles"][route.as_str()]["credential_ref"],
+        reference
+    );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
