@@ -200,7 +200,7 @@ impl Runtime {
             context_usage: None,
         });
         let is_published = publication.is_some();
-        let result = self
+        let mut result = self
             .collect_provider_stream_inner(
                 adapter,
                 request,
@@ -224,16 +224,12 @@ impl Runtime {
                 },
                 |value| value.text,
             );
-        match result {
-            Ok(mut turn) => {
-                turn.text = text;
-                Ok(turn)
-            }
-            Err((error, mut turn)) => {
-                turn.text = text;
-                Err((error, turn))
-            }
-        }
+        let turn = match &mut result {
+            Ok(turn) => turn,
+            Err((_, turn)) => turn.as_mut(),
+        };
+        turn.text = text;
+        result
     }
 
     #[expect(
