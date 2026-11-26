@@ -286,7 +286,7 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
                 && view.rows.iter().any(|row| row.run == newer)
         })
         .await;
-    let (_provisional_sender, provisional) = tokio::sync::broadcast::channel(4);
+    let (_provisional_sender, provisional) = tokio::sync::mpsc::channel(4);
     let (_completion_sender, completion) = tokio::sync::oneshot::channel();
     let started = StartedRun {
         project: None,
@@ -295,7 +295,7 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
         run: RunId::new(),
         attempt: AttemptId::FIRST,
         tool_activity: None,
-        provisional: crate::runtime_data::RunProvisionalReceiver::Broadcast(provisional),
+        provisional: crate::runtime_data::RunProvisionalReceiver::PerRun(provisional),
         completion,
     };
     window.update(|_, cx| {
@@ -381,7 +381,7 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
             })
         })
         .await;
-    let (_provisional_sender, provisional) = tokio::sync::broadcast::channel(4);
+    let (_provisional_sender, provisional) = tokio::sync::mpsc::channel(4);
     let (_completion_sender, completion) = tokio::sync::oneshot::channel();
     let started = StartedRun {
         project: None,
@@ -390,7 +390,7 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
         run: RunId::new(),
         attempt: AttemptId::FIRST,
         tool_activity: None,
-        provisional: crate::runtime_data::RunProvisionalReceiver::Broadcast(provisional),
+        provisional: crate::runtime_data::RunProvisionalReceiver::PerRun(provisional),
         completion,
     };
     window.update(|_, cx| {

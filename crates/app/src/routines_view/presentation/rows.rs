@@ -31,26 +31,31 @@ pub(super) fn routine_row_content(content: RoutineRowContent, cx: &gpui::App) ->
                 .min_w_0()
                 .items_start()
                 .gap(px(spacing::XS))
-                .pb(px(spacing::SM))
+                .pb(px(spacing::SM - spacing::XXXS))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(px(spacing::XXS))
+                        .gap(px(spacing::ICON_GAP))
                         .child(content.title)
                         .child(
                             h_flex()
                                 .min_w_0()
                                 .flex_wrap()
                                 .items_center()
-                                .gap(px(spacing::XS))
+                                .gap(px(spacing::XXS))
                                 .child(content.seat)
                                 .child(content.status),
                         ),
                 )
-                .child(div().flex_shrink_0().child(content.actions)),
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .mt(px(spacing::XXS))
+                        .child(content.actions),
+                ),
         )
         .child(
             div()
@@ -62,7 +67,7 @@ pub(super) fn routine_row_content(content: RoutineRowContent, cx: &gpui::App) ->
             h_flex()
                 .w_full()
                 .items_start()
-                .gap(px(spacing::SM))
+                .gap(px(spacing::MD))
                 .pt(px(spacing::SM))
                 .child(metadata_column(
                     "Schedule",
@@ -101,14 +106,25 @@ fn metadata_column(
         .child(
             h_flex()
                 .items_center()
+                .max_w(px(crate::theme::ROUTINE_METADATA_CONTENT_MAX_WIDTH))
                 .gap(px(spacing::XXS))
                 .text_size(px(crate::theme::LABEL_SIZE))
+                .line_height(px(crate::theme::ROUTINE_LABEL_LINE_HEIGHT))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(cx.hull_theme().text_muted)
-                .child(gpui_component::Icon::new(icon).size(px(crate::theme::META_SIZE)))
+                .child(
+                    gpui_component::Icon::new(icon)
+                        .size(px(crate::theme::META_SIZE))
+                        .text_color(cx.hull_theme().text_muted),
+                )
                 .child(label),
         )
-        .child(value)
+        .child(
+            div()
+                .min_w_0()
+                .max_w(px(crate::theme::ROUTINE_METADATA_CONTENT_MAX_WIDTH))
+                .child(value),
+        )
 }
 
 pub(super) fn render_seat(
@@ -138,6 +154,7 @@ pub(super) fn render_seat(
                 .id(format!("routine-seat-{routine_id}"))
                 .min_w_0()
                 .text_size(px(crate::theme::META_SIZE))
+                .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
                 .text_color(theme.text_muted)
                 .child(name.clone())
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx)),
@@ -156,6 +173,7 @@ pub(super) fn render_schedule(
             .id(format!("routine-schedule-{routine_id}"))
             .min_w_0()
             .text_size(px(crate::theme::META_SIZE))
+            .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
             .text_color(theme.text)
             .child(schedule)
             .tooltip(move |window, cx| Tooltip::new(full_schedule.clone()).build(window, cx)),

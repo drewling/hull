@@ -52,8 +52,6 @@ impl SeatView {
         if self.provider_recovery_blocks_send_now(cx) {
             return;
         }
-        self.attachment_error = None;
-        self.attachment_error_retry = false;
         let run = RunId::new();
         self.record_pending_sent_draft(self.target, run, submitted_draft, attachment.clone());
         self.composer_sending = true;
@@ -239,7 +237,6 @@ impl SeatView {
                 .is_some_and(|current| Arc::ptr_eq(current, attachment))
         {
             self.attachment = None;
-            self.attachment_error = None;
         }
     }
 

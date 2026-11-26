@@ -12,7 +12,7 @@ struct Fixture {
     store: Store,
     project: ProjectId,
     payload: ArtifactRef,
-    input: RunRoutineNowInput,
+    input: Occurrence,
 }
 
 fn fixture() -> Fixture {
@@ -88,10 +88,7 @@ fn fixture() -> Fixture {
         finished_at: None,
         result: None,
     };
-    let input = RunRoutineNowInput {
-        occurrence,
-        title: "Run the routine now".to_owned(),
-    };
+    let input = occurrence;
     Fixture {
         _directory: directory,
         database,
@@ -103,7 +100,7 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn run_now(&self, input: RunRoutineNowInput) -> Result<Occurrence, StoreError> {
+    fn run_now(&self, input: Occurrence) -> Result<Occurrence, StoreError> {
         self.store.run_routine_now(input, self.project)
     }
 
@@ -115,11 +112,44 @@ impl Fixture {
     }
 }
 
+#[test]
+fn run_now_accepts_a_long_outcome_and_uses_a_bounded_title() {
+    let fixture = fixture();
+    let routine = fixture.input.routine;
+    let mut definition = fixture
+        .store
+        .routine(fixture.project, routine)
+        .unwrap()
+        .unwrap()
+        .definition;
+    definition.revision = RoutineRevision::new(2).unwrap();
+    definition.work.outcome = "x".repeat(300);
+    definition.next_due = None;
+    fixture
+        .store
+        .edit_routine(EditRoutineInput {
+            routine,
+            expected_revision: RoutineRevision::FIRST,
+            scheduled_at: Timestamp::now(),
+            definition: definition.clone(),
+        })
+        .unwrap();
+    let mut input = fixture.input.clone();
+    input.routine_revision = definition.revision;
+    let task = input.task.unwrap();
+    fixture.run_now(input).unwrap();
+    let snapshot = fixture
+        .store
+        .work_snapshot(fixture.project, task, 8)
+        .unwrap();
+    assert_eq!(snapshot.title, format!("{}…", "x".repeat(256)));
+}
+
 fn start_routine_run(fixture: &Fixture) -> (Occurrence, RunId, SeatId) {
     let outcome = fixture.run_now(fixture.input.clone()).unwrap();
     let routine = fixture
         .store
-        .routine_with_project(fixture.input.occurrence.routine)
+        .routine_with_project(fixture.input.routine)
         .unwrap()
         .unwrap()
         .1;
@@ -160,7 +190,7 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
     let (_, run, seat) = start_routine_run(&fixture);
     let (project, existing) = fixture
         .store
-        .routine_with_project(fixture.input.occurrence.routine)
+        .routine_with_project(fixture.input.routine)
         .unwrap()
         .unwrap();
     let routine = RoutineId::new();
@@ -280,7 +310,7 @@ fn scheduled_input(
         occurrence: Occurrence {
             id: OccurrenceId::new(),
             key: OccurrenceKey::Scheduled(due.nominal),
-            routine: fixture.input.occurrence.routine,
+            routine: fixture.input.routine,
             routine_revision: RoutineRevision::FIRST,
             timing: OccurrenceTiming::Scheduled {
                 resolution: hull_core::OccurrenceResolution::Resolved {
@@ -316,7 +346,7 @@ fn persisted_count(store: &Store, table: &str, column: &str, value: &str) -> i64
 #[test]
 fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen() {
     let fixture = fixture();
-    let routine = fixture.input.occurrence.routine;
+    let routine = fixture.input.routine;
     let (project, item) = fixture
         .store
         .routine_with_project(routine)
@@ -414,7 +444,7 @@ fn own_routine_deletion_is_seat_scoped() {
     let (_, run, _) = start_routine_run(&fixture);
     let (project, item) = fixture
         .store
-        .routine_with_project(fixture.input.occurrence.routine)
+        .routine_with_project(fixture.input.routine)
         .unwrap()
         .unwrap();
     let seat = item.definition.target;
@@ -454,7 +484,7 @@ fn own_routine_deletion_uses_run_owner_identity() {
     let (_, run, _) = start_routine_run(&fixture);
     let (project, item) = fixture
         .store
-        .routine_with_project(fixture.input.occurrence.routine)
+        .routine_with_project(fixture.input.routine)
         .unwrap()
         .unwrap();
     let input = DeleteOwnRoutineInput {
@@ -487,28 +517,24 @@ mod scheduled;
 fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
     let fixture = fixture();
     let original = fixture.run_now(fixture.input.clone()).unwrap();
-    assert_eq!(original, fixture.input.occurrence);
+    assert_eq!(original, fixture.input);
     let definition = fixture
         .store
-        .routine(fixture.project, fixture.input.occurrence.routine)
+        .routine(fixture.project, fixture.input.routine)
         .unwrap()
         .unwrap();
 
     for (table, column, id) in [
-        (
-            "tasks",
-            "id",
-            fixture.input.occurrence.task.unwrap().to_string(),
-        ),
+        ("tasks", "id", fixture.input.task.unwrap().to_string()),
         (
             "wake_intents",
             "id",
-            fixture.input.occurrence.wake.unwrap().to_string(),
+            fixture.input.wake.unwrap().to_string(),
         ),
         (
             "routine_occurrences",
             "occurrence_id",
-            fixture.input.occurrence.id.to_string(),
+            fixture.input.id.to_string(),
         ),
     ] {
         assert_eq!(persisted_count(&fixture.store, table, column, &id), 1);
@@ -519,7 +545,7 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
             connection
                 .query_row(
                     "SELECT owner,outcome,done_condition,execution_input_json FROM tasks WHERE id=?1",
-                    [fixture.input.occurrence.task.unwrap().to_string()],
+                    [fixture.input.task.unwrap().to_string()],
                     |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)),
                 )
                 .map_err(StoreError::from)
@@ -572,7 +598,7 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
         .iter()
         .find(|candidate| candidate.task == task)
         .expect("reopened routine task remains admitted as active work");
-    assert_eq!(admitted.title, fixture.input.title);
+    assert_eq!(admitted.title, "routine work completed");
     assert_eq!(
         admitted.pending_obligations,
         Ok(hull_core::PendingWorkObligations {
@@ -587,7 +613,7 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
         Some(fixture.payload.clone())
     );
     let wake = reopened
-        .wake_history(fixture.project, 10)
+        .pending_wakes_due(fixture.project, hull_core::Timestamp::now(), 10)
         .unwrap()
         .into_iter()
         .find(|wake| Some(wake.id) == original.wake)
@@ -605,7 +631,7 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
             &reopened,
             "routine_occurrences",
             "occurrence_key_json",
-            &serde_json::to_string(&fixture.input.occurrence.key).unwrap()
+            &serde_json::to_string(&fixture.input.key).unwrap()
         ),
         1
     );
@@ -616,7 +642,7 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     let fixture = fixture();
     let created = fixture.run_now(fixture.input.clone()).unwrap();
     let mut changed = fixture.input.clone();
-    changed.title.push('!');
+    changed.task = Some(TaskId::new());
     assert!(matches!(
         fixture.run_now(changed),
         Err(StoreError::Conflict(
@@ -625,12 +651,12 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     ));
 
     let mut task_collision = fixture.input.clone();
-    task_collision.occurrence.key = OccurrenceKey::RunNow {
+    task_collision.key = OccurrenceKey::RunNow {
         command: CommandId::new(),
     };
-    task_collision.occurrence.id = OccurrenceId::new();
-    task_collision.occurrence.task = created.task;
-    task_collision.occurrence.wake = Some(WakeId::new());
+    task_collision.id = OccurrenceId::new();
+    task_collision.task = created.task;
+    task_collision.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.run_now(task_collision),
         Err(StoreError::Conflict(
@@ -639,12 +665,12 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     ));
 
     let mut wake_collision = fixture.input.clone();
-    wake_collision.occurrence.key = OccurrenceKey::RunNow {
+    wake_collision.key = OccurrenceKey::RunNow {
         command: CommandId::new(),
     };
-    wake_collision.occurrence.id = OccurrenceId::new();
-    wake_collision.occurrence.task = Some(TaskId::new());
-    wake_collision.occurrence.wake = created.wake;
+    wake_collision.id = OccurrenceId::new();
+    wake_collision.task = Some(TaskId::new());
+    wake_collision.wake = created.wake;
     assert!(matches!(
         fixture.run_now(wake_collision),
         Err(StoreError::Conflict(
@@ -653,12 +679,12 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     ));
 
     let mut occurrence_collision = fixture.input.clone();
-    occurrence_collision.occurrence.key = OccurrenceKey::RunNow {
+    occurrence_collision.key = OccurrenceKey::RunNow {
         command: CommandId::new(),
     };
-    occurrence_collision.occurrence.id = created.id;
-    occurrence_collision.occurrence.task = Some(TaskId::new());
-    occurrence_collision.occurrence.wake = Some(WakeId::new());
+    occurrence_collision.id = created.id;
+    occurrence_collision.task = Some(TaskId::new());
+    occurrence_collision.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.run_now(occurrence_collision),
         Err(StoreError::Conflict(
@@ -672,7 +698,7 @@ fn routine_run_admissions_reject_missing_task_identity() {
     let fixture = fixture();
 
     let mut missing_task = fixture.input.clone();
-    missing_task.occurrence.task = None;
+    missing_task.task = None;
     assert!(matches!(
         fixture.run_now(missing_task),
         Err(StoreError::InvalidRoutine)
@@ -680,7 +706,7 @@ fn routine_run_admissions_reject_missing_task_identity() {
 
     let due = fixture
         .store
-        .routine_with_project(fixture.input.occurrence.routine)
+        .routine_with_project(fixture.input.routine)
         .unwrap()
         .unwrap()
         .1
@@ -713,25 +739,21 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
 
     assert!(fixture.run_now(fixture.input.clone()).is_err());
     for (table, column, id) in [
-        (
-            "tasks",
-            "id",
-            fixture.input.occurrence.task.unwrap().to_string(),
-        ),
+        ("tasks", "id", fixture.input.task.unwrap().to_string()),
         (
             "wake_intents",
             "id",
-            fixture.input.occurrence.wake.unwrap().to_string(),
+            fixture.input.wake.unwrap().to_string(),
         ),
         (
             "routine_occurrences",
             "occurrence_id",
-            fixture.input.occurrence.id.to_string(),
+            fixture.input.id.to_string(),
         ),
         (
             "routine_occurrences",
             "occurrence_key_json",
-            serde_json::to_string(&fixture.input.occurrence.key).unwrap(),
+            serde_json::to_string(&fixture.input.key).unwrap(),
         ),
     ] {
         assert_eq!(persisted_count(&fixture.store, table, column, &id), 0);
@@ -746,6 +768,6 @@ fn run_now_rolls_back_every_write_when_occurrence_insert_fails() {
         .unwrap();
     assert_eq!(
         fixture.run_now(fixture.input.clone()).unwrap(),
-        fixture.input.occurrence
+        fixture.input
     );
 }

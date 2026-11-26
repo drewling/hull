@@ -23,6 +23,7 @@ pub(crate) struct HullRow {
     focus_handle: Option<FocusHandle>,
     focusable: bool,
     keyboard_focused: bool,
+    hover_background: Option<gpui::Rgba>,
     group: Option<SharedString>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
@@ -41,6 +42,7 @@ impl HullRow {
             focus_handle: None,
             focusable: false,
             keyboard_focused: false,
+            hover_background: None,
             group: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
@@ -98,6 +100,11 @@ impl HullRow {
         self
     }
 
+    pub(crate) fn hover_background(mut self, color: gpui::Rgba) -> Self {
+        self.hover_background = Some(color);
+        self
+    }
+
     pub(crate) fn group(mut self, group: impl Into<SharedString>) -> Self {
         self.group = Some(group.into());
         self
@@ -121,7 +128,15 @@ impl RenderOnce for HullRow {
         let button = self.on_click.is_some() && self.radio_checked.is_none();
         let keyboard_activatable = button && (self.focusable || self.focus_handle.is_some());
         let theme = cx.hull_theme();
-        let mut row = theme.list_row(div().id(self.id).flex().items_start(), self.selected);
+        let base = div().id(self.id).flex().items_start();
+        let mut row = if let Some(color) = self.hover_background {
+            base.w_full()
+                .rounded_none()
+                .hover(move |style| style.bg(color))
+                .active(move |style| style.bg(theme.selected))
+        } else {
+            theme.list_row(base, self.selected)
+        };
         if let Some(checked) = self.radio_checked {
             row = row
                 .role(gpui::Role::RadioButton)

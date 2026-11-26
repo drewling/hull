@@ -32,8 +32,11 @@ pub(super) async fn dispatch(
     let root = roster.project.root;
     let name = roster.project.name;
     let (target, existing) = tokio::task::spawn_blocking(move || {
-        hull_runtime::validate_project_root(&root)
-            .map_err(|error| CliError(format!("read project root: {error}")))?;
+        if !fs::canonicalize(&root).is_ok_and(|current| current == root && current.is_dir()) {
+            return Err(CliError(
+                "read project root: project root must be an absolute UTF-8 path".into(),
+            ));
+        }
         let target = root.join("AGENTS.md");
         let existing = inspect_target(&root, &target)?;
         Ok::<_, CliError>((target, existing))

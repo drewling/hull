@@ -74,7 +74,6 @@ async fn streamed_response_stays_visible_until_durable_completion(
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
     let run = RunId::new();
-    let (_, provisional) = data.subscribe_run_streams();
     let result = data
         .send_seat_message(target, None, "hello".to_owned(), run, None)
         .await
@@ -90,7 +89,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
         attempt: started.attempt,
     };
     drop(started);
-    let started = data.observe_admitted_run(admitted, provisional).unwrap();
+    let started = data.observe_admitted_run(admitted).unwrap();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.attach_started_run(started, None, cx);
@@ -274,10 +273,11 @@ async fn settle_buffered_context(
     });
     let run = RunId::new();
     let attempt = AttemptId::FIRST;
-    let (provisional_sender, provisional) = tokio::sync::broadcast::channel(3);
+    let (provisional_sender, provisional) = tokio::sync::mpsc::channel(8);
     for (sequence, context_usage) in updates {
         provisional_sender
             .send(context_usage_event(run, attempt, *sequence, *context_usage))
+            .await
             .unwrap();
     }
     let (completion_sender, completion) = tokio::sync::oneshot::channel();
@@ -289,7 +289,7 @@ async fn settle_buffered_context(
         run,
         attempt,
         tool_activity: None,
-        provisional: crate::runtime_data::RunProvisionalReceiver::Broadcast(provisional),
+        provisional: crate::runtime_data::RunProvisionalReceiver::PerRun(provisional),
         completion,
     };
     window.update(|_, cx| {

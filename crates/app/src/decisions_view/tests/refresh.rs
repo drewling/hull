@@ -91,6 +91,87 @@ async fn answered_inbox_distinguishes_automatic_and_manual_answers(cx: &mut gpui
 }
 
 #[gpui::test]
+async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::runtime_data::test_support;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let input = test_support::create_routed_question(&data, &store);
+    let decision = input.answer.decision;
+    let expected = input.answer.payload.clone();
+    executor.block_on(data.answer_decision(input)).unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    let original: String = connection
+        .query_row(
+            "SELECT answer_command_json FROM decisions WHERE decision_id=?1",
+            [decision.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE decisions SET answer_command_json='{}' WHERE decision_id=?1",
+            [decision.to_string()],
+        )
+        .unwrap();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view =
+            cx.new(|cx| DecisionsView::new(&data, DecisionInboxFilter::Answered, window, cx));
+        *mounted.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().expect("mounted Inbox view");
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window
+        .condition(&view, |view, _| {
+            !view.history.is_empty() && view.notices.error.is_some()
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.recorded_answer.is_none());
+        assert!(view.history.iter().any(|line| line.starts_with("Answered")));
+    });
+    connection
+        .execute(
+            "UPDATE decisions SET answer_command_json=?2 WHERE decision_id=?1",
+            rusqlite::params![decision.to_string(), original],
+        )
+        .unwrap();
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry"))
+            .expect("visible Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.recorded_answer
+                .as_ref()
+                .is_some_and(|(id, _)| *id == decision)
+                && view.notices.error.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).recorded_answer.as_ref().unwrap().1.payload,
+            expected
+        )
+    });
+    drop(connection);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::test_support;
     use hull_runtime::{DecisionInboxFilter, ShutdownMode};
@@ -673,6 +754,7 @@ async fn direct_details_are_read_only_when_answered_and_waiting_questions_remain
     let waiting_id = waiting_answer.answer.decision;
     let answered_input = test_support::create_routed_question(&data, &store);
     let answered_id = answered_input.answer.decision;
+    let expected_answer = answered_input.answer.payload.clone();
     executor
         .block_on(data.answer_decision(answered_input))
         .expect("prepare an answered direct decision");
@@ -721,8 +803,19 @@ async fn direct_details_are_read_only_when_answered_and_waiting_questions_remain
                     .is_some_and(|snapshot| snapshot.request.id == answered_id)
         }
     );
+    window
+        .condition(&view, |view, _| {
+            view.recorded_answer
+                .as_ref()
+                .is_some_and(|(id, _)| *id == answered_id)
+        })
+        .await;
     window.update(|_, cx| {
         let view = view.read(cx);
+        assert_eq!(
+            view.recorded_answer.as_ref().unwrap().1.payload,
+            expected_answer
+        );
         let selected = view.state.selected().expect("answered direct snapshot");
         assert_eq!(selected.request.scope.project(), Some(project));
         assert_eq!(selected.request.state, DecisionState::Answered);

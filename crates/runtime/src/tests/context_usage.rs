@@ -22,7 +22,7 @@ async fn generate_hull_response(
     runtime: &Runtime,
     run: RunId,
     text: &str,
-) -> Result<(), RuntimeError> {
+) -> (Result<(), RuntimeError>, Vec<ProvisionalOutput>) {
     let delivery = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
@@ -43,8 +43,20 @@ async fn generate_hull_response(
             },
             tokio_util::sync::CancellationToken::new(),
         )
-        .await?;
-    delivery.wait_for_completion().await
+        .await
+        .unwrap();
+    let crate::RunHandle {
+        admitted,
+        completion,
+        mut deltas,
+    } = delivery;
+    let admission = admitted.await.unwrap();
+    let result = match admission {
+        Ok(_) => completion.await.unwrap(),
+        Err(error) => Err(error),
+    };
+    let events = drain_provisional(&mut deltas);
+    (result, events)
 }
 
 fn context_updates(events: &[ProvisionalOutput]) -> Vec<ContextUsageState> {
@@ -55,7 +67,7 @@ fn context_updates(events: &[ProvisionalOutput]) -> Vec<ContextUsageState> {
 }
 
 fn drain_provisional(
-    receiver: &mut tokio::sync::broadcast::Receiver<ProvisionalOutput>,
+    receiver: &mut tokio::sync::mpsc::Receiver<ProvisionalOutput>,
 ) -> Vec<ProvisionalOutput> {
     let mut events = Vec::new();
     while let Ok(event) = receiver.try_recv() {
@@ -72,11 +84,8 @@ async fn provisional_sequence_increases_across_provider_responses_in_one_run() {
         text_turn("finished"),
     ]));
     let runtime = runtime_with_context_model(root.path(), provider.clone());
-    let mut observer = runtime.subscribe_provisional();
-    generate_hull_response(&runtime, RunId::new(), "List projects")
-        .await
-        .unwrap();
-    let events = drain_provisional(&mut observer);
+    let (result, events) = generate_hull_response(&runtime, RunId::new(), "List projects").await;
+    result.unwrap();
     assert_eq!(provider.request_count(), 2);
     assert!(events.len() >= 4);
     assert!(
@@ -109,13 +118,10 @@ async fn context_usage_resets_at_response_boundaries_and_stays_unknown_when_usag
         ],
     ]));
     let runtime = runtime_with_context_model(root.path(), provider);
-    let mut provisional = runtime.subscribe_provisional();
-
     let first_run = RunId::new();
-    generate_hull_response(&runtime, first_run, "report response usage")
-        .await
-        .unwrap();
-    let first_events = drain_provisional(&mut provisional);
+    let (result, first_events) =
+        generate_hull_response(&runtime, first_run, "report response usage").await;
+    result.unwrap();
     assert_eq!(
         context_updates(&first_events),
         vec![
@@ -128,10 +134,9 @@ async fn context_usage_resets_at_response_boundaries_and_stays_unknown_when_usag
     );
 
     let second_run = RunId::new();
-    generate_hull_response(&runtime, second_run, "start response without usage")
-        .await
-        .unwrap();
-    let second_events = drain_provisional(&mut provisional);
+    let (result, second_events) =
+        generate_hull_response(&runtime, second_run, "start response without usage").await;
+    result.unwrap();
     assert_eq!(
         context_updates(&second_events),
         vec![ContextUsageState::Unknown, ContextUsageState::Unknown]
@@ -154,17 +159,10 @@ async fn context_usage_stays_unknown_when_response_is_interrupted() {
         Ok(ProviderEvent::Incomplete),
     ]]));
     let runtime = runtime_with_context_model(root.path(), provider);
-    let mut provisional = runtime.subscribe_provisional();
-
-    assert!(
-        generate_hull_response(&runtime, RunId::new(), "interrupt after usage")
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        context_updates(&drain_provisional(&mut provisional)),
-        vec![ContextUsageState::Unknown]
-    );
+    let (result, events) =
+        generate_hull_response(&runtime, RunId::new(), "interrupt after usage").await;
+    assert!(result.is_err());
+    assert_eq!(context_updates(&events), vec![ContextUsageState::Unknown]);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -188,22 +186,35 @@ async fn context_usage_is_not_published_for_project_seat_responses() {
     let seat = SeatId::new();
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
-    let mut provisional = runtime.subscribe_provisional();
-
-    generate_command(
-        &runtime,
-        CommandId::new(),
-        RunId::new(),
-        task,
-        Scope::of_project(project),
-        seat,
-        MessageId::new(),
-        "respond as a project seat",
-        Some(64),
-    )
-    .await
-    .unwrap();
-
-    assert!(context_updates(&drain_provisional(&mut provisional)).is_empty());
+    let delivery = runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "respond as a project seat".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route: RouteId::from("scripted-route"),
+                    max_output_tokens: Some(64),
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let crate::RunHandle {
+        admitted,
+        completion,
+        mut deltas,
+    } = delivery;
+    admitted.await.unwrap().unwrap();
+    completion.await.unwrap().unwrap();
+    assert!(context_updates(&drain_provisional(&mut deltas)).is_empty());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

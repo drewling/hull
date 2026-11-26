@@ -51,7 +51,6 @@ pub(crate) enum ModelMenuNotice {
 pub(crate) enum ModelChoiceTarget {
     OpenSettings,
     RefreshSelection,
-    RetrySave,
     Configured(SeatModelRoute),
     Catalog {
         source_route: hull_runtime::RouteId,
@@ -125,7 +124,6 @@ pub(crate) struct ComposerPillFocusHandles {
     pub send: FocusHandle,
     pub attach_file: FocusHandle,
     pub remove_attachment: FocusHandle,
-    pub attachment_retry: FocusHandle,
     pub routine: FocusHandle,
     pub schedule: FocusHandle,
     pub recovery_actions: Vec<FocusHandle>,
@@ -209,8 +207,6 @@ pub(crate) struct ComposerStatus {
     pub attachment_name: Option<String>,
     pub attachment_disclosure: Option<&'static str>,
     pub attachment_busy: bool,
-    pub attachment_error: Option<String>,
-    pub attachment_error_retry: bool,
     pub routine_selected: bool,
     pub model: String,
     pub model_chip_state: ModelChipState,
@@ -256,12 +252,12 @@ struct ComposerPillPresentation {
 
 fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> ComposerPillPresentation {
     let lines = ask
-        .lines()
+        .split('\n')
         .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
         .sum::<usize>()
         .max(1)
         .clamp(
-            if status.show_open_folder {
+            if status.show_open_folder || status.attachment_name.is_some() {
                 2
             } else {
                 MIN_LINES
@@ -317,7 +313,6 @@ impl Composer {
             send: cx.focus_handle(),
             attach_file: cx.focus_handle(),
             remove_attachment: cx.focus_handle(),
-            attachment_retry: cx.focus_handle(),
             routine: cx.focus_handle(),
             schedule: cx.focus_handle(),
             recovery_actions: Vec::new(),
@@ -359,7 +354,6 @@ impl Composer {
             &focus.send,
             &focus.attach_file,
             &focus.remove_attachment,
-            &focus.attachment_retry,
             &focus.routine,
             &focus.schedule,
         ]
@@ -454,7 +448,6 @@ impl Render for Composer {
         };
         let status_messages = self.status_messages(window, cx);
         let attachment_tray = self.attachment_tray(window, cx);
-        let attachment_error = self.attachment_error_element(window, cx);
         let turn_failure = self
             .status
             .error_action
@@ -485,7 +478,6 @@ impl Render for Composer {
             .flatten();
         let composer = self
             .container(recovery_notice, open_folder, pill)
-            .children(attachment_error)
             .children(turn_failure);
         self.attach_focus_handlers(composer, focus_order, cx)
     }
@@ -593,6 +585,15 @@ mod tests {
         let state = presentation("Ship the feature", &status, false);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Sending message");
+    }
+
+    #[test]
+    fn attached_draft_grows_for_a_trailing_empty_line() {
+        let status = ComposerStatus {
+            attachment_name: Some("notes.txt".to_owned()),
+            ..Default::default()
+        };
+        assert_eq!(presentation("one\ntwo\n", &status, false).lines, 3);
     }
 
     #[test]

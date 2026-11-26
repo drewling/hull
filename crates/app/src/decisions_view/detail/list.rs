@@ -52,6 +52,7 @@ impl DecisionsView {
                 theme.border
             })
             .bg(theme.bg)
+            .when(selected, |row| row.hover_background(theme.bg))
             .accessibility_label(request.question.clone())
             .tooltip(format!(
                 "{}\n{}",

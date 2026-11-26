@@ -17,22 +17,16 @@ impl RuntimeHostData {
         self.runtime.subscribe_changes()
     }
 
-    pub(crate) fn subscribe_run_streams(
-        &self,
-    ) -> (
-        broadcast::Receiver<RunAdmitted>,
-        broadcast::Receiver<hull_runtime::ProvisionalOutput>,
-    ) {
-        let provisional = self.runtime.subscribe_provisional();
-        (self.runtime.subscribe_run_admitted(), provisional)
+    pub(crate) fn subscribe_run_admissions(&self) -> broadcast::Receiver<RunAdmitted> {
+        self.runtime.subscribe_run_admitted()
     }
 
     pub(crate) fn observe_admitted_run(
         &self,
         admitted: RunAdmitted,
-        provisional: broadcast::Receiver<hull_runtime::ProvisionalOutput>,
     ) -> Result<StartedRun, RuntimeError> {
         let mut activity = self.runtime.prepare_tool_activity(admitted.run)?;
+        let provisional = self.runtime.observe_live_response(admitted.run)?;
         let mut changed = activity.receiver_mut().clone();
         let runtime = self.runtime.clone();
         let (sender, completion) = oneshot::channel();
@@ -78,7 +72,7 @@ impl RuntimeHostData {
             run: admitted.run,
             attempt: admitted.attempt,
             tool_activity: Some(activity),
-            provisional: RunProvisionalReceiver::Broadcast(provisional),
+            provisional: RunProvisionalReceiver::Snapshot(provisional),
             completion,
         })
     }

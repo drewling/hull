@@ -157,7 +157,7 @@ pub use hull_core::{
     WakeFailure, WakeIntent,
 };
 pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
-pub use hull_store::{Store, StoreError, validate_project_root};
+pub use hull_store::{Store, StoreError};
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
     McpServerFailure, McpServerRegistration, McpTransportConfig, NativeSearchContext,
@@ -360,7 +360,6 @@ struct RuntimeInner {
     store_workers: tokio_util::task::TaskTracker,
     active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
     queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
-    provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
     changes: broadcast::Sender<RuntimeChange>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
@@ -389,6 +388,49 @@ impl Runtime {
     pub fn live_response(&self, run: RunId) -> Option<ProvisionalOutput> {
         let active = self.inner.active.lock().ok()?.get(&run).cloned()?;
         active.live_response.lock().ok()?.clone()
+    }
+
+    /// Subscribes one observer to changes in an active run's live response.
+    /// Read `live_response` after subscribing and on each wake; wakes can be coalesced.
+    ///
+    /// # Errors
+    /// Returns an error if the run is no longer active or already has a response observer.
+    pub fn observe_live_response(
+        &self,
+        run: RunId,
+    ) -> Result<tokio::sync::mpsc::Receiver<()>, RuntimeError> {
+        let active = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .get(&run)
+            .cloned()
+            .ok_or(RuntimeError::RunNotActive)?;
+        let mut observer = active
+            .response_wakeup
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        if observer.as_ref().is_some_and(|sender| !sender.is_closed()) {
+            return Err(RuntimeError::RunOutputAlreadyObserved);
+        }
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        *observer = Some(sender);
+        Ok(receiver)
+    }
+
+    /// Takes the coalesced durable-response notification for the active run.
+    pub fn take_response_commit(&self, run: RunId) -> bool {
+        self.inner
+            .active
+            .lock()
+            .ok()
+            .and_then(|active| active.get(&run).cloned())
+            .is_some_and(|active| {
+                active
+                    .response_committed
+                    .swap(false, std::sync::atomic::Ordering::AcqRel)
+            })
     }
 
     /// Prepares an authoritative, redacted activity watch before a generation is submitted.
@@ -440,14 +482,6 @@ impl Runtime {
     #[must_use]
     pub fn hull_seat_id(&self) -> SeatId {
         self.inner.hull_seat
-    }
-
-    /// Receives bounded provisional text and response-scoped context usage. Context-only events
-    /// have empty text. Durable lifecycle and usage are read through seat and run snapshots;
-    /// lagged provisional events may be omitted by design.
-    #[must_use]
-    pub fn subscribe_provisional(&self) -> broadcast::Receiver<ProvisionalOutput> {
-        self.inner.provisional.subscribe()
     }
 
     /// Receives notifications after Generate admission and durable run start succeed.

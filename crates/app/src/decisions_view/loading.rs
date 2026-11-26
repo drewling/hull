@@ -498,7 +498,7 @@ impl DecisionsView {
         };
         let id = selected.request.id;
         let project = selected.request.scope.project();
-        self.automatic_answer = None;
+        self.recorded_answer = None;
         if self
             .correction
             .as_ref()
@@ -512,22 +512,17 @@ impl DecisionsView {
             let history = data
                 .load_decision_history(projects.clone(), project, id, None)
                 .await;
-            let automatic = if history.as_ref().is_ok_and(|page| {
+            let answered = history.as_ref().is_ok_and(|page| {
                 page.items
                     .iter()
                     .any(|activity| activity.kind == hull_core::DecisionActivityKind::Answered)
-            }) {
+            });
+            let answer = if answered {
                 data.load_decision_snapshot(projects, project, id)
                     .await
-                    .inspect_err(|_| tracing::warn!("could not load answer attribution"))
-                    .ok()
-                    .flatten()
-                    .and_then(|record| record.answer)
-                    .filter(|answer| {
-                        matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. })
-                    })
+                    .map(|record| record.and_then(|record| record.answer))
             } else {
-                None
+                Ok(None)
             };
             // The view or window may already be closed.
             this.update(cx, |this, cx| {
@@ -536,12 +531,32 @@ impl DecisionsView {
                 }
                 match history {
                     Ok(page) => {
-                        this.notices.error = None;
-                        this.automatic_answer = automatic.clone().map(|answer| (id, answer));
+                        let answer = match answer {
+                            Ok(Some(answer)) => {
+                                this.notices.error = None;
+                                Some(answer)
+                            }
+                            Ok(None) if answered => {
+                                this.notices.error = Some("Couldn’t load the answer.".to_owned());
+                                None
+                            }
+                            Ok(None) => {
+                                this.notices.error = None;
+                                None
+                            }
+                            Err(error) => {
+                                this.notices.error = Some(read_error(&error).to_owned());
+                                None
+                            }
+                        };
+                        let automatic = answer.as_ref().is_some_and(|answer| {
+                            matches!(answer.origin, hull_core::AnswerOrigin::Automatic { .. })
+                        });
+                        this.recorded_answer = answer.map(|answer| (id, answer));
                         this.history = page
                             .items
                             .iter()
-                            .map(|activity| format_history_activity(activity, automatic.is_some()))
+                            .map(|activity| format_history_activity(activity, automatic))
                             .collect();
                     }
                     Err(error) => {

@@ -2,7 +2,9 @@ use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*,
 
 pub(crate) const ERROR_TOAST_HEIGHT: f32 = 48.0;
 pub(crate) const ERROR_TOAST_WIDTH: f32 = 320.0;
+pub(crate) const ERROR_TOAST_RETRY_WIDTH: f32 = 68.0;
 pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
+pub(crate) const ATTACHMENT_ERROR_TOAST_WIDTH: f32 = 400.0;
 pub(crate) const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 pub(crate) const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const PROJECT_RENAME_RETRY_WIDTH: f32 = 144.0;
@@ -312,6 +314,9 @@ pub(crate) mod tools_settings {
     pub const CONTENT_SHIFT_Y: f32 = -9.0;
 }
 
+pub(crate) const BRIEFING_META_LINE_HEIGHT: f32 = 14.0;
+pub(crate) const BRIEFING_TITLE_LINE_HEIGHT: f32 = 18.0;
+pub(crate) const BRIEFING_ROW_GAP: f32 = 5.0;
 pub const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
@@ -323,6 +328,8 @@ pub(crate) const INBOX_QUESTION_SIZE: f32 = 20.0;
 pub(crate) const INBOX_DETAIL_WIDTH: f32 = 647.0;
 pub(crate) const INBOX_DETAIL_RADIUS: f32 = 10.0;
 pub(crate) const INBOX_CHOICE_HEIGHT: f32 = 52.0;
+pub(crate) const INBOX_HISTORY_LINE_HEIGHT: f32 = 14.0;
+pub(crate) const INBOX_COUNT_SIZE: f32 = 20.0;
 pub(crate) const INBOX_SELECTED_BORDER_OPACITY: f32 = 0.4;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
 pub const WELCOME_TITLE_SIZE: f32 = 26.0;
@@ -350,7 +357,6 @@ pub(crate) const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
 pub(crate) const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_WIDTH: f32 = 280.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_HEIGHT: f32 = 314.0;
-pub(crate) const SETTINGS_DEFAULT_RETRY_WIDTH: f32 = 96.0;
 pub(crate) const PROVIDER_ADD_WIDTH: f32 = 120.0;
 pub(crate) const PROVIDER_MODEL_HEADING_SIZE: f32 = 14.0;
 pub(crate) const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
@@ -379,6 +385,9 @@ pub const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
 pub const BRIEFING_ACTION_WIDTH: f32 = 64.0;
 pub const BRIEFING_RETRY_WIDTH: f32 = 144.0;
+pub(crate) const AWAY_BADGE_WIDTH: f32 = 112.0;
+pub(crate) const AWAY_BADGE_RADIUS: f32 = 14.0;
+pub(crate) const AWAY_BADGE_ICON_SIZE: f32 = 14.0;
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
 pub const CONTROL_HEIGHT_SM: f32 = 24.0;
@@ -419,7 +428,13 @@ pub(crate) fn follow_latest_shadow() -> gpui::BoxShadow {
 }
 pub const ICON_SIZE: f32 = 16.0;
 pub const INLINE_ICON_SIZE: f32 = 14.0;
+pub const ROUTINE_CARD_TITLE_SIZE: f32 = 14.0;
+pub const ROUTINE_METADATA_CONTENT_MAX_WIDTH: f32 = 190.0;
+pub const ROUTINE_NEW_BUTTON_WIDTH: f32 = 112.0;
+pub const ROUTINE_RUN_BUTTON_WIDTH: f32 = 76.0;
 pub const ROUTINE_CARD_MIN_HEIGHT: f32 = 126.0;
+pub const ROUTINE_CARD_LINE_HEIGHT: f32 = 16.0;
+pub const ROUTINE_LABEL_LINE_HEIGHT: f32 = 13.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;

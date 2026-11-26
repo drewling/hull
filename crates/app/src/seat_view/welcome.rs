@@ -112,15 +112,7 @@ impl SeatView {
                         )
                     })
                     .when(self.away, |column| {
-                        column.child(
-                            div()
-                                .id("hull-welcome-away-status")
-                                .role(gpui::Role::Status)
-                                .aria_label("Away is on")
-                                .text_color(theme.accent)
-                                .child("Away is on")
-                                .test_support(),
-                        )
+                        column.child(crate::away::status_badge(cx))
                     })
                     .child(Self::with_command_suggestion_actions(
                         div()

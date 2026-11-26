@@ -27,6 +27,7 @@ pub(super) struct StreamPublication {
     pub(super) attempt: AttemptId,
     pub(super) context_usage: bool,
     pub(super) provisional_events: Option<mpsc::Sender<ProvisionalOutput>>,
+    active: Option<Arc<crate::ActiveRun>>,
     snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
     sequence: Arc<std::sync::atomic::AtomicU64>,
 }
@@ -113,6 +114,7 @@ impl Runtime {
             provisional_events: active
                 .as_ref()
                 .and_then(|run| run.provisional_events.clone()),
+            active: active.clone(),
             snapshot: active.as_ref().map_or_else(
                 || Arc::new(Mutex::new(None)),
                 |run| run.live_response.clone(),
@@ -151,6 +153,9 @@ impl Runtime {
                 }
             }
         }
+        if let Some(active) = &publication.active {
+            active.wake_response_observer();
+        }
         if let Some(events) = &publication.provisional_events {
             tokio::select! {
                 biased;
@@ -163,7 +168,6 @@ impl Runtime {
                 }
             }
         }
-        drop(self.inner.provisional.send(output));
     }
 
     pub(super) async fn collect_provider_stream(

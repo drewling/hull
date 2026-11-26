@@ -51,7 +51,7 @@ use std::{
 };
 use tokio::{
     runtime::Handle,
-    sync::{Notify, broadcast, oneshot},
+    sync::{Notify, oneshot},
     task::{JoinError, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
@@ -68,8 +68,13 @@ pub(crate) struct WorkStartPlan {
 }
 
 pub(crate) enum RunProvisionalReceiver {
-    Broadcast(broadcast::Receiver<ProvisionalOutput>),
+    Snapshot(tokio::sync::mpsc::Receiver<()>),
     PerRun(tokio::sync::mpsc::Receiver<ProvisionalOutput>),
+}
+
+pub(crate) enum RunProvisionalEvent {
+    Snapshot,
+    Delta(ProvisionalOutput),
 }
 
 impl RunProvisionalReceiver {
@@ -77,27 +82,22 @@ impl RunProvisionalReceiver {
         matches!(self, Self::PerRun(_))
     }
 
-    pub(crate) async fn recv(&mut self) -> Result<ProvisionalOutput, broadcast::error::RecvError> {
+    pub(crate) async fn recv(&mut self) -> Option<RunProvisionalEvent> {
         match self {
-            Self::Broadcast(receiver) => receiver.recv().await,
-            Self::PerRun(receiver) => receiver
+            Self::Snapshot(receiver) => receiver
                 .recv()
                 .await
-                .ok_or(broadcast::error::RecvError::Closed),
+                .map(|()| RunProvisionalEvent::Snapshot),
+            Self::PerRun(receiver) => receiver.recv().await.map(RunProvisionalEvent::Delta),
         }
     }
 
-    pub(crate) fn try_recv(&mut self) -> Result<ProvisionalOutput, broadcast::error::TryRecvError> {
+    pub(crate) fn try_recv(
+        &mut self,
+    ) -> Result<RunProvisionalEvent, tokio::sync::mpsc::error::TryRecvError> {
         match self {
-            Self::Broadcast(receiver) => receiver.try_recv(),
-            Self::PerRun(receiver) => receiver.try_recv().map_err(|error| match error {
-                tokio::sync::mpsc::error::TryRecvError::Empty => {
-                    broadcast::error::TryRecvError::Empty
-                }
-                tokio::sync::mpsc::error::TryRecvError::Disconnected => {
-                    broadcast::error::TryRecvError::Closed
-                }
-            }),
+            Self::Snapshot(receiver) => receiver.try_recv().map(|()| RunProvisionalEvent::Snapshot),
+            Self::PerRun(receiver) => receiver.try_recv().map(RunProvisionalEvent::Delta),
         }
     }
 }
