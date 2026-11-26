@@ -229,6 +229,23 @@ fn duplicate_models_use_safe_route_labels_without_changing_route_targets() {
     );
     assert_eq!(shown[0].heading, None);
     assert_eq!(shown[1].heading, None);
+
+    let discovered = vec![
+        (first.clone(), "shared-model".to_owned()),
+        (second.clone(), "shared-model".to_owned()),
+    ];
+    let shown = choices(&settings, None, true, &discovered);
+    assert_eq!(shown.len(), 2);
+    assert_eq!(shown[0].heading.as_deref(), Some("OpenAI-compatible"));
+    assert_eq!(shown[1].heading, None);
+    for (choice, route) in shown.iter().zip([first, second]) {
+        assert!(matches!(
+            &choice.target,
+            Some(ModelChoiceTarget::Catalog { source_route, model })
+                if source_route == &route && model == "shared-model"
+        ));
+    }
+    assert_ne!(shown[0].route_label, shown[1].route_label);
 }
 
 fn oauth_route_summary(
@@ -443,9 +460,14 @@ fn picker_shows_discovered_models_once_and_groups_them_by_provider() {
         .find(|choice| choice.label == "Mock Chat")
         .expect("discovered provider model");
     assert_eq!(
-        first_discovered.heading.as_deref(),
-        Some("OpenAI-compatible")
+        available_choices
+            .iter()
+            .filter(|choice| choice.heading.as_deref() == Some("OpenAI-compatible"))
+            .count(),
+        1,
+        "configured and discovered models share one provider heading"
     );
+    assert_eq!(first_discovered.heading, None);
     assert!(matches!(
         &first_discovered.target,
         Some(ModelChoiceTarget::Catalog { .. })
@@ -472,6 +494,39 @@ fn picker_shows_discovered_models_once_and_groups_them_by_provider() {
         &custom.target,
         Some(ModelChoiceTarget::Configured(_))
     ));
+}
+
+#[test]
+fn configured_and_discovered_choices_stay_in_their_provider_group() {
+    let (mut settings, selection, mut models) = selected_catalog_fixture();
+    let other = RouteId::from("other");
+    let mut route = configured_summary(other.clone(), "other", None, "other-model");
+    route.provider_name = "Anthropic";
+    settings.route_summaries.push(route);
+    models.push((other, "other-model-new".to_owned()));
+    let choices = choices(&settings, Some(&selection), true, &models);
+    let headings = choices
+        .iter()
+        .filter_map(|choice| choice.heading.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(headings, ["Anthropic", "OpenAI-compatible"]);
+    let custom = choices
+        .iter()
+        .position(|choice| choice.label == "Mock Chat Custom")
+        .unwrap();
+    let discovered = choices
+        .iter()
+        .position(|choice| choice.label == "Mock Chat")
+        .unwrap();
+    assert!(
+        custom < discovered,
+        "configured rows keep their order before discovered rows"
+    );
+    assert!(
+        choices[custom + 1..=discovered]
+            .iter()
+            .all(|choice| choice.heading.is_none())
+    );
 }
 
 fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
