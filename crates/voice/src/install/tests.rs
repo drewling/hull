@@ -42,7 +42,7 @@ fn checksum_failure_precedes_archive_extraction() {
             &archive_path,
             &staging,
             MODEL_ARCHIVE_SHA256,
-            MODEL_ARCHIVE_BYTES,
+            MODEL_DOWNLOAD_BYTES,
             &CancellationToken::new(),
         ),
         Err(VoiceError::ChecksumMismatch)
@@ -532,7 +532,7 @@ async fn canceled_staging_worker_drops_its_tempdir() {
         staging,
         cancellation,
         MODEL_ARCHIVE_SHA256,
-        MODEL_ARCHIVE_BYTES,
+        MODEL_DOWNLOAD_BYTES,
     )
     .await;
 
