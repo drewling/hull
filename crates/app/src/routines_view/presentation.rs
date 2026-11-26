@@ -23,7 +23,7 @@ impl RoutinesView {
             .w_full()
             .border_1()
             .border_color(theme.border)
-            .rounded_none();
+            .rounded(px(SURFACE_RADIUS));
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
             let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
@@ -34,7 +34,7 @@ impl RoutinesView {
             });
             rows = rows.child(self.render_row(routine, detail, index + 1 < row_count, cx));
         }
-        rows.mr(px(spacing::XS))
+        rows
     }
 
     fn render_row(
@@ -50,6 +50,8 @@ impl RoutinesView {
         let seat = self.seat_names.get(&routine.target);
         let title = div()
             .min_w_0()
+            .text_size(px(BODY_SIZE))
+            .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .when(!routine.enabled, |title| title.text_color(theme.text_muted))
             .child(routine.work.outcome.clone())
@@ -59,17 +61,9 @@ impl RoutinesView {
         let status = h_flex()
             .flex_shrink_0()
             .items_center()
-            .gap(px(spacing::ICON_GAP))
-            .child(
-                div()
-                    .size(px(STATUS_DOT_SIZE))
-                    .rounded_full()
-                    .bg(if routine.enabled {
-                        theme.status_running
-                    } else {
-                        theme.text_faint
-                    }),
-            )
+            .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
+            .gap(px(spacing::XXS))
+            .child(div().text_color(theme.text_muted).child("·"))
             .child(
                 div()
                     .text_size(px(META_SIZE))
@@ -171,6 +165,7 @@ impl RoutinesView {
         div()
             .id(format!("routine-next-{}", routine.id))
             .min_w_0()
+            .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(next)
@@ -215,8 +210,8 @@ impl RoutinesView {
                 Button::new(format!("routine-run-{}", routine.id))
                     .label("Run now")
                     .small()
-                    .h(px(CONTROL_HEIGHT_SM))
-                    .secondary()
+                    .h(px(crate::theme::CONTROL_HEIGHT))
+                    .outline()
                     .disabled(run_now_blocked_reason.is_some())
                     .when_some(run_now_blocked_reason, |button, reason| {
                         button.tooltip(reason)
@@ -229,8 +224,8 @@ impl RoutinesView {
                 Button::new(format!("routine-actions-{}", routine.id))
                     .icon(IconName::Ellipsis)
                     .small()
-                    .h(px(CONTROL_HEIGHT_SM))
-                    .outline()
+                    .h(px(crate::theme::CONTROL_HEIGHT))
+                    .ghost()
                     .disabled(command_busy)
                     .tooltip("Routine actions")
                     .accessibility_label("Routine actions")
@@ -472,6 +467,8 @@ impl RoutinesView {
                         Button::new("routines-new")
                             .label("New routine")
                             .primary()
+                            .bg(theme.accent)
+                            .text_color(theme.on_accent)
                             .flex_shrink_0()
                             .disabled(self.commands_blocked())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -506,8 +503,7 @@ impl Render for RoutinesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.schedule_title_focus(window, cx);
         let theme = cx.hull_theme();
-        let content_max_width = (window.bounds().size.width - px(2. * ROUTINES_WINDOW_SIDE_GUTTER))
-            .min(px(ROUTINES_MAX_WIDTH));
+        let content_max_width = px(ROUTINES_MAX_WIDTH);
         let header = self.render_page_header(cx);
         let content = self.render_content(cx);
         let editor = self.render_editor(cx);
@@ -525,7 +521,7 @@ impl Render for RoutinesView {
                     div()
                         .w_full()
                         .max_w(content_max_width)
-                        .px(px(spacing::LG))
+                        .px(px(spacing::MD))
                         .pt(px(spacing::XXXL))
                         .pb(px(spacing::XL))
                         .flex()

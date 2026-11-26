@@ -427,6 +427,8 @@ pub(crate) fn follow_latest_shadow() -> gpui::BoxShadow {
 pub const ICON_SIZE: f32 = 16.0;
 pub const INLINE_ICON_SIZE: f32 = 14.0;
 pub const ROUTINE_CARD_MIN_HEIGHT: f32 = 126.0;
+pub const ROUTINE_CARD_LINE_HEIGHT: f32 = 16.0;
+pub const ROUTINE_LABEL_LINE_HEIGHT: f32 = 13.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;
