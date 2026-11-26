@@ -185,19 +185,19 @@ fn chat_generation_input(
         .wake
         .continuation_context
         .ok_or(RuntimeError::Store(StoreError::WakeNotEligible))?;
+    let mut messages = Vec::new();
+    apply_continuation_context(&mut messages, &context);
     let target = if work.is_some() {
         hull_store::WakeAdmissionTarget::ProjectChat {
             source_run,
-            context: context.clone(),
+            context,
         }
     } else {
         hull_store::WakeAdmissionTarget::Host {
             source_run,
-            context: context.clone(),
+            context,
         }
     };
-    let mut messages = Vec::new();
-    apply_continuation_context(&mut messages, &context);
     let seat = match input.wake.target {
         hull_core::WakeTarget::Host { seat, .. }
         | hull_core::WakeTarget::ProjectChat { seat, .. } => seat,
