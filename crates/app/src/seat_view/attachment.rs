@@ -31,7 +31,7 @@ impl AttachmentError {
 }
 
 pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, AttachmentError> {
-    let mut file = File::open(path).map_err(|_| AttachmentError::ReadFailed)?;
+    let file = File::open(path).map_err(|_| AttachmentError::ReadFailed)?;
     if !file
         .metadata()
         .map_err(|_| AttachmentError::ReadFailed)?
@@ -40,8 +40,7 @@ pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
         return Err(AttachmentError::ReadFailed);
     }
     let mut bytes = Vec::new();
-    file.by_ref()
-        .take(8)
+    file.take(5 * 1024 * 1024 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| AttachmentError::ReadFailed)?;
     let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -52,9 +51,6 @@ pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
         None
     };
     let contents = if let Some(media_type) = media_type {
-        file.take((5 * 1024 * 1024 - 8 + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(|_| AttachmentError::ReadFailed)?;
         if bytes.len() > 5 * 1024 * 1024 {
             return Err(AttachmentError::ImageTooLarge);
         }
@@ -63,9 +59,6 @@ pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
             bytes,
         }
     } else {
-        file.take((5 * 1024 * 1024 - 8 + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(|_| AttachmentError::ReadFailed)?;
         if bytes.len() > 5 * 1024 * 1024 {
             return Err(AttachmentError::FileTooLarge);
         }
