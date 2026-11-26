@@ -1765,6 +1765,8 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
         .task_execution_input(target, received)
         .await
         .unwrap();
+    assert_eq!(input.messages.len(), 1, "the recipient gets one message");
+    assert_eq!(input.messages[0].sender_label(), Some("Sender"));
     let text = input
         .messages
         .iter()
@@ -1781,6 +1783,8 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
     assert!(text.contains("Sender on Source"));
     assert!(text.contains(&source.to_string()) && text.contains(&sender.to_string()));
     let reply_input = runtime.task_execution_input(source, reply).await.unwrap();
+    assert_eq!(reply_input.messages.len(), 1, "the sender gets one reply");
+    assert_eq!(reply_input.messages[0].sender_label(), Some("Recipient"));
     assert!(reply_input.messages.iter().flat_map(Message::content).any(|block| matches!(block,
         ContentBlock::Text { text } if text.contains("Recipient on Target") && text.contains("reply received")
     )));
