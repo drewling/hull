@@ -248,7 +248,7 @@ impl SeatView {
                         .child(" / "),
                 );
             }
-            let (path, _) = crate::seat_symbol::seat_symbol(seat.seat);
+            let (path, tone) = crate::seat_symbol::seat_icon(seat.seat, seat.icon.as_deref());
             title = title.child(
                 div()
                     .flex_shrink_0()
@@ -262,7 +262,7 @@ impl SeatView {
                         gpui::svg()
                             .path(path)
                             .size(px(HEADER_ICON_SIZE))
-                            .text_color(cx.hull_theme().text_muted),
+                            .text_color(crate::seat_symbol::seat_tone(&cx.hull_theme(), tone)),
                     )
                     .child(
                         div()

@@ -55,6 +55,7 @@ fn realistic_fixture_seats() -> Vec<SeatView> {
             seat,
             pod: Ok(pod.map(|id| PodId::from_uuid(uuid::Uuid::from_u128(id)))),
             display_name: name.to_owned(),
+            icon: None,
             execution: if running {
                 ExecutionState::Running
             } else {

@@ -80,7 +80,12 @@ impl DecisionsView {
                     .flex()
                     .items_center()
                     .gap(px(spacing::XS))
-                    .child(requester_icon(request.origin.requester, cx))
+                    .child(requester_icon(
+                        request.scope.project(),
+                        request.origin.requester,
+                        &self.state.seat_names,
+                        cx,
+                    ))
                     .child(
                         div()
                             .flex_1()

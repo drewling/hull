@@ -108,17 +108,18 @@ fn project_seat_view(
     transaction: &Transaction<'_>,
     project: ProjectId,
     seat: SeatId,
-    display_name: &str,
+    identity: (&str, Option<String>),
     usage: UsageTotals,
 ) -> Result<SeatView, StoreError> {
     let (attention, current_run, current_task, route_label, execution, last_activity) =
         run_projection(transaction, project, seat)?;
-    let label = escape_c0_and_del(display_name);
+    let label = escape_c0_and_del(identity.0);
     Ok(SeatView {
         project,
         seat,
         pod: Err(ViewError::Unsupported),
         display_name: label,
+        icon: identity.1,
         execution,
         attention,
         current_task,
@@ -157,14 +158,18 @@ fn seat_view_snapshot_in_transaction(
     }
     let observed_at = Timestamp::now();
     let mut statement = transaction
-        .prepare("SELECT id,name FROM seats WHERE project_id=?1 ORDER BY created_at,id")?;
+        .prepare("SELECT id,name,icon FROM seats WHERE project_id=?1 ORDER BY created_at,id")?;
     let rows = statement.query_map([project.to_string()], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
     })?;
     let usage = crate::usage::usage_totals_in(transaction, project, UsageBy::Seat)?;
     let mut seats = Vec::with_capacity(seat_count);
     for row in rows {
-        let (seat_text, name) = row?;
+        let (seat_text, name, icon) = row?;
         let seat = parse_id::<SeatId>(&seat_text)?;
         let totals = usage
             .iter()
@@ -175,7 +180,7 @@ fn seat_view_snapshot_in_transaction(
             transaction,
             project,
             seat,
-            &name,
+            (&name, icon),
             totals,
         )?);
     }
