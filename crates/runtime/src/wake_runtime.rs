@@ -18,18 +18,6 @@ fn answer_context_message(context: &str) -> Message {
     )
 }
 
-fn is_cancellation_context(context: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(context)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("kind")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-        .is_some_and(|kind| kind == "cancelled")
-}
-
 fn cancellation_context_messages(context: &str) -> [Message; 2] {
     let framing = Message::new(
         MessageId::new(),
@@ -49,7 +37,9 @@ fn cancellation_context_messages(context: &str) -> [Message; 2] {
 }
 
 fn apply_continuation_context(messages: &mut Vec<Message>, context: &str) {
-    if is_cancellation_context(context) {
+    if serde_json::from_str::<serde_json::Value>(context).is_ok_and(|value| {
+        value.get("kind").and_then(serde_json::Value::as_str) == Some("cancelled")
+    }) {
         let [framing, data] = cancellation_context_messages(context);
         messages.insert(0, framing);
         messages.push(data);
@@ -66,20 +56,37 @@ mod handoff_message_tests {
     fn answer_context_message_preserves_question_and_response() {
         let context = r#"{"question":"Which route?","response":{"kind":"choose","value":{"kind":"text","value":"safe"}}}"#;
 
-        let message = answer_context_message(context);
+        let mut messages = Vec::new();
+        apply_continuation_context(&mut messages, context);
+        let [message] = messages.as_slice() else {
+            panic!("expected one answer message");
+        };
 
         assert_eq!(message.role(), Role::User);
         assert!(message.content().iter().any(|block| {
             matches!(block, ContentBlock::Text { text }
                 if text.contains("Which route?") && text.contains("safe"))
         }));
+        for other in ["not-json", r#"{"kind":"Cancelled"}"#, r#"{"kind":null}"#] {
+            let mut messages = Vec::new();
+            apply_continuation_context(&mut messages, other);
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0].role(), Role::User);
+            assert!(messages[0].content().iter().any(|block| {
+                matches!(block, ContentBlock::Text { text } if text.contains("answered your earlier question"))
+            }));
+        }
     }
 
     #[test]
     fn cancelled_decision_is_never_presented_as_an_answer() {
         let context = r#"{"kind":"cancelled","answer_supplied":false,"safe_next_step":"Do not infer an answer."}"#;
 
-        let [framing, data] = cancellation_context_messages(context);
+        let mut messages = Vec::new();
+        apply_continuation_context(&mut messages, context);
+        let [framing, data] = messages.as_slice() else {
+            panic!("expected cancellation framing and metadata");
+        };
 
         assert_eq!(framing.role(), Role::System);
         assert_eq!(data.role(), Role::User);
