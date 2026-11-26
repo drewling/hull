@@ -13,17 +13,9 @@ impl Store {
         &self,
         input: &CreateProjectLeadWorkInput,
     ) -> Result<(), StoreError> {
+        validate_work_execution_input(input)?;
         let work = &input.work;
         let artifact = &input.execution_input;
-        if work.scope.project().to_string()
-            != artifact.path.as_str().split('/').next().unwrap_or("")
-            || artifact
-                .media_type
-                .as_deref()
-                .is_some_and(|media_type| media_type != "application/json")
-        {
-            return Err(StoreError::InvalidWorkExecutionInput);
-        }
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -38,7 +30,23 @@ impl Store {
     }
 }
 
-fn insert_run_owner_work_rows(
+pub(crate) fn validate_work_execution_input(
+    input: &CreateProjectLeadWorkInput,
+) -> Result<(), StoreError> {
+    let artifact = &input.execution_input;
+    if input.work.scope.project().to_string()
+        != artifact.path.as_str().split('/').next().unwrap_or("")
+        || artifact
+            .media_type
+            .as_deref()
+            .is_some_and(|media_type| media_type != "application/json")
+    {
+        return Err(StoreError::InvalidWorkExecutionInput);
+    }
+    Ok(())
+}
+
+pub(crate) fn insert_run_owner_work_rows(
     transaction: &Transaction<'_>,
     work: &CreateWorkInput,
     artifact: &ArtifactRef,

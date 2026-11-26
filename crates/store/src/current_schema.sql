@@ -159,6 +159,8 @@ CREATE TABLE seats(
     project_id TEXT REFERENCES projects(id),
     name TEXT NOT NULL,
     role TEXT NOT NULL,
+    icon TEXT,
+    role_prompt TEXT,
     created_at TEXT NOT NULL,
     pod_id TEXT REFERENCES pods(id),
     model_route_current_json TEXT,

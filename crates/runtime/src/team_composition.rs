@@ -50,6 +50,8 @@ struct CreateSeatArguments {
     #[serde(rename = "project_id")]
     _project_id: Option<ProjectId>,
     name: String,
+    icon: Option<String>,
+    role_prompt: Option<String>,
     instructions: Option<String>,
     instructions_path: Option<String>,
     pod: Option<PodId>,
@@ -173,7 +175,15 @@ pub(super) async fn create_seat(
         Ok(arguments) => arguments,
         Err(outcome) => return outcome,
     };
-    if arguments.name.trim().is_empty() {
+    if arguments.name.trim().is_empty()
+        || arguments
+            .icon
+            .as_ref()
+            .is_some_and(|icon| !hull_core::SEAT_ICON_NAMES.contains(&icon.as_str()))
+        || arguments.role_prompt.as_ref().is_some_and(|prompt| {
+            prompt.trim().is_empty() || prompt.len() > hull_core::MAX_SEAT_ROLE_PROMPT_BYTES
+        })
+    {
         return invalid_seat_arguments();
     }
 
@@ -204,7 +214,24 @@ pub(super) async fn create_seat(
 
     let call_uuid = call.id().as_uuid();
     let seat = SeatId::from_uuid(call_uuid);
-    let name = arguments.name;
+    let work = match prepare_first_instruction_work(
+        runtime,
+        project,
+        seat,
+        run,
+        owner,
+        call_uuid,
+        instructions,
+    )
+    .await
+    {
+        Ok(work) => work,
+        Err(outcome) => return outcome,
+    };
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    let task = work.work.task;
     let created = runtime
         .store_change_with_team_definition(
             project,
@@ -216,13 +243,15 @@ pub(super) async fn create_seat(
                     hull_core::CreateSeatInput {
                         project,
                         seat,
-                        name,
+                        name: arguments.name,
                         role: "worker".into(),
+                        icon: arguments.icon,
+                        role_prompt: arguments.role_prompt,
                         actor: Actor::Seat(actor),
                         initial_model: None,
                     },
-                    run,
-                    owner,
+                    arguments.pod,
+                    &work,
                 )
             },
         )
@@ -231,52 +260,8 @@ pub(super) async fn create_seat(
         return crate::tools::tool_error("seat_creation_failed", error.to_string());
     }
 
-    if let Some(pod) = arguments.pod {
-        let assignment = SetSeatPodInput {
-            project,
-            seat,
-            pod: Some(pod),
-            actor: Actor::Seat(actor),
-        };
-        if let Err(error) = runtime
-            .store_change_with_team_definition(
-                project,
-                Some(project),
-                None,
-                ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
-                move |store| store.set_seat_pod_for_run_owner(assignment, run, owner),
-            )
-            .await
-        {
-            return match error {
-                RuntimeError::ProjectTeamDefinitionSyncFailed => tool_error(
-                    "project_team_definition_sync_failed",
-                    format!(
-                        "seat {seat} was created but remains unassigned because the project team-file update failed; its initial instructions were not sent. Resolve the sync issue, then assign the seat and send those instructions."
-                    ),
-                ),
-                error => command_failure(error),
-            };
-        }
-    }
-
-    let task = match create_first_instruction_work(
-        runtime,
-        project,
-        seat,
-        run,
-        owner,
-        call_uuid,
-        instructions,
-    )
-    .await
-    {
-        Ok(task) => task,
-        Err(outcome) => return outcome,
-    };
-
     success(format!(
-        "Created seat {seat} and sent its instructions as the first message in work {task}. The instructions are not stored as a reusable prompt."
+        "Created seat {seat} and sent its instructions as the first message in work {task}. The role prompt, if provided, is retained separately."
     ))
 }
 
@@ -350,7 +335,7 @@ async fn resolve_seat_instructions(
     Ok(instructions)
 }
 
-async fn create_first_instruction_work(
+async fn prepare_first_instruction_work(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
@@ -358,7 +343,7 @@ async fn create_first_instruction_work(
     owner: SeatId,
     call_uuid: uuid::Uuid,
     instructions: String,
-) -> Result<TaskId, ToolOutcome> {
+) -> Result<hull_core::CreateProjectLeadWorkInput, ToolOutcome> {
     let task = TaskId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-task"));
     let message = Message::new(
         MessageId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message")),
@@ -368,30 +353,33 @@ async fn create_first_instruction_work(
     let Ok(scope) = Scope::new(project, None, None) else {
         return Err(invalid_seat_arguments());
     };
-    let work = runtime
-        .create_work_for_run_owner(
-            CreateWorkInput {
-                task,
-                scope,
-                title: "Initial seat instructions".into(),
-                outcome: "Understand the assigned instructions before taking project work".into(),
-                done_condition:
-                    "Read the instructions and be ready for the next delegated assignment.".into(),
-                owner: seat,
-            },
-            vec![message],
-            run,
-            owner,
-            WakeId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-wake")),
-        )
-        .await;
-    if let Err(error) = work {
-        return Err(tool_error(
-            "initial_work_failed",
-            format!("the seat was created, but initial work could not be completed: {error}"),
-        ));
-    }
-    Ok(task)
+    let execution_input = runtime
+        .write_task_execution_input_artifact(project, task, vec![message])
+        .await
+        .map_err(|error| tool_error("initial_work_failed", error.to_string()))?;
+    let artifact_root = runtime.inner.artifact_root.clone();
+    let artifact = execution_input.clone();
+    runtime
+        .blocking_call(move || {
+            crate::workflows::read_work_execution_input(&artifact_root, project, &artifact)
+        })
+        .await
+        .map_err(|error| tool_error("initial_work_failed", error.to_string()))?;
+    Ok(hull_core::CreateProjectLeadWorkInput {
+        work: CreateWorkInput {
+            task,
+            scope,
+            title: "Initial seat instructions".into(),
+            outcome: "Understand the assigned instructions before taking project work".into(),
+            done_condition: "Read the instructions and be ready for the next delegated assignment."
+                .into(),
+            owner: seat,
+        },
+        execution_input,
+        run,
+        owner,
+        wake: WakeId::from_uuid(uuid::Uuid::new_v5(&call_uuid, b"seat-first-message-wake")),
+    })
 }
 
 #[derive(Deserialize)]
@@ -617,7 +605,7 @@ fn parse_create_seat_arguments(
 fn invalid_seat_arguments() -> ToolOutcome {
     tool_error(
         "invalid_seat_command",
-        "seat creation requires a nonempty name and exactly one nonempty instruction source within the project file limit",
+        "seat creation requires a nonempty name, a supported icon and nonempty role prompt when provided, and exactly one nonempty instruction source within the project file limit",
     )
 }
 
