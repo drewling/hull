@@ -9,7 +9,7 @@ use hull_core::{
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 
-mod roster;
+pub(crate) mod roster;
 mod seat;
 
 pub(super) const MAX_PROJECT_ROSTER_LIMIT: usize = 500;

@@ -22,6 +22,8 @@ pub struct ProjectTeamSeat {
     pub id: SeatId,
     pub name: String,
     pub role: String,
+    pub icon: Option<String>,
+    pub role_prompt: Option<String>,
     pub model: Option<SeatModelRoute>,
     pub pod: Option<PodId>,
 }
@@ -122,6 +124,7 @@ fn validate_definition(root: &Path, definition: &ProjectTeamDefinition) -> Resul
         {
             return Err(StoreError::InvalidProjectDefinition);
         }
+        super::project_work::roster::validate_seat_identity(&seat.icon, &seat.role_prompt)?;
         validate_model_target(&seat.model)?;
     }
     let mut pod_ids = HashSet::new();
@@ -243,11 +246,11 @@ fn upsert_seats(
     for seat in &definition.seats {
         let current_json = seat.model.as_ref().map(serde_json::to_string).transpose()?;
         let changed = transaction.execute(
-            "INSERT INTO seats(id,project_id,name,role,created_at,pod_id,model_route_current_json)
-             VALUES(?1,?2,?3,?4,?5,?6,?7)
+            "INSERT INTO seats(id,project_id,name,role,created_at,pod_id,model_route_current_json,icon,role_prompt)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
              ON CONFLICT(id) DO UPDATE SET name=excluded.name,role=excluded.role,pod_id=excluded.pod_id
              WHERE seats.project_id=excluded.project_id",
-            params![seat.id.to_string(), project, seat.name, seat.role, timestamp_text(Timestamp::now()), seat.pod.map(|id| id.to_string()), current_json],
+            params![seat.id.to_string(), project, seat.name, seat.role, timestamp_text(Timestamp::now()), seat.pod.map(|id| id.to_string()), current_json, seat.icon, seat.role_prompt],
         )?;
         if changed == 0 {
             return Err(StoreError::ProjectDefinitionConflict);
@@ -410,7 +413,7 @@ fn load_seats(
     project: ProjectId,
 ) -> Result<Vec<ProjectTeamSeat>, StoreError> {
     let mut statement = connection.prepare(
-        "SELECT id,name,role,model_route_current_json,model_route_pending_json,pod_id
+        "SELECT id,name,role,model_route_current_json,model_route_pending_json,pod_id,icon,role_prompt
          FROM seats WHERE project_id=?1 ORDER BY rowid",
     )?;
     let rows = statement.query_map([project.to_string()], |row| {
@@ -421,11 +424,13 @@ fn load_seats(
             row.get::<_, Option<String>>(3)?,
             row.get::<_, Option<String>>(4)?,
             row.get::<_, Option<String>>(5)?,
+            row.get::<_, Option<String>>(6)?,
+            row.get::<_, Option<String>>(7)?,
         ))
     })?;
     let mut seats = Vec::new();
     for row in rows {
-        let (id, name, role, current, pending, pod) = row?;
+        let (id, name, role, current, pending, pod, icon, role_prompt) = row?;
         let current = current
             .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
             .transpose()?;
@@ -437,6 +442,8 @@ fn load_seats(
             id: parse_id::<SeatId>(&id)?,
             name,
             role,
+            icon,
+            role_prompt,
             model,
             pod: pod.map(|id| parse_id::<PodId>(&id)).transpose()?,
         });
