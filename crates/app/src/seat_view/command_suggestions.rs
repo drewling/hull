@@ -345,6 +345,7 @@ impl SeatView {
                 self.step_command_selection(
                     matches!(action, CommandSuggestionKeyAction::MoveDown),
                     &query,
+                    &indices,
                     cx,
                 );
                 true
@@ -376,11 +377,16 @@ impl SeatView {
         }
     }
 
-    fn step_command_selection(&mut self, forward: bool, query: &str, cx: &mut Context<Self>) {
+    fn step_command_selection(
+        &mut self,
+        forward: bool,
+        query: &str,
+        indices: &[usize],
+        cx: &mut Context<Self>,
+    ) {
         let Some(Ok(registry)) = self.command_registry.as_ref() else {
             return;
         };
-        let indices = command_suggestion_indices(registry, query);
         let current = self
             .command_selected_index
             .and_then(|selected| indices.iter().position(|index| *index == selected))
