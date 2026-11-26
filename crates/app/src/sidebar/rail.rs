@@ -239,6 +239,7 @@ pub(super) fn footer(
         .w_full()
         .flex()
         .flex_col()
+        .gap(px(spacing::XXS))
         .pb(px(spacing::XS))
         .child(away_footer(state, weak, handles, cx))
         .child(super::rows::settings_row(
@@ -262,6 +263,7 @@ fn away_footer(
         .flex()
         .flex_col()
         .items_center()
+        .gap(px(spacing::XXS))
         .child(away_item(state, &handles.away, weak, cx));
     if let Some(briefing) = briefing_item(state.briefing, &handles.briefing, weak, cx) {
         footer.child(briefing)
