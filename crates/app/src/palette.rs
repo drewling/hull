@@ -328,7 +328,6 @@ impl Render for CommandPalette {
                     .flex_shrink_0()
                     .border_b_1()
                     .border_color(theme.border)
-                    .px(px(crate::theme::spacing::XS))
                     .pt(px(crate::theme::spacing::XS - crate::theme::spacing::XXXS))
                     .child(
                         div()
@@ -356,6 +355,9 @@ impl Render for CommandPalette {
                     .when(compact, |list| {
                         list.pt(px(crate::theme::spacing::XS - crate::theme::spacing::XXXS))
                             .pb(px(crate::theme::spacing::SM))
+                    })
+                    .when(!compact && !no_results, |list| {
+                        list.pt(px(crate::theme::spacing::XXS))
                     })
                     .text_color(theme.text)
                     .max_h(px((max_height - notice_height - 112.0).max(0.0))),
