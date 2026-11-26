@@ -340,37 +340,6 @@ impl OpenAiSiwcSessionManager {
         &self,
         reference: &CredentialRef,
     ) -> Result<Option<Secret>, OAuthError> {
-        self.valid_access_token_inner(reference).await
-    }
-
-    /// Return the saved session expiry without refreshing or exposing token material.
-    ///
-    /// `None` means there is no usable locally saved profile for this reference. Expired
-    /// profiles are still reported because they may be refreshable during a request.
-    ///
-    /// # Errors
-    /// Returns a redacted error when Keychain access fails or the saved profile is invalid.
-    pub async fn session_expires_at(
-        &self,
-        reference: &CredentialRef,
-    ) -> Result<Option<u64>, OAuthError> {
-        let Some(profile) = self.load_profile(reference).await? else {
-            return Ok(None);
-        };
-        if profile.access_token.is_empty()
-            || profile.refresh_token.is_empty()
-            || profile.expires_at == 0
-        {
-            return Ok(None);
-        }
-        validate_stored_profile(&profile)?;
-        Ok(Some(profile.expires_at))
-    }
-
-    async fn valid_access_token_inner(
-        &self,
-        reference: &CredentialRef,
-    ) -> Result<Option<Secret>, OAuthError> {
         let guard = profile_lock(reference).lock_owned().await;
         let Some(profile) = self.load_profile(reference).await? else {
             return Ok(None);
@@ -399,6 +368,30 @@ impl OpenAiSiwcSessionManager {
         .await
         .map_err(OAuthError::with_source)?
         .map(Some)
+    }
+
+    /// Return the saved session expiry without refreshing or exposing token material.
+    ///
+    /// `None` means there is no usable locally saved profile for this reference. Expired
+    /// profiles are still reported because they may be refreshable during a request.
+    ///
+    /// # Errors
+    /// Returns a redacted error when Keychain access fails or the saved profile is invalid.
+    pub async fn session_expires_at(
+        &self,
+        reference: &CredentialRef,
+    ) -> Result<Option<u64>, OAuthError> {
+        let Some(profile) = self.load_profile(reference).await? else {
+            return Ok(None);
+        };
+        if profile.access_token.is_empty()
+            || profile.refresh_token.is_empty()
+            || profile.expires_at == 0
+        {
+            return Ok(None);
+        }
+        validate_stored_profile(&profile)?;
+        Ok(Some(profile.expires_at))
     }
 
     async fn refresh_access_token(
