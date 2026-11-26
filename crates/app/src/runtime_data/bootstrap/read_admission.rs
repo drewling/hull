@@ -1,11 +1,10 @@
-use super::{Arc, CancellationToken, HashMap, MAX_ACTIVE_READS, Mutex, Notify};
+use super::{Arc, CancellationToken, MAX_ACTIVE_READS, Mutex, Notify};
 
 pub(super) struct Reads {
     pub(super) accepting: bool,
     pub(super) active: usize,
     pub(super) foreground: usize,
-    pub(super) cancellable: HashMap<u64, CancellationToken>,
-    pub(super) next_cancellable_id: u64,
+    pub(super) cancellable: Vec<CancellationToken>,
 }
 
 pub(super) enum ReadAdmission {
@@ -26,8 +25,7 @@ impl ReadTracker {
                 accepting: true,
                 active: 0,
                 foreground: 0,
-                cancellable: HashMap::new(),
-                next_cancellable_id: 0,
+                cancellable: Vec::new(),
             }),
             changed: Notify::new(),
         }
@@ -49,7 +47,7 @@ impl ReadTracker {
         ReadAdmission::Acquired(ReadGuard {
             tracker: self.clone(),
             foreground: true,
-            cancellable_id: None,
+            cancellation: None,
         })
     }
 
@@ -79,7 +77,7 @@ impl ReadTracker {
                 return Some(ReadGuard {
                     tracker: self.clone(),
                     foreground: true,
-                    cancellable_id: None,
+                    cancellation: None,
                 });
             }
             changed.await;
@@ -105,7 +103,7 @@ impl ReadTracker {
         Some(ReadGuard {
             tracker: self.clone(),
             foreground: false,
-            cancellable_id: None,
+            cancellation: None,
         })
     }
 
@@ -120,14 +118,12 @@ impl ReadTracker {
         if !reads.accepting {
             return None;
         }
-        let id = reads.next_cancellable_id;
-        reads.next_cancellable_id = reads.next_cancellable_id.wrapping_add(1);
         reads.active += 1;
-        reads.cancellable.insert(id, cancellation);
+        reads.cancellable.push(cancellation.clone());
         Some(ReadGuard {
             tracker: self.clone(),
             foreground: false,
-            cancellable_id: Some(id),
+            cancellation: Some(cancellation),
         })
     }
 
@@ -160,7 +156,7 @@ impl ReadTracker {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             reads.accepting = false;
-            reads.cancellable.values().cloned().collect::<Vec<_>>()
+            reads.cancellable.clone()
         };
         for cancellation in cancellations {
             cancellation.cancel();
@@ -188,7 +184,7 @@ impl ReadTracker {
 pub(in crate::runtime_data) struct ReadGuard {
     tracker: Arc<ReadTracker>,
     foreground: bool,
-    cancellable_id: Option<u64>,
+    cancellation: Option<CancellationToken>,
 }
 
 impl Drop for ReadGuard {
@@ -198,8 +194,13 @@ impl Drop for ReadGuard {
             .reads
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(id) = self.cancellable_id {
-            reads.cancellable.remove(&id);
+        if let Some(cancellation) = &self.cancellation
+            && let Some(index) = reads
+                .cancellable
+                .iter()
+                .position(|token| token == cancellation)
+        {
+            reads.cancellable.swap_remove(index);
         }
         reads.active -= 1;
         if self.foreground {

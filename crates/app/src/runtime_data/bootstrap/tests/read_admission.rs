@@ -47,6 +47,30 @@ fn app_runtime_starts_without_invalid_provider_routes_and_preserves_the_file() {
 }
 
 #[test]
+fn shutdown_cancels_a_shared_token_until_every_operation_finishes() {
+    let tracker = std::sync::Arc::new(super::super::read_admission::ReadTracker::new());
+    let token = tokio_util::sync::CancellationToken::new();
+    let first = tracker.begin_cancellable_operation(token.clone()).unwrap();
+    let second = tracker.begin_cancellable_operation(token.clone()).unwrap();
+    drop(first);
+    block_on_without_tokio(async {
+        let mut shutdown = Box::pin(tracker.close_and_drain());
+        assert!(
+            futures_util::future::poll_immediate(&mut shutdown)
+                .await
+                .is_none()
+        );
+        assert!(token.is_cancelled());
+        drop(second);
+        assert!(
+            futures_util::future::poll_immediate(&mut shutdown)
+                .await
+                .is_some()
+        );
+    });
+}
+
+#[test]
 fn a_freed_read_slot_reaches_the_load_waiting_behind_a_capacity_waiter() {
     let tracker = std::sync::Arc::new(super::super::read_admission::ReadTracker::new());
     let mut held: Vec<_> = (0..super::super::MAX_ACTIVE_READS)
