@@ -1,5 +1,5 @@
 use super::{
-    ProjectId, Store, StoreError, Timestamp, WakeId, WakeIntent, WakeState, parse_id,
+    DueWakePage, ProjectId, Store, StoreError, Timestamp, WakeId, WakeIntent, WakeState, parse_id,
     parse_timestamp, parse_wake_failure, parse_wake_state, parse_wake_stop_reason,
 };
 use hull_core::{DecisionId, RunId, SeatId, WakeTarget};
@@ -7,14 +7,6 @@ use rusqlite::{Row, params};
 
 /// Maximum number of due wake intents returned by one bounded query.
 pub const MAX_DUE_WAKE_PAGE_SIZE: usize = 500;
-
-/// One stable-key page of due wake intents.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DueWakePage {
-    pub wakes: Vec<WakeIntent>,
-    /// Resume after this wake to read the next page, or `None` when the scan is complete.
-    pub next_cursor: Option<WakeId>,
-}
 
 fn read_wake(row: &Row<'_>) -> Result<WakeIntent, StoreError> {
     let project: Option<String> = row.get(1)?;

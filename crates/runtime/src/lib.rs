@@ -152,12 +152,12 @@ pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySub
 mod tools;
 mod wake_runtime;
 
-pub use hull_core::WakeFailure;
 pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
+pub use hull_core::{DueWakePage, WakeFailure, WakeIntent};
 pub use hull_store::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DueWakePage,
-    MAX_DUE_WAKE_PAGE_SIZE, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE, ReplaceSeatTodoPlanInput,
-    Store, StoreError, WakeIntent, validate_project_root,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, MAX_DUE_WAKE_PAGE_SIZE,
+    NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE, ReplaceSeatTodoPlanInput, Store, StoreError,
+    validate_project_root,
 };
 pub use manual_compaction::CompactContextInput;
 pub use tools::{

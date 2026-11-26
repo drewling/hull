@@ -1,5 +1,5 @@
 use super::{ProjectRuntimeContext, ProjectRuntimeContexts, Runtime, RuntimeError};
-use hull_core::{ProjectId, Timestamp, WakeFailure, WakeId};
+use hull_core::{ProjectId, Timestamp, WakeFailure, WakeId, WakeIntent};
 use hull_runtime::{
     MAX_DUE_WAKE_PAGE_SIZE, RuntimeStoreErrorKind, WakeDispatchInput, WakeDispatchOutcome,
     WakeRetryDecision,
@@ -235,7 +235,7 @@ async fn scan_due_wakes(
 
 async fn defer_host_dispatch_error(
     runtime: &Runtime,
-    attempted: &hull_runtime::WakeIntent,
+    attempted: &WakeIntent,
     error: &RuntimeError,
 ) {
     if matches!(
@@ -274,7 +274,7 @@ async fn defer_host_dispatch_error(
 async fn handle_dispatch_error(
     runtime: &Runtime,
     project: ProjectId,
-    wake: &hull_runtime::WakeIntent,
+    wake: &WakeIntent,
     error: &RuntimeError,
 ) {
     if error.is_project_archived()

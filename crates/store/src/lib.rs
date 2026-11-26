@@ -66,6 +66,7 @@ pub use generation_admission::{
 use hull_core::{
     CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot,
 };
+pub use hull_core::{DueWakePage, WakeIntent, WakeState};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::PendingMessage;
 pub use portable_instruction_update::ReplaceLeadSeatInstruction;
@@ -98,7 +99,7 @@ pub use team_definition::{
 pub use todo::ReplaceSeatTodoPlanInput;
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
-pub use wake_queries::{DueWakePage, MAX_DUE_WAKE_PAGE_SIZE};
+pub use wake_queries::MAX_DUE_WAKE_PAGE_SIZE;
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
     MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_PAYLOAD_BYTES, WorkEvidenceArtifactPageAuthorization,
@@ -341,20 +342,6 @@ struct StoreInner {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WakeIntent {
-    pub id: WakeId,
-    pub target: hull_core::WakeTarget,
-    pub decision: Option<hull_core::DecisionId>,
-    pub state: WakeState,
-    pub attempts: u32,
-    pub revision: u64,
-    pub next_attempt_at: Option<Timestamp>,
-    pub last_failure: Option<WakeFailure>,
-    pub stop_reason: Option<WakeStopReason>,
-    pub continuation_context: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunRecord {
     pub context: RunContext,
     pub state: RunState,
@@ -363,14 +350,6 @@ pub struct RunRecord {
     pub model: String,
     pub error: Option<String>,
     pub source_task_id: Option<TaskId>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WakeState {
-    Pending,
-    Delivered,
-    Stopped,
 }
 
 impl Store {
