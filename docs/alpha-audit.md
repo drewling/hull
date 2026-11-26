@@ -212,7 +212,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Match the 760 rail row scale and pitch and underlying Hull layout to live FigCraft; verify hover, focus, closed and wide states.
 
 **P3-19 Remove Auto model selection**, high, fix, M
-- Remaining: Retire `HostDefault` compatibility on an independently required schema change and verify explicit seat selections across restart; 11 `HostDefault` matches remain under model-picker sources.
+- Remaining: Retire `HostDefault` compatibility on an independently required schema change; 8 `HostDefault` matches remain under model-picker sources.
 
 **P3-20 Settings redesign from the approved FigCraft Settings page**, medium, restructure, L
 - Remaining: Move per-provider model selection and search into the main Providers page, keeping credentials in the dialog, default selection and plain save/Retry; populated Learned capture is unobserved, not a gate. Keep the current dialog until a simple save path preserves the draft: if provider A saves, the user opens B, then A fails, one shared draft loses A; do not add a recovery collection or navigation guard.
