@@ -1,4 +1,4 @@
-use super::{ToolBackend, ToolRegistration, schema, tool_error, tool_success as success};
+use super::{schema as tool_schema, tool_error, tool_success as success};
 use crate::{
     Runtime, SkillSourceScope,
     skills::{
@@ -24,52 +24,49 @@ struct InstallArguments {
     source_id: String,
 }
 
-pub(crate) fn registration() -> ToolRegistration {
-    ToolRegistration {
-        backend: ToolBackend::GitHubSkillInstall,
-        schema: schema(
-            TOOL_NAME,
-            serde_json::json!({
-                "type": "object",
-                "description": "Request installation of a previously discovered candidate from a public GitHub repository the user added. Supply the exact pinned candidate and an existing User or current Project skill source. Shows the pinned destination before installing. It never executes downloaded content.",
-                "properties": {
-                    "candidate": {
-                        "type": "object",
-                        "properties": {
-                            "repository": {
-                                "type": "object",
-                                "properties": {
-                                    "owner": {"type": "string", "minLength": 1, "maxLength": 39},
-                                    "repo": {"type": "string", "minLength": 1, "maxLength": 100}
-                                },
-                                "required": ["owner", "repo"],
-                                "additionalProperties": false
+pub(crate) fn schema() -> hull_core::ToolSchema {
+    tool_schema(
+        TOOL_NAME,
+        serde_json::json!({
+            "type": "object",
+            "description": "Request installation of a previously discovered candidate from a public GitHub repository the user added. Supply the exact pinned candidate and an existing User or current Project skill source. Shows the pinned destination before installing. It never executes downloaded content.",
+            "properties": {
+                "candidate": {
+                    "type": "object",
+                    "properties": {
+                        "repository": {
+                            "type": "object",
+                            "properties": {
+                                "owner": {"type": "string", "minLength": 1, "maxLength": 39},
+                                "repo": {"type": "string", "minLength": 1, "maxLength": 100}
                             },
-                            "commit_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                            "tree_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                            "directory_tree_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                            "skill_path": {"type": "string", "minLength": 1, "maxLength": 1024},
-                            "skill_blob_sha": {"type": "string", "minLength": 40, "maxLength": 40},
-                            "name": {"type": "string", "minLength": 1, "maxLength": 64},
-                            "description": {"type": "string", "maxLength": 1048576},
-                            "file_count": {"type": "integer"},
-                            "total_bytes": {"type": "integer"}
+                            "required": ["owner", "repo"],
+                            "additionalProperties": false
                         },
-                        "required": ["repository", "commit_sha", "tree_sha", "directory_tree_sha", "skill_path", "skill_blob_sha", "name", "description", "file_count", "total_bytes"],
-                        "additionalProperties": false
+                        "commit_sha": {"type": "string", "minLength": 40, "maxLength": 40},
+                        "tree_sha": {"type": "string", "minLength": 40, "maxLength": 40},
+                        "directory_tree_sha": {"type": "string", "minLength": 40, "maxLength": 40},
+                        "skill_path": {"type": "string", "minLength": 1, "maxLength": 1024},
+                        "skill_blob_sha": {"type": "string", "minLength": 40, "maxLength": 40},
+                        "name": {"type": "string", "minLength": 1, "maxLength": 64},
+                        "description": {"type": "string", "maxLength": 1048576},
+                        "file_count": {"type": "integer"},
+                        "total_bytes": {"type": "integer"}
                     },
-                    "destination_scope": {
-                        "type": "string",
-                        "description": "Install into the user's current User scope or this run's Project scope.",
-                        "enum": ["user", "project"]
-                    },
-                    "source_id": {"type": "string", "minLength": 1, "maxLength": 256}
+                    "required": ["repository", "commit_sha", "tree_sha", "directory_tree_sha", "skill_path", "skill_blob_sha", "name", "description", "file_count", "total_bytes"],
+                    "additionalProperties": false
                 },
-                "required": ["candidate", "destination_scope", "source_id"],
-                "additionalProperties": false
-            }),
-        ),
-    }
+                "destination_scope": {
+                    "type": "string",
+                    "description": "Install into the user's current User scope or this run's Project scope.",
+                    "enum": ["user", "project"]
+                },
+                "source_id": {"type": "string", "minLength": 1, "maxLength": 256}
+            },
+            "required": ["candidate", "destination_scope", "source_id"],
+            "additionalProperties": false
+        }),
+    )
 }
 
 pub(crate) async fn dispatch(
