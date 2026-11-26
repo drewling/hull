@@ -2,7 +2,7 @@ use super::{ActiveRun, DEFAULT_SEAT_SYSTEM_PROMPT, RunAdmitted, Runtime, Runtime
 use crate::generation_activation::GenerationActivation;
 use crate::{
     generation_payload::GenerateInnerInput,
-    generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
+    generation_setup::{self, PreparedGenerationRoutes},
 };
 use hull_core::ProjectLeadState;
 use hull_core::{AttemptId, Scope};
@@ -121,15 +121,13 @@ pub(super) async fn prepare(
         apply_selected_route_request_defaults(&mut input, &route_registry);
     }
 
-    let routes = runtime
-        .prepare_generation_routes(RoutePreparationInput {
-            route_id: input
-                .route_id
-                .as_ref()
-                .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
-            route_registry: &route_registry,
-        })
-        .await?;
+    let routes = generation_setup::prepare_generation_routes(
+        &route_registry,
+        input
+            .route_id
+            .as_ref()
+            .ok_or(RuntimeError::SeatModelRouteUnavailable)?,
+    )?;
 
     let prior_chat_history = match input.work {
         Some((scope, _)) => {
