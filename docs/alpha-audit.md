@@ -17,13 +17,10 @@ Finish the exit boxes first, then reduce machinery under the kept features in pa
 6. Tests: keep the ones that guard behaviour a plausible change could break; delete the ones that pin removed machinery in the same PR (P2-39). Add none for sign-in.
 7. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
 8. When an item is done, delete its entry from section 3 (Complete change list) in the same change, or right after as a docs edit straight to main. The list only holds open work.
-9. Pace: aim for about 30 small deleting PRs an hour across the team. Pure-deletion PRs (additions at most 15% of deletions) need no review; others need one verdict at their head from any other seat; trains run every 10 minutes.
 
 **First: finish exit boxes** in section 5, including real core-loop and microphone evidence where available.
 
 **Next: machinery reduction, in parallel.** Use families B and C in `~/.openrig/evidence/hull/OVERBUILT-MASTER-LIST.md` as the work list. Runtime owns C1-C5 (admission, run lifecycle, dual tool systems, single-flight and effect/reconciliation machinery); Store owns C6-C9 (CommandId/CAS, cursors, outbox/wake ledger and StoreError); App owns B-side code under seat, decisions, routines and provider views; Cleanup removes tests pinning deleted machinery and lowers ratchets. Check current main first, preserve every kept feature and its FigCraft appearance, remove code rather than adding gates, and report lines removed and ratchet impact in each PR.
-
-**Current-main premise check (25 Nov, 708cc3694):** `rg -o` across crates found 88 `begin_public_operation`, 208 `ToolBackend`, 398 `CommandId`, 318 `expected_revision`, 29 `snapshot_json`, 124 `wake_intents|occurrence_`, 7 `generation: u64|epoch: u64`, and 74 `unknown.outcome|reconcil` matches. These are occurrences, including tests, not proof that every match is unwanted. Away briefing cursor signing was removed in #3875; recheck each family before deletion.
 
 **Then: UI matches FigCraft.** Complete the remaining section 3 visual journeys, shared motion and polish without adding unrequested states or review gates. In parallel, FigCraft and App take the owner-requested in-app file viewer (P3-38, live thread `128849023457`). Start with one read-only panel beside chat; add the simple project file tree from live thread `128849023459` as a follow-up in the same viewer.
 
