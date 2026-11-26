@@ -150,6 +150,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
         vec![
             ToolRegistration::project_list_seats(source),
             ToolRegistration::project_list_active_work(source),
+            ToolRegistration::project_send_message(source),
             ToolRegistration::project_file_read(source, source_root.clone()),
             ToolRegistration::project_file_write(source, source_root.clone()),
             ToolRegistration::project_edit(source, source_root.clone()),
@@ -257,8 +258,11 @@ fn assert_catalog_and_results(
     target_root: &std::path::Path,
 ) {
     provider.requests(|requests| {
+        let names = |index: usize| requests[index].tools.iter().map(|tool| tool.name.as_str()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names(0), names(16), "Hull and project lead tool catalogs differ");
+        assert_eq!(names(0), names(32), "Hull and worker tool catalogs differ");
         let schema = |index: usize, name: &str| requests[index].tools.iter().find(|tool| tool.name == name).unwrap().schema.clone();
-        for name in ["project.list_seats", "project.list_active_work", "project.create_pod", "project.create_mission", "project.create_seat", "project.create_slice", "project.rename_seat", "project.read_file", "project.write_file", "project.edit", "project.apply_patch", "project.grep", "project.glob", "shell"] {
+        for name in names(0) {
             assert_eq!(schema(0, name), schema(16, name));
             assert_eq!(schema(0, name), schema(32, name));
         }
