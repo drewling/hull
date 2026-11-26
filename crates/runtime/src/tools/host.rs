@@ -35,7 +35,9 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         ),
         super::away_decision::schema(),
         super::project::seat_listing_schema(),
-        super::ToolRegistration::project_shell().schema().clone(),
+        super::ToolRegistration::project_shell(ProjectId::new())
+            .schema()
+            .clone(),
         super::ToolRegistration::project_file_read(ProjectId::new(), std::path::Path::new("."))
             .schema()
             .clone(),

@@ -1,4 +1,4 @@
-use super::{RuntimeError, ToolBackend, ToolCall, validate_project_shell_arguments};
+use super::{RuntimeError, ToolBackend, ToolCall};
 use hull_core::RunContext;
 
 pub(super) fn validate_tool_backend(
@@ -17,7 +17,6 @@ pub(super) fn validate_tool_backend(
             }
         }
         ToolBackend::Skill { .. } | ToolBackend::GitHubSkillInstall => Ok(()),
-        ToolBackend::ProjectShell => validate_project_shell_arguments(call.arguments()),
         ToolBackend::Mcp { project, .. }
         | ToolBackend::ProjectCreateSeat { project }
         | ToolBackend::ProjectRenameSeat { project }

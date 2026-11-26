@@ -160,7 +160,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
             ToolRegistration::project_apply_patch(source, source_root.clone()),
             ToolRegistration::project_grep(source, source_root.clone()),
             ToolRegistration::project_glob(source, source_root.clone()),
-            ToolRegistration::project_shell(),
+            ToolRegistration::project_shell(source),
         ],
         Some(shell_environment),
     )
