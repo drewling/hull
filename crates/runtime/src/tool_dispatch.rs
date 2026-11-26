@@ -5,7 +5,7 @@ use super::{
     NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext, ToolFailure,
     tool_outcome_class,
 };
-use crate::{skill_tool, tool_schema, tools::ToolBackend};
+use crate::{tool_schema, tools::ToolBackend};
 use hull_core::{McpCall, Timestamp};
 use hull_core::{ProjectId, ToolCall, ToolOutcome};
 use hull_mcp::{McpError, McpSession};
@@ -239,7 +239,7 @@ impl Runtime {
                 None
             }
         });
-        let Some(mut registration) = registration else {
+        let Some(registration) = registration else {
             let context_has_other_tool =
                 self.inner
                     .project_host_contexts
@@ -282,13 +282,6 @@ impl Runtime {
                 _ => return Err(RuntimeError::ProjectRootChanged),
             },
         };
-        if bound_project_root.is_some()
-            && let ToolBackend::Skill {
-                project_root: root, ..
-            } = &mut registration.backend
-        {
-            *root = Some((project, project_root.clone()));
-        }
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if call.provider_call_id().is_none()
             || (!is_mcp
@@ -383,6 +376,7 @@ impl Runtime {
             None
         } else {
             let description = if !targetable_tool
+                && registration.skill_user_root.is_none()
                 && matches!(
                     &registration.backend,
                     ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_)
@@ -402,36 +396,6 @@ impl Runtime {
         tool_execution_context.project_root = Some(project_root.clone());
         let outcome = if cancellation.is_cancelled() && !is_mcp {
             ToolOutcome::Cancelled
-        } else if let ToolBackend::Skill {
-            project_root: registered_project_root,
-            user_root,
-        } = &registration.backend
-        {
-            let roster = self.project_roster_internal(project, 1).await?;
-            let project_root = registered_project_root
-                .as_ref()
-                .filter(|(registered_project, _)| *registered_project == project)
-                .map_or(roster.project.root, |(_, root)| root.clone());
-            let arguments = call
-                .arguments()
-                .as_object()
-                .ok_or(RuntimeError::InvalidToolArguments)?;
-            let name = arguments
-                .get("name")
-                .map(|value| {
-                    value
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or(RuntimeError::InvalidToolArguments)
-                })
-                .transpose()?;
-            skill_tool::configured(
-                self,
-                (Some(project), Some(project_root), user_root.clone()),
-                name,
-                cancellation,
-            )
-            .await
         } else if let ToolBackend::Mcp {
             session,
             catalog_revision,

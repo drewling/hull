@@ -227,13 +227,7 @@ fn host_schema(runtime: &Runtime, name: &str) -> Option<ToolSchema> {
                         && matches!(tool.backend, crate::ToolBackend::Host(_)))
                         || (matches!(name, "web_search" | "web_fetch")
                             && matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_)))
-                        || matches!(
-                            tool.backend,
-                            crate::ToolBackend::Skill {
-                                project_root: None,
-                                ..
-                            }
-                        )
+                        || (tool.skill_user_root.is_some() && tool.project_scope().is_none())
                 })
                 .map(|tool| tool.schema().clone())
         })
@@ -419,29 +413,18 @@ async fn execute(
                 .unwrap_or_else(|_| tool_error("tool_failed", "Tool execution failed."))
         }
         "skill" => {
-            let Some(crate::ToolBackend::Skill {
-                project_root: None,
-                user_root,
-            }) = runtime
+            let Some(crate::ToolBackend::Host(tool)) = runtime
                 .inner
                 .tools
                 .get(&(None, "skill".to_owned()))
-                .map(|tool| &tool.backend)
+                .filter(|registration| registration.skill_user_root.is_some())
+                .map(|registration| &registration.backend)
             else {
                 return tool_error("unknown_tool", "skill is unavailable");
             };
-            let name = call
-                .arguments()
-                .get("name")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned);
-            crate::skill_tool::configured(
-                runtime,
-                (None, None, user_root.clone()),
-                name,
-                cancellation,
-            )
-            .await
+            tool.invoke(context, call.clone(), cancellation)
+                .await
+                .unwrap_or_else(|_| tool_error("tool_failed", "Tool execution failed."))
         }
         name => tool_error("unknown_tool", format!("`{name}` is not a Hull lead tool.")),
     }
