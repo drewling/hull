@@ -132,7 +132,7 @@ impl SeatView {
         drop(self.file_request_task.take());
         self.file_viewer = None;
         if let Some(focus) = self.file_viewer_focus.take() {
-            window.focus(&focus, cx);
+            cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
         }
         cx.notify();
     }
@@ -320,10 +320,17 @@ impl SeatView {
                 .into_any_element(),
             FileContent::Markdown(text) => {
                 let weak = self.transcript.downgrade();
+                let base = viewer.path.parent().map(std::path::Path::to_path_buf);
                 gpui_kit::base::text::TextView::markdown("file-viewer-markdown", text.clone())
                     .image_source(crate::transcript::links::suppress_image)
                     .on_link_click(move |url, _, window, cx| {
-                        crate::transcript::links::confirm_link(&weak, url, window, cx)
+                        crate::transcript::links::confirm_link(
+                            &weak,
+                            url,
+                            base.as_deref(),
+                            window,
+                            cx,
+                        )
                     })
                     .selectable(true)
                     .text_size(px(crate::theme::COMPOSER_INPUT_SIZE))

@@ -14,29 +14,46 @@ enum LinkTarget {
 }
 
 fn link_target(value: &str) -> Option<LinkTarget> {
-    let value = without_control_and_bidi(value);
+    if without_control_and_bidi(value) != value {
+        return None;
+    }
     let value = value.trim();
     if value.is_empty() || value.starts_with('#') {
         return None;
     }
     match url::Url::parse(value) {
         Ok(url) if matches!(url.scheme(), "http" | "https") => Some(LinkTarget::Web(url.into())),
-        Ok(url) if url.scheme() == "file" => {
+        Ok(url) if url.scheme() == "file" && valid_escapes(value) => {
             let path = url.to_file_path().ok()?;
-            let path = without_control_and_bidi(path.to_str()?);
-            (!path.is_empty()).then(|| LinkTarget::File(PathBuf::from(path)))
+            let text = path.to_str()?;
+            (without_control_and_bidi(text) == text).then_some(LinkTarget::File(path))
         }
         Ok(_) => None,
-        Err(url::ParseError::RelativeUrlWithoutBase) => {
-            Some(LinkTarget::File(PathBuf::from(value)))
+        Err(url::ParseError::RelativeUrlWithoutBase) if valid_escapes(value) => {
+            let decoded = percent_encoding::percent_decode_str(value)
+                .decode_utf8()
+                .ok()?;
+            (without_control_and_bidi(&decoded) == decoded)
+                .then(|| LinkTarget::File(PathBuf::from(decoded.as_ref())))
         }
         Err(_) => None,
     }
 }
 
+fn valid_escapes(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.iter().enumerate().all(|(index, byte)| {
+        *byte != b'%'
+            || bytes
+                .get(index + 1..index + 3)
+                .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+    })
+}
+
 pub(crate) fn confirm_link(
     weak: &WeakEntity<TranscriptView>,
     value: &str,
+    base: Option<&std::path::Path>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -45,6 +62,11 @@ pub(crate) fn confirm_link(
     };
     let url = match target {
         LinkTarget::File(path) => {
+            let path = if path.is_relative() {
+                base.map_or(path.clone(), |base| base.join(path))
+            } else {
+                path
+            };
             let _ = weak.update(cx, |view, cx| {
                 cx.emit(TranscriptEvent::OpenFileRequested {
                     target: view.target,
@@ -112,14 +134,18 @@ mod tests {
     }
 
     #[test]
-    fn local_link_strips_encoded_and_literal_control_characters() {
+    fn local_link_rejects_controls_and_decodes_relative_paths() {
+        assert_eq!(link_target("file:///tmp/a%0Ab.md"), None);
+        assert_eq!(link_target("docs/a\u{202e}b.md"), None);
+        assert_eq!(link_target("docs/a%20b%0A.md"), None);
+        assert_eq!(link_target("docs/a%ZZ.md"), None);
         assert_eq!(
-            link_target("file:///tmp/a%0Ab.md"),
-            Some(LinkTarget::File(PathBuf::from("/tmp/ab.md")))
+            link_target("docs/a%20b.md"),
+            Some(LinkTarget::File(PathBuf::from("docs/a b.md")))
         );
         assert_eq!(
-            link_target("docs/a\u{202e}b.md"),
-            Some(LinkTarget::File(PathBuf::from("docs/ab.md")))
+            link_target("../a%2Bb.md"),
+            Some(LinkTarget::File(PathBuf::from("../a+b.md")))
         );
     }
 }
