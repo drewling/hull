@@ -258,10 +258,6 @@ async fn cancellation_token_stops_an_admitted_seat_message() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "This regression asserts both queued receipts and proves the provider never sees the cancelled message."
-)]
 #[tokio::test]
 async fn cancellation_token_removes_a_queued_seat_message_before_admission() {
     let root = tempfile::tempdir().unwrap();
