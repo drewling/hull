@@ -28,6 +28,14 @@ pub use routine::{
 };
 pub use work_execution::{WorkExecutionInputPin, WorkExecutionInputV1};
 
+/// A user or seat answer and the wake to create after it is recorded.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnswerDecisionInput {
+    pub answer: DecisionAnswer,
+    pub owner: Option<crate::SeatId>,
+    pub continuation_wake: Option<crate::WakeId>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DecisionRevision, RoutineRevision};

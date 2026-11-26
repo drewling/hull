@@ -5,7 +5,7 @@ use super::{
     DecisionValue, DecisionsView, InboxCountInvalidated, Instant, ProjectLoadError,
     continuation_wake, detail,
 };
-use hull_runtime::AnswerDecisionInput;
+use hull_core::AnswerDecisionInput;
 
 use crate::{
     composer_pill::Listener,
