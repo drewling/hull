@@ -128,14 +128,13 @@ impl SeatView {
         text: String,
         attachment: Option<Arc<PendingAttachment>>,
     ) {
-        self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
+        self.latest_submitted_run = Some(run);
         self.pending_sent_drafts.push(PendingSentDraft {
             target,
             run,
             text,
             attachment,
             schedule: self.project_lead == Some(true) && self.schedule_selected,
-            send_generation: self.composer_send_generation,
             previous_failures: self
                 .failed_sent_drafts
                 .iter()
@@ -159,8 +158,9 @@ impl SeatView {
         };
         let draft = self.pending_sent_drafts.remove(index);
         self.failed_sent_drafts.push((draft, failure));
+        // RunId::new uses process-ordered UUIDv7, so failure order follows submission order.
         self.failed_sent_drafts
-            .sort_by_key(|(draft, _)| draft.send_generation);
+            .sort_by_key(|(draft, _)| draft.run.as_uuid().as_u128());
         if self.failed_sent_drafts.len() > MAX_FAILED_DRAFTS {
             self.failed_sent_drafts.remove(0);
             self.composer_notice =
@@ -184,10 +184,9 @@ impl SeatView {
             Ok(crate::runtime_data::SeatMessageResult::Started(started)) => {
                 if let Some(pending) = self
                     .pending_sent_drafts
-                    .iter_mut()
+                    .iter()
                     .find(|pending| pending.run == run)
                 {
-                    pending.run = started.run;
                     let pending = pending.clone();
                     self.clear_submitted_draft(&pending, cx);
                     self.clear_submitted_attachment(&pending);
@@ -246,7 +245,7 @@ impl SeatView {
 
     pub(super) fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {
         if self.target != pending.target
-            || self.composer_send_generation != pending.send_generation
+            || self.latest_submitted_run != Some(pending.run)
             || self.dictation_active(cx)
             || self.editor.read(cx).value().as_str() != pending.text
         {
@@ -269,7 +268,7 @@ impl SeatView {
 
                 let can_clear = entity.update(cx, |view, cx| {
                     view.target == pending.target
-                        && view.composer_send_generation == pending.send_generation
+                        && view.latest_submitted_run == Some(pending.run)
                         && view.schedule_selected == pending.schedule
                         && !view.dictation_active(cx)
                 });

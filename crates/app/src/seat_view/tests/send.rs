@@ -751,6 +751,18 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         assert_eq!(view.read(cx).editor.read(cx).value(), "original draft");
     });
 
+    let first_run = RunId::new();
+    let second_run = RunId::new();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.record_pending_sent_draft(target, first_run, "first".into(), None);
+            view.record_pending_sent_draft(target, second_run, "second".into(), None);
+            view.record_failed_sent_draft(second_run, "failed".into(), cx);
+            view.record_failed_sent_draft(first_run, "failed".into(), cx);
+            assert_eq!(view.transcript.read(cx).live_failure, Some(first_run));
+        });
+    });
+
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();

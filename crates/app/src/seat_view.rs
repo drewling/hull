@@ -87,7 +87,6 @@ struct PendingSentDraft {
     text: String,
     attachment: Option<Arc<PendingAttachment>>,
     schedule: bool,
-    send_generation: u64,
     previous_failures: Vec<RunId>,
 }
 
@@ -140,7 +139,7 @@ pub(crate) struct SeatView {
     composer_sending: bool,
     project_lead: Option<bool>,
     schedule_selected: bool,
-    composer_send_generation: u64,
+    latest_submitted_run: Option<RunId>,
     pending_sent_drafts: Vec<PendingSentDraft>,
     failed_sent_drafts: Vec<(PendingSentDraft, String)>,
     stop_requested_for: Option<(SeatViewTarget, RunId)>,
@@ -326,7 +325,7 @@ impl SeatView {
         let editor_for_events = editor.clone();
         let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
             InputEvent::Change => {
-                view.composer_send_generation = view.composer_send_generation.wrapping_add(1);
+                view.latest_submitted_run = None;
                 let raw_text = editor_for_events.read(cx).value().clone();
                 if raw_text.is_empty() && view.schedule_selected {
                     view.schedule_selected = false;
@@ -427,7 +426,7 @@ impl SeatView {
             composer_sending: false,
             project_lead: None,
             schedule_selected: initial_draft.schedule,
-            composer_send_generation: 0,
+            latest_submitted_run: None,
             pending_sent_drafts: Vec::new(),
             failed_sent_drafts: Vec::new(),
             stop_requested_for: None,
@@ -497,7 +496,7 @@ impl SeatView {
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
             }
-            self.composer_send_generation = self.composer_send_generation.wrapping_add(1);
+            self.latest_submitted_run = None;
             self.pending_sent_drafts.clear();
             self.failed_sent_drafts.clear();
             self.target = target;
