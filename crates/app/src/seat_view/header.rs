@@ -171,6 +171,15 @@ impl SeatView {
                     div()
                         .relative()
                         .left(px(WORK_PLAN_HORIZONTAL_OFFSET))
+                        .max_h(
+                            window.viewport_size().height
+                                - px(crate::shell::TITLEBAR_HEIGHT
+                                    + HEADER_HEIGHT
+                                    + WORK_PLAN_VERTICAL_GAP
+                                    + spacing::SM),
+                        )
+                        .flex()
+                        .flex_col()
                         .child(open_content.clone())
                 })
                 .on_open_change(move |open, _, cx| {
