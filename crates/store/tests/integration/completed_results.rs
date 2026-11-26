@@ -286,6 +286,23 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         Err(StoreError::WrongOwner)
     ));
     let connection = rusqlite::Connection::open(&database).unwrap();
+    let mut many = vec![evidence[0].clone(); 9];
+    many[8].path = ProjectRelativePath::new("outputs/ninth.json").unwrap();
+    connection
+        .execute(
+            "UPDATE tasks SET outcome_evidence_json=?2 WHERE id=?1",
+            rusqlite::params![task.to_string(), serde_json::to_string(&many).unwrap()],
+        )
+        .unwrap();
+    let ninth = WorkEvidenceArtifactSelection {
+        evidence_index: 8,
+        ..selection
+    };
+    assert!(matches!(
+        store.get_work_evidence_artifact_page_for_user(&[project], ninth, None),
+        Ok(WorkEvidenceArtifactPageAuthorization::Page { artifact, byte_offset: 0, .. })
+            if artifact == many[8]
+    ));
     connection
         .execute(
             "UPDATE tasks SET outcome_revision=outcome_revision+1 WHERE id=?1",
@@ -296,6 +313,21 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         store.get_work_evidence_artifact_page_for_user(&[project], selection, Some(cursor)),
         Err(StoreError::RevisionConflict)
     ));
+    let malformed = serde_json::json!([evidence[0], {"unexpected": true}]);
+    connection
+        .execute(
+            "UPDATE tasks SET outcome_evidence_json=?2 WHERE id=?1",
+            rusqlite::params![task.to_string(), malformed.to_string()],
+        )
+        .unwrap();
+    let current = WorkEvidenceArtifactSelection {
+        outcome_revision: selection.outcome_revision + 1,
+        ..selection
+    };
+    let error = store
+        .get_work_evidence_artifact_page_for_user(&[project], current, None)
+        .unwrap_err();
+    assert!(error.is_kind(&StoreError::MalformedRecord));
 }
 
 #[test]
