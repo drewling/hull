@@ -690,7 +690,7 @@ async fn load_workspace_projects(
 async fn load_project_seat_names(
     data: &RuntimeHostData,
     projects: impl IntoIterator<Item = ProjectId>,
-) -> HashMap<(ProjectId, SeatId), String> {
+) -> HashMap<(ProjectId, SeatId), (String, Option<String>)> {
     let projects = projects.into_iter().collect::<HashSet<_>>();
     let mut names = HashMap::new();
     for project in projects {
@@ -705,7 +705,7 @@ async fn load_project_seat_names(
                 snapshot
                     .seats
                     .into_iter()
-                    .map(|seat| ((project, seat.seat), seat.display_name)),
+                    .map(|seat| ((project, seat.seat), (seat.display_name, seat.icon))),
             );
         }
     }
@@ -715,12 +715,12 @@ async fn load_project_seat_names(
 fn seat_name(
     project: Option<ProjectId>,
     seat: SeatId,
-    names: &HashMap<(ProjectId, SeatId), String>,
+    names: &HashMap<(ProjectId, SeatId), (String, Option<String>)>,
 ) -> &str {
     match project {
         Some(project) => names
             .get(&(project, seat))
-            .map_or("Unknown seat", String::as_str),
+            .map_or("Unknown seat", |(name, _)| name.as_str()),
         None => "Hull",
     }
 }

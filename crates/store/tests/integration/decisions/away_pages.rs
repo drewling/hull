@@ -185,12 +185,17 @@ fn away_briefing_pages_match_the_complete_read_when_rows_are_stable() {
             .iter()
             .any(|entry| entry.task == Some(blocked_during_task))
     );
-    assert!(paged.iter().any(|entry| entry.run == Some(run)));
-    assert!(
-        paged
-            .iter()
-            .any(|entry| entry.decision == Some(answered_id))
-    );
+    let failed_run = paged.iter().find(|entry| entry.run == Some(run)).unwrap();
+    let run_seat = failed_run.seat.as_ref().expect("run owner");
+    assert_eq!(run_seat.id, owner);
+    assert!(!run_seat.assigned);
+    let decision = paged
+        .iter()
+        .find(|entry| entry.decision == Some(answered_id))
+        .unwrap();
+    let requester_seat = decision.seat.as_ref().expect("decision requester");
+    assert_eq!(requester_seat.id, requester);
+    assert!(!requester_seat.assigned);
 }
 
 #[test]

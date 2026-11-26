@@ -110,6 +110,15 @@ pub enum BriefingKind {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BriefingSeat {
+    pub id: crate::SeatId,
+    pub name: String,
+    pub icon: Option<String>,
+    /// True for the current assignee of a carried-over blocked task, not its historical actor.
+    pub assigned: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BriefingItem {
     /// Stable across reloads, including for items captured at the start of an Away interval.
     pub id: String,
@@ -119,6 +128,8 @@ pub struct BriefingItem {
     pub task: Option<TaskId>,
     pub decision: Option<DecisionId>,
     pub run: Option<RunId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<BriefingSeat>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

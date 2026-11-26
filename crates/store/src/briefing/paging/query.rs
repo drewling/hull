@@ -1,4 +1,4 @@
-use hull_core::{BriefingItem, BriefingKind, ProjectId, RunId, TaskId};
+use hull_core::{BriefingItem, BriefingKind, BriefingSeat, ProjectId, RunId, TaskId};
 use rusqlite::{Transaction, params};
 
 use super::{PageEntry, cursor::AwayBriefingCursor};
@@ -30,6 +30,7 @@ pub(super) struct Candidate {
     title: Option<String>,
     reason: Option<String>,
     truncated: Option<bool>,
+    seat: Option<BriefingSeat>,
 }
 
 const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
@@ -43,7 +44,7 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
     SELECT 'activity/'||a.id AS item_id,a.at AS occurred_at,'run' AS source,
            a.id AS activity_id,a.project_id,a.ref_id AS reference,a.kind,
            NULL AS payload_json,r.task_id AS task_id,t.title AS title,
-           NULL AS reason,NULL AS truncated
+           NULL AS reason,NULL AS truncated,r.seat_id AS source_seat,0 AS assigned
     FROM activity a INDEXED BY activity_by_project_id
     JOIN runs r ON r.id=a.ref_id AND r.project_id=a.project_id
     LEFT JOIN tasks t ON t.id=r.task_id AND t.project_id=a.project_id
@@ -52,7 +53,7 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
       AND a.kind IN ('run_failed','run_interrupted')
     UNION ALL
     SELECT 'activity/'||a.id,a.at,'work',a.id,a.project_id,a.ref_id,a.kind,
-           NULL,NULL,NULL,reason.value,COALESCE(truncated.value,0)
+           NULL,NULL,NULL,reason.value,COALESCE(truncated.value,0),a.seat_id,0
     FROM activity a INDEXED BY activity_by_project_id
     LEFT JOIN json_each(a.summary_json) AS reason ON reason.key='reason'
     LEFT JOIN json_each(a.summary_json) AS truncated ON truncated.key='truncated'
@@ -66,19 +67,22 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
       ))
     UNION ALL
     SELECT 'activity/'||a.id,a.at,'decision',a.id,a.project_id,a.ref_id,a.kind,
-           NULL,NULL,NULL,NULL,NULL
+           NULL,NULL,NULL,NULL,NULL,d.requester_seat_id,0
     FROM latest_decision latest
     JOIN activity a ON a.id=latest.id
+    LEFT JOIN decisions d ON d.decision_id=a.ref_id AND d.project_id IS a.project_id
     WHERE a.kind IN ('decision_opened','decision_routed')
        OR (a.kind='decision_answered' AND a.id>?4)
     UNION ALL
     SELECT 'blocked/'||i.id||'/'||task.value,
            i.started_at,'carry',NULL,project.value,
-           task.value,'carry',j.value,NULL,NULL,NULL,NULL
+           task.value,'carry',j.value,NULL,NULL,NULL,NULL,t.owner,1
     FROM away_intervals i
     JOIN json_each(CASE WHEN json_array_length(?1)>0 THEN i.blockers_json ELSE '[]' END) j
     JOIN json_each(j.value) AS project ON project.key='project_id'
     JOIN json_each(j.value) AS task ON task.key='task_id'
+    LEFT JOIN tasks t ON t.id=task.value AND t.project_id=project.value
+        AND t.state='pending' AND t.blocked_reason IS NOT NULL
     WHERE i.id=?3
       AND project.value IN (SELECT value FROM json_each(?1))
       AND NOT EXISTS (
@@ -88,12 +92,16 @@ const CANDIDATE_QUERY: &str = "WITH latest_decision AS (
             AND changed.id>?4 AND changed.id<=?5
             AND changed.kind IN ('work_blocked','work_unblocked','work_completed')
       )
+), page AS MATERIALIZED (
+    SELECT * FROM candidates
+    WHERE (?6 IS NULL OR occurred_at<?6 OR (occurred_at=?6 AND item_id<?7))
+    ORDER BY occurred_at DESC,item_id DESC LIMIT ?8
 )
-SELECT item_id,occurred_at,source,activity_id,project_id,reference,kind,
-       payload_json,task_id,title,reason,truncated
-FROM candidates
-WHERE (?6 IS NULL OR occurred_at<?6 OR (occurred_at=?6 AND item_id<?7))
-ORDER BY occurred_at DESC,item_id DESC LIMIT ?8";
+SELECT c.item_id,c.occurred_at,c.source,c.activity_id,c.project_id,c.reference,c.kind,
+       c.payload_json,c.task_id,c.title,c.reason,c.truncated,s.id,s.name,s.icon,c.assigned
+FROM page c
+LEFT JOIN seats s ON s.id=c.source_seat AND s.project_id IS c.project_id
+ORDER BY c.occurred_at DESC,c.item_id DESC";
 
 pub(super) fn load_candidates(
     transaction: &Transaction<'_>,
@@ -127,6 +135,21 @@ pub(super) fn load_candidates(
                 title: row.get(9)?,
                 reason: row.get(10)?,
                 truncated: row.get(11)?,
+                seat: match row.get::<_, Option<String>>(12)? {
+                    Some(id) => Some(BriefingSeat {
+                        id: parse_id(&id).map_err(|error| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                12,
+                                rusqlite::types::Type::Text,
+                                Box::new(error),
+                            )
+                        })?,
+                        name: row.get(13)?,
+                        icon: row.get(14)?,
+                        assigned: row.get(15)?,
+                    }),
+                    None => None,
+                },
             })
         },
     )?;
@@ -165,6 +188,7 @@ fn hydrate_carry(candidate: Candidate) -> Result<BriefingItem, StoreError> {
         task: Some(snapshot.task_id),
         decision: None,
         run: None,
+        seat: candidate.seat,
         summary: Some(briefing_text(&snapshot.title)),
         detail: None,
         reason: Some(blocker_reason(preview, truncated)),
@@ -191,6 +215,7 @@ fn hydrate_run(candidate: Candidate) -> Result<BriefingItem, StoreError> {
                 .as_deref()
                 .ok_or(StoreError::MalformedRecord)?,
         )?),
+        seat: candidate.seat,
         summary: candidate.title.as_deref().map(briefing_text),
         detail: None,
         reason: None,
@@ -220,6 +245,7 @@ fn hydrate_work(
         )?,
         reason: candidate.reason,
         truncated: candidate.truncated.unwrap_or(false),
+        seat: candidate.seat,
     };
     work_briefing_item(transaction, project, &fact)
 }
@@ -248,6 +274,7 @@ fn hydrate_decision(
         reference,
         snapshot: Box::new(snapshot),
         answer,
+        seat: candidate.seat,
         project,
         start,
     }))
