@@ -110,7 +110,7 @@ impl Store {
             {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
-            if !valid_team_name(&input.name) {
+            if !valid_team_text(&input.name) {
                 return Err(StoreError::InvalidPodName);
             }
             let project_exists: bool = transaction.query_row(
@@ -162,7 +162,7 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_seat_mutation(&transaction, input.project, input.actor, Some((run, seat)))?;
-            if !valid_team_name(&input.name) {
+            if !valid_team_text(&input.name) {
                 return Err(StoreError::InvalidPodName);
             }
             let project_id = input.project.to_string();
@@ -289,7 +289,7 @@ pub(super) fn validate_seat_mutation(
     super::seat_view::ensure_project_active(transaction, project)
 }
 
-pub(super) fn valid_team_name(name: &str) -> bool {
+pub(super) fn valid_team_text(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 128 && !name.chars().any(char::is_control)
 }
 

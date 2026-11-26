@@ -1,4 +1,4 @@
-use super::team_composition::valid_team_name as valid_name;
+use super::team_composition::valid_team_text;
 use super::{
     ContentHash, MissionId, ProjectId, ProjectRelativePath, SeatId, SliceId, Store, StoreError,
     Timestamp, normalize_project_name, parse_id,
@@ -155,11 +155,7 @@ fn validate_definition(input: &ImportProjectDefinition) -> Result<(), StoreError
     }
     let mut seat_ids = HashSet::new();
     for seat in &input.seats {
-        if !seat_ids.insert(seat.id)
-            || !valid_name(&seat.name)
-            || seat.role.trim().is_empty()
-            || seat.role.chars().count() > 128
-            || seat.role.chars().any(char::is_control)
+        if !seat_ids.insert(seat.id) || !valid_team_text(&seat.name) || !valid_team_text(&seat.role)
         {
             return Err(StoreError::InvalidProjectDefinition);
         }
@@ -171,7 +167,9 @@ fn validate_definition(input: &ImportProjectDefinition) -> Result<(), StoreError
     let mut pod_names = HashSet::new();
     let mut assigned_seats = HashSet::new();
     for pod in &input.pods {
-        if !pod_ids.insert(pod.id) || !pod_names.insert(pod.name.as_str()) || !valid_name(&pod.name)
+        if !pod_ids.insert(pod.id)
+            || !pod_names.insert(pod.name.as_str())
+            || !valid_team_text(&pod.name)
         {
             return Err(StoreError::InvalidProjectDefinition);
         }
@@ -184,11 +182,11 @@ fn validate_definition(input: &ImportProjectDefinition) -> Result<(), StoreError
     let mut mission_ids = HashSet::new();
     let mut slice_ids = HashSet::new();
     for mission in &input.missions {
-        if !mission_ids.insert(mission.id) || !valid_name(&mission.name) {
+        if !mission_ids.insert(mission.id) || !valid_team_text(&mission.name) {
             return Err(StoreError::InvalidProjectDefinition);
         }
         for slice in &mission.slices {
-            if !slice_ids.insert(slice.id) || !valid_name(&slice.name) {
+            if !slice_ids.insert(slice.id) || !valid_team_text(&slice.name) {
                 return Err(StoreError::InvalidProjectDefinition);
             }
         }
