@@ -3,6 +3,70 @@ use futures_util::future::{Either, select};
 use std::time::Duration;
 
 #[gpui::test]
+async fn already_open_project_seat_shows_fast_external_run(cx: &mut gpui::TestAppContext) {
+    use hull_core::{ContentBlock, Message, MessageId, Role, TaskId};
+    use hull_runtime::SeatMessageExecution;
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
+        "Fast external reply",
+    )]));
+    let (runtime, data, target, seat, route) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider);
+    let project = target.project.unwrap();
+    let task = TaskId::new();
+    executor
+        .block_on(runtime.create_task(project, task, "External work".into(), target.seat))
+        .unwrap();
+    let host = data.host_data();
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(host, target, Some((data, seat)), window, cx).unwrap(),
+    });
+    let transcript = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        transcript(harness.read(cx).view.read(cx))
+    });
+    window
+        .condition(&transcript, |view, _| {
+            crate::transcript::tests::diagnostic(view, Some("Fast external reply"))
+                .contains("history=Loaded")
+        })
+        .await;
+
+    let run = RunId::new();
+    executor
+        .block_on(runtime.generate(
+            target.seat,
+            SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: None,
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Report".into(),
+                }],
+            )],
+            None,
+        ))
+        .unwrap();
+    window
+        .condition(&transcript, |view, _| {
+            crate::transcript::tests::settled_copy_target(view, "Fast external reply").is_some()
+        })
+        .await;
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "The mounted chat crosses descriptor success, first-page failure and retry."
