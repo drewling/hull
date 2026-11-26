@@ -1,9 +1,11 @@
 use super::merkle::{
-    HashBytes, chunk_count, commitment_root, decode_hash, encode_hash, leaf_hash, node_hash,
+    HashBytes, chunk_count, commitment_root, decode_hash, leaf_hash, node_hash,
     validate_commitment_shape,
 };
 use crate::RuntimeError;
-use hull_core::{ArtifactIntegrityCommitment, ArtifactRef, ProjectRelativePath, RunId};
+use hull_core::{
+    ArtifactIntegrityCommitment, ArtifactRef, ContentHash, ProjectRelativePath, RunId,
+};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
@@ -141,8 +143,7 @@ fn verify_page_root(
     )
     .map_err(|_| RuntimeError::WorkEvidenceArtifactRead)?;
     if tree_root != &header.tree_root
-        || encode_hash(actual_root).map_err(|_| RuntimeError::WorkEvidenceArtifactRead)?
-            != commitment.merkle_root
+        || ContentHash::from_sha256_digest(actual_root) != commitment.merkle_root
     {
         return Err(RuntimeError::WorkEvidenceArtifactRead);
     }
