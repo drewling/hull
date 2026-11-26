@@ -64,6 +64,39 @@ async fn user_confirmed_file_read_resolves_origin_and_reports_real_errors() {
             .unwrap(),
         b"shared"
     );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            scratch.path().join("shared.txt"),
+            project_root.join("link.txt"),
+        )
+        .unwrap();
+        assert_eq!(
+            runtime
+                .read_user_confirmed_file(Some(project), "link.txt".into())
+                .await
+                .unwrap(),
+            b"shared"
+        );
+        let fifo = scratch.path().join("pipe");
+        assert!(
+            std::process::Command::new("/usr/bin/mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            runtime.read_user_confirmed_file(None, fifo),
+        )
+        .await
+        .expect("FIFO read must not block")
+        .unwrap_err();
+        assert!(
+            matches!(error, hull_runtime::RuntimeError::UserFileRead(ref error) if error.kind() == std::io::ErrorKind::InvalidInput)
+        );
+    }
     let missing = runtime
         .read_user_confirmed_file(Some(project), "missing.txt".into())
         .await
