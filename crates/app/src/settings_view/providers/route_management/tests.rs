@@ -130,9 +130,15 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     click_label(&mut window, "Save");
     wait_for_route_management_state(&mut window, &settings, "model selection saves", |view| {
         view.provider_profiles
-            .model_page
+            .data
             .as_ref()
-            .is_some_and(|page| !page.saving && !page.save_error)
+            .and_then(|data| data.current_route_settings().ok())
+            .is_some_and(|settings| {
+                settings
+                    .route_summaries
+                    .iter()
+                    .any(|route| route.id.as_str() == "b" && !route.enabled)
+            })
     })
     .await;
     let saved: serde_json::Value = serde_json::from_slice(
