@@ -178,7 +178,10 @@ impl Runtime {
                 .map_err(|_| "Project context could not be opened.")?;
         }
         let gate = self.project_context_registration_gate(project).await;
-        let _reservation = gate.reserve().await;
+        let _reservation = tokio::select! {
+            reservation = gate.reserve() => reservation,
+            () = cancellation.cancelled() => return Err("MCP update was cancelled before saving.".into()),
+        };
         if cancellation.is_cancelled() {
             return Err("MCP update was cancelled before saving.".into());
         }
@@ -244,11 +247,38 @@ impl Runtime {
                     transport: Some(transport),
                     outcome: crate::ProjectMcpStartupOutcome::Unknown,
                 });
-            let (connected, connection_failures) = crate::tools::connect_mcp_servers(
+            let connect_cancel = tokio_util::sync::CancellationToken::new();
+            let connect = crate::tools::connect_mcp_servers(
                 vec![registration],
                 self.inner.shell_environment.as_ref(),
-            )
-            .await;
+                connect_cancel.clone(),
+            );
+            tokio::pin!(connect);
+            let (mut connected, connection_failures) = tokio::select! {
+                result = &mut connect => result,
+                () = cancellation.cancelled() => {
+                    connect_cancel.cancel();
+                    let result = connect.await;
+                    failures.push(crate::McpServerFailure {
+                        server: name.clone(), reason: "MCP connection was cancelled".into(),
+                    });
+                    result
+                }
+            };
+            if cancellation.is_cancelled() {
+                let sessions = connected
+                    .iter()
+                    .map(|entry| entry.session.clone())
+                    .collect::<Vec<_>>();
+                crate::tools::close_logged(&sessions).await;
+                connected.clear();
+                if failures.is_empty() {
+                    failures.push(crate::McpServerFailure {
+                        server: name.clone(),
+                        reason: "MCP connection was cancelled".into(),
+                    });
+                }
+            }
             failures.extend(connection_failures.into_iter().map(|(_, failure)| failure));
             let (sessions, registration_failures) = self
                 .register_connected_mcp_tools(
@@ -439,6 +469,7 @@ impl Runtime {
         let (connected, connection_failures) = crate::tools::connect_mcp_servers(
             loaded.registrations,
             self.inner.shell_environment.as_ref(),
+            tokio_util::sync::CancellationToken::new(),
         )
         .await;
         for (_, failure) in &connection_failures {
