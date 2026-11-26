@@ -174,17 +174,6 @@ impl RuntimeTool for TodoTool {
         call: ToolCall,
         cancellation: CancellationToken,
     ) -> ToolFuture<'_> {
-        self.invoke_inner(context, call, cancellation)
-    }
-}
-
-impl TodoTool {
-    fn invoke_inner(
-        &self,
-        context: ToolExecutionContext,
-        call: ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolFuture<'_> {
         let store_available = match self.store.lock() {
             Ok(store) => store.is_some(),
             Err(error) => {
