@@ -152,10 +152,11 @@ fn render_tool_call_card(
             })
     };
     let mut card = div().w_full().py(px(crate::theme::spacing::XS));
-    card = if collapsed_success {
+    card = if collapsed_success || message_success {
         card.px(px(crate::theme::spacing::XS))
             .flex()
-            .justify_center()
+            .flex_col()
+            .items_center()
     } else {
         card.px(px(crate::theme::spacing::MD))
     };
