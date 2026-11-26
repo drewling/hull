@@ -1,12 +1,12 @@
 use crate::provider_usage::ResponseSource;
-use crate::{AttemptId, Provider, Route, RunId, Runtime, RuntimeError};
-use hull_core::{Message, ProjectId, SeatId, ToolSchema};
+use crate::{AttemptId, Provider, Route, Runtime, RuntimeError};
+use hull_core::{Message, RunContext, ToolSchema};
 use hull_providers::ProviderEffort;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ProviderCallInput<'a> {
-    pub(super) run: RunId,
+    pub(super) context: &'a RunContext,
     pub(super) attempt: AttemptId,
     pub(super) route: &'a Route,
     pub(super) adapter: &'a Arc<dyn Provider>,
@@ -15,8 +15,6 @@ pub(super) struct ProviderCallInput<'a> {
     pub(super) max_output_tokens: Option<u32>,
     pub(super) effort: Option<ProviderEffort>,
     pub(super) cancellation: &'a CancellationToken,
-    pub(super) project: Option<ProjectId>,
-    pub(super) owner: SeatId,
     pub(super) call_kind: super::turn_loop::CallKind,
     pub(super) completed_landing: bool,
     pub(super) usage_source: ResponseSource<'a>,
@@ -44,7 +42,7 @@ pub(super) async fn run(
 ) -> ProviderCallOutcome {
     let turn = runtime
         .run_provider(
-            input.run,
+            input.context.run,
             input.attempt,
             input.route.clone(),
             input.adapter.clone(),
@@ -55,8 +53,8 @@ pub(super) async fn run(
             input.cancellation.clone(),
             true,
             crate::provider_dispatch::ProviderDispatchContext::Store {
-                project: input.project,
-                owner: input.owner,
+                project: input.context.project(),
+                owner: input.context.owner,
             },
             input.call_kind != super::turn_loop::CallKind::Landing,
             None,
