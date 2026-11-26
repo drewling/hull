@@ -70,6 +70,24 @@ impl Store {
         })
     }
 
+    /// Reads the stored root for one project.
+    ///
+    /// # Errors
+    /// Returns an error if the project does not exist or the Store cannot be read.
+    pub fn project_root(&self, project: ProjectId) -> Result<PathBuf, StoreError> {
+        self.with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT root FROM projects WHERE id=?1",
+                    [project.to_string()],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .map(PathBuf::from)
+                .ok_or(StoreError::ProjectNotFound)
+        })
+    }
+
     /// Reads a bounded project list in active-first, persisted order.
     ///
     /// # Errors
