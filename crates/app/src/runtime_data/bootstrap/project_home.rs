@@ -6,8 +6,7 @@ use super::{
 };
 use hull_core::{
     ProjectCompletedWorkItem, ProjectId, ProjectTaskTitleCursor, ProjectTaskTitlePage,
-    SeatViewSnapshot, WorkEvidenceArtifactCursor, WorkEvidenceArtifactSelection, WorkOutcomeCursor,
-    WorkOutcomePage,
+    SeatViewSnapshot, WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomePage,
 };
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::ProjectActiveWorkSnapshot;
@@ -132,11 +131,10 @@ impl RuntimeProjectData {
     }
 
     /// Reads one authenticated page of a specific completed-work evidence artifact.
-    pub async fn work_evidence_artifact_page(
+    pub async fn work_evidence_text(
         &self,
         selection: WorkEvidenceArtifactSelection,
-        cursor: Option<WorkEvidenceArtifactCursor>,
-    ) -> Result<hull_runtime::WorkEvidenceArtifactRead, ProjectLoadError> {
+    ) -> Result<(Option<String>, String), ProjectLoadError> {
         let guard = self
             .tracker
             .begin_operation()
@@ -149,7 +147,7 @@ impl RuntimeProjectData {
                 let context = DecisionReadContext::for_local_user(vec![project])
                     .map_err(ProjectLoadError::from)?;
                 runtime
-                    .work_evidence_artifact_page_for_user(&context, selection, cursor)
+                    .work_evidence_text_for_user(&context, selection)
                     .await
                     .map_err(ProjectLoadError::from)
             })

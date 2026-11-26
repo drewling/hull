@@ -1,5 +1,5 @@
 use super::super::OutcomeContinuation;
-use super::{CompletedResults, ContinuationError, OutcomeContentState};
+use super::{CompletedResults, ContinuationError};
 use crate::theme::ActiveHullTheme as _;
 use gpui::{IntoElement, ParentElement, Styled, div, px};
 use hull_core::ProjectCompletedWorkItem;
@@ -17,10 +17,6 @@ pub(in crate::shell) fn render_outcome_status(
         Some(ContinuationError::Request) => {
             Some("Couldn't load the next outcome page. Loaded text is preserved.")
         }
-        None if detail.next.is_some() => Some("More outcome pages are available."),
-        None if detail.content == OutcomeContentState::Loaded => {
-            Some("Outcome pages are fully loaded.")
-        }
         None => None,
     };
     let mut status = div().flex().flex_col().gap(px(crate::shell::spacing::XXXS));
@@ -36,22 +32,11 @@ pub(in crate::shell) fn render_outcome_status(
                 .child(message),
         );
     }
-    if let Some(total) = detail.total_evidence {
-        status = status.child(
-            div()
-                .text_size(px(crate::shell::META_SIZE))
-                .text_color(theme.text_muted)
-                .child(format!(
-                    "Evidence references loaded: {} of {total}.",
-                    detail.evidence.len()
-                )),
-        );
-    }
-    for evidence_index in 0..detail.evidence.len() {
-        let Ok(evidence_index) = u64::try_from(evidence_index) else {
+    for (index, artifact) in detail.evidence.iter().enumerate() {
+        let Ok(index) = u64::try_from(index) else {
             continue;
         };
-        status = status.child(model.render_evidence_reference(item, evidence_index, shell, cx));
+        status = status.child(model.render_evidence_reference(item, (index, artifact), shell, cx));
     }
     status.into_any_element()
 }

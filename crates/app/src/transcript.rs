@@ -6,6 +6,7 @@ mod find;
 mod history;
 mod navigator;
 mod presentation;
+pub(crate) use presentation::without_control_and_bidi;
 mod questions;
 mod scroll_motion;
 #[cfg(test)]
