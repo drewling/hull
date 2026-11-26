@@ -46,32 +46,6 @@ struct SeatMessageCancellation {
     finished: CancellationToken,
 }
 
-/// Result of a seat-message send.
-pub enum SeatMessageDelivery {
-    Submitted {
-        run: RunId,
-        handle: RunHandle,
-    },
-    Queued {
-        run: RunId,
-        task: Option<TaskId>,
-        handle: RunHandle,
-    },
-}
-
-impl SeatMessageDelivery {
-    /// Waits until this request is admitted and its run finishes.
-    ///
-    /// # Errors
-    /// Returns an error if admission, generation, or completion observation fails.
-    pub async fn wait_for_completion(self) -> Result<(), RuntimeError> {
-        let handle = match self {
-            Self::Submitted { handle, .. } | Self::Queued { handle, .. } => handle,
-        };
-        handle.wait_for_completion().await
-    }
-}
-
 impl Runtime {
     /// Sends a seat message whose cancellation is owned by the Runtime after registration.
     ///
@@ -85,7 +59,7 @@ impl Runtime {
         &self,
         input: DeliverSeatMessageInput,
         cancellation: CancellationToken,
-    ) -> Result<SeatMessageDelivery, RuntimeError> {
+    ) -> Result<RunHandle, RuntimeError> {
         if cancellation.is_cancelled() {
             return Err(hull_providers::ProviderError::Cancelled.into());
         }
@@ -101,7 +75,7 @@ impl Runtime {
         &self,
         input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
-    ) -> Result<SeatMessageDelivery, RuntimeError> {
+    ) -> Result<RunHandle, RuntimeError> {
         self.send_to_seat_with_pending_and_cancellation(input, pending_message, None)
             .await
     }
@@ -111,7 +85,7 @@ impl Runtime {
         mut input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
         cancellation: Option<SeatMessageCancellation>,
-    ) -> Result<SeatMessageDelivery, RuntimeError> {
+    ) -> Result<RunHandle, RuntimeError> {
         let project = input.project();
         if project.is_none() != (input.seat == self.hull_seat_id())
             || input.message.role() != Role::User
@@ -235,7 +209,7 @@ impl Runtime {
         mut input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
         cancellation: Option<SeatMessageCancellation>,
-    ) -> Result<SeatMessageDelivery, RuntimeError> {
+    ) -> Result<RunHandle, RuntimeError> {
         let operation = self.begin_public_operation()?;
         input.execution.max_output_tokens = None;
         let run = input.execution.run;
@@ -273,10 +247,9 @@ impl Runtime {
         pending_message: &mut Option<hull_store::PendingMessage>,
         cancellation: &mut Option<SeatMessageCancellation>,
         operation: &tokio_util::task::task_tracker::TaskTrackerToken,
-    ) -> Result<Option<SeatMessageDelivery>, RuntimeError> {
+    ) -> Result<Option<RunHandle>, RuntimeError> {
         let input_ref = input.as_ref().ok_or(RuntimeError::StoreWorkerFailed)?;
         let run = input_ref.execution.run;
-        let task = input_ref.execution.work.map(|(_, task)| task);
         let key = (input_ref.project(), input_ref.seat);
         let active = self
             .inner
@@ -332,14 +305,10 @@ impl Runtime {
                 runtime.drain_queued_seat_messages(key).await;
             });
         }
-        Ok(Some(SeatMessageDelivery::Queued {
-            run,
-            task,
-            handle: RunHandle {
-                admitted: started_receiver,
-                completion: completion_receiver,
-                deltas: provisional_receiver,
-            },
+        Ok(Some(RunHandle {
+            admitted: started_receiver,
+            completion: completion_receiver,
+            deltas: provisional_receiver,
         }))
     }
 
@@ -349,8 +318,7 @@ impl Runtime {
         pending_message: Option<hull_store::PendingMessage>,
         cancellation_finished: Option<DropGuard>,
         operation: tokio_util::task::task_tracker::TaskTrackerToken,
-    ) -> Result<SeatMessageDelivery, RuntimeError> {
-        let run = input.execution.run;
+    ) -> Result<RunHandle, RuntimeError> {
         let (started, started_receiver) = oneshot::channel();
         let (completion, completion_receiver) = oneshot::channel();
         let (provisional_events, provisional_receiver) = mpsc::channel(64);
@@ -386,13 +354,10 @@ impl Runtime {
         if continue_in_background {
             tokio::spawn(generation);
         }
-        Ok(SeatMessageDelivery::Submitted {
-            run,
-            handle: RunHandle {
-                admitted: started_receiver,
-                completion: completion_receiver,
-                deltas: provisional_receiver,
-            },
+        Ok(RunHandle {
+            admitted: started_receiver,
+            completion: completion_receiver,
+            deltas: provisional_receiver,
         })
     }
 

@@ -230,14 +230,7 @@ async fn cancellation_token_stops_an_admitted_seat_message() {
         .send_to_seat_with_cancellation(message(runtime.hull_seat_id(), run), cancellation.clone())
         .await
         .unwrap();
-    let (started, completion) = match delivery {
-        hull_runtime::SeatMessageDelivery::Submitted { handle, .. } => {
-            (handle.admitted, handle.completion)
-        }
-        hull_runtime::SeatMessageDelivery::Queued { .. } => {
-            panic!("idle seat send should be submitted")
-        }
-    };
+    let (started, completion) = (delivery.admitted, delivery.completion);
     let admitted = tokio::time::timeout(std::time::Duration::from_secs(10), started)
         .await
         .unwrap()
@@ -265,10 +258,6 @@ async fn cancellation_token_stops_an_admitted_seat_message() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "This regression asserts both queued receipts and proves the provider never sees the cancelled message."
-)]
 #[tokio::test]
 async fn cancellation_token_removes_a_queued_seat_message_before_admission() {
     let root = tempfile::tempdir().unwrap();
@@ -300,14 +289,7 @@ async fn cancellation_token_removes_a_queued_seat_message_before_admission() {
         )
         .await
         .unwrap();
-    let (started, completion) = match queued {
-        hull_runtime::SeatMessageDelivery::Queued { handle, .. } => {
-            (handle.admitted, handle.completion)
-        }
-        hull_runtime::SeatMessageDelivery::Submitted { .. } => {
-            panic!("send behind an active turn should be queued")
-        }
-    };
+    let (started, completion) = (queued.admitted, queued.completion);
     cancellation.cancel();
     assert!(matches!(
         tokio::time::timeout(std::time::Duration::from_secs(10), started)
@@ -448,16 +430,13 @@ async fn shutdown_drains_a_seat_message_queued_before_shutdown() {
         .unwrap();
 
     let second = RunId::new();
-    let hull_runtime::SeatMessageDelivery::Queued { handle, .. } = runtime
+    let handle = runtime
         .send_to_seat_with_cancellation(
             message(runtime.hull_seat_id(), second),
             tokio_util::sync::CancellationToken::new(),
         )
         .await
-        .unwrap()
-    else {
-        panic!("second same-seat message should wait behind the active run");
-    };
+        .unwrap();
     let second_started = handle.admitted;
     let second_completion = handle.completion;
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
@@ -518,20 +497,13 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
     let mut admitted = runtime.subscribe_run_admitted();
     let run = RunId::new();
 
-    let hull_runtime::SeatMessageDelivery::Submitted {
-        run: submitted_run,
-        mut handle,
-    } = runtime
+    let mut handle = runtime
         .send_to_seat_with_cancellation(
             message(runtime.hull_seat_id(), run),
             tokio_util::sync::CancellationToken::new(),
         )
         .await
-        .unwrap()
-    else {
-        panic!("an idle Hull seat should submit directly");
-    };
-    assert_eq!(submitted_run, run);
+        .unwrap();
     let started = handle.admitted;
     let mut completion = handle.completion;
     let receipt = tokio::time::timeout(std::time::Duration::from_secs(10), started)
