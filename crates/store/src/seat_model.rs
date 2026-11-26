@@ -71,7 +71,6 @@ impl Store {
                 selection.revision,
                 selection.current.as_ref(),
                 selection.pending.as_ref(),
-                false,
             )?;
             transaction.commit()?;
             Ok(selection)
@@ -216,7 +215,7 @@ pub(super) fn validate_and_apply_admission(
         .revision
         .checked_add(1)
         .ok_or(StoreError::MalformedRecord)?;
-    persist_selection(transaction, seat, revision, Some(&selected), None, false)?;
+    persist_selection(transaction, seat, revision, Some(&selected), None)?;
     Ok(())
 }
 
@@ -242,31 +241,24 @@ pub(super) fn seat_has_active_work(
         .map_err(StoreError::from)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The selection fields are committed together within the caller's transaction."
-)]
 pub(super) fn persist_selection(
     transaction: &Transaction<'_>,
     seat: SeatId,
     revision: u64,
     current: Option<&SeatModelRoute>,
     pending: Option<&SeatModelRoute>,
-    pending_failed: bool,
 ) -> Result<(), StoreError> {
     let current_json = current.map(serde_json::to_string).transpose()?;
     let pending_json = pending.map(serde_json::to_string).transpose()?;
-    let outcome_text = pending_failed.then_some("failed");
     transaction.execute(
         "UPDATE seats SET model_route_current_json=?2,model_route_pending_json=?3,
-         model_route_revision=?4,model_route_outcome=?5 WHERE id=?1",
+         model_route_revision=?4,model_route_outcome=NULL WHERE id=?1",
         params![
             seat.to_string(),
             current_json,
             pending_json,
             i64::try_from(revision)
                 .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-            outcome_text,
         ],
     )?;
     Ok(())
