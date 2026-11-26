@@ -111,15 +111,15 @@ pub(super) fn validate_evidence_obligation(
     transaction: &Transaction<'_>,
     task: TaskId,
     owner: SeatId,
-) -> Result<(), StoreError> {
-    let row: Option<(String, String, Option<String>)> = transaction
+) -> Result<(bool, bool), StoreError> {
+    let row: Option<(String, String, Option<String>, bool, bool)> = transaction
         .query_row(
-            "SELECT owner,state,blocked_reason FROM tasks WHERE id=?1",
+            "SELECT owner,state,blocked_reason,outcome_revision IS NOT NULL,cancellation_revision IS NOT NULL FROM tasks WHERE id=?1",
             [task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .optional()?;
-    let Some((owner_text, state, blocked_reason)) = row else {
+    let Some((owner_text, state, blocked_reason, completed, cancelled)) = row else {
         return Err(StoreError::TaskNotFound);
     };
     if parse_id::<SeatId>(&owner_text)? != owner {
@@ -131,7 +131,7 @@ pub(super) fn validate_evidence_obligation(
     if blocked_reason.is_some() {
         return Err(StoreError::WorkBlocked);
     }
-    Ok(())
+    Ok((completed, cancelled))
 }
 
 pub(super) fn increment_work_revision(
