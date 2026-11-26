@@ -3,9 +3,7 @@ use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::{h_flex, tooltip::Tooltip};
-use hull_core::RoutineId;
-
-use super::super::ROUTINE_SEAT_MAX_WIDTH;
+use hull_core::{RoutineId, SeatId};
 
 pub(super) struct RoutineRowContent {
     pub(super) title: gpui::AnyElement,
@@ -16,102 +14,84 @@ pub(super) struct RoutineRowContent {
     pub(super) actions: gpui::AnyElement,
 }
 
-pub(super) fn compact_routine_row_content(content: RoutineRowContent) -> gpui::AnyElement {
-    div()
+pub(super) fn routine_row_content(content: RoutineRowContent) -> gpui::AnyElement {
+    h_flex()
         .w_full()
         .min_w_0()
-        .flex()
-        .flex_col()
         .items_start()
         .gap(px(spacing::XS))
         .child(
-            h_flex()
-                .w_full()
+            div()
+                .flex_1()
                 .min_w_0()
-                .items_center()
-                .gap(px(spacing::XS))
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XXS + spacing::XXXS))
                 .child(content.title)
-                .child(content.actions),
+                .child(content.schedule)
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(spacing::XS))
+                        .child(content.status)
+                        .child(content.next),
+                )
+                .child(content.last_run),
         )
         .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap(px(spacing::XS))
-                .child(content.schedule)
-                .child(content.status)
-                .child(content.next),
+            div()
+                .flex_shrink_0()
+                .mt(px(spacing::XXS))
+                .child(content.actions),
         )
-        .child(content.last_run)
         .into_any_element()
 }
 
 pub(super) fn render_schedule_and_seat(
     schedule: String,
     seat: String,
+    seat_id: SeatId,
     routine_id: RoutineId,
     cx: &gpui::App,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
     let full_schedule = schedule.clone();
+    let (path, tone) = crate::seat_symbol::seat_symbol(seat_id);
     h_flex()
         .min_w_0()
-        .flex_1()
-        .gap(px(spacing::XS))
+        .flex_wrap()
+        .items_center()
+        .gap(px(spacing::XS - spacing::XXXS))
         .child(
             div()
                 .id(format!("routine-schedule-{routine_id}"))
                 .min_w_0()
-                .truncate()
                 .text_size(px(crate::theme::META_SIZE))
                 .text_color(theme.text_muted)
                 .child(schedule)
                 .tooltip(move |window, cx| Tooltip::new(full_schedule.clone()).build(window, cx)),
         )
         .child(
-            div()
-                .flex_shrink_0()
-                .text_color(theme.text_faint)
-                .child("·"),
-        )
-        .child(
-            div()
-                .id(format!("routine-seat-{routine_id}"))
-                .max_w(px(ROUTINE_SEAT_MAX_WIDTH))
-                .min_w_0()
-                .truncate()
-                .text_size(px(crate::theme::META_SIZE))
-                .text_color(theme.text_muted)
-                .child(seat.clone())
-                .tooltip(move |window, cx| Tooltip::new(seat.clone()).build(window, cx)),
-        )
-}
-
-pub(super) fn wide_routine_row_content(content: RoutineRowContent) -> gpui::AnyElement {
-    div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap(px(spacing::SM))
-        .child(content.title)
-        .child(content.schedule)
-        .child(
             h_flex()
-                .flex_shrink_0()
+                .min_w_0()
                 .items_center()
-                .gap(px(spacing::XS))
+                .gap(px(spacing::XXS + spacing::XXXS))
                 .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .gap(px(spacing::XS))
-                        .child(content.status)
-                        .child(content.next)
-                        .child(content.last_run),
+                    gpui::svg()
+                        .path(path)
+                        .size(px(crate::theme::INLINE_ICON_SIZE))
+                        .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
                 )
-                .child(content.actions),
+                .child(
+                    div()
+                        .id(format!("routine-seat-{routine_id}"))
+                        .min_w_0()
+                        .text_size(px(crate::theme::META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(seat.clone())
+                        .tooltip(move |window, cx| Tooltip::new(seat.clone()).build(window, cx)),
+                ),
         )
-        .into_any_element()
 }
