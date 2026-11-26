@@ -100,7 +100,7 @@ async fn scripted_runtime(
             name: "scripted".into(),
             adapter: provider,
         }],
-        vec![ToolRegistration::project_shell()],
+        vec![ToolRegistration::project_shell(project)],
         Some(environment),
     )
     .unwrap();

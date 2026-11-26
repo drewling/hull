@@ -1,7 +1,6 @@
 mod mcp;
 mod validation;
 
-use super::project_shell::validate_project_shell_arguments;
 use super::{
     NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext, ToolFailure,
     tool_outcome_class,
@@ -232,7 +231,7 @@ impl Runtime {
                         "project.glob" => {
                             Some(crate::ToolRegistration::project_glob(project, root))
                         }
-                        "shell" => Some(crate::ToolRegistration::project_shell()),
+                        "shell" => Some(crate::ToolRegistration::project_shell(project)),
                         _ => None,
                     })
             } else {
@@ -350,7 +349,7 @@ impl Runtime {
         }
         if (targetable_tool && call.arguments().get("project_id") != target_argument.as_ref())
             || (targeted_project.is_some()
-                && !((matches!(
+                && !(matches!(
                     call.name(),
                     "project.glob"
                         | "project.grep"
@@ -358,8 +357,8 @@ impl Runtime {
                         | "project.write_file"
                         | "project.edit"
                         | "project.apply_patch"
-                ) && matches!(&registration.backend, ToolBackend::Host(tool) if tool.project_scope() == Some(project)))
-                    || matches!(&registration.backend, ToolBackend::ProjectShell)))
+                        | "shell"
+                ) && matches!(&registration.backend, ToolBackend::Host(tool) if tool.project_scope() == Some(project))))
         {
             return not_dispatched(
                 &call,
@@ -383,28 +382,6 @@ impl Runtime {
             }
             return Err(error);
         }
-        let project_shell_root = if matches!(&registration.backend, ToolBackend::ProjectShell)
-            && matches!(
-                call.arguments()
-                    .get("action")
-                    .and_then(serde_json::Value::as_str),
-                None | Some("run" | "start")
-            ) {
-            let working_directory = if context.project() == Some(project) {
-                self.resolved_seat_working_directory(
-                    project,
-                    context.owner,
-                    Some(project_root.as_path()),
-                )
-                .await?
-            } else {
-                None
-            };
-            Some(working_directory.unwrap_or_else(|| project_root.clone()))
-        } else {
-            None
-        };
-
         if cancellation.is_cancelled() {
             return not_dispatched(&call, ToolOutcome::Cancelled);
         }
@@ -420,6 +397,7 @@ impl Runtime {
                     | "project.write_file"
                     | "project.edit"
                     | "project.apply_patch"
+                    | "shell"
             ) && matches!(
                 &registration.backend,
                 ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_)
@@ -484,23 +462,6 @@ impl Runtime {
                         name.as_deref(),
                     ))
                 }),
-            )
-            .await
-        } else if matches!(&registration.backend, ToolBackend::ProjectShell) {
-            let authority = if targeted_project.is_some() {
-                super::bounded_process::ProcessAuthority::TargetedProject {
-                    source: context.project(),
-                    run: context.run,
-                    owner: context.owner,
-                }
-            } else {
-                super::bounded_process::ProcessAuthority::Project(project)
-            };
-            self.execute_project_shell(
-                (project_shell_root, project, authority),
-                context,
-                &call,
-                cancellation,
             )
             .await
         } else if let ToolBackend::Mcp {

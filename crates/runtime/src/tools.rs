@@ -58,7 +58,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
 ) -> Vec<ToolRegistration> {
     let [search, fetch] = shared_web;
     let mut tools = vec![
-        ToolRegistration::project_shell(),
+        ToolRegistration::project_shell(project),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
         ToolRegistration::project_set_working_directory(project),
@@ -613,6 +613,81 @@ impl RuntimeTool for UpdateInstructionsTool {
                 cancellation,
             )
             .await)
+        })
+    }
+}
+
+struct ShellTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for ShellTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let target = call
+            .arguments()
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        (context.project() == Some(self.project) || target == Some(self.project))
+            && crate::project_shell::validate_project_shell_arguments(call.arguments()).is_ok()
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            let action = call
+                .arguments()
+                .get("action")
+                .and_then(serde_json::Value::as_str);
+            let working_root = if matches!(action, None | Some("run" | "start")) {
+                let working_directory = if context.run.project() == Some(self.project) {
+                    context
+                        .runtime
+                        .resolved_seat_working_directory(
+                            self.project,
+                            context.run.owner,
+                            Some(root.as_path()),
+                        )
+                        .await
+                        .map_err(|_| ToolFailure)?
+                } else {
+                    None
+                };
+                Some(working_directory.unwrap_or(root))
+            } else {
+                None
+            };
+            let authority = if call.arguments().get("project_id").is_some() {
+                crate::bounded_process::ProcessAuthority::TargetedProject {
+                    source: context.run.project(),
+                    run: context.run.run,
+                    owner: context.run.owner,
+                }
+            } else {
+                crate::bounded_process::ProcessAuthority::Project(self.project)
+            };
+            Ok(context
+                .runtime
+                .execute_project_shell(
+                    (working_root, self.project, authority),
+                    &context.run,
+                    &call,
+                    cancellation,
+                )
+                .await)
         })
     }
 }
@@ -1200,7 +1275,6 @@ pub(crate) enum ToolBackend {
     Host(Arc<dyn RuntimeTool>),
     BuiltinWeb(Arc<dyn RuntimeTool>),
     GitHubSkillInstall,
-    ProjectShell,
     ProjectCreateSeat {
         project: ProjectId,
     },
@@ -1242,7 +1316,7 @@ impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
             ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => tool.project_scope(),
-            ToolBackend::ProjectShell | ToolBackend::GitHubSkillInstall => None,
+            ToolBackend::GitHubSkillInstall => None,
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
             }
@@ -1307,7 +1381,7 @@ impl ToolRegistration {
     /// The shell command is provided by the model and is not subject to the fixed-executable
     /// argument restrictions of [`Self::bounded_process`].
     #[must_use]
-    pub fn project_shell() -> Self {
+    pub fn project_shell(project: ProjectId) -> Self {
         let schema = schema(
             "shell",
             serde_json::json!({
@@ -1335,10 +1409,7 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectShell,
-            schema,
-        }
+        Self::new(Arc::new(ShellTool { project, schema }))
     }
 
     /// Registers an explicit, read-only skill loader for the current project and user roots.
