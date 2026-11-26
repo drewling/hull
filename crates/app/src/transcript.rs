@@ -724,6 +724,12 @@ impl TranscriptView {
     ) {
         self.stream_task = Some(cx.spawn(async move |this, cx| {
             let per_run_stream = provisional.is_per_run();
+            if !per_run_stream {
+                this.update(cx, |this, cx| {
+                    this.recover_after_stream_lag(target, run, cx)
+                })
+                .ok();
+            }
             let mut provisional_closed = false;
             loop {
                 // Completion is terminal; settle published provisional state before refreshing rows.
@@ -884,6 +890,17 @@ impl TranscriptView {
         if self.target != target || self.run != Some(run) {
             return;
         }
+        if let Some(snapshot) = self.data.runtime.live_response(run) {
+            self.provisional_attempt = Some(snapshot.attempt);
+            self.provisional_sequence = snapshot.sequence;
+            self.active_run_waiting = snapshot.text.is_empty();
+            self.provisional_text = snapshot.text;
+            self.set_context_usage(snapshot.context_usage.unwrap_or_default(), cx);
+            self.remeasure_provisional_row();
+            self.refresh_run_content(run, cx);
+            cx.notify();
+            return;
+        }
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
         self.provisional_text.clear();
         self.remeasure_provisional_row();
@@ -994,34 +1011,6 @@ fn selection_matches(
     }
 }
 
-enum ProvisionalStreamTransition {
-    Ignore,
-    Append {
-        reset_text: bool,
-        reset_sequence: bool,
-    },
-}
-
-fn provisional_stream_transition(
-    event_run_matches: bool,
-    active_attempt: Option<AttemptId>,
-    displayed_attempt: Option<AttemptId>,
-    last_sequence: u64,
-    event_attempt: AttemptId,
-    event_sequence: u64,
-) -> ProvisionalStreamTransition {
-    if !event_run_matches || active_attempt.is_some_and(|active| active != event_attempt) {
-        return ProvisionalStreamTransition::Ignore;
-    }
-
-    let attempt_changed = displayed_attempt != Some(event_attempt);
-    let provider_call_restarted = !attempt_changed && event_sequence <= last_sequence;
-    ProvisionalStreamTransition::Append {
-        reset_text: attempt_changed,
-        reset_sequence: attempt_changed || provider_call_restarted,
-    }
-}
-
 #[derive(Clone, Copy)]
 struct ProvisionalOutputEvent<'a> {
     run_matches: bool,
@@ -1037,31 +1026,18 @@ fn append_provisional_output(
     last_sequence: &mut u64,
     event: ProvisionalOutputEvent<'_>,
 ) -> bool {
-    let ProvisionalStreamTransition::Append {
-        reset_text,
-        reset_sequence,
-    } = provisional_stream_transition(
-        event.run_matches,
-        event.active_attempt,
-        *displayed_attempt,
-        *last_sequence,
-        event.attempt,
-        event.sequence,
-    )
-    else {
+    if !event.run_matches
+        || event
+            .active_attempt
+            .is_some_and(|active| active != event.attempt)
+        || event.sequence <= *last_sequence
+    {
         return false;
-    };
-
-    if reset_text {
+    }
+    if *displayed_attempt != Some(event.attempt) {
         text.clear();
     }
-    if reset_sequence {
-        *last_sequence = 0;
-    }
     *displayed_attempt = Some(event.attempt);
-    if event.sequence <= *last_sequence {
-        return false;
-    }
     *last_sequence = event.sequence;
     text.push_str(event.delta);
     true
@@ -1070,14 +1046,12 @@ fn append_provisional_output(
 fn apply_activity_attempt_change(
     text: &mut String,
     displayed_attempt: &mut Option<AttemptId>,
-    last_sequence: &mut u64,
     active_attempt: AttemptId,
 ) {
     if *displayed_attempt != Some(active_attempt) {
         text.clear();
     }
     *displayed_attempt = Some(active_attempt);
-    *last_sequence = 0;
 }
 
 fn transcript_error_copy(error: &ProjectLoadError) -> &'static str {

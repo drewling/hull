@@ -69,8 +69,9 @@ async fn streamed_response_stays_visible_until_durable_completion(
     let (view, window) = test_cx.add_window_view(|window, cx| {
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
+    let run = RunId::new();
     let result = data
-        .send_seat_message(target, None, "hello".to_owned(), RunId::new(), None)
+        .send_seat_message(target, None, "hello".to_owned(), run, None)
         .await
         .unwrap();
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {
@@ -82,6 +83,38 @@ async fn streamed_response_stays_visible_until_durable_completion(
             view.provisional_text == "streamed answer" && !view.rows.is_empty()
         })
         .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.provisional_text.clear();
+            view.recover_after_stream_lag(target, run, cx);
+            assert_eq!(view.provisional_text, "streamed answer");
+            let sequence = view.provisional_sequence;
+            let attempt = view.provisional_attempt.unwrap();
+            let queued = ProvisionalOutput {
+                run,
+                attempt,
+                sequence,
+                text: "streamed answer".into(),
+                context_usage: None,
+            };
+            view.apply_provisional_event(target, run, true, Some(attempt), &queued, cx);
+            assert_eq!(view.provisional_text, "streamed answer");
+            let newer_attempt = attempt.next().unwrap();
+            view.provisional_attempt = Some(newer_attempt);
+            view.apply_provisional_event(target, run, true, None, &queued, cx);
+            assert_eq!(view.provisional_text, "streamed answer");
+            assert_eq!(view.provisional_attempt, Some(newer_attempt));
+            view.provisional_attempt = Some(attempt);
+            let next = ProvisionalOutput {
+                sequence: sequence + 1,
+                text: " next response".into(),
+                ..queued
+            };
+            view.apply_provisional_event(target, run, true, Some(attempt), &next, cx);
+            assert_eq!(view.provisional_text, "streamed answer next response");
+            view.recover_after_stream_lag(target, run, cx);
+        })
+    });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -271,8 +304,8 @@ async fn completion_drains_buffered_usage_and_response_boundary_reset(
         &[
             (1, ContextUsageState::Unknown),
             (2, ContextUsageState::Reported(context_usage_snapshot(20))),
-            (1, ContextUsageState::Unknown),
-            (2, latest),
+            (3, ContextUsageState::Unknown),
+            (4, latest),
         ],
         prior,
         latest,
@@ -283,7 +316,7 @@ async fn completion_drains_buffered_usage_and_response_boundary_reset(
         data.clone(),
         &[
             (1, ContextUsageState::Reported(context_usage_snapshot(20))),
-            (1, ContextUsageState::Unknown),
+            (2, ContextUsageState::Unknown),
         ],
         latest,
         ContextUsageState::Unknown,
@@ -365,20 +398,20 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
             run_matches: true,
             active_attempt: Some(current),
             attempt: current,
-            sequence: 1,
+            sequence: 5,
             delta: "new attempt",
         },
     ));
     assert_eq!(text, "new attempt");
     assert_eq!(displayed_attempt, Some(current));
-    assert_eq!(last_sequence, 1);
+    assert_eq!(last_sequence, 5);
     assert!(!append_provisional_output(
         &mut text,
         &mut displayed_attempt,
         &mut last_sequence,
         ProvisionalOutputEvent {
             run_matches: true,
-            active_attempt: Some(current),
+            active_attempt: None,
             attempt: earlier,
             sequence: 5,
             delta: "stale output",
@@ -401,22 +434,17 @@ fn provisional_output_resets_text_and_sequence_on_attempt_change() {
 }
 
 #[test]
-fn activity_attempt_change_resets_sequence_before_new_stream_output() {
+fn activity_attempt_change_keeps_sequence_before_new_stream_output() {
     let earlier = AttemptId::FIRST;
     let current = earlier.next().unwrap();
     let mut text = "superseded output".to_owned();
     let mut displayed_attempt = Some(earlier);
     let mut last_sequence = 4;
 
-    apply_activity_attempt_change(
-        &mut text,
-        &mut displayed_attempt,
-        &mut last_sequence,
-        current,
-    );
+    apply_activity_attempt_change(&mut text, &mut displayed_attempt, current);
     assert_eq!(text, "");
     assert_eq!(displayed_attempt, Some(current));
-    assert_eq!(last_sequence, 0);
+    assert_eq!(last_sequence, 4);
     assert!(append_provisional_output(
         &mut text,
         &mut displayed_attempt,
@@ -425,22 +453,22 @@ fn activity_attempt_change_resets_sequence_before_new_stream_output() {
             run_matches: true,
             active_attempt: Some(current),
             attempt: current,
-            sequence: 1,
+            sequence: 5,
             delta: "current output",
         },
     ));
     assert_eq!(text, "current output");
-    assert_eq!(last_sequence, 1);
+    assert_eq!(last_sequence, 5);
 }
 
 #[test]
-fn provisional_output_accepts_restarted_sequence_within_same_attempt() {
+fn provisional_output_ignores_buffered_deltas_and_accepts_later_response() {
     let attempt = AttemptId::FIRST;
 
     let mut text = "first call".to_owned();
     let mut displayed_attempt = Some(attempt);
     let mut last_sequence = 3;
-    assert!(append_provisional_output(
+    assert!(!append_provisional_output(
         &mut text,
         &mut displayed_attempt,
         &mut last_sequence,
@@ -449,11 +477,11 @@ fn provisional_output_accepts_restarted_sequence_within_same_attempt() {
             active_attempt: Some(attempt),
             attempt,
             sequence: 1,
-            delta: " then second call",
+            delta: " stale",
         },
     ));
-    assert_eq!(text, "first call then second call");
-    assert_eq!(last_sequence, 1);
+    assert_eq!(text, "first call");
+    assert_eq!(last_sequence, 3);
     assert!(append_provisional_output(
         &mut text,
         &mut displayed_attempt,
@@ -462,10 +490,10 @@ fn provisional_output_accepts_restarted_sequence_within_same_attempt() {
             run_matches: true,
             active_attempt: Some(attempt),
             attempt,
-            sequence: 2,
-            delta: " plus another delta",
+            sequence: 4,
+            delta: " then second call",
         },
     ));
-    assert_eq!(text, "first call then second call plus another delta");
-    assert_eq!(last_sequence, 2);
+    assert_eq!(text, "first call then second call");
+    assert_eq!(last_sequence, 4);
 }
