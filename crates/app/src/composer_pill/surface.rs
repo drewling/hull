@@ -109,7 +109,7 @@ impl Composer {
             .line_height(px(crate::theme::COMPOSER_DISCLOSURE_LINE_HEIGHT))
             .text_color(theme.text_muted)
             .child(self.status.attachment_disclosure.unwrap_or(
-                "The full text is sent to your provider and saved in this chat when you send.",
+                "This file is sent to your provider and saved in this chat when you send.",
             ))
             .test_support();
         Some(
