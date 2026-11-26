@@ -104,6 +104,13 @@ async fn lagged_observer_reads_live_text_until_it_is_durable() {
     tokio::time::timeout(Duration::from_secs(10), started.notified())
         .await
         .unwrap();
+    let observed = runtime
+        .active_seat_run(None, runtime.hull_seat_id())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(observed.run, run);
+    assert_eq!(observed.owner, runtime.hull_seat_id());
     let text = "chunk".repeat(200);
     assert_eq!(runtime.live_response(run).unwrap().text, text);
     let first = runtime.observe_live_response(run).unwrap();
@@ -123,6 +130,13 @@ async fn lagged_observer_reads_live_text_until_it_is_durable() {
         Some(())
     );
     assert!(runtime.live_response(run).is_none());
+    assert!(
+        runtime
+            .active_seat_run(None, runtime.hull_seat_id())
+            .await
+            .unwrap()
+            .is_none()
+    );
     let transcript = runtime
         .transcript_content_page(None, run, None, 100, 65536)
         .await
