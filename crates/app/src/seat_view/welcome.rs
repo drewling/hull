@@ -3,7 +3,7 @@
 use super::SeatView;
 use super::command_suggestions::CommandSuggestionKeyAction;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
-use crate::theme::{ActiveHullTheme as _, META_SIZE, PAGE_TITLE_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, PAGE_TITLE_SIZE, WELCOME_TITLE_SIZE, spacing};
 use gpui::{Context, Focusable, Render, Window, div, prelude::*, px, svg};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Enter, Escape, MoveDown, MoveUp};
@@ -63,13 +63,16 @@ impl SeatView {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(spacing::XL))
+                    .when(!first_run, |column| column.gap(px(spacing::XL)))
                     .child(
                         svg()
                             .data(include_bytes!(
                                 "../../../../assets/icon/Hull.icon/Assets/icon.svg"
                             ))
                             .size(px(WELCOME_MARK_SIZE))
+                            .when(first_run, |mark| {
+                                mark.mb(px(crate::theme::WELCOME_MARK_GAP))
+                            })
                             .text_color(theme.text),
                     )
                     .child(
@@ -77,9 +80,20 @@ impl SeatView {
                             .id("hull-welcome-title")
                             .role(gpui::Role::Heading)
                             .aria_label(title)
-                            .text_size(px(PAGE_TITLE_SIZE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(if first_run {
+                                WELCOME_TITLE_SIZE
+                            } else {
+                                PAGE_TITLE_SIZE
+                            }))
+                            .font_weight(if first_run {
+                                gpui::FontWeight::BOLD
+                            } else {
+                                gpui::FontWeight::SEMIBOLD
+                            })
                             .text_center()
+                            .when(first_run, |title| {
+                                title.mb(px(crate::theme::WELCOME_SUBTITLE_GAP))
+                            })
                             .child(title)
                             .test_support(),
                     )
@@ -89,9 +103,10 @@ impl SeatView {
                                 .id("hull-first-run-subtitle")
                                 .role(gpui::Role::Label)
                                 .aria_label("Your AI team, led through one conversation.")
-                                .text_size(px(META_SIZE))
+                                .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
                                 .text_color(theme.text_muted)
                                 .text_center()
+                                .mb(px(crate::theme::WELCOME_COMPOSER_GAP))
                                 .child("Your AI team, led through one conversation.")
                                 .test_support(),
                         )

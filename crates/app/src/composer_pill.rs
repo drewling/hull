@@ -260,7 +260,14 @@ fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> Compose
         .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
         .sum::<usize>()
         .max(1)
-        .clamp(MIN_LINES, MAX_LINES);
+        .clamp(
+            if status.show_open_folder {
+                2
+            } else {
+                MIN_LINES
+            },
+            MAX_LINES,
+        );
     let ask_is_empty = ask.trim().is_empty() && status.attachment_name.is_none();
     let send_disabled = status.sending
         || voice_busy
