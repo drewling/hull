@@ -64,8 +64,7 @@ fn active_work_lists_all_work_for_the_project() {
 
 #[test]
 fn active_work_tool_page_authorizes_host_run_for_explicit_target_project() {
-    let (directory, store, _connection, _source_project, owner) =
-        super::project_free_lead_fixture();
+    let (directory, store, connection, _source_project, owner) = super::project_free_lead_fixture();
     let project = ProjectId::new();
     let root = directory.path().join("target-project");
     std::fs::create_dir(&root).unwrap();
@@ -90,6 +89,34 @@ fn active_work_tool_page_authorizes_host_run_for_explicit_target_project() {
         .unwrap();
     assert_eq!(page.work.items.len(), 1);
     assert_eq!(page.work.items[0].task, task);
+
+    let prefix = format!("{}é", "🧭".repeat(255));
+    connection
+        .execute(
+            "UPDATE tasks SET title=?2 WHERE id=?1",
+            rusqlite::params![
+                task.to_string(),
+                format!("{prefix}{}", "x".repeat(1_048_577))
+            ],
+        )
+        .unwrap();
+    let page = store
+        .project_tool_active_work_page_for_run_owner((run, owner), project, None, 10)
+        .unwrap();
+    assert_eq!(page.work.items[0].title, prefix);
+    assert!(page.item_metadata[0].1);
+
+    connection
+        .execute(
+            "UPDATE tasks SET title=?2 WHERE id=?1",
+            rusqlite::params![task.to_string(), "A\0B"],
+        )
+        .unwrap();
+    let page = store
+        .project_tool_active_work_page_for_run_owner((run, owner), project, None, 10)
+        .unwrap();
+    assert_eq!(page.work.items[0].title, "A");
+    assert!(page.item_metadata[0].1);
 }
 
 fn create_project(store: &Store, id: ProjectId, name: &str, root: &std::path::Path) {
