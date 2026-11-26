@@ -42,7 +42,7 @@ impl Runtime {
     /// Returns an error if the file exceeds 5 MiB or cannot be stored.
     pub async fn write_file_attachment(&self, bytes: Vec<u8>) -> Result<ArtifactRef, RuntimeError> {
         if bytes.len() > 5 * 1024 * 1024 {
-            return Err(RuntimeError::ArtifactWrite);
+            return Err(RuntimeError::FileTooLarge);
         }
         let path = ProjectRelativePath::new(format!("attachments/{}", uuid::Uuid::now_v7()))
             .map_err(artifact_write_cause)?;

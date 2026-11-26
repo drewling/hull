@@ -116,6 +116,8 @@ pub enum RuntimeError {
     PromptInstructionSourceLimit(std::path::PathBuf),
     #[error("seat turn limit must be greater than zero")]
     InvalidSeatTurnLimit,
+    #[error("File exceeds 5 MiB. Choose a smaller file.")]
+    FileTooLarge,
     #[error("provider stream output could not be durably written")]
     ArtifactWrite,
     #[error("provider stream output could not be durably written")]
