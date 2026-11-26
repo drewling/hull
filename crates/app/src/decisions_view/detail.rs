@@ -13,8 +13,16 @@ use gpui_component::IconName;
 
 mod list;
 
-fn requester_icon(seat: SeatId, cx: &gpui::App) -> impl IntoElement {
-    let (path, tone) = crate::seat_symbol::seat_symbol(seat);
+fn requester_icon(
+    project: Option<ProjectId>,
+    seat: SeatId,
+    seats: &HashMap<(ProjectId, SeatId), (String, Option<String>)>,
+    cx: &gpui::App,
+) -> impl IntoElement {
+    let icon = project
+        .and_then(|project| seats.get(&(project, seat)))
+        .and_then(|(_, icon)| icon.as_deref());
+    let (path, tone) = crate::seat_symbol::seat_icon(seat, icon);
     gpui::svg()
         .path(path)
         .size(px(ICON_SIZE))
@@ -249,7 +257,12 @@ impl DecisionsView {
                 .gap(px(spacing::XS))
                 .text_size(px(META_SIZE))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .child(requester_icon(requester_id, cx))
+                .child(requester_icon(
+                    project_id,
+                    requester_id,
+                    &self.state.seat_names,
+                    cx,
+                ))
                 .child(format!("{requester} · {project}"));
             content = if requester_available {
                 content.child(

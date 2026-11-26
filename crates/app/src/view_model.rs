@@ -154,6 +154,7 @@ mod tests {
             seat: SeatId::new(),
             pod: Err(ViewError::Unknown),
             display_name: "New seat".to_owned(),
+            icon: None,
             execution: ExecutionState::Idle,
             attention: SeatAttention::Unknown,
             current_task: Err(ViewError::Unknown),
@@ -173,6 +174,7 @@ mod tests {
             seat: SeatId::new(),
             pod: Err(ViewError::Unknown),
             display_name: "Builder".to_owned(),
+            icon: None,
             execution: ExecutionState::Running,
             attention: SeatAttention::None,
             current_task: Ok(Some(SeatTaskSummary {

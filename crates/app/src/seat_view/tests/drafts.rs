@@ -710,6 +710,7 @@ fn seat_view_with_route(route: Result<Option<String>, ViewError>) -> RuntimeSeat
         seat,
         pod: Err(ViewError::Unknown),
         display_name: "Seat".into(),
+        icon: None,
         execution: ExecutionState::Idle,
         attention: SeatAttention::None,
         current_task: Ok(None),

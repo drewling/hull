@@ -41,10 +41,11 @@ impl AssetSource for AppAssets {
                 include_bytes!("../assets/provider/openai-light.svg").as_slice()
             }
             path if path.starts_with("seat/") => {
-                return Ok(crate::seat_symbol::SEAT_SYMBOLS
+                return Ok(hull_core::SEAT_ICON_NAMES
                     .iter()
-                    .find(|(name, _)| path == format!("seat/{name}.svg"))
-                    .map(|(_, bytes)| Cow::Borrowed(*bytes)));
+                    .position(|name| path == format!("seat/{name}.svg"))
+                    .and_then(|index| crate::seat_symbol::SEAT_SYMBOL_SVGS.get(index))
+                    .map(|bytes| Cow::Borrowed(*bytes)));
             }
             // gpui-component widgets ask for their Lucide icons under
             // `icons/`. Serve the kit's default set so Inbox and chevrons draw.
@@ -108,6 +109,26 @@ mod tests {
             .unwrap()
             .expect("failed tool status icon");
         assert!(!icon.is_empty());
+    }
+
+    #[test]
+    fn seat_icon_names_resolve_to_the_matching_assets() {
+        for (name, expected) in [
+            (
+                "terminal",
+                include_bytes!("../assets/seat/terminal.svg").as_slice(),
+            ),
+            (
+                "palette",
+                include_bytes!("../assets/seat/palette.svg").as_slice(),
+            ),
+        ] {
+            let icon = AppAssets
+                .load(&format!("seat/{name}.svg"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(icon.as_ref(), expected);
+        }
     }
 
     #[test]
