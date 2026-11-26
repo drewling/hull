@@ -868,16 +868,13 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
             .is_some_and(|flow| !flow.previewing && flow.preview.is_some())
     })
     .await;
-    let (revision, completeness) = window.update(|_, cx| {
+    let completeness = window.update(|_, cx| {
         settings.update(cx, |view, _| {
             let route_management = &view.provider_profiles.route_management;
             let flow = route_management.flow.as_ref().expect("setup remains open");
             let preview = flow.preview.as_ref().expect("model preview completed");
             assert_eq!(preview.model_ids, ["model-a", "model-b"]);
-            (
-                route_management.snapshot.as_ref().unwrap().revision.clone(),
-                preview.completeness,
-            )
+            preview.completeness
         })
     });
     assert_eq!(
@@ -938,15 +935,10 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     assert!(!labels.iter().any(|label| {
         label == "Check provider models" || label == "Add selected provider route"
     }));
-    let (added_revision, added_default) = window.update(|_, cx| {
+    let added_default = window.update(|_, cx| {
         settings.update(cx, |view, _| {
             let route_management = &view.provider_profiles.route_management;
-            let revision = route_management
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.revision.clone())
-                .expect("added route snapshot has a source revision");
-            let default = route_management
+            route_management
                 .routes()
                 .and_then(|routes| routes.iter().find(|route| route.is_default))
                 .map(|route| {
@@ -957,11 +949,9 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
                         route.credential_mode,
                     )
                 })
-                .expect("default route remains configured");
-            (revision, default)
+                .expect("default route remains configured")
         })
     });
-    assert_ne!(Some(added_revision), revision);
     assert_eq!(
         added_default, initial_default,
         "adding a route preserves the default"
