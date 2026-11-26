@@ -1,5 +1,5 @@
 use crate::{
-    MissionId, ProjectId, SeatId, SeatModelTarget, SliceId, Store, StoreError, Timestamp,
+    MissionId, ProjectId, SeatId, SeatModelRoute, SliceId, Store, StoreError, Timestamp,
     normalize_project_name, parse_id, timestamp_text,
 };
 use hull_core::PodId;
@@ -22,7 +22,7 @@ pub struct ProjectTeamSeat {
     pub id: SeatId,
     pub name: String,
     pub role: String,
-    pub model: SeatModelTarget,
+    pub model: Option<SeatModelRoute>,
     pub pod: Option<PodId>,
 }
 
@@ -161,8 +161,8 @@ fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.chars().count() <= 128 && !value.chars().any(char::is_control)
 }
 
-fn validate_model_target(target: &SeatModelTarget) -> Result<(), StoreError> {
-    if let SeatModelTarget::Explicit(route) = target {
+fn validate_model_target(target: &Option<SeatModelRoute>) -> Result<(), StoreError> {
+    if let Some(route) = target {
         hull_core::SeatModelRoute::new(route.route_id.clone())
             .map_err(|_| StoreError::InvalidSeatModelRoute)?;
     }
@@ -241,7 +241,7 @@ fn upsert_seats(
 ) -> Result<(), StoreError> {
     let project = definition.project.to_string();
     for seat in &definition.seats {
-        let current_json = serde_json::to_string(&seat.model)?;
+        let current_json = seat.model.as_ref().map(serde_json::to_string).transpose()?;
         let changed = transaction.execute(
             "INSERT INTO seats(id,project_id,name,role,created_at,pod_id,model_route_current_json)
              VALUES(?1,?2,?3,?4,?5,?6,?7)
@@ -274,18 +274,19 @@ fn sync_seat_model(
         return Err(StoreError::SeatNotFound);
     };
     let current = current_json
-        .map(|json| serde_json::from_str::<SeatModelTarget>(&json))
-        .transpose()?
-        .unwrap_or(SeatModelTarget::HostDefault);
-    let pending = pending_json
-        .map(|json| serde_json::from_str::<SeatModelTarget>(&json))
+        .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
         .transpose()?;
-    if pending.as_ref().unwrap_or(&current) == &seat.model {
+    let pending = pending_json
+        .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
+        .transpose()?;
+    if pending.as_ref().or(current.as_ref()) == seat.model.as_ref() {
         return Ok(());
     }
     let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
-    let model_json = serde_json::to_string(&seat.model)?;
-    if super::seat_model::seat_has_active_work(transaction, Some(project), seat.id)? {
+    let model_json = seat.model.as_ref().map(serde_json::to_string).transpose()?;
+    if seat.model.is_some()
+        && super::seat_model::seat_has_active_work(transaction, Some(project), seat.id)?
+    {
         transaction.execute(
             "UPDATE seats SET model_route_pending_json=?3,model_route_revision=?4,model_route_outcome='pending'
              WHERE project_id=?1 AND id=?2",
@@ -425,13 +426,12 @@ fn load_seats(
     for row in rows {
         let (id, name, role, current, pending, pod) = row?;
         let current = current
-            .map(|json| serde_json::from_str::<SeatModelTarget>(&json))
-            .transpose()?
-            .unwrap_or(SeatModelTarget::HostDefault);
+            .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
+            .transpose()?;
         let model = pending
-            .map(|json| serde_json::from_str::<SeatModelTarget>(&json))
+            .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
             .transpose()?
-            .unwrap_or(current);
+            .or(current);
         seats.push(ProjectTeamSeat {
             id: parse_id::<SeatId>(&id)?,
             name,
