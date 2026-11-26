@@ -147,6 +147,19 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    if [[ ${HULL_CAPTURE_WORK_PLAN:-} == working ]]; then
+      python3 - "$DATA/hull.sqlite" <<'PYTHON'
+import json, sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    row = db.execute("SELECT todo_items_json FROM seats WHERE name = 'Builder'").fetchone()
+    if not row:
+        raise SystemExit("working plan fixture requires Builder")
+    items = json.loads(row[0])
+    items[1]["title"] = "Implement the approved work plan and validate the result across light and dark appearances"
+    items[1].pop("blocked_reason", None)
+    db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (json.dumps(items),))
+PYTHON
+    fi
     # A keyless route gives the Hull chat composer its model chip and a Message box. Seat composers still read
     # "Checking providers..." because they wait on a real provider check that the offscreen app cannot finish.
     if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 1 ]]; then
