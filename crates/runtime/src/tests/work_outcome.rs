@@ -117,11 +117,18 @@ async fn completion_fixture(
     let task = TaskId::new();
     let run = RunId::new();
     let count_calls = Arc::new(AtomicUsize::new(0));
+    let content_hash = ContentHash::sha256(b"completed output");
+    let commitment = crate::work_evidence_pages::create_integrity_index(
+        &root.path().join("artifacts"),
+        &content_hash,
+        b"completed output",
+    )
+    .unwrap();
     let evidence = ArtifactRef {
         path: ProjectRelativePath::new(format!("{project}/completion.txt")).unwrap(),
-        content_hash: ContentHash::sha256(b"completed output"),
+        content_hash,
         media_type: Some("text/plain".into()),
-        integrity_commitment: None,
+        integrity_commitment: Some(commitment),
     };
     let evidence_path = root.path().join("artifacts").join(evidence.path.as_str());
     std::fs::create_dir_all(evidence_path.parent().unwrap()).unwrap();
@@ -188,6 +195,45 @@ async fn completion_fixture(
         command_id: CommandId::new(),
         message_id: MessageId::new(),
     }
+}
+
+#[tokio::test]
+async fn named_utf8_evidence_is_read_as_text() {
+    let fixture = completion_fixture(false, false, false).await;
+    generate_command(
+        &fixture.runtime,
+        fixture.command_id,
+        fixture.run,
+        fixture.task,
+        Scope::new(fixture.project, None, None).unwrap(),
+        fixture.seat,
+        fixture.message_id,
+        "Complete the work explicitly",
+        Some(64),
+    )
+    .await
+    .unwrap();
+    let context = crate::DecisionReadContext::for_local_user(vec![fixture.project]).unwrap();
+    let outcome = fixture
+        .runtime
+        .work_outcome_page_for_user(&context, fixture.project, fixture.task, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let selection = hull_core::WorkEvidenceArtifactSelection {
+        project: fixture.project,
+        task: fixture.task,
+        outcome_revision: outcome.outcome_revision,
+        evidence_index: 0,
+    };
+    assert_eq!(
+        fixture
+            .runtime
+            .work_evidence_text_for_user(&context, selection)
+            .await
+            .unwrap(),
+        (None, "completed output".to_owned())
+    );
 }
 
 #[tokio::test]
