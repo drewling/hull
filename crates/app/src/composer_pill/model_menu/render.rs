@@ -310,7 +310,8 @@ impl Render for ModelMenu {
                             .cursor_pointer()
                             .child(
                                 Icon::new(gpui_kit::assets::IconName::Settings2)
-                                    .size(px(MODEL_ACTION_ICON_SIZE)),
+                                    .size(px(MODEL_ACTION_ICON_SIZE))
+                                    .text_color(cx.hull_theme().text_muted),
                             )
                             .child("Manage providers…")
                             .on_click(cx.listener(move |this, _, window, cx| {
