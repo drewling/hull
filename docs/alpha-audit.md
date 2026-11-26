@@ -161,7 +161,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-14 Intent-level Runtime API:** Move orchestration and read admission into Runtime; `crates/app/src/runtime_data` remains 10,598 Rust lines.
 
-**P2-15 Runtime facade:** Remove remaining `Store` and `StoreError` re-exports and App fixture dependence, and replace the CLI `/init` root-validator export without changing behavior.
+**P2-15 Runtime facade:** Remove remaining `Store` and `StoreError` re-exports and App fixture dependence. CLI `/init` validates the project root locally (#4231).
 
 **P2-16 Command IDs and revisions:** Remove IDs and revision CAS that do not protect real user-edit or admission races; preserve pending sends, drafts and atomic writes. Main has 239 `CommandId` and 287 `expected_revision` occurrences across crates.
 
