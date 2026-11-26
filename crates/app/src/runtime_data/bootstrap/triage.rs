@@ -1,26 +1,21 @@
 //! Local-user access to the current Away triage attempt.
-use super::{ReadAdmission, RuntimeHostData};
+use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
 use hull_core::{AwayTriageRetry, DecisionId, MessageId, ProjectId};
 use hull_runtime::DecisionReadContext;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum TriageRetryError {
-    RefreshRequired,
-    Unknown,
-}
-
 impl RuntimeHostData {
-    /// Retrying an uncertain result must retain the identical command and expectation.
+    /// Asks Hull to review the selected question again.
     pub(crate) async fn retry_away_triage(
         &self,
         projects: Vec<ProjectId>,
         project: Option<ProjectId>,
         decision: DecisionId,
         retry: AwayTriageRetry,
-    ) -> Result<MessageId, TriageRetryError> {
+    ) -> Result<MessageId, ProjectLoadError> {
         let guard = match self.tracker.begin() {
             ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy | ReadAdmission::Closed => return Err(TriageRetryError::Unknown),
+            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
         };
         let runtime = self.runtime.clone();
         self.executor
@@ -36,13 +31,7 @@ impl RuntimeHostData {
                     .await
             })
             .await
-            .map_err(|_| TriageRetryError::Unknown)?
-            .map_err(|error| {
-                if error.triage_retry_needs_refresh() {
-                    TriageRetryError::RefreshRequired
-                } else {
-                    TriageRetryError::Unknown
-                }
-            })
+            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)
     }
 }
