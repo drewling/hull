@@ -204,7 +204,7 @@ async fn wait_for_routine_rows(
 }
 
 #[gpui::test]
-async fn failed_routine_save_allows_editing_and_an_explicit_new_save(
+async fn failed_routine_save_allows_editing_but_does_not_survive_a_project_switch(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use gpui::AppContext as _;
@@ -217,6 +217,11 @@ async fn failed_routine_save_allows_editing_and_an_explicit_new_save(
         crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
     let data = crate::runtime_data::test_support::create_host_project(&host);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    let original = data.clone();
+    let other_root = tempfile::tempdir().unwrap();
+    let mut other_host =
+        crate::runtime_data::test_support::start_test_host(other_root.path().to_owned()).unwrap();
+    let other_project = crate::runtime_data::test_support::create_host_project(&other_host);
     let seat = hull_core::SeatId::new();
     let slot = Rc::new(RefCell::new(None));
     let capture = slot.clone();
@@ -275,7 +280,27 @@ async fn failed_routine_save_allows_editing_and_an_explicit_new_save(
         },
     )
     .await;
-    window.update(|_, cx| assert!(view.read(cx).editor_open));
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Retry")),
+    )
+    .await;
+    for target in [other_project, original] {
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_target(target, HashMap::new(), window, cx)
+            });
+            assert!(!view.read(cx).editor_open);
+        });
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| items.iter().all(|item| item.label() != Some("Retry")),
+        )
+        .await;
+    }
+    crate::runtime_data::test_support::shutdown_test_host(&mut other_host);
 }
 
 #[test]
