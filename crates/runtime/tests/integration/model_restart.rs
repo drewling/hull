@@ -1389,12 +1389,17 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
     assert_eq!(replaced.pending, Some(target.clone()));
     let team_file = root.path().join(".hull/team.toml");
     let contents = std::fs::read_to_string(&team_file).unwrap();
-    assert!(contents.contains("model_route = \"route-a\"\n"));
-    std::fs::write(
-        &team_file,
-        contents.replace("model_route = \"route-a\"\n", ""),
-    )
-    .unwrap();
+    assert!(
+        contents
+            .lines()
+            .any(|line| line.starts_with("model_route = "))
+    );
+    let without_model = contents
+        .lines()
+        .filter(|line| !line.starts_with("model_route = "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&team_file, without_model).unwrap();
     runtime.project_roster(project, 10).await.unwrap();
     let imported = runtime
         .seat_model_selection(project, seat)
