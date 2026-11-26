@@ -19,6 +19,18 @@ pub(super) enum ProcessAuthority {
     HostHook,
 }
 
+impl ProcessAuthority {
+    fn permits(self, context: &RunContext) -> bool {
+        match self {
+            Self::Project(project) => context.project() == Some(project),
+            Self::TargetedProject { source, run, owner } => {
+                context.project() == source && context.run == run && context.owner == owner
+            }
+            Self::HostHook => context.project().is_none(),
+        }
+    }
+}
+
 pub(super) struct ProcessRunConfig {
     pub(super) authority: ProcessAuthority,
     pub(super) root: PathBuf,
@@ -52,17 +64,10 @@ pub(super) fn spawn_sanitized_process(
     scope: ProcessScope<'_>,
 ) -> Result<tokio::process::Child, ProcessSpawnError> {
     use std::os::unix::process::CommandExt;
-    if let ProcessScope::Run { authority, context } = scope {
-        let authorized = match authority {
-            ProcessAuthority::Project(project) => context.project() == Some(project),
-            ProcessAuthority::TargetedProject { source, run, owner } => {
-                context.project() == source && context.run == run && context.owner == owner
-            }
-            ProcessAuthority::HostHook => context.project().is_none(),
-        };
-        if !authorized {
-            return Err(ProcessSpawnError::Unauthorized);
-        }
+    if let ProcessScope::Run { authority, context } = scope
+        && !authority.permits(context)
+    {
+        return Err(ProcessSpawnError::Unauthorized);
     }
     command.env_clear().envs(environment).kill_on_drop(true);
     command.as_std_mut().process_group(0);
@@ -110,14 +115,7 @@ pub(super) async fn run_bounded_process_with_output(
         return ToolOutcome::Cancelled;
     }
     {
-        let authorized = match authority {
-            ProcessAuthority::Project(project) => context.project() == Some(project),
-            ProcessAuthority::TargetedProject { source, run, owner } => {
-                context.project() == source && context.run == run && context.owner == owner
-            }
-            ProcessAuthority::HostHook => context.project().is_none(),
-        };
-        if cancellation.is_cancelled() || !authorized {
+        if cancellation.is_cancelled() || !authority.permits(context) {
             return ToolOutcome::Denied {
                 reason: "process execution is not authorized for this project".into(),
             };
