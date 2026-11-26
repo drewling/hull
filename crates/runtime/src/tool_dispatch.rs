@@ -52,7 +52,8 @@ async fn dispatch_host_tool(
 ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
     let (call, outcome) =
         crate::tools::host::dispatch(runtime, context, call, cancellation, native_search).await?;
-    not_dispatched(&call, outcome)
+    let result = hull_core::ToolResult::new(call.id(), outcome);
+    Ok((call, result))
 }
 
 impl Runtime {
