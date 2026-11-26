@@ -664,17 +664,9 @@ impl Runtime {
                     })
                     .flatten();
                 terminal_state = Some(state);
-                if let Some(error) = generation_finalization::persist_terminal_state(
-                    self,
-                    generation_finalization::TerminalStateInput {
-                        run,
-                        project,
-                        owner,
-                        state,
-                        error,
-                    },
-                )
-                .await
+                if let Some(error) =
+                    generation_finalization::persist_terminal_state(self, &context, state, error)
+                        .await
                 {
                     terminal_state = None;
                     finalization_error.get_or_insert(error);
