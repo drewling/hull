@@ -251,6 +251,17 @@ impl RuntimeProjectData {
     }
 }
 
+fn log_routine_load_error(error: &ProjectLoadError) {
+    let mut cause: &(dyn std::error::Error + 'static) = error;
+    loop {
+        tracing::warn!(error = %cause, "routine list read failed");
+        match cause.source() {
+            Some(source) => cause = source,
+            None => break,
+        }
+    }
+}
+
 fn invalid_routine_project() -> ProjectCommandError {
     ProjectCommandError::Runtime(hull_runtime::RuntimeError::InvalidProjectCommand)
 }
@@ -314,7 +325,10 @@ impl RoutinesViewState {
                 self.next_offset = page.next_offset;
                 self.error = false;
             }
-            Err(_) => self.error = true,
+            Err(error) => {
+                log_routine_load_error(&error);
+                self.error = true;
+            }
         }
         true
     }
@@ -346,7 +360,10 @@ impl RoutinesViewState {
                 self.next_offset = page.next_offset;
                 self.paging_state = RoutinePagingState::Idle;
             }
-            Err(_) => self.paging_state = RoutinePagingState::Error,
+            Err(error) => {
+                log_routine_load_error(&error);
+                self.paging_state = RoutinePagingState::Error;
+            }
         }
         true
     }
