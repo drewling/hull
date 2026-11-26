@@ -222,7 +222,6 @@ pub struct WorkEvidenceArtifactCursor {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkEvidenceArtifactPage {
     pub selection: WorkEvidenceArtifactSelection,
-    pub artifact: ArtifactRef,
     pub byte_offset: u64,
     pub total_bytes: u64,
     pub bytes: Vec<u8>,
