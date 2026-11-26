@@ -109,6 +109,23 @@ mod tests {
     }
 
     #[gpui::test]
+    fn reduced_motion_spinner_does_not_schedule_animation(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(true);
+        });
+        let window = cx.open_window(size(px(100.0), px(100.0)), |_, _| SpinnerHost);
+        cx.run_until_parked();
+
+        assert_eq!(
+            window
+                .update(cx, |_, window, cx| window.simulate_next_frame(cx))
+                .unwrap(),
+            0
+        );
+    }
+
+    #[gpui::test]
     fn increased_contrast_spinner_does_not_schedule_animation(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::theme::init_test_app(cx);
