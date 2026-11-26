@@ -134,17 +134,17 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 
 - **P2-17 · Runtime:** Collapse redundant `generation_admission.rs` admission and project single-flight machinery. Preserve shutdown drain, rejection of late writes and one MCP child.
 - **P2-23 · Runtime:** Consolidate duplicate `tool_dispatch.rs` paths without weakening distinct Host, trusted BuiltinWeb or MCP checks. Keep web provenance, MCP project/session/catalog identity, hooks, targets, cancellation, read-before-edit and skill validation.
-- **P2-11 · Store + Runtime:** Remove only demonstrated duplicate scheduled-path work. Keep routine identity, dispatch eligibility/deadline and recorded interruption separate from task state; preserve atomic due advancement, one scheduled task, catch-up, DST skips and no replay. Do not add task state or change Run Now identity or decision wakes. Follow up cross-project save: switching projects discards the form and Retry, even before a RoutineId exists; the earlier save may still have landed.
+- **P2-14 · App + Runtime:** Move remaining orchestration and read admission from `crates/app/src/runtime_data` into Runtime; preserve scoped snapshots, exact counts, paging and stale-response protection.
 - **P2-09 · Store:** Simplify decision cursor state around `decision/commands.rs`; preserve manual answers, full override reasons, Away, drafts and transactional continuation.
 - **P2-16 · Store:** Remove demonstrably redundant CommandId and CAS checks, starting in `generation_admission.rs`. Preserve Run Now and decision Retry identity, edit and admission fences, pending sends, drafts and atomic writes.
+- **P2-10 · Store:** After #4428, remove only proven duplicate reads or serialization in `todo.rs` and `seat_model.rs`. Retain model/todo CAS, revision-bound paging, next-turn promotion, and draft, edit and admission safety.
 - **P2-44 · App/Cleanup:** Move only independent non-text shortcuts to GPUI actions. Leave RoutineEditor Escape in key-down handling because actions run before shell capture. Preserve overlay priority, editable shortcuts, ordinary editing and held-key suppression.
 - **P3-23 · Cleanup (picker), App (composer):** Collapse duplicate picker projections in `model_picker/choices.rs`. Preserve the selected provider/model route and cached rows during refresh; unify configured/discovered rows and match picker and slash-skill states to live FigCraft.
 
 ### Remaining harness and store work
 
 - **P1-07:** Remove or move `AppLaunch.fixture` and `AppShell.capture_mode`; retain mounted-shell behavior and deterministic stale-read race coverage.
-- **P2-10:** Delete only demonstrably redundant seat state work. Retain model/todo CAS and revision-bound cursors protecting concurrent edits, pending promotion and admission; preserve next-turn model changes and drafts.
-- **P2-14:** Move remaining orchestration and read admission from `crates/app/src/runtime_data` into Runtime.
+- **P2-11 · Store + Runtime:** Remove only demonstrated duplicate scheduled-path work. Keep routine identity, dispatch eligibility/deadline and recorded interruption separate from task state; preserve atomic due advancement, one scheduled task, catch-up, DST skips and no replay. Do not add task state or change Run Now identity or decision wakes. Follow up cross-project save: switching projects discards the form and Retry, even before a RoutineId exists; the earlier save may still have landed.
 - **P2-15:** Hide `Store` and `StoreError` from the Runtime constructor, classifiers and fixtures only where a production replacement removes the dependency without shifting imports or adding a test-only builder. CLI `/init` already validates its project root locally (#4231).
 - **P2-20:** Consolidate StoreError variants with their callers; preserve public classifications.
 - **P2-24:** Move run lifecycle and request state (`RuntimeInner`, `GenerateInnerInput`) out of the facade while keeping one agent loop.
