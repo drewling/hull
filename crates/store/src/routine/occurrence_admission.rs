@@ -72,7 +72,7 @@ impl Store {
             if record.deleted_at.is_some() {
                 return Err(StoreError::RoutineNotFound);
             }
-            if record.definition.revision != input.expected_revision {
+            if record.definition.revision != input.occurrence.routine_revision {
                 return Err(StoreError::RevisionConflict);
             }
             let definition = record.definition;
@@ -105,7 +105,7 @@ impl Store {
                     project.to_string(),
                     input.occurrence.id.to_string(),
                     input.occurrence.routine.to_string(),
-                    i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                    i64::try_from(input.occurrence.routine_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     serde_json::to_string(&input.occurrence.key)?,
                     command.to_string(),
                     occurrence_json,
