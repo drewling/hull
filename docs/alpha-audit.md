@@ -150,7 +150,6 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 - **P2-24:** Move run lifecycle and request state (`RuntimeInner`, `GenerateInnerInput`) out of the facade while keeping one agent loop.
 - **P2-51:** Implement and verify Hull direct access to project-scoped MCP using existing project, session and root guards. Built-ins and cross-seat user skills are covered. Refusal-labelled bound-root MCP and the optional project-folder file-tool limit (#3283) are outside alpha.
 - **P2-53:** Address full-array rescans and unbounded single references in outcome evidence paging. Preserve authorization, continuation and explicit resource errors; do not restore the former 64 KiB declaration/finalization cap.
-- **P2-70:** Verify project-chat wake interruption without replay. Existing synthetic subprocess tests cover admitted routine and host-chat wakes, mid-tool kill, explicit continuation and answer Retry after reopen, but observe no replay only for a bounded time. Preserve Retry with the same CommandId; add no recovery machinery.
 - **P2-71:** Simplify team definitions and work admission. Preserve next-turn model behavior, stable IDs, project ownership, collision and active-work checks, and the team-file UX.
 - **P2-72:** Reduce remaining Inbox, Away, Learned and Routines ledger and cursor machinery through P2-09 and P2-11; preserve behavior and FigCraft.
 - **P2-73:** Finish unifying tools and run lifecycle across seats, chat, providers and composer; preserve FigCraft, edit/restore draft ordering, shutdown drain and MCP-child safety.
