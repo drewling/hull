@@ -76,6 +76,11 @@ fn assert_index_order(plan: &[String]) {
         "single-project inbox query must seek through decisions_by_inbox: {plan:?}"
     );
     assert!(
+        plan.iter()
+            .any(|line| line.contains("(created_at,decision_id)>(?,?)")),
+        "single-project inbox query must seek to the cursor: {plan:?}"
+    );
+    assert!(
         !plan.iter().any(|line| line.contains("USE TEMP B-TREE")),
         "single-project inbox query must preserve index order: {plan:?}"
     );
@@ -142,6 +147,8 @@ fn assert_first_page_query_plans(
                     project.to_string(),
                     "open",
                     urgency,
+                    None::<String>,
+                    None::<String>,
                     actor_json,
                     0_i64,
                     21_i64,
@@ -158,19 +165,19 @@ fn assert_first_page_query_plans(
 fn assert_after_query_plan(
     connection: &rusqlite::Connection,
     project: ProjectId,
-    template_id: DecisionId,
     actor_json: &str,
-) {
+) -> DecisionId {
     let cursor: (String, String) = connection
         .query_row(
-            "SELECT created_at,decision_id FROM decisions WHERE decision_id=?1",
-            rusqlite::params![template_id.to_string()],
+            "SELECT created_at,decision_id FROM decisions WHERE project_id=?1 AND state='open' AND urgency='normal'
+             ORDER BY created_at,decision_id LIMIT 1 OFFSET 49000",
+            rusqlite::params![project.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
     let query = format!(
         "EXPLAIN QUERY PLAN {}",
-        include_str!("../../../src/decision/single_project_inbox_after.sql")
+        include_str!("../../../src/decision/single_project_inbox_page.sql")
     );
     let plan: Vec<String> = connection
         .prepare(&query)
@@ -192,16 +199,16 @@ fn assert_after_query_plan(
         .map(Result::unwrap)
         .collect();
     assert_index_order(&plan);
+    serde_json::from_value(cursor.1.into()).unwrap()
 }
 
 fn assert_single_project_query_plans(
     connection: &rusqlite::Connection,
     project: ProjectId,
-    template_id: DecisionId,
-) {
+) -> DecisionId {
     let actor_json = serde_json::to_string(&Actor::User).unwrap();
     assert_first_page_query_plans(connection, project, &actor_json);
-    assert_after_query_plan(connection, project, template_id, &actor_json);
+    assert_after_query_plan(connection, project, &actor_json)
 }
 
 fn assert_page_ordering(store: &Store, project: ProjectId) {
@@ -259,8 +266,16 @@ fn single_project_inbox_page_uses_index_for_fifty_thousand_open_decisions() {
         })
         .unwrap();
     let connection = seed_open_decisions(&directory, project, template_id);
-    assert_single_project_query_plans(&connection, project, template_id);
+    let deep_cursor = assert_single_project_query_plans(&connection, project);
     drop(connection);
     assert_page_ordering(&store, project);
+    let deep_page = read_page(&store, project, Some(deep_cursor));
+    assert_eq!(deep_page.decisions.len(), 20);
+    assert!(
+        deep_page
+            .decisions
+            .iter()
+            .all(|item| item.request.id > deep_cursor)
+    );
     report_page_timings(&store, project);
 }
