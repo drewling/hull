@@ -216,9 +216,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
 - Remaining: Match the 760 rail row scale and pitch and underlying Hull layout to live FigCraft; verify hover, focus, closed and wide states.
 
-**P3-20 Settings redesign from the approved FigCraft Settings page**, medium, restructure, L
-- Remaining: Move per-provider model selection and search into the main Providers page, keeping credentials in the dialog, default selection and plain save/Retry; populated Learned capture is unobserved, not a gate. Keep the current dialog until a simple save path preserves the draft: if provider A saves, the user opens B, then A fails, one shared draft loses A; do not add a recovery collection or navigation guard.
-
 **P3-21 Composer focus and glow states as approved**, medium, fix, S
 - Remaining: Verify the 2 composer focus treatments in native light and dark, including keyboard versus pointer focus and reduced-motion behavior.
 
