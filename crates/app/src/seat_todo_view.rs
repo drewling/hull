@@ -16,7 +16,9 @@ use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 use crate::{
     runtime_data::{RuntimeHostData, RuntimeProjectData},
     seat_view::SeatViewTarget,
-    theme::{BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing},
+    theme::{
+        BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing,
+    },
 };
 use paging::{TodoPlanLoadState, TodoPlanPages};
 
@@ -175,13 +177,14 @@ impl SeatTodoView {
 
     fn render_plan_error(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let message = "Couldn’t load the work plan.";
+        let theme = cx.hull_theme();
         div()
             .w_full()
             .h(px(WORK_PLAN_ERROR_HEIGHT))
             .flex()
             .flex_col()
             .items_start()
-            .gap(px(spacing::SM))
+            .gap(px(spacing::XS))
             .px(px(spacing::MD))
             .pt(px(spacing::SM))
             .child(
@@ -200,6 +203,8 @@ impl SeatTodoView {
                     .h(px(WORK_PLAN_RETRY_HEIGHT))
                     .rounded(px(CONTROL_RADIUS))
                     .primary()
+                    .bg(theme.accent)
+                    .text_color(theme.on_accent)
                     .accessibility_label("Retry loading the work plan")
                     .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
             )
@@ -311,7 +316,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
                 .text_color(theme.text_muted)
                 .into_any_element(),
             TodoStatus::InProgress => div()
-                .size(px(INLINE_ICON_SIZE))
+                .size(px(ICON_SIZE_SM))
                 .rounded_full()
                 .bg(theme.status_running)
                 .into_any_element(),
