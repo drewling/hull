@@ -122,7 +122,10 @@ fn validate_definition(root: &Path, definition: &ProjectTeamDefinition) -> Resul
             return Err(StoreError::InvalidProjectDefinition);
         }
         super::project_work::roster::validate_seat_identity(&seat.icon, &seat.role_prompt)?;
-        validate_model_target(&seat.model)?;
+        if let Some(route) = &seat.model {
+            hull_core::SeatModelRoute::new(route.route_id.clone())
+                .map_err(|_| StoreError::InvalidSeatModelRoute)?;
+        }
     }
     let mut pod_ids = HashSet::new();
     let mut pod_names = HashSet::new();
@@ -155,14 +158,6 @@ fn validate_definition(root: &Path, definition: &ProjectTeamDefinition) -> Resul
                 return Err(StoreError::InvalidProjectDefinition);
             }
         }
-    }
-    Ok(())
-}
-
-fn validate_model_target(target: &Option<SeatModelRoute>) -> Result<(), StoreError> {
-    if let Some(route) = target {
-        hull_core::SeatModelRoute::new(route.route_id.clone())
-            .map_err(|_| StoreError::InvalidSeatModelRoute)?;
     }
     Ok(())
 }
