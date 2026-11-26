@@ -1,3 +1,4 @@
+use crate::team_composition::valid_team_name as valid_name;
 use crate::{
     MissionId, ProjectId, SeatId, SeatModelRoute, SliceId, Store, StoreError, Timestamp,
     normalize_project_name, parse_id, timestamp_text,
@@ -158,10 +159,6 @@ fn validate_definition(root: &Path, definition: &ProjectTeamDefinition) -> Resul
         }
     }
     Ok(())
-}
-
-fn valid_name(value: &str) -> bool {
-    !value.trim().is_empty() && value.chars().count() <= 128 && !value.chars().any(char::is_control)
 }
 
 fn validate_model_target(target: &Option<SeatModelRoute>) -> Result<(), StoreError> {
