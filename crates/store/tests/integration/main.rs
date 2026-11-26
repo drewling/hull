@@ -13,11 +13,11 @@ fn pending_wakes(
     store: &Store,
     project: ProjectId,
 ) -> Result<Vec<hull_core::WakeIntent>, StoreError> {
-    Ok(store
-        .wake_history(project, 10_000)?
-        .into_iter()
-        .filter(|wake| wake.state == hull_core::WakeState::Pending && wake.stop_reason.is_none())
-        .collect())
+    store.pending_wakes_due(
+        project,
+        hull_core::Timestamp::from_utc(jiff::Timestamp::MAX).unwrap(),
+        10_000,
+    )
 }
 
 fn open_store(directory: &TempDir) -> Store {

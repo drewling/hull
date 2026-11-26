@@ -613,7 +613,7 @@ fn run_now_preserves_caller_ids_and_persists_the_complete_occurrence() {
         Some(fixture.payload.clone())
     );
     let wake = reopened
-        .wake_history(fixture.project, 10)
+        .pending_wakes_due(fixture.project, hull_core::Timestamp::now(), 10)
         .unwrap()
         .into_iter()
         .find(|wake| Some(wake.id) == original.wake)
