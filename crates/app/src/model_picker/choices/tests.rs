@@ -56,7 +56,7 @@ fn latest_menu_keeps_saved_older_model_and_unchanged_targets() {
         ..HostProviderRouteSettings::default()
     };
     let mut selection = selected_catalog_fixture().1;
-    selection.selection.current = SeatModelTarget::Explicit(SeatModelRoute {
+    selection.selection.current = Some(SeatModelRoute {
         route_id: route_id.as_str().to_owned(),
     });
     selection.route_settings = Some(settings.clone());
@@ -144,9 +144,17 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
 }
 
 #[test]
+fn an_unselected_seat_does_not_mark_the_host_default_as_selected() {
+    let (settings, mut selection, _) = selected_catalog_fixture();
+    selection.selection.current = None;
+    let shown = choices(&settings, Some(&selection), false, &[]);
+    assert!(!shown.iter().any(|choice| choice.selected));
+}
+
+#[test]
 fn a_removed_saved_model_row_does_not_repeat_itself() {
     let (settings, mut selection, _) = selected_catalog_fixture();
-    selection.selection.current = SeatModelTarget::Explicit(SeatModelRoute {
+    selection.selection.current = Some(SeatModelRoute {
         route_id: "deleted-route".to_owned(),
     });
     let shown = choices(&settings, Some(&selection), false, &[]);
@@ -205,12 +213,12 @@ fn duplicate_models_use_safe_route_labels_without_changing_route_targets() {
     assert_eq!(shown[1].route_label.as_deref(), Some("OpenAI-compatible 2"));
     assert!(matches!(
         &shown[0].target,
-        Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(route)))
+        Some(ModelChoiceTarget::Configured(route))
             if route.route_id == first.as_str()
     ));
     assert!(matches!(
         &shown[1].target,
-        Some(ModelChoiceTarget::Configured(SeatModelTarget::Explicit(route)))
+        Some(ModelChoiceTarget::Configured(route))
             if route.route_id == second.as_str()
     ));
     assert!(
@@ -315,7 +323,7 @@ fn multiple_disconnected_oauth_routes_share_one_generic_connect_action() {
 }
 
 #[test]
-fn known_disconnected_default_keeps_its_saved_model_instead_of_generic_copy() {
+fn known_disconnected_selection_keeps_its_saved_model_instead_of_generic_copy() {
     let (mut settings, mut selection, _) = selected_catalog_fixture();
     let (route_id, provider_id, provider_name, model) = {
         let route = &mut settings.route_summaries[0];
@@ -331,7 +339,9 @@ fn known_disconnected_default_keeps_its_saved_model_instead_of_generic_copy() {
     settings.default_route = Some(route_id.clone());
     settings.route_summaries.truncate(1);
     selection.route_settings = Some(settings.clone());
-    selection.selection.current = SeatModelTarget::HostDefault;
+    selection.selection.current = Some(SeatModelRoute {
+        route_id: route_id.as_str().to_owned(),
+    });
     selection.current_route = hull_runtime::SeatModelRouteStatus::Configured {
         route_id,
         provider_id,
@@ -385,7 +395,7 @@ fn selected_catalog_fixture() -> (
             project: Some(ProjectId::new()),
             seat: SeatId::new(),
             revision: 1,
-            current: SeatModelTarget::Explicit(SeatModelRoute {
+            current: Some(SeatModelRoute {
                 route_id: catalog.as_str().to_owned(),
             }),
             pending: None,
@@ -493,15 +503,15 @@ fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
         ],
         ..HostProviderRouteSettings::default()
     };
-    let pending = SeatModelTarget::Explicit(SeatModelRoute {
+    let pending = SeatModelRoute {
         route_id: route_id.as_str().to_owned(),
-    });
+    };
     let selection = SeatModelSelectionView {
         selection: hull_core::SeatModelSelection {
             project: Some(ProjectId::new()),
             seat: SeatId::new(),
             revision: 4,
-            current: SeatModelTarget::Explicit(SeatModelRoute {
+            current: Some(SeatModelRoute {
                 route_id: "openai:current".to_owned(),
             }),
             pending: Some(pending.clone()),

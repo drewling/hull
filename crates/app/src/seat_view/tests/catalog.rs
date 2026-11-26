@@ -66,9 +66,7 @@ async fn explicit_host_and_project_seats_send_without_a_working_default(
     let (runtime, data, target, seat_view, _) =
         scripted_model_fixture(root.path(), &executor, provider);
     let host = runtime.hull_seat_id();
-    let alternate = hull_core::SeatModelTarget::Explicit(
-        hull_core::SeatModelRoute::new("alternate-route").unwrap(),
-    );
+    let alternate = hull_core::SeatModelRoute::new("alternate-route").unwrap();
     executor.block_on(async {
         let host_selection = runtime.seat_model_selection(None, host).await.unwrap();
         runtime
@@ -179,9 +177,7 @@ async fn hull_chat_sends_selected_model_without_a_default(test_cx: &mut gpui::Te
             None,
             seat,
             selected.selection.revision,
-            hull_core::SeatModelTarget::Explicit(
-                hull_core::SeatModelRoute::new("alternate-route").unwrap(),
-            ),
+            hull_core::SeatModelRoute::new("alternate-route").unwrap(),
         ))
         .unwrap();
     let mut settings = runtime
@@ -288,9 +284,7 @@ async fn hull_chat_picker_saves_explicit_model(test_cx: &mut gpui::TestAppContex
         picker.update(cx, |picker, cx| {
             picker.select(
                 crate::composer_pill::ModelChoiceTarget::Configured(
-                    hull_core::SeatModelTarget::Explicit(
-                        hull_core::SeatModelRoute::new("alternate-route").unwrap(),
-                    ),
+                    hull_core::SeatModelRoute::new("alternate-route").unwrap(),
                 ),
                 cx,
             )
@@ -302,9 +296,7 @@ async fn hull_chat_picker_saves_explicit_model(test_cx: &mut gpui::TestAppContex
         .unwrap();
     assert_eq!(
         saved.selection.current,
-        hull_core::SeatModelTarget::Explicit(
-            hull_core::SeatModelRoute::new("alternate-route").unwrap()
-        )
+        Some(hull_core::SeatModelRoute::new("alternate-route").unwrap())
     );
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
@@ -1050,9 +1042,7 @@ fn pending_model_failure_fixture(
             project,
             target.seat,
             0,
-            hull_core::SeatModelTarget::Explicit(
-                hull_core::SeatModelRoute::new(route_id.as_str()).unwrap(),
-            ),
+            hull_core::SeatModelRoute::new(route_id.as_str()).unwrap(),
         ))
         .unwrap();
     let seat = saved_catalog_seat(&runtime, &executor, target);
@@ -1122,9 +1112,7 @@ async fn save_alternate_model_during_active_turn(
         picker.update(cx, |picker, cx| {
             picker.select(
                 crate::composer_pill::ModelChoiceTarget::Configured(
-                    hull_core::SeatModelTarget::Explicit(
-                        hull_core::SeatModelRoute::new("alternate-route").unwrap(),
-                    ),
+                    hull_core::SeatModelRoute::new("alternate-route").unwrap(),
                 ),
                 cx,
             );
@@ -1213,9 +1201,9 @@ async fn immediate_model_save_never_claims_next_turn(test_cx: &mut gpui::TestApp
     window.update(|_, cx| {
         picker.update(cx, |picker, cx| {
             picker.select(
-                crate::composer_pill::ModelChoiceTarget::Configured(
-                    hull_core::SeatModelTarget::Explicit(hull_core::SeatModelRoute { route_id }),
-                ),
+                crate::composer_pill::ModelChoiceTarget::Configured(hull_core::SeatModelRoute {
+                    route_id,
+                }),
                 cx,
             );
         });

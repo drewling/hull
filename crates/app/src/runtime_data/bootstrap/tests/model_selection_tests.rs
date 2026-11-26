@@ -1,5 +1,5 @@
 use super::{CommandId, ProjectSelection, block_on_without_tokio};
-use hull_core::{SeatModelRoute, SeatModelTarget};
+use hull_core::SeatModelRoute;
 
 #[test]
 fn restarted_idle_project_can_save_its_seat_model_without_a_wake() {
@@ -29,7 +29,7 @@ fn restarted_idle_project_can_save_its_seat_model_without_a_wake() {
     let result = block_on_without_tokio(data.request_seat_model_change(
         seat,
         before.selection.revision,
-        SeatModelTarget::Explicit(SeatModelRoute::new("b").unwrap()),
+        SeatModelRoute::new("b").unwrap(),
     ));
     let after = block_on_without_tokio(data.seat_model_selection(seat));
     drop(data);
@@ -39,7 +39,7 @@ fn restarted_idle_project_can_save_its_seat_model_without_a_wake() {
     result.expect("idle project accepts a model setting before any wake or provider turn");
     assert_eq!(
         after.expect("reread saved selection").selection.current,
-        SeatModelTarget::Explicit(SeatModelRoute::new("b").unwrap())
+        Some(SeatModelRoute::new("b").unwrap())
     );
 }
 
@@ -71,19 +71,7 @@ fn startup_model_selection_waits_for_a_free_read_slot_and_a_stopped_host_still_r
         selection.await
     })
     .expect("the load completes once a slot is free");
-    assert_eq!(
-        configured.selection.current,
-        SeatModelTarget::Explicit(SeatModelRoute::new("a").unwrap()),
-        "the configured route is what the load reports"
-    );
-    assert!(
-        matches!(
-            configured.current_route,
-            hull_runtime::SeatModelRouteStatus::Configured { ref route_id, .. } if route_id.as_str() == "a"
-        ),
-        "{:?}",
-        configured.current_route
-    );
+    assert_eq!(configured.selection.current, None);
 
     host.shutdown_and_join();
     let refused = block_on_without_tokio(models.seat_model_selection(seat));

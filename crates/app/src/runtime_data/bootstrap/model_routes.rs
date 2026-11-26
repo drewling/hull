@@ -1,4 +1,4 @@
-use hull_core::{SeatId, SeatModelTarget};
+use hull_core::{SeatId, SeatModelRoute};
 use hull_runtime::{
     HostProviderRouteSettings, RouteModelDiscovery, SeatModelSelection, SeatModelSelectionView,
 };
@@ -156,7 +156,7 @@ impl RuntimeModelData {
         &self,
         seat: SeatId,
         expected_revision: u64,
-        target: SeatModelTarget,
+        target: SeatModelRoute,
     ) -> Result<SeatModelSelection, String> {
         let guard = self
             .tracker
