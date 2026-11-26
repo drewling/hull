@@ -151,7 +151,7 @@ impl RouteManagement {
         }
     }
 
-    fn load_snapshot(&mut self, data: RuntimeHostData, cx: &mut Context<SettingsView>) {
+    pub(super) fn load_snapshot(&mut self, data: RuntimeHostData, cx: &mut Context<SettingsView>) {
         drop(self.load_task.take());
         self.loading = true;
         let task = cx.spawn(async move |this, cx| {

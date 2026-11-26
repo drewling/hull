@@ -92,6 +92,18 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
                 .and_then(|data| data.current_route_settings().ok())
                 .and_then(|settings| settings.default_route)
                 .is_some_and(|route| route.as_str() == "b")
+            && view
+                .provider_profiles
+                .route_management
+                .routes()
+                .is_some_and(|routes| {
+                    routes
+                        .iter()
+                        .any(|route| route.route_id.as_str() == "b" && route.is_default)
+                        && routes
+                            .iter()
+                            .any(|route| route.route_id.as_str() == "a" && !route.is_default)
+                })
     })
     .await;
     let saved: serde_json::Value = serde_json::from_slice(
@@ -149,6 +161,18 @@ async fn failed_default_save_keeps_selection_and_retry_saves_that_route(
                 .and_then(|data| data.current_route_settings().ok())
                 .and_then(|settings| settings.default_route)
                 .is_some_and(|route| route.as_str() == "b")
+            && view
+                .provider_profiles
+                .route_management
+                .routes()
+                .is_some_and(|routes| {
+                    routes
+                        .iter()
+                        .any(|route| route.route_id.as_str() == "b" && route.is_default)
+                        && routes
+                            .iter()
+                            .any(|route| route.route_id.as_str() == "a" && !route.is_default)
+                })
     })
     .await;
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
