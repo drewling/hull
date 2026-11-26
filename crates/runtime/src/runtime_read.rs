@@ -32,10 +32,11 @@ impl Runtime {
         }
     }
 
-    /// Lists the immediate entries of a user-selected directory.
+    /// Lists the immediate entries of a user-selected directory without an entry limit.
+    /// If a child's metadata is unavailable, leave it as a file row so opening it can report the error.
     ///
     /// # Errors
-    /// Returns the project or filesystem error without an entry limit.
+    /// Returns errors resolving, opening, or enumerating the directory itself.
     pub async fn list_user_directory(
         &self,
         project: Option<ProjectId>,
@@ -48,11 +49,8 @@ impl Runtime {
                     .map(|entry| {
                         let entry = entry?;
                         let path = entry.path();
-                        let is_directory = match std::fs::metadata(&path) {
-                            Ok(metadata) => metadata.is_dir(),
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-                            Err(error) => return Err(error),
-                        };
+                        let is_directory =
+                            std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_dir());
                         Ok((path, is_directory))
                     })
                     .collect()

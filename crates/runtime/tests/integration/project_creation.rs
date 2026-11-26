@@ -14,7 +14,10 @@ async fn user_directory_listing_is_immediate_unbounded_and_project_relative() {
         std::fs::write(root.join(format!("file-{index}")), b"").unwrap();
     }
     #[cfg(unix)]
-    std::os::unix::fs::symlink(root.join("folder"), root.join("linked")).unwrap();
+    {
+        std::os::unix::fs::symlink(root.join("folder"), root.join("linked")).unwrap();
+        std::os::unix::fs::symlink("loop", root.join("loop")).unwrap();
+    }
     let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = ProjectId::new();
     runtime
@@ -30,7 +33,10 @@ async fn user_directory_listing_is_immediate_unbounded_and_project_relative() {
     assert!(entries.contains(&(root.join("file-500"), false)));
     assert!(!entries.iter().any(|(path, _)| path.ends_with("child.txt")));
     #[cfg(unix)]
-    assert!(entries.contains(&(root.join("linked"), true)));
+    {
+        assert!(entries.contains(&(root.join("linked"), true)));
+        assert!(entries.contains(&(root.join("loop"), false)));
+    }
     let error = runtime
         .list_user_directory(Some(project), "missing".into())
         .await
