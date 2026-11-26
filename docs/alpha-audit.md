@@ -198,7 +198,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-73 Seats, chat, providers, composer and tools**: preserve kept features and FigCraft while completing one tool system and run lifecycle; preserve edit-and-restore draft ordering, shutdown drain and MCP-child safety while simplifying the machinery.
 
 **P2-74 Command palette and editable shortcuts: keep, simplify, draw the palette**, medium, simplify, M
-- Remaining: Finish GPUI action migration and compare the editable palette against live FigCraft; `ActionId` appears 89 times in keymap source.
+- Remaining: Finish safe GPUI action migration and match the live FigCraft palette's in-content refractive glass, with opaque fallback for Reduce Transparency and Increase Contrast. Pinned GPUI exposes whole-window backdrop blur, not an in-content glass surface.
 
 ### Phase 3: the UX core loop
 
@@ -237,7 +237,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Verify native reduced-motion behavior at launch and window activation; transcript scrolling uses the shared timing set.
 
 **P3-31 File/upload entry in the composer**, medium, build, M
-- Remaining: Verify PNG/JPEG sending in Hull and seat chats against FigCraft and a real provider, including unsupported-file and provider errors. One shared composer attachment tray exists.
+- Remaining: Verify JPEG independently with a real provider, PNG/JPEG in seat chat, and attachment states against FigCraft, including draft restoration, unsupported-file and provider errors. A valid PNG received a correct real-provider answer in native scratch Hull chat; the following JPEG shared that conversation, so its image-specific acceptance is unproven. One shared composer attachment tray exists.
 
 **P3-34 Project results and evidence**: verify multiple named artifacts, conversation text, unsupported content, continuation and stale Retry in the native app against live FigCraft; preserve authorization and stale-response safety.
 
