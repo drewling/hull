@@ -3591,6 +3591,7 @@ dependencies = [
  "jiff",
  "libc",
  "objc2-app-kit 0.3.2",
+ "percent-encoding",
  "rusqlite",
  "serde",
  "serde_json",
