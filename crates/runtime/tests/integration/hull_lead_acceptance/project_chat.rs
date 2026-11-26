@@ -115,13 +115,16 @@ async fn reviewed_turn_limit_stop_waits_for_a_new_user_turn_without_replaying_to
             .unwrap()
             .is_empty()
     );
-    assert!(
-        garden
-            .runtime
-            .wake_history(garden.project, 10)
-            .await
-            .unwrap()
-            .is_empty(),
+    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    let wake_count: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM wake_intents WHERE project_id = ?1",
+            [garden.project.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        wake_count, 0,
         "acknowledging a stop must not create a future or terminal wake"
     );
     assert_eq!(
