@@ -133,6 +133,7 @@ fn render_tool_call_card(
                 if !this.expanded_tool_calls.remove(&call_key) {
                     this.expanded_tool_calls.insert(call_key);
                 }
+                this.list.pause_following_tail();
                 this.list.remeasure();
                 cx.notify();
             });
