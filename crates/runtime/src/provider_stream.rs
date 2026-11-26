@@ -6,7 +6,10 @@ use super::{
     RuntimeError, TokenUsage, ToolCall, ToolCallId, provider_error_class::provider_error_class,
 };
 use futures_util::StreamExt;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -24,6 +27,8 @@ pub(super) struct StreamPublication {
     pub(super) attempt: AttemptId,
     pub(super) context_usage: bool,
     pub(super) provisional_events: Option<mpsc::Sender<ProvisionalOutput>>,
+    snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
+    change: Option<crate::RunChange>,
 }
 
 struct StartedToolCall {
@@ -95,17 +100,29 @@ impl Runtime {
         let request = ProviderRequest::new(route, messages, tools, max_output_tokens)
             .with_effort(effort)
             .with_images(images);
-        let provisional_events = self
+        let active = self
             .inner
             .active
             .lock()
             .ok()
-            .and_then(|runs| runs.get(&run)?.provisional_events.clone());
-        let publication = publish_provisional.then_some(StreamPublication {
+            .and_then(|runs| runs.get(&run).cloned());
+        let publication = publish_provisional.then(|| StreamPublication {
             run,
             attempt,
             context_usage: publish_context_usage,
-            provisional_events,
+            provisional_events: active
+                .as_ref()
+                .and_then(|run| run.provisional_events.clone()),
+            snapshot: active.as_ref().map_or_else(
+                || Arc::new(Mutex::new(None)),
+                |run| run.live_response.clone(),
+            ),
+            change: active.as_ref().map(|active| crate::RunChange {
+                project: active.project,
+                owner: active.owner,
+                run,
+                state: None,
+            }),
         });
         self.collect_provider_stream(
             adapter,
@@ -136,14 +153,24 @@ impl Runtime {
                 }
             }
         }
+        {
+            let mut snapshot = publication
+                .snapshot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(snapshot) = snapshot.as_mut() {
+                snapshot.sequence = output.sequence;
+                if output.context_usage.is_some() {
+                    snapshot.context_usage = output.context_usage;
+                }
+            }
+        }
+        if let Some(change) = publication.change {
+            drop(self.inner.changes.send(crate::RuntimeChange::Run(change)));
+        }
         drop(self.inner.provisional.send(output));
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        clippy::too_many_arguments,
-        reason = "Provider events form one stream protocol state machine."
-    )]
     pub(super) async fn collect_provider_stream(
         &self,
         adapter: Arc<dyn Provider>,
@@ -152,6 +179,67 @@ impl Runtime {
         publication: Option<StreamPublication>,
         max_text_bytes: Option<usize>,
         reject_tools: bool,
+    ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
+        let snapshot = publication.as_ref().map_or_else(
+            || Arc::new(Mutex::new(None)),
+            |value| value.snapshot.clone(),
+        );
+        let (run, attempt) = publication
+            .as_ref()
+            .map_or((RunId::new(), AttemptId::FIRST), |value| {
+                (value.run, value.attempt)
+            });
+        *snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ProvisionalOutput {
+            run,
+            attempt,
+            sequence: 0,
+            text: String::new(),
+            context_usage: None,
+        });
+        let result = self
+            .collect_provider_stream_inner(
+                adapter,
+                request,
+                cancellation,
+                publication,
+                max_text_bytes,
+                reject_tools,
+                snapshot.clone(),
+            )
+            .await;
+        let text = snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map_or_else(String::new, |value| value.text.clone());
+        match result {
+            Ok(mut turn) => {
+                turn.text = text;
+                Ok(turn)
+            }
+            Err((error, mut turn)) => {
+                turn.text = text;
+                Err((error, turn))
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "Provider events form one stream protocol state machine."
+    )]
+    async fn collect_provider_stream_inner(
+        &self,
+        adapter: Arc<dyn Provider>,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+        publication: Option<StreamPublication>,
+        max_text_bytes: Option<usize>,
+        reject_tools: bool,
+        snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let route_id = request.route().id.clone();
         let provider_id = request.route().provider.as_str().to_owned();
@@ -203,13 +291,24 @@ impl Runtime {
                 Some(Ok(ProviderEvent::TextDelta(delta))) => {
                     sequence = sequence.saturating_add(1);
                     turn.activity_started |= !delta.is_empty();
-                    if max_text_bytes
-                        .is_some_and(|limit| delta.len() > limit.saturating_sub(turn.text.len()))
                     {
-                        cancellation.cancel();
-                        return Err((RuntimeError::ProviderOutputLimitExceeded, Box::new(turn)));
+                        let mut state = snapshot
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let Some(state) = state.as_mut() else {
+                            return Err((RuntimeError::StoreWorkerFailed, Box::new(turn)));
+                        };
+                        if max_text_bytes.is_some_and(|limit| {
+                            delta.len() > limit.saturating_sub(state.text.len())
+                        }) {
+                            cancellation.cancel();
+                            return Err((
+                                RuntimeError::ProviderOutputLimitExceeded,
+                                Box::new(turn),
+                            ));
+                        }
+                        state.text.push_str(&delta);
                     }
-                    turn.text.push_str(&delta);
                     if let Some(publication) = &publication {
                         self.publish_provisional(
                             publication,
