@@ -65,8 +65,7 @@ impl RuntimeHostData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_core::ProjectId;
-    use hull_runtime::{ConfiguredRouteSummary, RouteId, Runtime, ShutdownMode, Store};
+    use hull_runtime::{ConfiguredRouteSummary, RouteId};
 
     #[test]
     fn route_admission_allows_only_explicit_keyless_or_configured_credentials() {
@@ -99,20 +98,8 @@ mod tests {
     #[test]
     fn active_empty_routes_override_stale_cached_routes() {
         let root = tempfile::tempdir().expect("test data directory");
-        let runtime = Runtime::new(
-            Store::open(root.path().join("hull.sqlite")).expect("test Store opens"),
-            root.path().join("artifacts"),
-            vec![],
-            vec![],
-        )
-        .expect("Runtime starts");
-        runtime
-            .set_initial_host_provider_route_settings(HostProviderRouteSettings::default())
-            .expect("empty live route settings are installed");
-        let executor = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("test executor starts");
+        let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned())
+            .expect("test host starts");
 
         let stale_route = RouteId::from("stale-route");
         let cached_settings = HostProviderRouteSettings {
@@ -130,22 +117,14 @@ mod tests {
             }],
             ..HostProviderRouteSettings::default()
         };
-        let mut data = crate::runtime_data::bootstrap::RuntimeProjectData::for_test_with_data_dir(
-            runtime.clone(),
-            executor.handle().clone(),
-            ProjectId::new(),
-            "Live provider settings",
-            root.path().to_path_buf(),
-        );
-        data.host.route_settings = cached_settings;
+        let mut data = host.data();
+        data.route_settings = cached_settings;
 
         assert_eq!(
             data.current_route_settings()
                 .expect("active route settings load"),
             HostProviderRouteSettings::default()
         );
-        executor
-            .block_on(runtime.shutdown(ShutdownMode::Drain))
-            .expect("Runtime drains after live settings read");
+        host.shutdown_and_join();
     }
 }
