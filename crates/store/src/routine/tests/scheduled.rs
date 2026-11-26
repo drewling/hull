@@ -35,13 +35,27 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
         result: None,
     };
     let input = AdmitScheduledOccurrenceInput {
-        expected_revision: RoutineRevision::FIRST,
         expected_due: due,
         following_due: None,
         scheduled_at,
         occurrence,
         history: Vec::new(),
     };
+
+    let mut stale = input.clone();
+    let revision = RoutineRevision::FIRST.next().unwrap();
+    stale.occurrence.routine_revision = revision;
+    if let OccurrenceKey::Scheduled(NominalScheduledOccurrenceKey::OneOff {
+        revision: key_revision,
+        ..
+    }) = &mut stale.occurrence.key
+    {
+        *key_revision = revision;
+    }
+    assert!(matches!(
+        fixture.admit_scheduled(stale),
+        Err(StoreError::RevisionConflict)
+    ));
 
     let committed = fixture.admit_scheduled(input.clone()).unwrap();
     assert_eq!(committed.task, input.occurrence.task);
@@ -96,7 +110,6 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
         .unwrap();
     let scheduled_at = Timestamp::now();
     let input = AdmitScheduledOccurrenceInput {
-        expected_revision: RoutineRevision::FIRST,
         expected_due: due.clone(),
         following_due: None,
         scheduled_at,
