@@ -68,11 +68,7 @@ pub(crate) fn host_tool_registrations_with_user_root(
         ToolRegistration::project_glob(project, project_root),
         ToolRegistration::project_apply_patch(project, project_root),
     ];
-    tools.push(ToolRegistration::skill_for_project(
-        project,
-        project_root,
-        user_root,
-    ));
+    tools.push(ToolRegistration::skill_with_scope(Some(project), user_root));
     tools.push(fetch.unwrap_or_else(crate::web_fetch::registration));
     tools.push(ToolRegistration::project_send_message(project));
     tools.push(ToolRegistration::project_list_seats(project));
@@ -1444,21 +1440,10 @@ impl ToolRegistration {
     /// Registers an explicit, read-only skill loader for the current project and user roots.
     #[must_use]
     pub fn skill(user_root: impl Into<PathBuf>) -> Self {
-        Self::skill_with_roots(None, Some(user_root.into()))
+        Self::skill_with_scope(None, Some(user_root.into()))
     }
 
-    pub(crate) fn skill_for_project(
-        project: ProjectId,
-        project_root: &std::path::Path,
-        user_root: Option<PathBuf>,
-    ) -> Self {
-        Self::skill_with_roots(Some((project, project_root.to_path_buf())), user_root)
-    }
-
-    pub(crate) fn skill_with_roots(
-        project_root: Option<(ProjectId, PathBuf)>,
-        user_root: Option<PathBuf>,
-    ) -> Self {
+    pub(crate) fn skill_with_scope(project: Option<ProjectId>, user_root: Option<PathBuf>) -> Self {
         let schema = schema(
             "skill",
             serde_json::json!({
@@ -1472,7 +1457,6 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        let project = project_root.map(|(project, _)| project);
         let mut registration = Self::new(Arc::new(SkillTool {
             project,
             user_root: user_root.clone(),
@@ -1596,7 +1580,7 @@ mod tests {
 
     #[test]
     fn skill_registration_accepts_default_list_and_optional_name() {
-        let registration = ToolRegistration::skill_with_roots(None, None);
+        let registration = ToolRegistration::skill_with_scope(None, None);
 
         assert_eq!(registration.schema().name, "skill");
         assert_eq!(

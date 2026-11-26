@@ -55,7 +55,7 @@ impl Runtime {
         self.blocking_call(move || {
             Ok(hull_store::validate_project_root(&root)
                 .ok()
-                .map(|()| ToolRegistration::skill_for_project(project, &root, user_root)))
+                .map(|()| ToolRegistration::skill_with_scope(Some(project), user_root)))
         })
         .await
         .ok()
