@@ -268,6 +268,8 @@ pub enum ProviderError {
         "The selected model does not support this action. Choose a model that does, then try again."
     )]
     UnsupportedCapability,
+    #[error("This provider can’t accept this file. Choose another provider or file.")]
+    UnsupportedFile,
     #[error("The provider refused the request.")]
     Refused,
     #[error("The provider request was canceled.")]
@@ -437,7 +439,9 @@ impl ProviderError {
             Self::Transient => FailureKind::Transient,
             Self::InvalidRequest => FailureKind::InvalidRequest,
             Self::ContextWindowExceeded => FailureKind::ContextWindowExceeded,
-            Self::UnsupportedCapability => FailureKind::UnsupportedCapability,
+            Self::UnsupportedCapability | Self::UnsupportedFile => {
+                FailureKind::UnsupportedCapability
+            }
             Self::Cancelled => FailureKind::Cancelled,
             Self::MaxTokens { .. } | Self::Protocol | Self::Refused => FailureKind::Other,
             Self::HttpResponse { source, .. } => source.failure_kind(),

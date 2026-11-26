@@ -326,7 +326,7 @@ fn user_file_keeps_name_and_bytes_in_responses_input() {
     );
     assert!(matches!(
         super::request_body(&request, true),
-        Err(ProviderError::UnsupportedCapability)
+        Err(ProviderError::UnsupportedFile)
     ));
 }
 
