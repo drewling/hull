@@ -52,86 +52,12 @@ pub(super) async fn execute(
         );
     };
     let code = code.to_owned();
-    let names: Vec<_> = state
-        .available_tools
-        .iter()
-        .filter(|name| {
-            !matches!(
-                name.as_str(),
-                "code_mode" | "project.ask_user" | "project.complete_work" | "answer_decision"
-            )
-        })
-        .cloned()
-        .collect();
-    let available = names.clone();
+    let names = state.available_tools.clone();
     let child = cancellation.child_token();
     let _cancel_on_drop = child.clone().drop_guard();
-    let worker_cancel = child.clone();
-    let handle = tokio::runtime::Handle::current();
     let workers = context.runtime.inner.store_workers.clone();
     let worker = workers.spawn_blocking(move || {
-        let count = AtomicUsize::new(0);
-        let calls = Rc::new(RefCell::new(Vec::new()));
-        let call_log = calls.clone();
-        let result = run(
-            &code,
-            &names,
-            worker_cancel.clone(),
-            move |name, arguments| {
-                if count.fetch_add(1, Ordering::Relaxed) >= MAX_CALLS {
-                    return serde_json::to_string(&tool_error(
-                        "tool_limit",
-                        "Code mode permits at most 32 tool calls.",
-                    ))
-                    .map_err(|error| error.to_string());
-                }
-                if !available.contains(&name)
-                    || matches!(
-                        name.as_str(),
-                        "code_mode"
-                            | "project.ask_user"
-                            | "project.complete_work"
-                            | "answer_decision"
-                    )
-                {
-                    return serde_json::to_string(&tool_error(
-                        "tool_unavailable",
-                        "This tool must be called directly, not from code mode.",
-                    ))
-                    .map_err(|error| error.to_string());
-                }
-                let future: std::pin::Pin<
-                    Box<dyn std::future::Future<Output = Result<String, String>>>,
-                > = Box::pin(invoke(
-                    context.clone(),
-                    provider_id.clone(),
-                    (name.clone(), arguments),
-                    worker_cancel.clone(),
-                    if name == "web_search" {
-                        native_search.as_ref().map(NativeSearchContext::fresh)
-                    } else {
-                        None
-                    },
-                ));
-                let result = handle.block_on(future);
-                let status = result
-                    .as_ref()
-                    .ok()
-                    .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
-                    .and_then(|value| {
-                        value
-                            .get("status")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_owned)
-                    });
-                call_log.borrow_mut().push(format!(
-                    "{name}: {}",
-                    status.as_deref().unwrap_or("unknown")
-                ));
-                result
-            },
-        );
-        (result, calls.borrow().join("\n"))
+        run_worker(context, provider_id, (code, names), child, native_search)
     });
     let result = tokio::select! {
         () = cancellation.cancelled() => return ToolOutcome::Cancelled,
@@ -158,13 +84,72 @@ pub(super) async fn execute(
     }
 }
 
+fn run_worker(
+    context: ToolExecutionContext,
+    provider_id: ProviderCallId,
+    input: (String, Vec<String>),
+    cancellation: CancellationToken,
+    native_search: Option<NativeSearchContext>,
+) -> (Result<String, String>, String) {
+    let (code, mut names) = input;
+    names.retain(|name| {
+        !matches!(
+            name.as_str(),
+            "code_mode" | "project.ask_user" | "project.complete_work" | "answer_decision"
+        )
+    });
+    let available = names.clone();
+    let handle = tokio::runtime::Handle::current();
+    let count = AtomicUsize::new(0);
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let call_log = calls.clone();
+    let result = run(
+        &code,
+        &names,
+        cancellation.clone(),
+        move |name, arguments| {
+            if count.fetch_add(1, Ordering::Relaxed) >= MAX_CALLS {
+                return serde_json::to_string(&tool_error(
+                    "tool_limit",
+                    "Code mode permits at most 32 tool calls.",
+                ))
+                .map_err(|error| error.to_string());
+            }
+            if !available.contains(&name) {
+                return serde_json::to_string(&tool_error(
+                    "tool_unavailable",
+                    "This tool must be called directly, not from code mode.",
+                ))
+                .map_err(|error| error.to_string());
+            }
+            let result = handle.block_on(invoke(
+                context.clone(),
+                provider_id.clone(),
+                (name.clone(), arguments),
+                cancellation.clone(),
+                if name == "web_search" {
+                    native_search.as_ref().and_then(|search| {
+                        NativeSearchContext::new(search.provider.clone(), search.route.clone())
+                    })
+                } else {
+                    None
+                },
+            ));
+            let status = result.as_ref().map_or("unknown", |(_, status)| *status);
+            call_log.borrow_mut().push(format!("{name}: {status}"));
+            result.map(|(output, _)| output)
+        },
+    );
+    (result, calls.borrow().join("\n"))
+}
+
 async fn invoke(
     mut context: ToolExecutionContext,
     provider_id: ProviderCallId,
     input: (String, String),
     cancellation: CancellationToken,
     native_search: Option<NativeSearchContext>,
-) -> Result<String, String> {
+) -> Result<(String, &'static str), String> {
     let state = context.code_mode.take().ok_or("code mode unavailable")?;
     let arguments = serde_json::from_str(&input.1).map_err(|error| error.to_string())?;
     let call = ToolCall::new(ToolCallId::new(), input.0, arguments)
@@ -214,7 +199,15 @@ async fn invoke(
             }
         }
     }
-    serde_json::to_string(outcome).map_err(|error| error.to_string())
+    let status = match outcome {
+        ToolOutcome::Success { .. } => "success",
+        ToolOutcome::Error { .. } => "error",
+        ToolOutcome::Denied { .. } => "denied",
+        ToolOutcome::Cancelled => "cancelled",
+    };
+    serde_json::to_string(outcome)
+        .map(|output| (output, status))
+        .map_err(|error| error.to_string())
 }
 
 fn run(
