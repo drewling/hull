@@ -14,7 +14,6 @@ impl SeatView {
             .data
             .composer_attachments()
             .get(self.target.project, self.target.seat);
-        self.attachment = attachment.clone();
         let message = submitted_draft.trim().to_owned();
         let binary_attached = attachment.as_ref().is_some_and(|attachment| {
             matches!(
@@ -237,14 +236,6 @@ impl SeatView {
             pending.target.seat,
             attachment,
         );
-        if self.target == pending.target
-            && self
-                .attachment
-                .as_ref()
-                .is_some_and(|current| Arc::ptr_eq(current, attachment))
-        {
-            self.attachment = None;
-        }
     }
 
     pub(super) fn clear_submitted_draft(&self, pending: &PendingSentDraft, cx: &mut Context<Self>) {

@@ -1336,7 +1336,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
     select_attachment_path(window, Some(file_path));
     window
         .condition(&view, |view, _| {
-            view.attachment.is_some() && view.attachment_task.is_none()
+            selected_attachment(view).is_some() && view.attachment_task.is_none()
         })
         .await;
 
@@ -1361,7 +1361,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
     });
     window
         .condition(&view, |view, _| {
-            view.target == other_target && view.attachment.is_none()
+            view.target == other_target && selected_attachment(view).is_none()
         })
         .await;
     crate::notification_test_support::wait_for_rendered_view(
@@ -1384,9 +1384,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
     window
         .condition(&view, |view, _| {
             view.target == target
-                && view
-                    .attachment
-                    .as_ref()
+                && selected_attachment(view)
                     .is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == b"keep this draft"))
         })
         .await;
@@ -1457,13 +1455,13 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     });
     window
         .condition(&view, |view, _| {
-            view.attachment.is_some() && view.attachment_task.is_none()
+            selected_attachment(view).is_some() && view.attachment_task.is_none()
         })
         .await;
 
     window.update(|_, cx| {
         let view = view.read(cx);
-        let attachment = view.attachment.as_ref().expect("selected file");
+        let attachment = selected_attachment(view).expect("selected file");
         assert_eq!(attachment.display_name, "notes.rs");
         assert!(matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
@@ -1536,7 +1534,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
+        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
     assert!(
@@ -1553,13 +1551,13 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     select_attachment_path(window, Some(binary_path));
     window.condition(&view, |view, _| {
         view.attachment_task.is_none()
-            && view.attachment.as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == &[0xff, 0xfe]))
+            && selected_attachment(view).as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == &[0xff, 0xfe]))
     }).await;
     window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "Review this file"));
     select_attachment_path(window, Some(file_path.clone()));
     window.condition(&view, |view, _| {
         view.attachment_task.is_none()
-            && view.attachment.as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()))
+            && selected_attachment(view).as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()))
     }).await;
 
     let too_large = fixture.root.path().join("large.weird");
@@ -1577,7 +1575,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
+        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1596,7 +1594,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
+        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1606,7 +1604,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
+        assert!(matches!(selected_attachment(view).as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1616,7 +1614,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         .expect("the attachment chip exposes Remove");
     window.simulate_click(remove_bounds.center(), Modifiers::default());
     window
-        .condition(&view, |view, _| view.attachment.is_none())
+        .condition(&view, |view, _| selected_attachment(view).is_none())
         .await;
     window.update(|_, cx| {
         assert_eq!(view.read(cx).editor.read(cx).value(), "Review this file");
@@ -1625,7 +1623,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     select_attachment_path(window, Some(file_path.clone()));
     window
         .condition(&view, |view, _| {
-            view.attachment.is_some() && view.attachment_task.is_none()
+            selected_attachment(view).is_some() && view.attachment_task.is_none()
         })
         .await;
 
@@ -1639,7 +1637,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
             !view.composer_sending
                 && matches!(view.current_run, Ok(None))
                 && view.editor.read(cx).value().is_empty()
-                && view.attachment.is_none()
+                && selected_attachment(view).is_none()
         })
         .await;
 
@@ -1699,7 +1697,7 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
     select_attachment_path(window, Some(path));
     window
         .condition(&view, |view, _| {
-            view.attachment.is_some() && view.attachment_task.is_none()
+            selected_attachment(view).is_some() && view.attachment_task.is_none()
         })
         .await;
     assert!(fixture.provider.requests(|requests| requests.is_empty()));
@@ -1710,7 +1708,7 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
     window.simulate_click(send.center(), Modifiers::default());
     window
         .condition(&view, |view, _| {
-            !view.composer_sending && view.attachment.is_none()
+            !view.composer_sending && selected_attachment(view).is_none()
         })
         .await;
     window
@@ -1778,7 +1776,7 @@ async fn binary_file_reaches_provider_with_original_name_and_bytes(
     select_attachment_path(window, Some(path));
     window
         .condition(&view, |view, _| {
-            view.attachment.is_some() && view.attachment_task.is_none()
+            selected_attachment(view).is_some() && view.attachment_task.is_none()
         })
         .await;
     assert!(fixture.provider.requests(|requests| requests.is_empty()));
@@ -1851,7 +1849,7 @@ async fn provider_rejection_keeps_the_file_and_message_for_editing(
     select_attachment_path(window, Some(path));
     window
         .condition(&view, |view, _| {
-            view.attachment.is_some() && view.attachment_task.is_none()
+            selected_attachment(view).is_some() && view.attachment_task.is_none()
         })
         .await;
     window.update(|window, cx| {
@@ -1875,7 +1873,7 @@ async fn provider_rejection_keeps_the_file_and_message_for_editing(
             cx.emit(crate::composer_pill::ComposerEvent::Retry)
         })
     });
-    window.condition(&view, |view, cx| view.editor.read(cx).value() == "Check this" && view.attachment.as_deref().is_some_and(|file| file.display_name == "data.weird" && matches!(&file.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == &[0xff, 0x00]))).await;
+    window.condition(&view, |view, cx| view.editor.read(cx).value() == "Check this" && selected_attachment(view).as_deref().is_some_and(|file| file.display_name == "data.weird" && matches!(&file.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == &[0xff, 0x00]))).await;
     assert_eq!(
         fixture.provider.request_count(),
         1,
@@ -1938,7 +1936,7 @@ async fn seat_composer_text_file_reaches_the_project_seat_run(test_cx: &mut gpui
     select_attachment_path(window, Some(file_path.clone()));
     window
         .condition(&view, |view, _| {
-            view.attachment.is_some() && view.attachment_task.is_none()
+            selected_attachment(view).is_some() && view.attachment_task.is_none()
         })
         .await;
     assert!(
@@ -1964,7 +1962,7 @@ async fn seat_composer_text_file_reaches_the_project_seat_run(test_cx: &mut gpui
             !view.composer_sending
                 && matches!(view.current_run, Ok(None))
                 && view.editor.read(cx).value().is_empty()
-                && view.attachment.is_none()
+                && selected_attachment(view).is_none()
         })
         .await;
 
@@ -2036,6 +2034,12 @@ async fn send_hull_message(
                 && view.editor.read(cx).value().is_empty()
         })
         .await;
+}
+
+fn selected_attachment(view: &SeatView) -> Option<Arc<crate::runtime_data::PendingAttachment>> {
+    view.data
+        .composer_attachments()
+        .get(view.target.project, view.target.seat)
 }
 
 fn select_attachment_path(
