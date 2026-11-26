@@ -296,7 +296,7 @@ async fn start_pinned_delivery(
     target: (ProjectId, SeatId),
     started: &tokio::sync::Notify,
 ) {
-    let mut admitted = hull_runtime::testing::run_starts(&runtime);
+    let mut admitted = hull_runtime::testing::run_starts(runtime);
     runtime
         .open_projects_with_pending_messages(root)
         .await
