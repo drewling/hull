@@ -18,36 +18,76 @@ impl Composer {
             return None;
         }
         let theme = cx.hull_theme();
-        let button = gpui_kit::base::Button::new("hull-open-folder")
+        let folder = gpui_kit::base::Button::new("hull-open-folder")
             .accessibility_label("Open folder")
             .track_focus(&self.focus.open_folder)
             .tab_stop(true)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::OpenFolder)))
-            .px(px(spacing::SM))
-            .py(px(spacing::XS))
-            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .h(px(crate::theme::WELCOME_CARD_HEIGHT))
+            .flex_1()
+            .max_w(px(crate::theme::WELCOME_CARD_WIDTH))
+            .justify_start()
+            .px(px(crate::theme::WELCOME_CARD_PADDING))
+            .rounded(px(CONTROL_RADIUS))
             .border_1()
             .border_color(theme.border)
+            .bg(theme.surface)
             .text_color(theme.text)
+            .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
             .hover(|style| style.bg(theme.hover))
             .active(|style| style.bg(theme.selected))
             .focus_visible(|style| style.border_2().border_color(theme.focus))
-            .child("Open folder");
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::SM))
+                    .child(Icon::new(IconName::Folder).with_size(px(INLINE_ICON_SIZE)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("Open a project folder"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child("Give your team a workspace."),
+                            ),
+                    ),
+            );
+        let connect = self
+            .status
+            .recovery_notice
+            .as_ref()
+            .filter(|notice| notice.inline)
+            .and_then(|notice| self.recovery_action(notice, cx));
         Some(
             div()
+                .w_full()
+                .mt(px(spacing::MD))
                 .flex()
                 .flex_col()
-                .items_start()
-                .gap(px(spacing::XS))
-                .text_color(theme.text_muted)
+                .gap(px(crate::theme::WELCOME_CARD_GAP))
                 .child(
                     div()
-                        .id("hull-no-project-hint")
-                        .aria_label("Add a project folder so Hull has somewhere to work.")
-                        .child("Add a project folder so Hull has somewhere to work.")
-                        .test_support(),
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Get started"),
                 )
-                .child(button)
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .gap(px(crate::theme::WELCOME_CARD_GAP))
+                        .children(connect)
+                        .child(folder),
+                )
                 .into_any_element(),
         )
     }
@@ -241,7 +281,7 @@ impl Composer {
                 self.status
                     .recovery_notice
                     .as_ref()
-                    .filter(|notice| notice.inline)
+                    .filter(|notice| notice.inline && !self.status.show_open_folder)
                     .map(|notice| {
                         div()
                             .id(format!("{}.recovery-status", self.config.id_prefix))
@@ -270,7 +310,7 @@ impl Composer {
             .flex_col()
             .gap(px(spacing::XS))
             .when_some(recovery_notice, gpui::ParentElement::child)
-            .when_some(open_folder, gpui::ParentElement::child)
             .child(pill)
+            .when_some(open_folder, gpui::ParentElement::child)
     }
 }

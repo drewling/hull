@@ -485,9 +485,6 @@ fn assert_first_run_welcome(window: &mut gpui::VisualTestContext) -> gpui::Bound
                 .any(|item| item.label() == Some("Open folder"))
         );
         assert!(snapshots.iter().any(|item| {
-            item.label() == Some("Add a project folder so Hull has somewhere to work.")
-        }));
-        assert!(snapshots.iter().any(|item| {
             item.label() == Some("Message Hull") && item.value() == Some("Keep this draft")
         }));
         snapshots
