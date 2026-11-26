@@ -1,4 +1,4 @@
-use crate::{ProjectId, SeatId, TodoItemId};
+use crate::{AttemptId, ProjectId, RunId, SeatId, TodoItemId};
 use serde::{Deserialize, Serialize};
 
 const MAX_TODO_TITLE_CHARS: usize = 256;
@@ -54,6 +54,17 @@ pub struct TodoPlanPage {
     pub items: Vec<TodoItem>,
     pub total_items: u64,
     pub next_cursor: Option<TodoPlanCursor>,
+}
+
+/// A seat-authored replacement for its durable plan.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ReplaceSeatTodoPlanInput {
+    pub seat: SeatId,
+    pub run: RunId,
+    pub attempt: AttemptId,
+    pub owner: SeatId,
+    pub expected_revision: u64,
+    pub content: TodoPlanContent,
 }
 
 /// A replacement request before Store assigns the next revision.

@@ -1,22 +1,10 @@
+use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AttemptId, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, RunId, SeatId,
-    TODO_PLAN_PAGE_SIZE, TodoItem, TodoPlan, TodoPlanContent, TodoPlanCursor, TodoPlanError,
-    TodoPlanPage,
+    Actor, AttemptId, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, ReplaceSeatTodoPlanInput, RunId,
+    SeatId, TODO_PLAN_PAGE_SIZE, TodoItem, TodoPlan, TodoPlanContent, TodoPlanCursor,
+    TodoPlanError, TodoPlanPage,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
-
-use crate::{Store, StoreError};
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ReplaceSeatTodoPlanInput {
-    pub seat: SeatId,
-    pub run: RunId,
-    pub attempt: AttemptId,
-    pub owner: SeatId,
-    pub expected_revision: u64,
-    pub content: TodoPlanContent,
-}
 
 impl Store {
     /// Reads the plan owned by a seat or reads any authorized project plan as a trusted user.
