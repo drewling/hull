@@ -242,7 +242,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - How: learn tool exposure (callable, codemode, deferred) and the default tool set from pi-rust (`tool_model.rs`, `registry.rs`, `tools/`) and jcode; add or simplify Hull's base tools and codemode for tools and MCPs. Keep Hull authorization and no-replay; refusal-bound MCP paths stay untouched and are noted, not removed. Accept: base tools and codemode match the learned shape, and the diff removes more code.
 
 **P3-30 Shared interaction animation from one timing set**, medium, build, M
-- Remaining: Migrate remaining interaction motion to the shared timing set and verify reduced motion; 1 source file calls `interaction_motion`.
+- Remaining: Verify native reduced-motion behavior at launch and window activation; transcript scrolling uses the shared timing set.
 
 **P3-31 File/upload entry in the composer**, medium, build, M
 - Remaining: Verify image sending in Hull and seat chats against FigCraft and a real provider; support other image providers with clear unsupported errors. One shared composer attachment tray exists.
