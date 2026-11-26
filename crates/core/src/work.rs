@@ -43,6 +43,38 @@ pub enum WakeStopReason {
     SourceInterrupted,
 }
 
+/// A durable continuation awaiting delivery.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WakeIntent {
+    pub id: WakeId,
+    pub target: WakeTarget,
+    pub decision: Option<crate::DecisionId>,
+    pub state: WakeState,
+    pub attempts: u32,
+    pub revision: u64,
+    pub next_attempt_at: Option<Timestamp>,
+    pub last_failure: Option<WakeFailure>,
+    pub stop_reason: Option<WakeStopReason>,
+    pub continuation_context: Option<String>,
+}
+
+/// Delivery state of a durable continuation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WakeState {
+    Pending,
+    Delivered,
+    Stopped,
+}
+
+/// One stable-key page of due wake intents.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DueWakePage {
+    pub wakes: Vec<WakeIntent>,
+    /// Resume after this wake to read the next page, or `None` when the scan is complete.
+    pub next_cursor: Option<WakeId>,
+}
+
 /// Explicit scope and seat for a durable continuation wake.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

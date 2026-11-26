@@ -10,7 +10,7 @@ use hull_runtime::{
 };
 use std::sync::Arc;
 
-async fn answered_host_wake(runtime: &Runtime) -> hull_runtime::WakeIntent {
+async fn answered_host_wake(runtime: &Runtime) -> hull_core::WakeIntent {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
