@@ -2,8 +2,8 @@
 use super::{
     Actor, AnswerOrigin, AnswerSubmissionError, CommandId, Context, DecisionAnswer,
     DecisionConstraint, DecisionOptionId, DecisionResponseKind, DecisionResponsePayload,
-    DecisionValue, DecisionsView, InboxCountInvalidated, Instant, ProjectLoadError,
-    continuation_wake, detail,
+    DecisionValue, DecisionsView, InboxCountInvalidated, ProjectLoadError, continuation_wake,
+    detail,
 };
 use hull_core::AnswerDecisionInput;
 
@@ -197,15 +197,16 @@ impl DecisionsView {
         }
     }
 
-    pub(super) fn finish_successful_answer(&mut self, command: CommandId, cx: &mut Context<Self>) {
+    pub(super) fn finish_successful_answer(
+        &mut self,
+        command: CommandId,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let finished = self.state.finish_answer(command);
         let scope_changed = self.take_pending_scope_reload();
-        if finished && !scope_changed {
-            self.notices
-                .confirm_action("Answer recorded", Instant::now());
-        }
         cx.emit(InboxCountInvalidated);
         self.reload_after_answer(cx);
+        finished && !scope_changed && !self.inline
     }
 
     pub(super) fn submit(
@@ -222,9 +223,10 @@ impl DecisionsView {
             let retryable = matches!(&result, Err(AnswerSubmissionError::RetrySameCommand(_)));
             // The view or window may already be closed.
             let applied = this.update(cx, |this, cx| {
+                let mut confirmed = false;
                 match result {
                     Ok(()) => {
-                        this.finish_successful_answer(command, cx);
+                        confirmed = this.finish_successful_answer(command, cx);
                     }
                     Err(AnswerSubmissionError::Rejected(reason)) => {
                         let finished = this.state.finish_rejected_answer(command, reason);
@@ -247,8 +249,20 @@ impl DecisionsView {
                 }
                 this.refresh_pending_inline_answer(cx);
                 cx.notify();
-                this.state.can_retry_answer()
+                (this.state.can_retry_answer(), confirmed)
             });
+            if matches!(&applied, Ok((_, true))) {
+                cx.update_window(window_handle, |_, window, cx| {
+                    use gpui_component::WindowExt as _;
+                    window.push_notification(
+                        gpui_component::notification::Notification::new()
+                            .id1::<DecisionsView>("answer-recorded")
+                            .message("Answer recorded"),
+                        cx,
+                    );
+                })
+                .ok();
+            }
             if !retryable && retrying {
                 cx.update_window(window_handle, |_, window, cx| {
                     use gpui_component::WindowExt as _;
@@ -256,7 +270,7 @@ impl DecisionsView {
                 })
                 .ok();
             }
-            if retryable && matches!(applied, Ok(true)) {
+            if retryable && matches!(applied, Ok((true, _))) {
                 cx.update_window(window_handle, |_, window, cx| {
                     super::retry_toast(
                         window,
