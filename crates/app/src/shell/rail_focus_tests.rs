@@ -38,9 +38,13 @@ fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
         data_dir: Some(tempfile::tempdir().unwrap().keep()),
         shell_path: None,
         inherited_shell_environment: Vec::new(),
-        fixture: Some(fixture_snapshot(CaptureState::Populated)),
     };
-    AppShell::new(window, cx, launch)
+    AppShell::mount(
+        window,
+        cx,
+        launch,
+        Some(fixture_snapshot(CaptureState::Populated)),
+    )
 }
 
 fn prepare_rail(shell: &gpui::Entity<AppShell>, window: &mut gpui::VisualTestContext, width: f32) {
