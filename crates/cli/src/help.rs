@@ -19,25 +19,24 @@ pub fn is_help_request(text: &str) -> bool {
 /// # Errors
 /// Returns an error if local workspace identity, Store ownership or project data is unavailable.
 pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), CliError> {
-    let data_dir = data_dir.to_path_buf();
-    let (store, project, root, artifacts) = tokio::task::spawn_blocking(move || {
-        fs::create_dir_all(&data_dir)
+    let setup_dir = data_dir.to_path_buf();
+    let (project, root) = tokio::task::spawn_blocking(move || {
+        fs::create_dir_all(&setup_dir)
             .map_err(|_| super::runtime_setup::data_directory_creation_error())?;
-        let project = super::load_or_create_project_id(&data_dir)?;
+        let project = super::load_or_create_project_id(&setup_dir)?;
         let root = env::current_dir()
             .map_err(|error| CliError(format!("read current directory: {error}")))?;
-        let store = hull_runtime::Store::open(data_dir.join("hull.sqlite")).map_err(|error| {
-            if matches!(error, hull_runtime::StoreError::CoordinatorAlreadyRunning) {
-                CliError(super::STORE_COORDINATOR_BUSY_MESSAGE.into())
-            } else {
-                CliError(format!("open local Hull Store: {error}"))
-            }
-        })?;
-        Ok::<_, CliError>((store, project, root, data_dir.join("artifacts")))
+        Ok::<_, CliError>((project, root))
     })
     .await
     .map_err(|_| CliError("open local help: blocking worker failed".into()))??;
-    let runtime = Runtime::new(store, artifacts, Vec::new(), Vec::new())?;
+    let runtime = Runtime::open_local(data_dir).await.map_err(|error| {
+        if error.store_error_kind() == Some(hull_runtime::RuntimeStoreErrorKind::CoordinatorBusy) {
+            CliError(super::STORE_COORDINATOR_BUSY_MESSAGE.into())
+        } else {
+            CliError(format!("open local Hull Store: {error}"))
+        }
+    })?;
     runtime.pin_project_roots().await?;
     let project =
         super::runtime_setup::ensure_project_for_root(&runtime, project, "My workspace", root)
