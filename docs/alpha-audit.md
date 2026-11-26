@@ -181,8 +181,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2c. Tests
 
-**P2-39 Test cleanup**: delete tests with the machinery they pin and move inline test modules over 150 lines.
-
 #### 2d. App architecture
 
 **P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
