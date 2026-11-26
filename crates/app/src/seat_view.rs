@@ -2,6 +2,7 @@
 
 mod attachment;
 mod command_suggestions;
+mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;
 mod header;
 mod presentation;
@@ -123,6 +124,11 @@ pub(crate) struct SeatView {
     command_selected_index: Option<usize>,
     command_scroll: gpui::ScrollHandle,
     transcript: Entity<crate::transcript::TranscriptView>,
+    file_viewer: Option<file_viewer::FileViewer>,
+    file_viewer_task: Option<Task<()>>,
+    file_request_task: Option<Task<()>>,
+    file_viewer_focus: Option<FocusHandle>,
+    file_panel_focus: FocusHandle,
     _transcript_subscription: Subscription,
     context_usage: hull_runtime::ContextUsageState,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
@@ -289,15 +295,24 @@ impl SeatView {
             )
         });
         cx.observe(&transcript, |_, _, cx| cx.notify()).detach();
-        let transcript_subscription = cx.subscribe(&transcript, |view, _, event, cx| match event {
-            crate::transcript::TranscriptEvent::ContextUsageChanged { target, usage }
-                if view.target == *target && view.context_usage != *usage =>
-            {
-                view.context_usage = *usage;
-                cx.notify();
-            }
-            _ => {}
-        });
+        let transcript_subscription = cx.subscribe_in(
+            &transcript,
+            window,
+            |view, _, event, window, cx| match event {
+                crate::transcript::TranscriptEvent::OpenFileRequested { target, path }
+                    if view.target == *target =>
+                {
+                    view.request_file(path.clone(), window, cx);
+                }
+                crate::transcript::TranscriptEvent::ContextUsageChanged { target, usage }
+                    if view.target == *target && view.context_usage != *usage =>
+                {
+                    view.context_usage = *usage;
+                    cx.notify();
+                }
+                _ => {}
+            },
+        );
         let todo_view = (target.project.is_none() || project_seat.is_some()).then(|| {
             let attention = project_seat
                 .as_ref()
@@ -406,6 +421,11 @@ impl SeatView {
             command_selected_index: None,
             command_scroll: gpui::ScrollHandle::new(),
             transcript,
+            file_viewer: None,
+            file_viewer_task: None,
+            file_request_task: None,
+            file_viewer_focus: None,
+            file_panel_focus: cx.focus_handle().tab_stop(true),
             _transcript_subscription: transcript_subscription,
             context_usage: hull_runtime::ContextUsageState::Unknown,
             todo_view,
@@ -490,6 +510,10 @@ impl SeatView {
         let target_changed = self.target != target;
         if target_changed {
             use gpui_component::WindowExt as _;
+            self.file_request_task = None;
+            self.file_viewer_task = None;
+            self.file_viewer = None;
+            self.file_viewer_focus = None;
             window.remove_notification1::<Self>("attachment", cx);
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
