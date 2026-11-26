@@ -593,6 +593,27 @@ fn completed_result_and_task_title_are_explicitly_paged() {
     assert!(!second_outcome.evidence_has_more);
     assert!(second_outcome.next_cursor.is_none());
 
+    let mixed = format!("{}🧭{}", "a".repeat(8_191), "b".repeat(300));
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE tasks SET outcome_result=?2 WHERE id=?1",
+            rusqlite::params![task.to_string(), mixed],
+        )
+        .unwrap();
+    drop(connection);
+    let first = store
+        .get_work_outcome_page_for_user(&[project], project, task, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.text.len(), 8_191);
+    let second = store
+        .get_work_outcome_page_for_user(&[project], project, task, first.next_cursor.clone())
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.text_offset, 8_191);
+    assert_eq!(first.text + &second.text, mixed);
+
     let connection = rusqlite::Connection::open(&database).unwrap();
     let large_evidence: Vec<_> = evidence
         .iter()
