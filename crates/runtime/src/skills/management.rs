@@ -13,7 +13,7 @@ pub(crate) struct SkillSourceRoot {
     pub(crate) registered_custom: bool,
 }
 
-pub(super) fn discover(
+pub(crate) fn discover(
     roots: &[SkillSourceRoot],
     disabled: &[SkillDefinitionIdentity],
     directory_limit: usize,
