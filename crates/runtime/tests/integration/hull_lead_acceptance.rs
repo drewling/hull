@@ -1313,6 +1313,18 @@ async fn worker_can_message_a_project_lead_by_id_and_receive_its_reply() {
         .task_execution_input(source, reply_task)
         .await
         .unwrap();
+    assert_eq!(reply.messages.len(), 1, "the worker receives one reply");
+    let lead_name = garden
+        .runtime
+        .seat_view_snapshot(target, 10)
+        .await
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|seat| seat.seat == lead)
+        .unwrap()
+        .display_name;
+    assert_eq!(reply.messages[0].sender_label(), Some(lead_name.as_str()));
     assert!(reply.messages.iter().flat_map(Message::content).any(
         |block| matches!(block, ContentBlock::Text { text } if text.contains("Here is the result"))
     ));
@@ -3069,19 +3081,23 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         .await
         .unwrap();
     assert!(store.pending_messages(Some(project)).unwrap().is_empty());
-    assert!(
+    assert_eq!(
         store
             .transcripts_for_run(event.run)
             .unwrap()
             .iter()
-            .any(|entry| entry.message == framed)
+            .filter(|entry| entry.message == framed)
+            .count(),
+        1
     );
     lead_provider.requests(|requests| {
-        assert!(
+        assert_eq!(
             requests[0]
                 .messages
                 .iter()
-                .any(|message| message == &framed)
+                .filter(|message| *message == &framed)
+                .count(),
+            1
         )
     });
     release.notify_one();
