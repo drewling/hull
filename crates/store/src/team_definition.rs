@@ -299,15 +299,7 @@ fn sync_seat_model(
         } else {
             (Some(target), None)
         };
-    super::seat_model::persist_selection(
-        transaction,
-        Some(project),
-        seat.id,
-        revision,
-        current,
-        pending,
-        false,
-    )
+    super::seat_model::persist_selection(transaction, seat.id, revision, current, pending, false)
 }
 
 fn upsert_missions(

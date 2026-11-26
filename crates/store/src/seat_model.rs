@@ -67,7 +67,6 @@ impl Store {
             selection.pending_failed = false;
             persist_selection(
                 &transaction,
-                project,
                 seat,
                 selection.revision,
                 selection.current.as_ref(),
@@ -114,7 +113,6 @@ impl Store {
             selection.pending_failed = true;
             persist_selection(
                 &transaction,
-                project,
                 seat,
                 selection.revision,
                 selection.current.as_ref(),
@@ -194,7 +192,6 @@ pub(super) fn validate_and_apply_admission(
             .ok_or(StoreError::MalformedRecord)?;
         persist_selection(
             transaction,
-            project,
             seat,
             revision,
             Some(&admission.route),
@@ -216,15 +213,7 @@ pub(super) fn validate_and_apply_admission(
         .revision
         .checked_add(1)
         .ok_or(StoreError::MalformedRecord)?;
-    persist_selection(
-        transaction,
-        project,
-        seat,
-        revision,
-        Some(&selected),
-        None,
-        false,
-    )?;
+    persist_selection(transaction, seat, revision, Some(&selected), None, false)?;
     Ok(())
 }
 
@@ -256,7 +245,6 @@ pub(super) fn seat_has_active_work(
 )]
 pub(super) fn persist_selection(
     transaction: &Transaction<'_>,
-    project: Option<ProjectId>,
     seat: SeatId,
     revision: u64,
     current: Option<&SeatModelRoute>,
@@ -267,10 +255,9 @@ pub(super) fn persist_selection(
     let pending_json = pending.map(serde_json::to_string).transpose()?;
     let outcome_text = pending_failed.then_some("failed");
     transaction.execute(
-        "UPDATE seats SET model_route_current_json=?3,model_route_pending_json=?4,
-         model_route_revision=?5,model_route_outcome=?6 WHERE project_id IS ?1 AND id=?2",
+        "UPDATE seats SET model_route_current_json=?2,model_route_pending_json=?3,
+         model_route_revision=?4,model_route_outcome=?5 WHERE id=?1",
         params![
-            project.map(|id| id.to_string()),
             seat.to_string(),
             current_json,
             pending_json,
