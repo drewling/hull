@@ -386,8 +386,7 @@ impl Runtime {
         self.store_change(Some(project), None, move |store| {
             store.create_routine(input)
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Runs inside the calling seat's admitted turn, so it does not take public admission again.
@@ -408,8 +407,7 @@ impl Runtime {
         self.store_change(Some(project), None, move |store| {
             store.create_routine_for_seat(input, run, owner)
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Runs inside the calling seat's admitted turn, so it does not take public admission again.
@@ -423,7 +421,7 @@ impl Runtime {
         input.definition.next_due =
             crate::routine_scheduler::next_due(&input.definition, input.scheduled_at);
         let project = input.definition.scope.project();
-        let receipt = verify_then_submit_if_not_cancelled(
+        verify_then_submit_if_not_cancelled(
             cancellation,
             self.verify_routine_payload(
                 input.definition.scope.project(),
@@ -435,11 +433,7 @@ impl Runtime {
                 })
             },
         )
-        .await?;
-        let Some(()) = receipt else {
-            return Ok(None);
-        };
-        Ok(Some(()))
+        .await
     }
 
     /// Persists a new immutable routine revision after validating its pinned work payload.
@@ -458,8 +452,7 @@ impl Runtime {
         .await?;
         let project = input.definition.scope.project();
         self.store_change(Some(project), None, move |store| store.edit_routine(input))
-            .await?;
-        Ok(())
+            .await
     }
 
     /// Pauses or resumes a routine using its current definition revision.
@@ -472,8 +465,7 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| store.set_routine_paused(input))
-            .await?;
-        Ok(())
+            .await
     }
 
     /// Soft-deletes a routine using its current definition revision.
@@ -483,8 +475,7 @@ impl Runtime {
     pub async fn delete_routine(&self, input: DeleteRoutineInput) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| store.delete_routine(input))
-            .await?;
-        Ok(())
+            .await
     }
 
     /// Soft-deletes a routine after Store atomically confirms it is targeted to this seat.
@@ -500,8 +491,7 @@ impl Runtime {
         self.store_change(Some(project), None, move |store| {
             store.delete_own_routine(input)
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Reads one project-scoped routine, including its soft-delete marker.
