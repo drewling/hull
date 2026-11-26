@@ -9,13 +9,7 @@ fn send_test_fixture(
     SeatViewTarget,
     hull_core::SeatView,
 ) {
-    let runtime = Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root)).unwrap();
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
     executor
@@ -68,13 +62,7 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
         .enable_all()
         .build()
         .unwrap();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("hull.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let provider_status = runtime.provider_recovery_status(root.path());
     assert!(
         matches!(
