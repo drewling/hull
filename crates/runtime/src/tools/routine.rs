@@ -288,23 +288,7 @@ pub(crate) async fn create_routine(
         .create_routine_for_run_owner(input, context.run.run, context.run.owner)
         .await
     {
-        Ok(()) => {
-            let item = read_routine(runtime, project, routine).await;
-            let Ok(Some(item)) = item else {
-                return created_without_readback(routine, project);
-            };
-            if item.deleted_at.is_some()
-                || item.definition.id != routine
-                || item.definition.scope.project() != project
-            {
-                return created_without_readback(routine, project);
-            }
-            ToolOutcome::Success {
-                content: vec![ContentBlock::Text {
-                    text: persisted_confirmation(project, &item.definition),
-                }],
-            }
-        }
+        Ok(()) => confirm_created_routine(runtime, project, routine, None).await,
         Err(error) => super::tool_error("routine_creation_failed", error.to_string()),
     }
 }
@@ -372,23 +356,7 @@ pub(crate) async fn create_own_routine(
             )
             .await
         {
-            Ok(Some(())) => {
-                let Ok(Some(item)) = read_routine(runtime, project, routine).await else {
-                    return created_without_readback(routine, project);
-                };
-                if item.deleted_at.is_some()
-                    || item.definition.id != routine
-                    || item.definition.scope.project() != project
-                    || item.definition.target != seat
-                {
-                    return created_without_readback(routine, project);
-                }
-                ToolOutcome::Success {
-                    content: vec![ContentBlock::Text {
-                        text: persisted_confirmation(project, &item.definition),
-                    }],
-                }
-            }
+            Ok(Some(())) => confirm_created_routine(runtime, project, routine, Some(seat)).await,
             Ok(None) => ToolOutcome::Cancelled,
             Err(error) => super::tool_error("routine_creation_failed", error.to_string()),
         }
@@ -413,6 +381,29 @@ where
         return ToolOutcome::Cancelled;
     }
     submit(authored).await
+}
+
+async fn confirm_created_routine(
+    runtime: &Runtime,
+    project: hull_core::ProjectId,
+    routine: RoutineId,
+    expected_target: Option<SeatId>,
+) -> ToolOutcome {
+    let Ok(Some(item)) = read_routine(runtime, project, routine).await else {
+        return created_without_readback(routine, project);
+    };
+    if item.deleted_at.is_some()
+        || item.definition.id != routine
+        || item.definition.scope.project() != project
+        || expected_target.is_some_and(|seat| item.definition.target != seat)
+    {
+        return created_without_readback(routine, project);
+    }
+    ToolOutcome::Success {
+        content: vec![ContentBlock::Text {
+            text: persisted_confirmation(project, &item.definition),
+        }],
+    }
 }
 
 fn created_without_readback(routine: RoutineId, project: hull_core::ProjectId) -> ToolOutcome {
