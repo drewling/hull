@@ -266,6 +266,11 @@ impl Theme {
             kit.list.active_highlight = true;
             kit.notification.width = px(320.);
             kit.notification.placement = gpui::Anchor::BottomRight;
+            kit.notification.margins.top =
+                gpui_component::notification::NotificationSettings::default()
+                    .margins
+                    .top
+                    + px(spacing::XXS);
             kit.notification.margins.bottom = px(spacing::LG);
         });
     }
