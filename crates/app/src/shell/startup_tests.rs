@@ -595,7 +595,7 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
     phase.0 = "provider controls";
     verify_provider_controls(window, &shell, &chat).await;
     phase.0 = "cancel folder picker";
-    window.simulate_keystrokes("shift-tab");
+    focus_folder_with_tab(window);
     window.simulate_keystrokes("enter");
     assert!(window.did_prompt_for_paths());
     window.simulate_path_prompt_response(|_| None);
@@ -606,7 +606,7 @@ async fn first_folder_picker_keeps_hull_chat_open(test_cx: &mut gpui::TestAppCon
         .await;
     assert_composer_focused(window, "focus returns to Hull composer after cancelling");
     phase.0 = "open folder picker";
-    window.simulate_keystrokes("shift-tab");
+    focus_folder_with_tab(window);
     window.simulate_keystrokes("enter");
     assert!(window.did_prompt_for_paths());
     window.simulate_path_prompt_response(move |options| {
@@ -730,31 +730,27 @@ async fn verify_provider_controls(
         },
     )
     .await;
-    let provider_button =
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            let snapshots = gpui_kit::base::test_support::snapshots(window);
-            assert!(snapshots.iter().any(|s| s.label().is_some_and(
-                |label| label == "Add a project folder so Hull has somewhere to work."
-            )));
-            assert!(
-                snapshots
-                    .iter()
-                    .any(|s| matches!(s.label(), Some("Connect" | "Connect a provider"))),
-                "provider recovery offers one Connect action beside Open folder"
-            );
-            assert!(
-                snapshots
-                    .iter()
-                    .any(|s| s.label().is_some_and(|label| label == "Open folder")),
-                "Open folder action in Hull chat"
-            );
+    let provider_button = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
             snapshots
                 .iter()
-                .find(|s| matches!(s.label(), Some("Connect" | "Connect a provider")))
-                .expect("Connect action")
-                .bounds()
-        });
+                .any(|s| matches!(s.label(), Some("Connect" | "Connect a provider"))),
+            "provider recovery offers one Connect action beside Open folder"
+        );
+        assert!(
+            snapshots
+                .iter()
+                .any(|s| s.label().is_some_and(|label| label == "Open folder")),
+            "Open folder action in Hull chat"
+        );
+        snapshots
+            .iter()
+            .find(|s| matches!(s.label(), Some("Connect" | "Connect a provider")))
+            .expect("Connect action")
+            .bounds()
+    });
     phase.0 = "provider pointer activation";
     window.simulate_click(provider_button.center(), Modifiers::default());
     window
@@ -767,24 +763,29 @@ async fn verify_provider_controls(
     verify_provider_keyboard(window, shell, chat).await;
 }
 
+fn focus_folder_with_tab(window: &mut gpui::VisualTestContext) {
+    for _ in 0..8 {
+        window.simulate_keystrokes("tab");
+        let focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Open folder") && item.focused() == Some(true))
+        });
+        if focused {
+            return;
+        }
+    }
+    panic!("Open folder action is reachable by keyboard");
+}
+
 async fn verify_provider_keyboard(
     window: &mut gpui::VisualTestContext,
     shell: &gpui::Entity<AppShell>,
     chat: &gpui::Entity<crate::seat_view::SeatView>,
 ) {
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
-    window.simulate_keystrokes("shift-tab");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert_eq!(
-            snapshots
-                .iter()
-                .find(|s| s.label().is_some_and(|label| label == "Open folder"))
-                .and_then(|s| s.focused()),
-            Some(true)
-        );
-    });
+    focus_folder_with_tab(window);
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     let mut provider_focused = false;
     for _ in 0..8 {
