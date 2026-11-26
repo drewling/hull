@@ -25,12 +25,13 @@ fn model_trigger(
     cx: &gpui::App,
 ) -> Button {
     let theme = cx.hull_theme();
+    let no_model = label == crate::model_picker::NO_MODEL_SELECTED;
     Button::new(id.clone())
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
         .tooltip("Change model")
-        .icon(if label == crate::model_picker::NO_MODEL_SELECTED {
+        .icon(if no_model {
             Icon::new(gpui_kit::assets::IconName::Box)
         } else {
             Icon::new(IconName::Cpu)
@@ -44,10 +45,14 @@ fn model_trigger(
         .when(stable_width, |this| this.w(px(CHIP_STABLE_WIDTH)))
         .min_w_0()
         .flex_shrink_1()
-        .px(px(spacing::ICON_GAP))
+        .px(px(if no_model {
+            spacing::XS
+        } else {
+            spacing::ICON_GAP
+        }))
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
-        .text_color(if label == crate::model_picker::NO_MODEL_SELECTED {
+        .text_color(if no_model {
             theme.text
         } else {
             theme.text_muted
