@@ -42,8 +42,30 @@ impl Runtime {
         path: std::path::PathBuf,
     ) -> Result<Vec<u8>, RuntimeError> {
         let path = self.resolve_user_file_path(project, path).await?;
-        self.blocking_call(move || std::fs::read(path).map_err(RuntimeError::UserFileRead))
-            .await
+        self.blocking_call(move || {
+            use std::io::Read as _;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.custom_flags(libc::O_NONBLOCK);
+            }
+            let read = || -> std::io::Result<Vec<u8>> {
+                let mut file = options.open(path)?;
+                if !file.metadata()?.is_file() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "not a regular file",
+                    ));
+                }
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
+                Ok(bytes)
+            };
+            read().map_err(RuntimeError::UserFileRead)
+        })
+        .await
     }
 
     /// Sums the project's recorded usage per seat or per mission.
