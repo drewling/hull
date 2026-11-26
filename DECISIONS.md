@@ -22,7 +22,7 @@ Binding calls that shape the build. Replace an entry when it changes.
 
 - **2026-10-29 Hull global instructions.** The canonical file is `AGENTS.md` under the effective Hull data directory, including an explicit data-dir override. Missing is normal. Do not automatically read other tools' global configs; portable seat instructions retain their pinned source path/hash as authority.
 - **2026-10-21 One SQLite store.** Bundled rusqlite, WAL, one Hull process per data directory enforced by a file lock. Authored files stay readable. Store is synchronous; Runtime owns async. One Tokio runtime with CancellationToken.
-- **2026-11-14 No file undo in alpha.** File tools have no undo API, CLI command or snapshot behavior; use git or other user-chosen file history. Writes remain atomic and hash-checked. Keep schema-92 snapshot tables, indexes and rows inert and identical for existing and fresh databases; remove their definitions only at the next independently required schema bump with the existing backup and notice flow.
+- **2026-11-14 No file undo in alpha.** File tools have no undo API, CLI command or snapshot behavior; use git or other user-chosen file history. Writes remain atomic and hash-checked. Schema resets preserve the old database through the existing backup and notice flow.
 - **2026-11-24 Restart recovery.** A restart marks unfinished runs interrupted without inventing tool results. Nothing automatically reruns; the user continues or resends.
 - **2026-10-21 MCP.** Official RMCP, stdio and Streamable HTTP.
 - **2026-10-21 Scheduling.** Runs while Hull is running and the Mac is awake. Launch reconciles missed runs into one catch-up within 24 hours. Revisit if unattended wake is needed.

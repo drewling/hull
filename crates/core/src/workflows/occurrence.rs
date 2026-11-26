@@ -93,8 +93,6 @@ pub enum OccurrenceDisposition {
         covered: NominalRange,
         count: u64,
     },
-    Enqueued,
-    Delivered,
     Running,
     Interrupted,
     Completed,
@@ -276,14 +274,8 @@ impl Occurrence {
             OccurrenceDisposition::Pending
             | OccurrenceDisposition::Held { .. }
             | OccurrenceDisposition::Skipped { .. }
-            | OccurrenceDisposition::Coalesced { .. }
-            | OccurrenceDisposition::Enqueued => {
+            | OccurrenceDisposition::Coalesced { .. } => {
                 self.delivered_at.is_none()
-                    && self.started_at.is_none()
-                    && self.finished_at.is_none()
-            }
-            OccurrenceDisposition::Delivered => {
-                self.delivered_at.is_some()
                     && self.started_at.is_none()
                     && self.finished_at.is_none()
             }
