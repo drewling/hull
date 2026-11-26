@@ -176,13 +176,11 @@ impl SeatView {
         self.attachment_task = None;
         match result {
             Ok(attachment) => {
-                let attachment = Arc::new(attachment);
                 self.data.composer_attachments().set(
                     self.target.project,
                     self.target.seat,
-                    attachment.clone(),
+                    Arc::new(attachment),
                 );
-                self.attachment = Some(attachment);
             }
             Err(error) => self.attachment_error_toast(error.message(), false, window, cx),
         }
@@ -246,7 +244,6 @@ impl SeatView {
         self.data
             .composer_attachments()
             .remove(self.target.project, self.target.seat);
-        self.attachment = None;
         self.composer.update(cx, |composer, cx| {
             composer.focus_attachment_button(window, cx)
         });

@@ -320,7 +320,6 @@ impl SeatView {
                 let text = failed.text.clone();
                 let attachment = failed.attachment.clone();
                 self.schedule_selected = failed.schedule;
-                self.attachment = attachment.clone();
                 if let Some(attachment) = attachment {
                     self.data.composer_attachments().set(
                         self.target.project,
