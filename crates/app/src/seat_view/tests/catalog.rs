@@ -280,12 +280,13 @@ async fn hull_chat_picker_saves_explicit_model(test_cx: &mut gpui::TestAppContex
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         picker.update(cx, |picker, cx| {
             picker.select(
                 crate::composer_pill::ModelChoiceTarget::Configured(
                     hull_core::SeatModelRoute::new("alternate-route").unwrap(),
                 ),
+                window,
                 cx,
             )
         });
@@ -298,6 +299,128 @@ async fn hull_chat_picker_saves_explicit_model(test_cx: &mut gpui::TestAppContex
         saved.selection.current,
         Some(hull_core::SeatModelRoute::new("alternate-route").unwrap())
     );
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Covers failure, explicit Retry, and target switch through the mounted picker."
+)]
+async fn failed_model_save_toast_retries_without_changing_the_selected_model(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat_view, _) =
+        scripted_model_fixture(root.path(), &executor, provider);
+    let hull_data = crate::runtime_data::RuntimeModelData::new(data.host_data(), None);
+    let (root_view, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data, seat_view)),
+            window,
+            cx,
+        )
+        .unwrap();
+        let harness = cx.new(|_| SeatViewFocusHarness { view });
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let view = window.update(|_, cx| {
+        root_view
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<SeatViewFocusHarness>()
+            .unwrap()
+            .read(cx)
+            .view
+            .clone()
+    });
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| {
+            !picker.is_loading() && picker.selected_route_ready()
+        })
+        .await;
+    let before = executor
+        .block_on(runtime.seat_model_selection(target.project, target.seat))
+        .unwrap()
+        .selection;
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.select(
+                crate::composer_pill::ModelChoiceTarget::Configured(
+                    hull_core::SeatModelRoute::new("missing-route").unwrap(),
+                ),
+                window,
+                cx,
+            )
+        });
+    });
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("Retry") && snapshot.bounds().origin.y >= gpui::px(0.)
+            }) && snapshots
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("Couldn’t change model."))
+        },
+    )
+    .await;
+    assert_eq!(
+        executor
+            .block_on(runtime.seat_model_selection(target.project, target.seat))
+            .unwrap()
+            .selection,
+        before
+    );
+    let retry = snapshots
+        .iter()
+        .find(|snapshot| snapshot.label() == Some("Retry"))
+        .unwrap()
+        .bounds();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("Couldn’t change model."))
+        },
+    )
+    .await;
+    assert_eq!(
+        executor
+            .block_on(runtime.seat_model_selection(target.project, target.seat))
+            .unwrap()
+            .selection,
+        before
+    );
+    window.update(|window, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.set_target(hull_data, Some(hull_core::SeatId::HULL_LEAD), window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            !snapshots
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("Couldn’t change model."))
+        },
+    )
+    .await;
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
@@ -321,15 +444,16 @@ async fn model_choice_finishes_after_picker_switches_seats(test_cx: &mut gpui::T
         })
         .await;
     let host_data = crate::runtime_data::RuntimeModelData::new(data.host_data(), None);
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         picker.update(cx, |picker, cx| {
             picker.select(
                 crate::composer_pill::ModelChoiceTarget::Configured(
                     hull_core::SeatModelRoute::new("alternate-route").unwrap(),
                 ),
+                window,
                 cx,
             );
-            picker.set_target(host_data, Some(hull_core::SeatId::HULL_LEAD), cx);
+            picker.set_target(host_data, Some(hull_core::SeatId::HULL_LEAD), window, cx);
         })
     });
     let observed_runtime = runtime.clone();
@@ -898,7 +1022,7 @@ async fn select_discovered_model(
             .and_then(|choice| choice.target)
             .expect("discovered model choice")
     });
-    window.update(|_, cx| picker.update(cx, |picker, cx| picker.select(target, cx)));
+    window.update(|window, cx| picker.update(cx, |picker, cx| picker.select(target, window, cx)));
     wait_for_model_selection_applied(window, picker, model).await;
 }
 
@@ -1179,12 +1303,13 @@ async fn save_alternate_model_during_active_turn(
             .await
         })
         .expect("the active provider turn starts");
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         picker.update(cx, |picker, cx| {
             picker.select(
                 crate::composer_pill::ModelChoiceTarget::Configured(
                     hull_core::SeatModelRoute::new("alternate-route").unwrap(),
                 ),
+                window,
                 cx,
             );
         });
@@ -1269,12 +1394,13 @@ async fn immediate_model_save_never_claims_next_turn(test_cx: &mut gpui::TestApp
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;
     let route_id = route_id.as_str().to_owned();
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         picker.update(cx, |picker, cx| {
             picker.select(
                 crate::composer_pill::ModelChoiceTarget::Configured(hull_core::SeatModelRoute {
                     route_id,
                 }),
+                window,
                 cx,
             );
         });

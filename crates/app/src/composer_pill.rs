@@ -51,7 +51,6 @@ pub(crate) enum ModelMenuNotice {
 pub(crate) enum ModelChoiceTarget {
     OpenSettings,
     RefreshSelection,
-    RetrySave,
     Configured(SeatModelRoute),
     Catalog {
         source_route: hull_runtime::RouteId,
