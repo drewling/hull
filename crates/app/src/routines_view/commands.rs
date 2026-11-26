@@ -103,8 +103,8 @@ impl RoutinesView {
         self.delete(&routine, cx);
     }
 
-    pub(super) fn begin_save(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.commands_blocked() {
+    pub(super) fn begin_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor_save_blocked() {
             return;
         }
         if self.conflict_draft.as_ref().is_some_and(|draft| {
@@ -142,15 +142,19 @@ impl RoutinesView {
         let Some(recurrence) = self.editor_recurrence(hour, minute, cx) else {
             return;
         };
+        let instruction = self.instruction_input.read(cx).value().to_string();
+        if self.editing.is_none() && instruction.trim().is_empty() {
+            self.editor_error = Some("Describe the work this routine should run.");
+            cx.notify();
+            return;
+        }
+        self.pending_command = None;
+        self.pending_author = None;
+        self.editor_error = None;
+        window.remove_notification::<Self>(cx);
         if let Some(original) = self.editing.clone() {
             self.save_edit(&original, target, title.trim(), recurrence, cx);
         } else {
-            let instruction = self.instruction_input.read(cx).value().to_string();
-            if instruction.trim().is_empty() {
-                self.editor_error = Some("Describe the work this routine should run.");
-                cx.notify();
-                return;
-            }
             let author = PendingAuthor {
                 selection: self.selection,
                 request: CommandId::new(),

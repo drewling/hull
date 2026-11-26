@@ -298,7 +298,7 @@ impl RoutinesView {
                     .small()
                     .primary()
                     .disabled(
-                        self.commands_blocked()
+                        self.editor_save_blocked()
                             || self.selected_target.is_none()
                             || self.edit_base_state == super::EditBaseState::Stale,
                     )

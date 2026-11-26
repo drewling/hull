@@ -32,6 +32,76 @@ async fn wait_for_routine_rows(
     .await;
 }
 
+#[gpui::test]
+async fn failed_routine_save_allows_editing_and_an_explicit_new_save(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = crate::runtime_data::test_support::create_host_project(&host);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    let seat = hull_core::SeatId::new();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(data, HashMap::from([(seat, "Worker".into())]), window, cx)
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(None, window, cx);
+            view.weekly = Some(false);
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("First draft", window, cx));
+            view.time_input
+                .update(cx, |input, cx| input.set_value("09:00", window, cx));
+            view.instruction_input
+                .update(cx, |input, cx| input.set_value("Do the work", window, cx));
+            view.begin_save(window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| !view.mutation_busy && view.pending_author.is_some(),
+    )
+    .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.editor_open);
+            assert_eq!(view.outcome_input.read(cx).value(), "First draft");
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Edited draft", window, cx));
+            view.begin_save(window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| {
+            !view.mutation_busy
+                && view
+                    .pending_author
+                    .as_ref()
+                    .is_some_and(|author| author.title == "Edited draft")
+        },
+    )
+    .await;
+    window.update(|_, cx| assert!(view.read(cx).editor_open));
+}
+
 #[test]
 fn accepted_run_stays_queued_until_its_occurrence_is_projected() {
     use hull_core::{CommandId, OccurrenceId, ProjectId, RoutineId, TaskId, Timestamp};
