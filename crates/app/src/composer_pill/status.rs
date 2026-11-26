@@ -1,7 +1,7 @@
 use super::*;
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner;
-use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
+use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, spacing};
 use gpui::AnyElement;
 use gpui_component::{
     Disableable, Sizable,
@@ -332,7 +332,8 @@ impl Composer {
                             .justify_start()
                             .px(px(crate::theme::WELCOME_CARD_PADDING))
                             .border_color(theme.border)
-                            .bg(theme.surface)
+                            .rounded(px(SURFACE_RADIUS))
+                            .bg(theme.bg)
                             .text_color(theme.text)
                             .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
                             .focus_visible(|style| style.border_2().border_color(theme.focus))
@@ -354,14 +355,17 @@ impl Composer {
                                             .flex()
                                             .flex_col()
                                             .items_start()
+                                            .gap(px(spacing::ICON_GAP))
                                             .child(
                                                 div()
+                                                    .line_height(px(spacing::MD))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .child("Connect a provider"),
                                             )
                                             .child(
                                                 div()
                                                     .text_size(px(META_SIZE))
+                                                    .line_height(px(spacing::MD))
                                                     .text_color(theme.text_muted)
                                                     .child("Sign in to start chatting."),
                                             ),
