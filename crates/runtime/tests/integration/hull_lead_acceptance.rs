@@ -1493,7 +1493,16 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
         .await
         .unwrap();
     let task = hull_core::TaskId::new();
-    assert_ne!(Some(task), delegated.task);
+    assert_ne!(
+        Some(task),
+        runtime
+            .run_record(delegated.project, delegated.run)
+            .await
+            .unwrap()
+            .unwrap()
+            .context
+            .task()
+    );
     runtime
         .create_work(hull_core::CreateWorkInput {
             task,
@@ -1667,7 +1676,14 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     assert_eq!(inbox.decisions.len(), 1);
     let question = &inbox.decisions[0].request;
     assert_eq!(question.origin.requester, lead);
-    assert_eq!(question.origin.task, delegated.task);
+    let delegated_task = runtime
+        .run_record(delegated.project, delegated.run)
+        .await
+        .unwrap()
+        .unwrap()
+        .context
+        .task();
+    assert_eq!(question.origin.task, delegated_task);
     let option = question
         .response_options
         .iter()
@@ -1723,7 +1739,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     .await
     .unwrap();
     let completed = runtime
-        .work_snapshot(project, delegated.task.unwrap(), 100)
+        .work_snapshot(project, delegated_task.unwrap(), 100)
         .await
         .unwrap();
     assert!(

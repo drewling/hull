@@ -762,7 +762,12 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
             .await
             .unwrap()
             .unwrap(),
-        receipt
+        hull_runtime::RunChange {
+            project: receipt.project,
+            owner: receipt.owner,
+            run: receipt.run,
+            state: Some(hull_core::RunState::Running),
+        }
     );
     tokio::time::timeout(
         std::time::Duration::from_secs(10),
