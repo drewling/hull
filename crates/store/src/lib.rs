@@ -64,6 +64,7 @@ pub use generation_admission::{
 pub use hull_core::MAX_DUE_WAKE_PAGE_SIZE;
 pub use hull_core::NewRun;
 pub use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
+pub use hull_core::ProjectLeadProvision;
 pub use hull_core::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, ReplaceSeatTodoPlanInput,
 };
@@ -79,7 +80,6 @@ pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
     ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, ProjectDefinitionImportOutcome,
 };
-pub use project_lead::ProjectLeadProvision;
 pub use project_paths::validate_project_root;
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub(crate) use runs::{

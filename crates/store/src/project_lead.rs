@@ -1,17 +1,9 @@
 use super::{ProjectId, SeatId, Store, StoreError, Timestamp, timestamp_text};
-use hull_core::{ProjectLeadDesignation, ProjectLeadState, RunId};
+use hull_core::{ProjectLeadDesignation, ProjectLeadProvision, ProjectLeadState, RunId};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use serde::{Deserialize, Serialize};
 
 const LEAD_NAME: &str = "Lead";
 const OPERATOR_ROLE: &str = "operator";
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ProjectLeadProvision {
-    pub designation: ProjectLeadDesignation,
-    /// True when a new seat and designation were created.
-    pub created: bool,
-}
 
 impl Store {
     /// Reads the project lead designation without inferring authority from seat metadata.
