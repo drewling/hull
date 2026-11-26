@@ -6,6 +6,46 @@ use super::{
     Runtime, RuntimeError, SeatId, StoreError, TaskId,
 };
 impl Runtime {
+    /// Resolves a link for user confirmation without opening or inspecting the target file.
+    /// Relative paths use the originating project's stored root; absolute paths are unchanged.
+    ///
+    /// # Errors
+    /// Returns the project error, including when a relative path has no project.
+    pub async fn resolve_user_file_path(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+    ) -> Result<std::path::PathBuf, RuntimeError> {
+        if path.is_absolute() {
+            Ok(path)
+        } else {
+            let project = project.ok_or_else(|| {
+                RuntimeError::UserFileRead(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "relative file links need an originating project",
+                ))
+            })?;
+            let root = self
+                .store_call(move |store| store.project_root(project))
+                .await?;
+            Ok(root.join(path))
+        }
+    }
+
+    /// Reads a local file after the user has confirmed the resolved path.
+    ///
+    /// # Errors
+    /// Returns the project or filesystem error without a file-size limit.
+    pub async fn read_user_confirmed_file(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+    ) -> Result<Vec<u8>, RuntimeError> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        self.blocking_call(move || std::fs::read(path).map_err(RuntimeError::UserFileRead))
+            .await
+    }
+
     /// Sums the project's recorded usage per seat or per mission.
     ///
     /// # Errors
