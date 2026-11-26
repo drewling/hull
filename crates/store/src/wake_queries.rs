@@ -122,30 +122,6 @@ impl Store {
         })
     }
 
-    /// Returns pending, delivered, and stopped wake history for a project, bounded by `limit`.
-    ///
-    /// # Errors
-    /// Returns an error for invalid limits, malformed records or persistence failure.
-    pub fn wake_history(
-        &self,
-        project: ProjectId,
-        limit: usize,
-    ) -> Result<Vec<WakeIntent>, StoreError> {
-        if limit == 0 || limit > 10_000 {
-            return Err(StoreError::LimitExceeded);
-        }
-        self.with_connection(|connection| {
-            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id FROM wake_intents WHERE project_id=?1 ORDER BY rowid LIMIT ?2")?;
-            let mut rows = statement.query(params![project.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?])?;
-            let mut wakes = Vec::new();
-            while let Some(row) = rows.next()? {
-                if wakes.len() == limit { return Err(StoreError::LimitExceeded); }
-                wakes.push(read_wake(row)?);
-            }
-            Ok(wakes)
-        })
-    }
-
     /// Returns due pending project wakes in insertion order.
     ///
     /// # Errors

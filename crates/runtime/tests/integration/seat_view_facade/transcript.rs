@@ -2,11 +2,12 @@ use super::*;
 
 fn pending_wakes(store: &Store, project: ProjectId) -> Vec<hull_core::WakeIntent> {
     store
-        .wake_history(project, 10_000)
+        .pending_wakes_due(
+            project,
+            hull_core::Timestamp::from_utc(jiff::Timestamp::MAX).unwrap(),
+            10_000,
+        )
         .unwrap()
-        .into_iter()
-        .filter(|wake| wake.state == hull_core::WakeState::Pending && wake.stop_reason.is_none())
-        .collect()
 }
 
 struct TranscriptFixture {

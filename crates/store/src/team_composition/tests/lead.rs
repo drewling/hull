@@ -462,7 +462,7 @@ fn seat_creation_requires_a_live_project_member_run() {
     );
     assert!(
         store
-            .wake_history(project, 10_000)
+            .pending_wakes_due(project, hull_core::Timestamp::now(), 10_000)
             .unwrap()
             .iter()
             .any(|wake| wake.id == work.wake
@@ -511,7 +511,7 @@ fn seat_creation_requires_a_live_project_member_run() {
     assert_eq!(reopened_snapshot.state, snapshot.state);
     assert!(
         reopened
-            .wake_history(project, 10_000)
+            .pending_wakes_due(project, hull_core::Timestamp::now(), 10_000)
             .unwrap()
             .iter()
             .any(|wake| wake.id == work.wake
