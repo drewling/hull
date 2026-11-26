@@ -153,6 +153,189 @@ impl Runtime {
         Ok(())
     }
 
+    pub(crate) async fn manage_project_mcp(
+        &self,
+        project: ProjectId,
+        name: String,
+        server: Option<serde_json::Value>,
+        cancellation: &tokio_util::sync::CancellationToken,
+    ) -> Result<(), String> {
+        let has_context = self
+            .inner
+            .project_host_contexts
+            .read()
+            .map_err(|_| "Project context is unavailable.")?
+            .contains_key(&project);
+        if !has_context {
+            let data_dir = self
+                .inner
+                .hook_config_paths
+                .as_ref()
+                .map(|paths| paths.user_data_dir.clone())
+                .ok_or("Project context is unavailable.")?;
+            self.register_host_project_context(&data_dir, project)
+                .await
+                .map_err(|_| "Project context could not be opened.")?;
+        }
+        let gate = self.project_context_registration_gate(project).await;
+        let _reservation = tokio::select! {
+            reservation = gate.reserve() => reservation,
+            () = cancellation.cancelled() => return Err("MCP update was cancelled before saving.".into()),
+        };
+        if cancellation.is_cancelled() {
+            return Err("MCP update was cancelled before saving.".into());
+        }
+        let bound = self
+            .bound_project_root(project)
+            .await
+            .map_err(|_| "Project folder changed or is unavailable.")?;
+        let mutation_lock = self.inner.project_mutation_lock.clone();
+        let write_name = name.clone();
+        let registration = self
+            .blocking_call(move || {
+                let _lock = mutation_lock
+                    .lock()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+                Ok(crate::project_mcp_config::update_project_mcp_file(
+                    &bound,
+                    project,
+                    &write_name,
+                    server,
+                ))
+            })
+            .await
+            .map_err(|_| "MCP configuration could not be saved.")?
+            .map_err(str::to_owned)?;
+        let mut context = self
+            .inner
+            .project_host_contexts
+            .read()
+            .map_err(|_| "Project context is unavailable.")?
+            .get(&project)
+            .cloned()
+            .ok_or("Project context is unavailable.")?;
+        let removed = context
+            .mcp_sessions
+            .iter()
+            .filter(|session| session.key().server() == name)
+            .cloned()
+            .collect::<Vec<_>>();
+        context
+            .mcp_sessions
+            .retain(|session| session.key().server() != name);
+        context.tools.retain(|_, tool| {
+            !matches!(&tool.backend,
+            crate::ToolBackend::Mcp { session, .. } if session.key().server() == name)
+        });
+        context
+            .mcp_startup_snapshot
+            .servers
+            .retain(|entry| entry.name.as_deref() != Some(&name));
+        let mut failures = Vec::new();
+        if let Some(registration) = registration {
+            let transport = match &registration.transport {
+                crate::tools::McpTransportConfig::Stdio(_) => crate::ProjectMcpTransportKind::Stdio,
+                crate::tools::McpTransportConfig::StreamableHttp { .. } => {
+                    crate::ProjectMcpTransportKind::StreamableHttp
+                }
+            };
+            context
+                .mcp_startup_snapshot
+                .servers
+                .push(crate::ProjectMcpStartupServer {
+                    name: Some(name.clone()),
+                    transport: Some(transport),
+                    outcome: crate::ProjectMcpStartupOutcome::Unknown,
+                });
+            let connect_cancel = tokio_util::sync::CancellationToken::new();
+            let connect = crate::tools::connect_mcp_servers(
+                vec![registration],
+                self.inner.shell_environment.as_ref(),
+                connect_cancel.clone(),
+            );
+            tokio::pin!(connect);
+            let (mut connected, connection_failures) = tokio::select! {
+                result = &mut connect => result,
+                () = cancellation.cancelled() => {
+                    connect_cancel.cancel();
+                    let result = connect.await;
+                    failures.push(crate::McpServerFailure {
+                        server: name.clone(), reason: "MCP connection was cancelled".into(),
+                    });
+                    result
+                }
+            };
+            if cancellation.is_cancelled() {
+                let sessions = connected
+                    .iter()
+                    .map(|entry| entry.session.clone())
+                    .collect::<Vec<_>>();
+                crate::tools::close_logged(&sessions).await;
+                connected.clear();
+                if failures.is_empty() {
+                    failures.push(crate::McpServerFailure {
+                        server: name.clone(),
+                        reason: "MCP connection was cancelled".into(),
+                    });
+                }
+            }
+            failures.extend(connection_failures.into_iter().map(|(_, failure)| failure));
+            let (sessions, registration_failures) = self
+                .register_connected_mcp_tools(
+                    project,
+                    &mut context.tools,
+                    connected,
+                    &mut context.mcp_startup_snapshot,
+                )
+                .await;
+            context.mcp_sessions.extend(sessions);
+            failures.extend(registration_failures);
+            if !failures.is_empty() {
+                set_project_mcp_startup_outcome(
+                    &mut context.mcp_startup_snapshot,
+                    &name,
+                    crate::ProjectMcpStartupOutcome::Skipped,
+                );
+            }
+        }
+        self.inner
+            .project_host_contexts
+            .write()
+            .map_err(|_| "Project context is unavailable.")?
+            .insert(project, context);
+        let failure = failures.first().map(|failure| failure.reason.clone());
+        {
+            let mut all_failures = self
+                .inner
+                .mcp_failures
+                .write()
+                .map_err(|_| "MCP status is unavailable.")?;
+            let project_failures = all_failures.entry(project).or_default();
+            project_failures.retain(|entry| entry.server != name);
+            project_failures.extend(failures);
+        }
+        if self
+            .inner
+            .changes
+            .send(crate::RuntimeChange::Data {
+                project: Some(project),
+                decision: None,
+            })
+            .is_err()
+        {
+            // No observers are listening; the context is still authoritative.
+        }
+        crate::close_mcp_sessions(&removed).await.map_err(
+            |_| "MCP configuration was saved, but the removed server could not be closed.",
+        )?;
+        match failure {
+            Some(reason) => Err(format!(
+                "MCP configuration was saved, but the server could not connect: {reason}"
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// Returns the configured MCP servers that were skipped when this project opened.
     pub fn project_mcp_failures(
         &self,
@@ -286,6 +469,7 @@ impl Runtime {
         let (connected, connection_failures) = crate::tools::connect_mcp_servers(
             loaded.registrations,
             self.inner.shell_environment.as_ref(),
+            tokio_util::sync::CancellationToken::new(),
         )
         .await;
         for (_, failure) in &connection_failures {
@@ -320,21 +504,13 @@ impl Runtime {
     ) {
         let mut sessions = Vec::new();
         let mut failures = Vec::new();
+        let host_schemas = crate::tools::host::tool_schemas();
         for entry in connected {
             let server = entry.session.key().server().to_owned();
             let collision = entry.catalog.tools.iter().any(|schema| {
-                matches!(
-                    schema.name.as_str(),
-                    "list_projects"
-                        | "answer_decision"
-                        | "github_skill_install"
-                        | "project.list_dir"
-                        | "project.create_pod"
-                        | "project.create_seat"
-                        | "project.create_mission"
-                        | "project.create_slice"
-                        | "project.rename_seat"
-                ) || self.inner.tools.contains_key(&(None, schema.name.clone()))
+                host_schemas.iter().any(|host| host.name == schema.name)
+                    || schema.name == "github_skill_install"
+                    || self.inner.tools.contains_key(&(None, schema.name.clone()))
                     || self
                         .inner
                         .tools

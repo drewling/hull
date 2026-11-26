@@ -108,6 +108,7 @@ pub(crate) struct ConnectedMcpServer {
 pub(crate) async fn connect_mcp_servers(
     registrations: Vec<McpServerRegistration>,
     shell_environment: Option<&crate::ShellEnvironment>,
+    cancellation: CancellationToken,
 ) -> (
     Vec<ConnectedMcpServer>,
     Vec<(hull_core::ProjectId, McpServerFailure)>,
@@ -119,7 +120,7 @@ pub(crate) async fn connect_mcp_servers(
         let server = registration.key.server().to_owned();
         let project = registration.key.project();
         let result = if seen.insert(registration.key.clone()) {
-            connect_one(registration, shell_environment).await
+            connect_one(registration, shell_environment, cancellation.clone()).await
         } else {
             Err(McpError::Connection("duplicate MCP server".into()))
         };
@@ -140,6 +141,7 @@ pub(crate) async fn connect_mcp_servers(
 async fn connect_one(
     registration: McpServerRegistration,
     shell_environment: Option<&crate::ShellEnvironment>,
+    cancellation: CancellationToken,
 ) -> Result<ConnectedMcpServer, McpError> {
     let session = match registration.transport {
         McpTransportConfig::Stdio(server) => {
@@ -152,18 +154,12 @@ async fn connect_one(
                     })?
                     .values
                     .clone(),
-                CancellationToken::new(),
+                cancellation,
             )
             .await?
         }
         McpTransportConfig::StreamableHttp { endpoint, headers } => {
-            McpSession::connect_http(
-                registration.key,
-                endpoint,
-                headers,
-                CancellationToken::new(),
-            )
-            .await?
+            McpSession::connect_http(registration.key, endpoint, headers, cancellation).await?
         }
     };
     let session = Arc::new(session);

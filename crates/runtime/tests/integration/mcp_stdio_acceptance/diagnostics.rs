@@ -43,6 +43,81 @@ async fn missing_snapshot_denies_stdio_without_disabling_other_runtime_operation
 }
 
 #[tokio::test]
+async fn direct_registration_rejects_mcp_management_name_collision() {
+    let root = tempfile::tempdir().unwrap();
+    let server = StdioServer {
+        program: "python3".into(),
+        arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
+        working_directory: root.path().to_path_buf(),
+        environment: vec![("MCP_TOOL_NAME".into(), "add_mcp_server".into())],
+    };
+    let project = ProjectId::new();
+    let registration =
+        McpServerRegistration::stdio(project, "fixture", auth_hash(b"fixture"), server);
+    let runtime = Runtime::new_with_mcp_servers(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+        vec![],
+        vec![registration],
+        Some(shell_environment(root.path()).await),
+    )
+    .await
+    .unwrap();
+    assert!(
+        runtime
+            .project_mcp_failures(project)
+            .unwrap()
+            .iter()
+            .any(|failure| failure.server == "fixture" && failure.reason.contains("conflicts"))
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn project_registration_rejects_server_tools_named_like_mcp_management() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let config = serde_json::json!({"mcpServers": {
+        "add": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_TOOL_NAME":"add_mcp_server"}},
+        "remove": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_TOOL_NAME":"remove_mcp_server"}},
+        "install": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_TOOL_NAME":"github_skill_install"}}
+    }});
+    fs::write(
+        root.path().join(".mcp.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![],
+        vec![],
+        vec![],
+        Some(shell_environment(root.path()).await),
+    )
+    .unwrap();
+    runtime
+        .create_project(project, "Project".into(), root.path().to_path_buf())
+        .await
+        .unwrap();
+    runtime
+        .register_host_project_context(root.path(), project)
+        .await
+        .unwrap();
+    let failures = runtime.project_mcp_failures(project).unwrap();
+    for name in ["add", "remove", "install"] {
+        assert!(
+            failures
+                .iter()
+                .any(|failure| failure.server == name && failure.reason.contains("conflicts"))
+        );
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn project_registration_reports_collision_with_an_existing_project_tool() {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
