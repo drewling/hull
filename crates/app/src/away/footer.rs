@@ -70,7 +70,6 @@ pub(crate) fn render(
     let label = status.accessible_label();
     let tooltip = status.tooltip();
     let (briefing_label, briefing_accessibility_label, briefing_tooltip) = briefing_copy();
-    let icon = away_icon();
     let on_open = std::rc::Rc::new(on_open);
     let switch = Switch::new("away-mode")
         .checked(checked)
@@ -99,9 +98,18 @@ pub(crate) fn render(
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
-                        .child(icon),
+                        .child(
+                            Icon::default()
+                                .path("icons/moon.svg")
+                                .size(px(crate::sidebar::SIDEBAR_NAV_ICON_SIZE)),
+                        ),
                 )
-                .child(away_label(checked, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .when(checked, |label| label.text_color(theme.accent))
+                        .child("I'm away"),
+                )
                 .child(switch),
         )
         .when(briefing != AwayBriefingState::Hidden, |footer| {
@@ -149,20 +157,6 @@ pub(crate) fn render(
             )
         })
         .into_any_element()
-}
-
-fn away_icon() -> Icon {
-    Icon::default()
-        .path("icons/moon.svg")
-        .size(px(crate::sidebar::SIDEBAR_NAV_ICON_SIZE))
-}
-
-fn away_label(checked: bool, cx: &gpui::App) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    div()
-        .flex_1()
-        .when(checked, |label| label.text_color(theme.accent))
-        .child("I'm away")
 }
 
 pub(crate) fn briefing_copy() -> (&'static str, &'static str, &'static str) {
