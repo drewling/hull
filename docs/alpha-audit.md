@@ -163,7 +163,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-15 Runtime facade:** Remove remaining `Store` and `StoreError` re-exports and App fixture dependence. CLI `/init` validates the project root locally (#4231).
 
-**P2-16 Command IDs and revisions:** Remove IDs and revision CAS that do not protect real user-edit or admission races; preserve pending sends, drafts and atomic writes. Main has 239 `CommandId` and 287 `expected_revision` occurrences across crates.
+**P2-16 Command IDs and revisions:** Remove only demonstrably redundant IDs and revision CAS. Preserve Run Now and decision Retry identity, user-edit and admission fences, pending sends, drafts and atomic writes.
 
 **P2-17 Cancellation and shutdown:** Simplify 44 Runtime `begin_public_operation` occurrences and project single-flight while preserving shutdown drain, rejection of late writes and prevention of duplicate MCP children.
 
