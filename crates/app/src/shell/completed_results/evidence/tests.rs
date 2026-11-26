@@ -92,11 +92,18 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
     );
     let selection = crate::runtime_data::ProjectSelection::new(project, CommandId::new());
     test_cx.update(crate::theme::init_test_app);
-    let (results, window) = test_cx.add_window_view(|_, cx| {
-        let mut results = CompletedResults::new(data.clone(), selection, cx);
-        results.items = crate::project_home::ProjectHomeSection::Ready(vec![item.clone()]);
-        results
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(|window, cx| {
+        let results = cx.new(|cx| {
+            let mut results = CompletedResults::new(data.clone(), selection, cx);
+            results.items = crate::project_home::ProjectHomeSection::Ready(vec![item.clone()]);
+            results
+        });
+        *capture.borrow_mut() = Some(results.clone());
+        gpui_kit::base::Root::new(results, window, cx)
     });
+    let results = slot.borrow().clone().unwrap();
     window.update(|window, cx| window.draw(cx).clear(cx));
     let outcome = window
         .debug_bounds("completed-result-outcome-more")
@@ -183,6 +190,56 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
                 .any(|item| item.label() == Some("This file type can’t be previewed."))
         );
     });
+    let path = root.path().join("artifacts").join(artifact.path.as_str());
+    let original = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"damaged").unwrap();
+    let conversation = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Conversation evidence"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(conversation.center(), gpui::Modifiers::default());
+    window
+        .condition(&results, |results, _| {
+            results
+                .evidence_artifact
+                .as_ref()
+                .is_some_and(|state| state.error == Some(ContinuationError::Request))
+        })
+        .await;
+    std::fs::write(&path, original).unwrap();
+    let height = window.update(|window, _| window.bounds().size.height);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("Retry")
+                    && snapshot.bounds().origin.y + snapshot.bounds().size.height <= height
+            })
+        },
+    )
+    .await;
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&results, |results, _| {
+            results
+                .evidence_artifact
+                .as_ref()
+                .is_some_and(|state| state.text.is_some() && state.error.is_none())
+        })
+        .await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
