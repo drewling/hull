@@ -1,6 +1,53 @@
 use super::*;
 use crate::{ShutdownMode, Store};
 
+
+#[tokio::test]
+async fn saving_provider_models_keeps_disabled_routes_for_saved_seats() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path();
+    std::fs::write(crate::host_provider_routes_path(data_dir), r#"{"default_route":"base","routes":[{"id":"base","provider_id":"local","provider":"chat_completions","preset":"lmstudio","model":"model-a"},{"id":"old","provider_id":"old","provider":"chat_completions","preset":"lmstudio","credential_route":"base","model":"model-b"}]}"#).unwrap();
+    let runtime = new_runtime(data_dir);
+    let base = hull_providers::RouteId::from("base");
+    runtime
+        .save_provider_models(data_dir, &base, &["model-a".into(), "model-c".into()])
+        .unwrap();
+    let settings = runtime
+        .active_host_provider_route_settings()
+        .unwrap()
+        .unwrap();
+    assert!(
+        settings
+            .route_summaries
+            .iter()
+            .any(|route| route.id.as_str() == "old" && !route.enabled)
+    );
+    let saved =
+        hull_core::SeatModelTarget::Explicit(hull_core::SeatModelRoute::new("old").unwrap());
+    assert!(matches!(
+        crate::seat_model::resolve_target_status(
+            &runtime.route_registry_snapshot().unwrap(),
+            &saved
+        ),
+        crate::SeatModelRouteStatus::Unavailable {
+            reason: crate::SeatModelUnavailableReason::RouteDisabled
+        }
+    ));
+    assert!(
+        settings
+            .route_summaries
+            .iter()
+            .any(|route| route.model == "model-c" && route.enabled)
+    );
+    assert_eq!(settings.default_route.as_ref(), Some(&base));
+    assert!(
+        runtime
+            .save_provider_models(data_dir, &base, &["model-c".into()])
+            .is_err()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn provider_route_snapshot_keeps_ids_and_endpoints_opaque() {
     let directory = tempfile::tempdir().unwrap();

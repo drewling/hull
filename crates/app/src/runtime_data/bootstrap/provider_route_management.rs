@@ -29,6 +29,27 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
+    pub(crate) async fn save_provider_models(
+        &self,
+        route: hull_runtime::RouteId,
+        models: Vec<String>,
+    ) -> Result<(), ProviderConnectionError> {
+        let data_dir = provider_data_dir(self)?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn_blocking(move || {
+                let _guard = guard;
+                runtime.save_provider_models(&data_dir, &route, &models)
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+    }
+
     /// Reads the safe provider-route snapshot away from the UI thread.
     pub(crate) async fn provider_route_snapshot(
         &self,

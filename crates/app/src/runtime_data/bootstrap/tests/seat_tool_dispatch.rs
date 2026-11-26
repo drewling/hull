@@ -211,6 +211,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         request_defaults: Vec::new(),
         configured_routes: vec![route_id.clone()],
         route_summaries: vec![ConfiguredRouteSummary {
+            enabled: true,
             id: route_id,
             provider_id: "fixture-provider".into(),
             credential_route: None,
@@ -478,6 +479,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         request_defaults: Vec::new(),
         configured_routes: vec![route_id.clone()],
         route_summaries: vec![ConfiguredRouteSummary {
+            enabled: true,
             id: route_id,
             provider_id: "parallel-seat-provider".into(),
             credential_route: None,

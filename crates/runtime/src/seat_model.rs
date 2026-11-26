@@ -36,6 +36,7 @@ pub enum SeatModelUnavailableReason {
     ProviderConfigurationUnavailable,
     NoHostDefault,
     RouteRemoved,
+    RouteDisabled,
     ProviderRegistrationMissing,
 }
 
@@ -385,6 +386,14 @@ pub(crate) fn resolve_target_route(
             .as_str(),
         SeatModelTarget::Explicit(route) => route.route_id.as_str(),
     };
+    if registry.host_settings.as_ref().is_some_and(|settings| {
+        settings
+            .route_summaries
+            .iter()
+            .any(|route| route.id.as_str() == route_id && !route.enabled)
+    }) {
+        return Err(RuntimeError::SeatModelRouteUnavailable);
+    }
     let Some(configured_route) = registry.routes.get(&RouteId::from(route_id)) else {
         return Err(RuntimeError::SeatModelRouteUnavailable);
     };
@@ -419,6 +428,14 @@ pub(crate) fn resolve_target_status(
         }
         SeatModelTarget::Explicit(route) => RouteId::from(route.route_id.as_str()),
     };
+    if registry.host_settings.as_ref().is_some_and(|settings| {
+        settings
+            .route_summaries
+            .iter()
+            .any(|route| route.id == route_id && !route.enabled)
+    }) {
+        return unavailable(SeatModelUnavailableReason::RouteDisabled);
+    }
     let Some(route) = registry.routes.get(&route_id) else {
         return unavailable(SeatModelUnavailableReason::RouteRemoved);
     };
