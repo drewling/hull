@@ -21,12 +21,11 @@ async fn saving_provider_models_keeps_disabled_routes_for_saved_seats() {
             .iter()
             .any(|route| route.id.as_str() == "old" && !route.enabled)
     );
-    let saved =
-        hull_core::SeatModelTarget::Explicit(hull_core::SeatModelRoute::new("old").unwrap());
+    let saved = hull_core::SeatModelRoute::new("old").unwrap();
     assert!(matches!(
         crate::seat_model::resolve_target_status(
             &runtime.route_registry_snapshot().unwrap(),
-            &saved
+            Some(&saved)
         ),
         crate::SeatModelRouteStatus::Unavailable {
             reason: crate::SeatModelUnavailableReason::RouteDisabled

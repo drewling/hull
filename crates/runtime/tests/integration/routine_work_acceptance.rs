@@ -405,7 +405,6 @@ async fn admit_routine_task(
                 wake: Some(wake),
                 run: None,
                 created_at: now,
-                delivered_at: None,
                 started_at: None,
                 finished_at: None,
                 result: None,

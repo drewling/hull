@@ -4,7 +4,7 @@ use hull_core::{
     DecisionScope, DecisionSnapshot, DecisionSource, DecisionState, DecisionUrgency, ProjectId,
     RunId, SeatId, TaskId,
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::StoreError;
@@ -245,13 +245,27 @@ fn save_snapshot(
         ),
         None => (None, None, None, None),
     };
+    let (mission, slice) = match request.scope {
+        DecisionScope::Host => (None, None),
+        DecisionScope::Project(scope) => (scope.mission(), scope.slice()),
+    };
+    let question_kind = match request.question_kind {
+        hull_core::DecisionQuestionKind::Choose => "choose",
+        hull_core::DecisionQuestionKind::ApproveAction => "approve_action",
+        hull_core::DecisionQuestionKind::ResolveBlock => "resolve_block",
+    };
     transaction.execute(
-        "INSERT INTO decisions(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,current_holder_json,state,snapshot_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+        "INSERT INTO decisions(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,current_holder_json,state,revision,mission_id,slice_id,origin_task_id,route_json,current_hop,blocked_json,question_kind,question,response_options_json,evidence_json,proposal_json,review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,ambiguous_triage_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)
          ON CONFLICT(decision_id) DO UPDATE SET
-           urgency=excluded.urgency,
-           current_holder_json=excluded.current_holder_json, state=excluded.state,
-           snapshot_json=excluded.snapshot_json",
+           urgency=excluded.urgency,current_holder_json=excluded.current_holder_json,state=excluded.state,
+           revision=excluded.revision,mission_id=excluded.mission_id,slice_id=excluded.slice_id,
+           origin_task_id=excluded.origin_task_id,route_json=excluded.route_json,current_hop=excluded.current_hop,
+           blocked_json=excluded.blocked_json,question_kind=excluded.question_kind,question=excluded.question,
+           response_options_json=excluded.response_options_json,evidence_json=excluded.evidence_json,
+           proposal_json=excluded.proposal_json,review_links_json=excluded.review_links_json,
+           blocker_task_id=excluded.blocker_task_id,blocker_owner_id=excluded.blocker_owner_id,
+           away_triage_json=excluded.away_triage_json,ambiguous_triage_json=excluded.ambiguous_triage_json",
         params![
             request.scope.project().map(|project| project.to_string()),
             request.id.to_string(),
@@ -264,10 +278,140 @@ fn save_snapshot(
             request.created_at.to_string(),
             holder,
             state,
-            serde_json::to_string(snapshot)?,
+            i64::try_from(request.revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+            mission.map(|id| id.to_string()),
+            slice.map(|id| id.to_string()),
+            request.origin.task.map(|id| id.to_string()),
+            serde_json::to_string(&request.route)?,
+            request.current_hop,
+            serde_json::to_string(&request.blocked)?,
+            question_kind,
+            request.question,
+            serde_json::to_string(&request.response_options)?,
+            serde_json::to_string(&request.evidence)?,
+            request.proposal.as_ref().map(serde_json::to_string).transpose()?,
+            serde_json::to_string(&request.review_links)?,
+            snapshot.blocker_pin.map(|pin| pin.task.to_string()),
+            snapshot.blocker_pin.map(|pin| pin.owner.to_string()),
+            snapshot.away_triage.as_ref().map(serde_json::to_string).transpose()?,
+            serde_json::to_string(&snapshot.ambiguous_triage_messages)?,
         ],
     )?;
     Ok(())
+}
+
+fn json_column<T: serde::de::DeserializeOwned>(row: &Row<'_>, name: &str) -> Result<T, StoreError> {
+    Ok(serde_json::from_str(&row.get::<_, String>(name)?)?)
+}
+
+fn decision_scope(row: &Row<'_>) -> Result<DecisionScope, StoreError> {
+    let project: Option<String> = row.get("project_id")?;
+    let mission: Option<String> = row.get("mission_id")?;
+    let slice: Option<String> = row.get("slice_id")?;
+    match project {
+        None if mission.is_none() && slice.is_none() => Ok(DecisionScope::Host),
+        Some(project) => Ok(DecisionScope::Project(
+            hull_core::Scope::new(
+                crate::parse_id(&project)?,
+                mission.as_deref().map(crate::parse_id).transpose()?,
+                slice.as_deref().map(crate::parse_id).transpose()?,
+            )
+            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        )),
+        None => Err(StoreError::MalformedRecord),
+    }
+}
+
+fn decision_source(row: &Row<'_>) -> Result<Option<DecisionSource>, StoreError> {
+    let run: Option<String> = row.get("source_run_id")?;
+    let attempt: Option<u32> = row.get("source_attempt")?;
+    let message: Option<String> = row.get("source_message_id")?;
+    let call: Option<String> = row.get("source_call_id")?;
+    match (run, attempt, message, call) {
+        (None, None, None, None) => Ok(None),
+        (Some(run), Some(attempt), message, call) => {
+            let run = crate::parse_id(&run)?;
+            let attempt = AttemptId::from_number(attempt).ok_or(StoreError::MalformedRecord)?;
+            match (message, call) {
+                (None, None) => Ok(Some(DecisionSource::Run { run, attempt })),
+                (Some(message), Some(call)) => Ok(Some(DecisionSource::ToolCall {
+                    run,
+                    attempt,
+                    assistant_message: crate::parse_id(&message)?,
+                    call: crate::parse_id(&call)?,
+                })),
+                _ => Err(StoreError::MalformedRecord),
+            }
+        }
+        _ => Err(StoreError::MalformedRecord),
+    }
+}
+
+pub(crate) fn read_decision_snapshot(row: &Row<'_>) -> Result<DecisionSnapshot, StoreError> {
+    let revision: i64 = row.get("revision")?;
+    let revision = hull_core::DecisionRevision::new(
+        u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+    )
+    .map_err(|_| StoreError::MalformedRecord)?;
+    let state = match row.get::<_, String>("state")?.as_str() {
+        "open" => DecisionState::Open,
+        "answered" => DecisionState::Answered,
+        "cancelled" => DecisionState::Cancelled,
+        _ => return Err(StoreError::MalformedRecord),
+    };
+    let urgency = match row.get::<_, String>("urgency")?.as_str() {
+        "urgent" => DecisionUrgency::Urgent,
+        "normal" => DecisionUrgency::Normal,
+        _ => return Err(StoreError::MalformedRecord),
+    };
+    let question_kind = match row.get::<_, String>("question_kind")?.as_str() {
+        "choose" => hull_core::DecisionQuestionKind::Choose,
+        "approve_action" => hull_core::DecisionQuestionKind::ApproveAction,
+        "resolve_block" => hull_core::DecisionQuestionKind::ResolveBlock,
+        _ => return Err(StoreError::MalformedRecord),
+    };
+    let task: Option<String> = row.get("origin_task_id")?;
+    let blocker_task: Option<String> = row.get("blocker_task_id")?;
+    let blocker_owner: Option<String> = row.get("blocker_owner_id")?;
+    let blocker_pin = match (blocker_task, blocker_owner) {
+        (None, None) => None,
+        (Some(task), Some(owner)) => Some(DecisionBlockerPin {
+            task: crate::parse_id(&task)?,
+            owner: crate::parse_id(&owner)?,
+        }),
+        _ => return Err(StoreError::MalformedRecord),
+    };
+    let proposal: Option<String> = row.get("proposal_json")?;
+    let away: Option<String> = row.get("away_triage_json")?;
+    Ok(DecisionSnapshot {
+        request: DecisionRequest {
+            id: crate::parse_id(&row.get::<_, String>("decision_id")?)?,
+            revision,
+            scope: decision_scope(row)?,
+            created_at: crate::parse_timestamp(&row.get::<_, String>("created_at")?)?,
+            origin: hull_core::DecisionOrigin {
+                task: task.as_deref().map(crate::parse_id).transpose()?,
+                requester: crate::parse_id(&row.get::<_, String>("requester_seat_id")?)?,
+            },
+            route: json_column(row, "route_json")?,
+            current_hop: row.get("current_hop")?,
+            state,
+            urgency,
+            blocked: json_column(row, "blocked_json")?,
+            question_kind,
+            question: row.get("question")?,
+            response_options: json_column(row, "response_options_json")?,
+            evidence: json_column(row, "evidence_json")?,
+            proposal: proposal
+                .map(|json| serde_json::from_str(&json))
+                .transpose()?,
+            review_links: json_column(row, "review_links_json")?,
+        },
+        blocker_pin,
+        source: decision_source(row)?,
+        away_triage: away.map(|json| serde_json::from_str(&json)).transpose()?,
+        ambiguous_triage_messages: json_column(row, "ambiguous_triage_json")?,
+    })
 }
 
 fn load_decision_record(
@@ -275,18 +419,19 @@ fn load_decision_record(
     project: Option<ProjectId>,
     decision: DecisionId,
 ) -> Result<DecisionRecord, StoreError> {
-    let row: Option<(String, Option<String>, String, Option<String>)> = transaction
-        .query_row(
-            "SELECT d.snapshot_json,d.answer_command_json,d.override_reasons_json,w.stop_reason FROM decisions d LEFT JOIN wake_intents w ON w.decision_id=d.decision_id WHERE d.project_id IS ?1 AND d.decision_id=?2",
-            params![project.map(|id| id.to_string()), decision.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        )
-        .optional()?;
-    let Some((json, answer, overrides, continuation_stop)) = row else {
-        return Err(StoreError::DecisionNotFound);
-    };
+    let mut statement = transaction.prepare(
+        "SELECT d.*,w.stop_reason FROM decisions d LEFT JOIN wake_intents w ON w.decision_id=d.decision_id WHERE d.project_id IS ?1 AND d.decision_id=?2",
+    )?;
+    let mut rows = statement.query(params![
+        project.map(|id| id.to_string()),
+        decision.to_string()
+    ])?;
+    let row = rows.next()?.ok_or(StoreError::DecisionNotFound)?;
+    let answer: Option<String> = row.get("answer_command_json")?;
+    let overrides: String = row.get("override_reasons_json")?;
+    let continuation_stop: Option<String> = row.get("stop_reason")?;
     Ok(DecisionRecord {
-        snapshot: serde_json::from_str(&json)?,
+        snapshot: read_decision_snapshot(row)?,
         answer: answer
             .map(|json| {
                 serde_json::from_str::<AnswerDecisionInput>(&json).map(|input| input.answer)
@@ -300,21 +445,14 @@ fn load_decision_record(
     })
 }
 
-fn latest_decision(
+pub(crate) fn latest_decision(
     transaction: &Transaction<'_>,
     decision: DecisionId,
 ) -> Result<DecisionSnapshot, StoreError> {
-    let row: Option<String> = transaction
-        .query_row(
-            "SELECT snapshot_json FROM decisions WHERE decision_id=?1",
-            [decision.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(json) = row else {
-        return Err(StoreError::DecisionNotFound);
-    };
-    Ok(serde_json::from_str(&json)?)
+    let mut statement = transaction.prepare("SELECT * FROM decisions WHERE decision_id=?1")?;
+    let mut rows = statement.query([decision.to_string()])?;
+    let row = rows.next()?.ok_or(StoreError::DecisionNotFound)?;
+    read_decision_snapshot(row)
 }
 
 fn validate_page_limit(limit: usize) -> Result<(), StoreError> {

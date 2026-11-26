@@ -106,7 +106,7 @@ pub use hull_core::{
     ArtifactIntegrityCommitment, AwayBriefing, AwayIntervalId, AwayPolicy, AwayPolicyRevision,
     CommandId, DecisionHistoryPage, PodId, PresenceMode, ProjectCompletedWorkItem,
     ProjectTaskTitleCursor, ProjectTaskTitlePage, SeatModelRoute, SeatModelSelection,
-    SeatModelTarget, SetPresenceInput, WorkEvidenceArtifactCursor, WorkEvidenceArtifactPage,
+    SetPresenceInput, WorkEvidenceArtifactCursor, WorkEvidenceArtifactPage,
     WorkEvidenceArtifactRead, WorkEvidenceArtifactSelection, WorkEvidenceArtifactUnavailableReason,
     WorkExecutionInputPin, WorkExecutionInputV1, WorkOutcomeCursor, WorkOutcomePage,
 };

@@ -10,9 +10,28 @@ CREATE TABLE decisions(
     created_at TEXT NOT NULL,
     current_holder_json TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('open','answered','cancelled')),
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    mission_id TEXT,
+    slice_id TEXT,
+    origin_task_id TEXT,
+    route_json TEXT NOT NULL CHECK(json_valid(route_json)),
+    current_hop INTEGER,
+    blocked_json TEXT NOT NULL CHECK(json_valid(blocked_json)),
+    question_kind TEXT NOT NULL,
+    question TEXT NOT NULL,
+    response_options_json TEXT NOT NULL CHECK(json_valid(response_options_json)),
+    evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
+    proposal_json TEXT CHECK(proposal_json IS NULL OR json_valid(proposal_json)),
+    review_links_json TEXT NOT NULL CHECK(json_valid(review_links_json)),
+    blocker_task_id TEXT,
+    blocker_owner_id TEXT,
+    away_triage_json TEXT CHECK(away_triage_json IS NULL OR json_valid(away_triage_json)),
+    ambiguous_triage_json TEXT NOT NULL CHECK(json_valid(ambiguous_triage_json)),
     answer_command_json TEXT CHECK(answer_command_json IS NULL OR json_valid(answer_command_json)),
     override_reasons_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(override_reasons_json) AND json_type(override_reasons_json)='array'),
-    snapshot_json TEXT NOT NULL,
+    CHECK((blocker_task_id IS NULL)=(blocker_owner_id IS NULL)),
+    CHECK(project_id IS NOT NULL OR (mission_id IS NULL AND slice_id IS NULL)),
+    CHECK(slice_id IS NULL OR mission_id IS NOT NULL),
     FOREIGN KEY(source_run_id,source_message_id) REFERENCES transcripts(run_id,message_id),
     CHECK((source_run_id IS NULL AND source_attempt IS NULL AND source_message_id IS NULL AND source_call_id IS NULL)
        OR (source_run_id IS NOT NULL AND source_attempt IS NOT NULL AND ((source_message_id IS NULL AND source_call_id IS NULL) OR (source_message_id IS NOT NULL AND source_call_id IS NOT NULL))))
@@ -51,29 +70,6 @@ CREATE TABLE portable_definition_sources(
     content_hash TEXT NOT NULL,
     PRIMARY KEY(project_id,entity_kind,entity_id)
 );
-CREATE TABLE project_mutation_rounds(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    seat_id TEXT NOT NULL,
-    run_id TEXT NOT NULL,
-    tool_round INTEGER NOT NULL CHECK(tool_round > 0),
-    root_identity TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('available','unavailable')) DEFAULT 'available',
-    UNIQUE(project_id,run_id,tool_round),
-    FOREIGN KEY(project_id,run_id) REFERENCES runs(project_id,id)
-);
-CREATE TABLE project_mutation_snapshots(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    round_id INTEGER NOT NULL REFERENCES project_mutation_rounds(id) ON DELETE CASCADE,
-    path TEXT NOT NULL,
-    before_exists INTEGER NOT NULL CHECK(before_exists IN (0,1)),
-    before_bytes BLOB,
-    before_hash TEXT,
-    after_hash TEXT,
-    state TEXT NOT NULL CHECK(state IN ('pending','installed')) DEFAULT 'pending',
-    UNIQUE(round_id,path),
-    CHECK((before_exists=1 AND before_bytes IS NOT NULL AND before_hash IS NOT NULL) OR (before_exists=0 AND before_bytes IS NULL AND before_hash IS NULL))
-);
 CREATE TABLE projects(
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -81,9 +77,9 @@ CREATE TABLE projects(
     root TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0),
     archived_at TEXT,
-    lead_state TEXT NOT NULL DEFAULT 'uninitialized' CHECK(lead_state IN ('uninitialized','designated','revoked')),
+    lead_state TEXT NOT NULL DEFAULT 'uninitialized' CHECK(lead_state IN ('uninitialized','designated')),
     lead_seat_id TEXT REFERENCES seats(id),
-    CHECK((lead_state='designated' AND lead_seat_id IS NOT NULL) OR (lead_state IN ('uninitialized','revoked') AND lead_seat_id IS NULL))
+    CHECK((lead_state='designated' AND lead_seat_id IS NOT NULL) OR (lead_state='uninitialized' AND lead_seat_id IS NULL))
 );
 CREATE TABLE settings(
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -123,7 +119,7 @@ CREATE TABLE routine_occurrences(
     routine_id TEXT NOT NULL,
     revision INTEGER NOT NULL CHECK(revision > 0),
     occurrence_key_json TEXT NOT NULL,
-    disposition TEXT NOT NULL CHECK(disposition IN ('pending','held','skipped','coalesced','enqueued','delivered','running','interrupted','completed','cancelled','failed')),
+    disposition TEXT NOT NULL CHECK(disposition IN ('pending','held','skipped','coalesced','running','interrupted','completed','cancelled','failed')),
     command_id TEXT NOT NULL UNIQUE,
     occurrence_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -169,7 +165,6 @@ CREATE TABLE seats(
     model_route_pending_json TEXT,
     model_route_revision INTEGER NOT NULL DEFAULT 0 CHECK(model_route_revision >= 0),
     model_route_outcome TEXT CHECK(model_route_outcome IS NULL OR model_route_outcome IN ('applied','pending','superseded','cleared','failed')),
-    working_directory_revision INTEGER NOT NULL DEFAULT 0 CHECK(working_directory_revision >= 0),
     working_directory_path TEXT,
     context_start_id INTEGER NOT NULL DEFAULT 0,
     max_rounds INTEGER CHECK(max_rounds IS NULL OR max_rounds >= 0),
@@ -291,8 +286,6 @@ CREATE INDEX decisions_by_project_state ON decisions(project_id,state,created_at
 CREATE INDEX tasks_by_project_owner_state ON tasks(project_id,owner,state,id);
 CREATE INDEX tasks_by_project_id ON tasks(project_id,id);
 CREATE INDEX pods_by_project_created ON pods(project_id,created_at,id);
-CREATE INDEX project_mutation_rounds_by_seat ON project_mutation_rounds(seat_id,id);
-CREATE INDEX project_mutation_snapshots_by_round ON project_mutation_snapshots(round_id,id);
 CREATE INDEX projects_by_archive_order ON projects(archived_at,sort_order,id);
 CREATE INDEX routine_occurrences_by_routine_created ON routine_occurrences(project_id,routine_id,created_at,occurrence_id);
 CREATE INDEX routine_occurrences_by_run ON routine_occurrences(project_id,json_extract(occurrence_json,'$.run'));

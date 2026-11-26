@@ -124,8 +124,7 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         .await
         .expect("the active generation should start");
 
-    let pending_target =
-        SeatModelTarget::Explicit(SeatModelRoute::new(pending_route.as_str()).unwrap());
+    let pending_target = SeatModelRoute::new(pending_route.as_str()).unwrap();
     let revision = runtime
         .seat_model_selection(project, seat)
         .await
@@ -167,7 +166,7 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
     let failed = runtime.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(
         failed.selection.current,
-        SeatModelTarget::Explicit(SeatModelRoute::new(current_route.as_str()).unwrap())
+        Some(SeatModelRoute::new(current_route.as_str()).unwrap())
     );
     assert_eq!(failed.selection.pending, Some(pending_target));
     assert!(failed.selection.pending_failed);
@@ -222,7 +221,7 @@ async fn catalog_model_change_admitted_before_drain_finishes_selection() {
     release.send(()).unwrap();
     holder.join().unwrap();
     let selection = change.await.unwrap();
-    assert!(matches!(selection.current, SeatModelTarget::Explicit(_)));
+    assert!(selection.current.is_some());
     shutdown.await.unwrap();
     let store = hull_store::Store::open(root.path().join("store.sqlite")).unwrap();
     assert_eq!(

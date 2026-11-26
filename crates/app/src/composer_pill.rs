@@ -9,7 +9,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::input::TextareaState;
-use hull_core::SeatModelTarget;
+use hull_core::SeatModelRoute;
 
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::{dictation::Dictation, voice_controls::VoiceControlState};
@@ -52,7 +52,7 @@ pub(crate) enum ModelChoiceTarget {
     OpenSettings,
     RefreshSelection,
     RetrySave,
-    Configured(SeatModelTarget),
+    Configured(SeatModelRoute),
     Catalog {
         source_route: hull_runtime::RouteId,
         model: String,

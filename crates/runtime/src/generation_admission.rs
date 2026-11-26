@@ -162,17 +162,17 @@ async fn prepare_seat_model_selection(
             ..crate::HostProviderRouteSettings::default()
         });
     }
-    let selection = runtime
-        .load_pinned_seat_model(project, owner, registry)
-        .await?;
+    let selection = runtime.load_seat_model(project, owner).await?;
     let (target, apply_pending) = crate::seat_model::admission_target(&selection);
-    let target = target.clone();
-    let route = match crate::seat_model::resolve_target_route(registry, &target) {
+    let target = target.cloned();
+    let route = match crate::seat_model::resolve_target_route(registry, target.as_ref()) {
         Ok(route) => route,
         Err(error @ RuntimeError::SeatModelRouteUnavailable) if apply_pending => {
-            runtime
-                .fail_unavailable_pending_selection(project, owner, selection.revision, &target)
-                .await?;
+            if let Some(target) = target.as_ref() {
+                runtime
+                    .fail_unavailable_pending_selection(project, owner, selection.revision, target)
+                    .await?;
+            }
             return Err(error);
         }
         Err(error) => return Err(error),

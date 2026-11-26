@@ -180,7 +180,7 @@ mod tests {
                 .seat_model_selection(project, candidate)
                 .unwrap()
                 .current,
-            hull_core::SeatModelTarget::Explicit(model)
+            Some(model)
         );
         assert!(
             reached_busy_handler,

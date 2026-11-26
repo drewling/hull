@@ -38,19 +38,13 @@ impl Runtime {
         caller: Option<(RunId, SeatId)>,
     ) -> Result<ProjectLeadProvision, RuntimeError> {
         let seat = SeatId::new();
-        let initial_model = self.initial_seat_model()?;
         let preparation = self.prepare_project_team_definition(project).await?;
         let provision = self
             .store_call(move |store| {
                 if let Some(caller) = caller {
-                    store.ensure_project_lead_for_run_owner(
-                        project,
-                        seat,
-                        initial_model.as_ref(),
-                        caller,
-                    )
+                    store.ensure_project_lead_for_run_owner(project, seat, None, caller)
                 } else {
-                    store.ensure_project_lead(project, seat, initial_model.as_ref())
+                    store.ensure_project_lead(project, seat, None)
                 }
             })
             .await?;

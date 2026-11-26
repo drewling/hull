@@ -68,10 +68,7 @@ async fn welcome_example_keyboard_activation(cx: &mut gpui::TestAppContext, key:
                 })
                 && items.iter().any(|item| item.label() == Some("Try asking"))
                 && items.iter().any(|item| item.label() == Some("Connect"))
-                && items.iter().any(|item| {
-                    item.label()
-                        .is_some_and(|label| label.starts_with("Model: openai-siwc"))
-                })
+                && items.iter().any(|item| item.label() == Some("Model: No model selected"))
         },
     )
     .await;

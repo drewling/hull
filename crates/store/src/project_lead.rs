@@ -120,7 +120,6 @@ fn provision_lead(
         let model = initial_model
             .map(|route| {
                 hull_core::SeatModelRoute::new(&route.route_id)
-                    .map(hull_core::SeatModelTarget::Explicit)
                     .map_err(|_| StoreError::InvalidSeatModelRoute)
                     .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
             })
@@ -165,10 +164,8 @@ fn read_designation(
     let Some((state, seat_text)) = row else {
         return Err(StoreError::ProjectNotFound);
     };
-    // Older databases may still contain the removed revoked state. Treat it like an
-    // uninitialized project so ordinary provisioning can continue without a migration.
     let state = match state.as_str() {
-        "uninitialized" | "revoked" => ProjectLeadState::Uninitialized,
+        "uninitialized" => ProjectLeadState::Uninitialized,
         "designated" => ProjectLeadState::Designated,
         _ => return Err(StoreError::InvalidProjectLeadDesignation),
     };

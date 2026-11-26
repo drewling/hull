@@ -2,7 +2,7 @@ use super::*;
 use crate::{HostProviderRouteSettings, ProviderRegistration, ShutdownMode};
 use hull_core::{
     ContentBlock, Message, MessageId, Role, RunId, RunState, RunTarget, Scope, SeatId,
-    SeatModelRoute, SeatModelTarget, TaskId,
+    SeatModelRoute, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use std::sync::Arc;
@@ -112,7 +112,7 @@ async fn seed_pending_selection(root: &Path) -> (ProjectId, SeatId, TaskId) {
             model: "model-a".into(),
         })
         .unwrap();
-    let target = SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap());
+    let target = SeatModelRoute::new("route-b").unwrap();
     let pending = runtime
         .request_seat_model_change(project, seat, 0, target.clone())
         .await
@@ -263,9 +263,7 @@ async fn invalid_provider_settings_preserve_pending_model_during_generation() {
         .unwrap();
     assert_eq!(
         selection.selection.pending,
-        Some(SeatModelTarget::Explicit(
-            SeatModelRoute::new("route-b").unwrap()
-        ))
+        Some(SeatModelRoute::new("route-b").unwrap())
     );
     assert!(matches!(
         selection.pending_route,
@@ -323,9 +321,7 @@ async fn invalid_provider_settings_preserve_pending_model_during_wake() {
         .unwrap();
     assert_eq!(
         selection.selection.pending,
-        Some(SeatModelTarget::Explicit(
-            SeatModelRoute::new("route-b").unwrap()
-        ))
+        Some(SeatModelRoute::new("route-b").unwrap())
     );
     opened.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -356,8 +352,8 @@ async fn repaired_provider_routes_apply_the_pending_model() {
         .unwrap();
     assert_eq!(record.route_id, "route-b");
     let applied = runtime.seat_model_selection(project, seat).await.unwrap();
-    let expected = SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap());
-    assert_eq!(applied.selection.current, expected);
+    let expected = SeatModelRoute::new("route-b").unwrap();
+    assert_eq!(applied.selection.current, Some(expected));
     assert_eq!(applied.selection.pending, None);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

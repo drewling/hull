@@ -47,7 +47,6 @@ impl RoutinesView {
             wake: Some(WakeId::new()),
             run: None,
             created_at: requested_at,
-            delivered_at: None,
             started_at: None,
             finished_at: None,
             result: None,

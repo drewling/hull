@@ -2,9 +2,7 @@ use super::menu::{selection_notice, unavailable_saved_model_label};
 use super::{MODEL_DISCOVERY_TIMED_OUT, discovery, has_no_configured_model};
 use crate::model_picker::pending_failure_message;
 use gpui::AppContext;
-use hull_core::{
-    ContentHash, ProjectRelativePath, SeatModelRoute, SeatModelTarget, SourceRevision,
-};
+use hull_core::{ContentHash, ProjectRelativePath, SeatModelRoute, SourceRevision};
 use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, RouteId};
 use tokio_util::sync::CancellationToken;
 
@@ -50,31 +48,29 @@ fn unavailable_selection_keeps_only_a_still_configured_saved_model_label() {
         }],
         ..HostProviderRouteSettings::default()
     };
-    let explicit = SeatModelTarget::Explicit(SeatModelRoute {
+    let explicit = SeatModelRoute {
         route_id: route_id.as_str().to_owned(),
-    });
+    };
 
     assert_eq!(
         unavailable_saved_model_label(&explicit, Some(&settings)).as_deref(),
-        Some("OpenAI · GPT-Test")
-    );
-    assert_eq!(
-        unavailable_saved_model_label(&SeatModelTarget::HostDefault, Some(&settings)).as_deref(),
         Some("OpenAI · GPT-Test")
     );
 }
 
 #[test]
 fn failed_pending_model_change_is_not_presented_as_next_turn() {
-    let pending = SeatModelTarget::Explicit(SeatModelRoute {
+    let pending = SeatModelRoute {
         route_id: "openai:removed".to_owned(),
-    });
+    };
     let selection = hull_runtime::SeatModelSelectionView {
         selection: hull_core::SeatModelSelection {
             project: Some(hull_core::ProjectId::new()),
             seat: hull_core::SeatId::new(),
             revision: 2,
-            current: SeatModelTarget::HostDefault,
+            current: Some(SeatModelRoute {
+                route_id: "openai:current".to_owned(),
+            }),
             pending: Some(pending),
             pending_failed: true,
         },
@@ -97,7 +93,7 @@ fn failed_pending_model_change_is_not_presented_as_next_turn() {
 }
 
 fn pending_failed_view(
-    pending: SeatModelTarget,
+    pending: SeatModelRoute,
     route_settings: Option<HostProviderRouteSettings>,
     pending_route: Option<hull_runtime::SeatModelRouteStatus>,
 ) -> hull_runtime::SeatModelSelectionView {
@@ -106,7 +102,9 @@ fn pending_failed_view(
             project: Some(hull_core::ProjectId::new()),
             seat: hull_core::SeatId::new(),
             revision: 2,
-            current: SeatModelTarget::HostDefault,
+            current: Some(SeatModelRoute {
+                route_id: "openai:current".to_owned(),
+            }),
             pending: Some(pending),
             pending_failed: true,
         },
@@ -138,9 +136,9 @@ fn failed_pending_notice_names_a_resolved_target() {
         }],
         ..HostProviderRouteSettings::default()
     };
-    let pending = SeatModelTarget::Explicit(SeatModelRoute {
+    let pending = SeatModelRoute {
         route_id: route_id.as_str().to_owned(),
-    });
+    };
     let view = pending_failed_view(
         pending,
         Some(settings),
@@ -189,9 +187,9 @@ fn failed_pending_notice_disambiguates_duplicate_routes() {
         ],
         ..HostProviderRouteSettings::default()
     };
-    let pending = SeatModelTarget::Explicit(SeatModelRoute {
+    let pending = SeatModelRoute {
         route_id: second.as_str().to_owned(),
-    });
+    };
     let view = pending_failed_view(
         pending,
         Some(settings),
@@ -252,9 +250,9 @@ fn failed_pending_notice_uses_target_summary_when_resolved_route_is_stale() {
         ],
         ..HostProviderRouteSettings::default()
     };
-    let pending = SeatModelTarget::Explicit(SeatModelRoute {
+    let pending = SeatModelRoute {
         route_id: pending_route.as_str().to_owned(),
-    });
+    };
     let view = pending_failed_view(
         pending,
         Some(settings),
@@ -290,9 +288,9 @@ fn failed_pending_notice_uses_generic_copy_for_long_model_names() {
         }],
         ..HostProviderRouteSettings::default()
     };
-    let pending = SeatModelTarget::Explicit(SeatModelRoute {
+    let pending = SeatModelRoute {
         route_id: route_id.as_str().to_owned(),
-    });
+    };
     let view = pending_failed_view(
         pending,
         Some(settings),

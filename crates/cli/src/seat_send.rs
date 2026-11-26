@@ -3,7 +3,7 @@
 use super::{
     CliError, ContentBlock, Message, MessageId, Path, PathBuf, ProjectId, ProviderEffort,
     ProviderRequestDefaults, ROSTER_LIMIT, Role, RunId, Runtime, Scope, SeatId, SeatModelRoute,
-    SeatModelTarget, TaskId, parse_id,
+    TaskId, parse_id,
 };
 use serde_json::{Value, json};
 use std::env;
@@ -92,7 +92,7 @@ pub(super) async fn send(
                 .as_ref()
                 .and_then(|settings| settings.default_route.as_ref())
                 .is_none()
-                && matches!(&selection.selection.current, SeatModelTarget::HostDefault);
+                && selection.selection.current.is_none();
             let route_status =
                 if selection.selection.pending.is_some() && !selection.selection.pending_failed {
                     selection.pending_route.as_ref()
@@ -288,11 +288,11 @@ async fn select_model(
 
     let seat = parse_id::<SeatId>(seat_id, "seat")?;
     let selection = runtime.seat_model_selection(project, seat).await?;
-    let target = SeatModelTarget::Explicit(SeatModelRoute::new(route_id).map_err(|error| {
+    let target = SeatModelRoute::new(route_id).map_err(|error| {
         CliError(format!(
             "invalid configured route ID: {error}; no model change was made"
         ))
-    })?);
+    })?;
 
     let updated_selection = runtime
         .request_seat_model_change(
