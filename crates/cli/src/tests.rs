@@ -187,10 +187,7 @@ async fn manual_compaction_recovers_reopened_project_before_loading_source() {
         })
         .await
         .expect_err("a seat without completed history cannot be compacted");
-    assert!(matches!(
-        error,
-        hull_runtime::RuntimeError::Store(hull_runtime::StoreError::RunNotFound)
-    ));
+    assert_eq!(error.to_string(), "run does not exist");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
