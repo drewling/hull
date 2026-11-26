@@ -1,6 +1,6 @@
 use hull_core::{
     ArtifactRef, AwayBriefing, AwayBriefingInput, AwayBriefingPageInput, BriefingItem,
-    BriefingKind, DecisionId, DecisionSnapshot, ProjectId, TaskId,
+    BriefingKind, BriefingSeat, DecisionId, DecisionSnapshot, ProjectId, TaskId,
 };
 use rusqlite::{Transaction, params};
 
@@ -29,6 +29,7 @@ pub(super) struct RawDecisionActivity {
     pub(super) reference: String,
     pub(super) snapshot: Box<DecisionSnapshot>,
     pub(super) answer: Option<String>,
+    pub(super) seat: Option<BriefingSeat>,
     pub(super) project: Option<ProjectId>,
     pub(super) start: i64,
 }
@@ -40,6 +41,7 @@ pub(super) struct WorkFact {
     pub(super) task: TaskId,
     pub(super) reason: Option<String>,
     pub(super) truncated: bool,
+    pub(super) seat: Option<BriefingSeat>,
 }
 
 const MAX_BRIEFING_TEXT_CHARS: usize = 512;
@@ -127,6 +129,7 @@ pub(super) fn work_briefing_item(
         task: Some(fact.task),
         decision: None,
         run: None,
+        seat: fact.seat.clone(),
         summary: title.as_deref().map(briefing_text),
         detail: if completed {
             outcome.as_deref().map(briefing_text)
@@ -197,6 +200,7 @@ pub(super) fn decision_activity_item(
         task: snapshot.request.origin.task,
         decision: Some(snapshot.request.id),
         run: None,
+        seat: activity.seat.clone(),
         summary: Some(briefing_text(&snapshot.request.question)),
         detail,
         reason,
