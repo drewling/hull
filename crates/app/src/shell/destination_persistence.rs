@@ -70,10 +70,6 @@ impl AppShell {
         host: crate::runtime_data::RuntimeHostData,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(test)]
-        if self.capture_mode {
-            return;
-        }
         if self.destination_restore_task.is_some() || self.destination_restore_finished {
             return;
         }
