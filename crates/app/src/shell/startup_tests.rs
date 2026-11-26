@@ -97,7 +97,7 @@ fn configured_first_run(items: &[gpui_kit::base::test_support::ElementSnapshot])
                 .is_some_and(|label| label.starts_with("Model:"))
         })
         && items.iter().any(|item| {
-            item.label() == Some("Your AI team, led through one conversation.")
+            item.label() == Some("Your AI team starts here.")
                 && item.role() == Some(gpui::Role::Label)
         })
         && items.iter().any(|item| {
@@ -459,7 +459,7 @@ fn assert_first_run_welcome(window: &mut gpui::VisualTestContext) -> gpui::Bound
             item.label() == Some("Welcome to Hull") && item.role() == Some(gpui::Role::Heading)
         }));
         assert!(snapshots.iter().any(|item| {
-            item.label() == Some("Your AI team, led through one conversation.")
+            item.label() == Some("Your AI team starts here.")
                 && item.role() == Some(gpui::Role::Label)
         }));
         assert!(
