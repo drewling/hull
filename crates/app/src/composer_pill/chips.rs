@@ -56,16 +56,11 @@ impl Composer {
             .tab_stop(false)
             .on_click(move |event, window, cx| click_handler(event, window, cx))
             .into_any_element();
-        Self::focusable_control(button, focus, window, handler, cx).into_any_element()
+        Self::focusable_control(crate::theme::focus_ring(button, focus, window, cx), handler)
+            .into_any_element()
     }
 
-    pub(super) fn focusable_control(
-        child: AnyElement,
-        focus: &FocusHandle,
-        window: &Window,
-        handler: &Listener,
-        cx: &App,
-    ) -> gpui::Div {
+    pub(super) fn focusable_control(child: gpui::Div, handler: &Listener) -> gpui::Div {
         let handler = handler.clone();
         div()
             .on_key_down(move |event, window, cx| {
@@ -75,7 +70,7 @@ impl Composer {
                     cx.stop_propagation();
                 }
             })
-            .child(crate::theme::focus_ring(child, focus, window, cx))
+            .child(child)
     }
 
     fn action_controls(
@@ -190,8 +185,11 @@ impl Composer {
             )
             .into_any_element();
         Some(
-            Self::focusable_control(button, &self.focus.context_usage, window, &listener, cx)
-                .into_any_element(),
+            Self::focusable_control(
+                crate::theme::focus_ring(button, &self.focus.context_usage, window, cx),
+                &listener,
+            )
+            .into_any_element(),
         )
     }
 
@@ -236,15 +234,31 @@ impl Composer {
             .accessibility_label("Attach file. Files up to 5 MiB.")
             .tooltip("Files up to 5 MiB.")
             .icon(IconName::Plus)
-            .size(px(COMPOSER_ACTION_SIZE))
+            .small()
+            .size(px(CONTROL_HEIGHT_SM))
             .rounded_full()
             .ghost()
             .disabled(self.status.attachment_busy || self.status.sending)
             .tab_stop(false)
             .on_click(move |event, window, cx| click_handler(event, window, cx))
             .into_any_element();
-        let control =
-            Self::focusable_control(button, &self.focus.attach_file, window, &listener, cx);
+        let focus = &self.focus.attach_file;
+        let ring = crate::theme::focus_ring(button, focus, window, cx)
+            .size(px(CONTROL_HEIGHT_SM))
+            .rounded_full()
+            .border_0()
+            .when(focus.is_focused(window), |ring| {
+                ring.shadow(vec![
+                    gpui::BoxShadow::new(
+                        gpui::Pixels::ZERO,
+                        gpui::Pixels::ZERO,
+                        cx.hull_theme().focus.into(),
+                    )
+                    .spread_radius(px(spacing::XXXS))
+                    .inset(),
+                ])
+            });
+        let control = Self::focusable_control(ring, &listener);
         let selector = format!("{}.attach-file", self.config.id_prefix);
         div()
             .debug_selector(move || selector.clone())
@@ -305,8 +319,11 @@ impl Composer {
         let send_button = if presentation.send_disabled {
             send_button
         } else {
-            Self::focusable_control(send_button, &self.focus.send, window, &handler, cx)
-                .into_any_element()
+            Self::focusable_control(
+                crate::theme::focus_ring(send_button, &self.focus.send, window, cx),
+                &handler,
+            )
+            .into_any_element()
         };
         let selector = format!("{}.send", config.id_prefix);
         div()
