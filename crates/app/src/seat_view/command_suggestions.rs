@@ -1,5 +1,6 @@
 use gpui::{
-    Context, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px,
+    Context, Focusable, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, div, px,
 };
 use gpui_component::{
     Selectable,
@@ -11,6 +12,21 @@ use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, Command
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 
 use super::SeatView;
+
+pub(crate) fn command_footer_bindings() -> [gpui::KeyBinding; 2] {
+    [
+        gpui::KeyBinding::new(
+            "escape",
+            gpui_component::input::Escape,
+            Some("CommandSuggestionFooter"),
+        ),
+        gpui::KeyBinding::new(
+            "enter",
+            super::OpenSkillsSettings,
+            Some("CommandSuggestionFooter"),
+        ),
+    ]
+}
 
 pub(super) struct CommandDiscoveryError {
     message: String,
@@ -89,6 +105,7 @@ impl SeatView {
 
     pub(super) fn render_command_suggestions(
         &self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let text = self.editor.read(cx).value();
@@ -157,7 +174,8 @@ impl SeatView {
                         panel = panel.child(Self::render_command_entry(
                             index,
                             entry,
-                            selected == Some(index),
+                            selected == Some(index)
+                                && self.editor.read(cx).focus_handle(cx).is_focused(window),
                             cx,
                         ));
                     }
@@ -207,6 +225,20 @@ impl SeatView {
                         .border_color(cx.hull_theme().border)
                         .child(
                             Button::new("manage-skills")
+                                .key_context("CommandSuggestionFooter")
+                                .on_action(cx.listener(
+                                    |this, _: &gpui_component::input::Escape, window, cx| {
+                                        if this.handle_command_suggestion_action(
+                                            CommandSuggestionKeyAction::Escape,
+                                            window,
+                                            cx,
+                                        ) {
+                                            this.focus_composer(window, cx);
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                        }
+                                    },
+                                ))
                                 .accessibility_label("Manage skills")
                                 .w_full()
                                 .h(px(crate::theme::CONTROL_HEIGHT))

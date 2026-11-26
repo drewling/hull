@@ -2,6 +2,7 @@
 
 mod attachment;
 mod command_suggestions;
+pub(crate) use command_suggestions::command_footer_bindings;
 mod header;
 mod presentation;
 mod provider_recovery;

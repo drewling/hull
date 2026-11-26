@@ -8,11 +8,19 @@ use std::time::Duration;
 
 struct ChatHarness {
     view: Entity<SeatView>,
+    opened_skills: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl Render for ChatHarness {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.view.clone())
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .on_action(
+                cx.listener(|this, _: &super::super::OpenSkillsSettings, _, _| {
+                    this.opened_skills.set(true);
+                }),
+            )
+            .child(self.view.clone())
     }
 }
 
@@ -87,6 +95,7 @@ fn mount_chat<'a>(
     };
     let (harness, window) = cx.add_window_view(|window, cx| ChatHarness {
         view: SeatView::new(data.clone(), target, None, window, cx).unwrap(),
+        opened_skills: Default::default(),
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
@@ -385,6 +394,63 @@ async fn enter_inserts_the_initial_suggestion_without_sending(cx: &mut gpui::Tes
         admitted.try_recv(),
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
     ));
+    host.shutdown();
+}
+
+#[gpui::test]
+async fn footer_escape_restores_the_draft_and_enter_opens_skills(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let host = ScriptedHost::new();
+    let target = SeatViewTarget {
+        project: None,
+        seat: host.data.hull_seat_id(),
+    };
+    let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (harness, window) = cx.add_window_view(|window, cx| ChatHarness {
+        view: SeatView::new(host.data.clone(), target, None, window, cx).unwrap(),
+        opened_skills: opened.clone(),
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Manage skills") && item.focused() == Some(true))
+        );
+        assert!(!items.iter().any(|item| {
+            item.label()
+                .is_some_and(|label| label.ends_with(", selected"))
+        }));
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/hull-team");
+        assert!(view.editor.read(cx).focus_handle(cx).is_focused(window));
+        assert_eq!(view.command_dismissed.as_deref(), Some("/hull-team"));
+        assert!(!view.composer_sending);
+    });
+    window.simulate_keystrokes("backspace");
+    wait_for_matching_suggestions(&view, window, "/hull-tea").await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Manage skills") && item.focused() == Some(true))
+        );
+    });
+    window.simulate_keystrokes("enter");
+    assert!(opened.get(), "Enter opens Skills settings from the footer");
     host.shutdown();
 }
 
