@@ -150,15 +150,13 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2a. Store hot paths and store replacement
 
-**P2-09 Decisions:** Replace remaining decision snapshot and cursor machinery while preserving answers, full override reasons, Away, drafts and transactional continuation; 11 `snapshot_json` references remain in Store decision source.
-
 **P2-10 Seat state:** Simplify remaining model and directory revisions without changing next-turn model behavior or edit races; 3 seat revision columns remain.
 
 **P2-11 Routines:** Replace occurrence/wake ledger and multiple consumers with one Runtime scheduler and atomic due advancement, preserving catch-up and DST skips; 120 `wake_intents|occurrence_` references remain across crates.
 
 **P2-14 Intent-level Runtime API:** Move orchestration and read admission into Runtime; `crates/app/src/runtime_data` remains 10,598 Rust lines.
 
-**P2-15 Runtime facade:** Remove Store re-exports and app dependence on Store types; `runtime/src/lib.rs` still re-exports 13 Store items.
+**P2-15 Runtime facade:** Move shared command and wake types into Core. Retain `Store` and `StoreError` for App test fixtures and `validate_project_root` for CLI `/init`; remove these exports when those callers are naturally replaced.
 
 **P2-20 StoreError:** Consolidate error variants alongside their callers while preserving public classifications; 66 variants remain.
 
@@ -211,7 +209,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-03 Inline questions**: verify manual inline answering and continuation with a real model on a clean install in both Hull and project-seat chats (2 journeys); the shared view and scripted journeys exist, and Inbox remains the aggregate.
 
 **P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
-- Remaining: Capture the running-seat dot and compare the merged 760 overlay edge, rail row sizing and icons against live FigCraft; one shared seat-symbol implementation remains.
+- Remaining: Match the 760 rail row scale and pitch and underlying Hull layout to live FigCraft; verify hover, focus, closed and wide states.
 
 **P3-19 Remove Auto model selection**, high, fix, M
 - Remaining: Retire `HostDefault` compatibility on an independently required schema change and verify explicit seat selections across restart; 11 `HostDefault` matches remain under model-picker sources.
