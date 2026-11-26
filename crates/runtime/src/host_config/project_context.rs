@@ -509,6 +509,7 @@ impl Runtime {
             let server = entry.session.key().server().to_owned();
             let collision = entry.catalog.tools.iter().any(|schema| {
                 host_schemas.iter().any(|host| host.name == schema.name)
+                    || schema.name == "github_skill_install"
                     || self.inner.tools.contains_key(&(None, schema.name.clone()))
                     || self
                         .inner
