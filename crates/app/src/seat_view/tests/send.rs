@@ -2052,7 +2052,9 @@ fn select_attachment_path(
     clippy::too_many_lines,
     reason = "This verifies the Stop control cancels an in-flight provider stream and clears the active run."
 )]
-async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppContext) {
+async fn stop_button_cancels_an_externally_started_run_in_an_open_seat(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
@@ -2098,6 +2100,30 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
     tokio_runtime
         .block_on(runtime.create_task(project, task, "Active work".into(), seat_id))
         .unwrap();
+    let seat = tokio_runtime
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .remove(0);
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat: seat_id,
+    };
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        tokio_runtime.handle().clone(),
+        project,
+        "Seat stop test",
+    );
+    let (harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window
+        .condition(&view, |view, _| matches!(view.current_run, Ok(None)))
+        .await;
+
     let run = RunId::new();
     let initial_generate = {
         let runtime = runtime.clone();
@@ -2127,25 +2153,9 @@ async fn stop_button_cancels_an_active_seat_run(test_cx: &mut gpui::TestAppConte
         })
         .expect("fake provider entered its active stream within 10 seconds");
 
-    let seat = tokio_runtime
-        .block_on(runtime.seat_view_snapshot(project, 10))
-        .unwrap()
-        .seats
-        .remove(0);
-    let target = SeatViewTarget {
-        project: Some(project),
-        seat: seat_id,
-    };
-    let data = RuntimeProjectData::for_test(
-        runtime.clone(),
-        tokio_runtime.handle().clone(),
-        project,
-        "Seat stop test",
-    );
-    let (_harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
-        SeatViewFocusHarness { view }
-    });
+    window
+        .condition(&view, |view, _| view.stream_run == Some(run))
+        .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     let stop_bounds = window
         .debug_bounds("seat-chat.send")
