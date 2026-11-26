@@ -43,7 +43,7 @@ impl Store {
             let transaction = connection.unchecked_transaction()?;
             validate_project_target(&transaction, project, caller)?;
             let mut statement = transaction.prepare(
-                "SELECT t.id,substr(t.title,1,256),length(t.title)>256,t.owner,t.state,
+                "SELECT t.rowid,t.id,octet_length(t.title),t.owner,t.state,
                    EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS recorded_running
                  FROM tasks t WHERE t.project_id=?1 AND t.id>COALESCE(?2,'')
                    AND ((t.owner IS NOT NULL AND t.state='pending') OR recorded_running)
@@ -51,12 +51,16 @@ impl Store {
             )?;
             let rows = statement.query_map(params![project.to_string(), after.map(|id| id.to_string()),
                 i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?,
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?,
                     row.get::<_, Option<String>>(3)?, row.get::<_, String>(4)?, row.get::<_, bool>(5)?))
             })?;
             let mut items = Vec::new();
             for row in rows {
-                let (id, title, title_truncated, owner, state, recorded_running) = row?;
+                let (row_id, id, title_bytes, owner, state, recorded_running) = row?;
+                let (prefix, _) = crate::project_completed_work::read_preview(&transaction, row_id, "title", title_bytes, 257)?;
+                let mut characters = prefix.chars();
+                let title = characters.by_ref().take(256).collect();
+                let title_truncated = characters.next().is_some();
                 items.push(hull_core::ProjectActiveWorkListItem {
                     task: parse_id(&id)?, title, title_truncated,
                     owner: owner.map(|value| parse_id(&value)).transpose()?,
