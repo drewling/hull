@@ -390,9 +390,13 @@ fn validate_project_exists(
     }
 }
 
+fn valid_team_text(text: &str) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= 128 && !text.chars().any(char::is_control)
+}
+
 fn normalize_project_name(name: &str) -> Result<String, StoreError> {
     let name = name.trim();
-    if name.is_empty() || name.chars().count() > 128 || name.chars().any(char::is_control) {
+    if !valid_team_text(name) {
         return Err(StoreError::InvalidProjectName);
     }
     Ok(name.to_owned())

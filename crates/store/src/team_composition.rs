@@ -1,3 +1,4 @@
+use super::valid_team_text;
 use super::{
     Actor, ProjectId, RunId, SeatId, Store, StoreError, Timestamp, timestamp_text,
     validate_seat_membership,
@@ -287,10 +288,6 @@ pub(super) fn validate_seat_mutation(
     }
     super::runs::validate_live_run_owner(transaction, run, seat)?;
     super::seat_view::ensure_project_active(transaction, project)
-}
-
-pub(super) fn valid_team_text(name: &str) -> bool {
-    !name.trim().is_empty() && name.chars().count() <= 128 && !name.chars().any(char::is_control)
 }
 
 #[cfg(test)]
