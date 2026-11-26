@@ -339,17 +339,16 @@ async fn start_created_work(
             "Work {task} returned an error (run {run}): {error}"
         ))
     })?;
-    let run_record = runtime.run_record(Some(project), run).await?;
-    let Some(run_record) = run_record else {
+    let Some((run_task, run_state)) = runtime.work_run_status(project, run).await? else {
         return Ok((run, "unknown", "queued"));
     };
-    if run_record.context.task() != Some(task) {
+    if run_task != Some(task) {
         return Err(CliError(format!(
             "work {task} did not match provider run {run}"
         )));
     }
-    let state = run_state_name(run_record.state);
-    let status = if run_record.state == RunState::Completed {
+    let state = run_state_name(run_state);
+    let status = if run_state == RunState::Completed {
         complete_created_work(runtime, project, task, seat, run).await?
     } else {
         "queued"
