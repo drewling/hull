@@ -312,43 +312,24 @@ fn upsert_missions(
 ) -> Result<(), StoreError> {
     let project = definition.project.to_string();
     for mission in &definition.missions {
-        ensure_entity_project(
-            transaction,
-            "missions",
-            mission.id.to_string().as_str(),
-            &project,
-        )?;
-        transaction.execute(
+        let changed = transaction.execute(
             "INSERT INTO missions(id,project_id,name,goal,done_condition) VALUES(?1,?2,?3,?4,?5)
              ON CONFLICT(id) DO UPDATE SET name=excluded.name,goal=excluded.goal,done_condition=excluded.done_condition
              WHERE missions.project_id=excluded.project_id",
             params![mission.id.to_string(), project, mission.name, mission.goal, mission.done_condition],
         )?;
+        if changed == 0 {
+            return Err(StoreError::ProjectDefinitionConflict);
+        }
         for slice in &mission.slices {
-            ensure_entity_project(
-                transaction,
-                "slices",
-                slice.id.to_string().as_str(),
-                &project,
-            )?;
-            let existing_parent: Option<String> = transaction
-                .query_row(
-                    "SELECT mission_id FROM slices WHERE project_id=?1 AND id=?2",
-                    params![project, slice.id.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if existing_parent
-                .as_deref()
-                .is_some_and(|parent| parent != mission.id.to_string())
-            {
-                return Err(StoreError::ProjectDefinitionConflict);
-            }
-            transaction.execute(
+            let changed = transaction.execute(
                 "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)
                  ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE slices.project_id=excluded.project_id AND slices.mission_id=excluded.mission_id",
                 params![slice.id.to_string(), project, mission.id.to_string(), slice.name],
             )?;
+            if changed == 0 {
+                return Err(StoreError::ProjectDefinitionConflict);
+            }
         }
     }
     Ok(())
