@@ -32,6 +32,9 @@ pub(super) fn routine_row_content(content: RoutineRowContent) -> gpui::AnyElemen
                 .child(
                     h_flex()
                         .min_w_0()
+                        .pl(px(crate::theme::INLINE_ICON_SIZE
+                            + spacing::XXS
+                            + spacing::XXXS))
                         .flex_wrap()
                         .items_center()
                         .gap(px(spacing::XS))
@@ -64,6 +67,12 @@ pub(super) fn render_schedule_and_seat(
         .flex_wrap()
         .items_center()
         .gap(px(spacing::XS - spacing::XXXS))
+        .child(
+            gpui::svg()
+                .path("seat/calendar-clock.svg")
+                .size(px(crate::theme::INLINE_ICON_SIZE))
+                .text_color(theme.text_muted),
+        )
         .child(
             div()
                 .id(format!("routine-schedule-{routine_id}"))
