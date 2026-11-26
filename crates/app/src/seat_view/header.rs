@@ -5,7 +5,6 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
     popover::Popover,
 };
-use gpui_kit::TestSupportExt;
 
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
@@ -66,15 +65,9 @@ impl SeatView {
                 .when(self.away, |view| {
                     view.child(
                         div()
-                            .id("hull-away-status")
-                            .role(gpui::Role::Status)
-                            .aria_label("Away is on")
                             .px(px(spacing::MD))
                             .py(px(spacing::XS))
-                            .text_size(px(META_SIZE))
-                            .text_color(cx.hull_theme().accent)
-                            .child("Away is on")
-                            .test_support(),
+                            .child(crate::away::status_badge(cx)),
                     )
                 })
                 .into_any_element();

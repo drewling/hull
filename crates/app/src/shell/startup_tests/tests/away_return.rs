@@ -1,5 +1,6 @@
 use super::*;
 use crate::away::footer::AwayFooterStatus;
+use gpui::AppContext as _;
 use std::time::Duration;
 
 fn question_provider(
@@ -15,6 +16,77 @@ fn question_provider(
     let (release, wait) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || serve_question(&listener, &wait));
     (release, server)
+}
+
+#[gpui::test]
+async fn reopening_failed_briefing_restores_explicit_retry(cx: &mut gpui::TestAppContext) {
+    use gpui_component::WindowExt as _;
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+        *mounted.borrow_mut() = Some(shell.clone());
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let shell = slot.borrow().clone().expect("mounted shell");
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
+    let away = window.update(|_, cx| shell.read(cx).away.clone());
+    window
+        .condition(&away, |away, _| {
+            away.footer_state().status == AwayFooterStatus::Present && !away.footer_state().busy
+        })
+        .await;
+    window.update(|window, cx| {
+        away.update(cx, |away, _| away.briefing_failed = true);
+        shell.update(cx, |shell, cx| shell.open_away_briefing(window, cx));
+    });
+    window.run_until_parked();
+    window.update(|window, cx| {
+        let notification = window
+            .notifications(cx)
+            .first()
+            .cloned()
+            .expect("failure toast");
+        notification.update(cx, |notice, cx| notice.dismiss(window, cx));
+        shell.update(cx, |shell, cx| {
+            shell.dismiss_away_briefing(window, cx);
+            shell.open_away_briefing(window, cx);
+        });
+        assert!(
+            away.read(cx).briefing_failed,
+            "reopening does not retry automatically"
+        );
+    });
+    let items = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Retry")
+                    && item.bounds().top() >= gpui::px(0.)
+                    && item.bounds().bottom() <= gpui::px(900.)
+            })
+        },
+    )
+    .await;
+    let retry = items
+        .iter()
+        .find(|item| item.label() == Some("Retry"))
+        .expect("retry action")
+        .bounds();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&away, |away, _| !away.briefing_failed)
+        .await;
 }
 
 #[gpui::test]

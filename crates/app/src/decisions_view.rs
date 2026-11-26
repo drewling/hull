@@ -1,6 +1,4 @@
 //! Native inbox. Presentation is disposable, every answer goes through Runtime.
-pub(crate) const INBOX_DECISION_ROW_HEIGHT: f32 = 68.0;
-
 mod answer;
 #[cfg(test)]
 use answer::manual_answer_payload;
