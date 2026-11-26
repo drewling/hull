@@ -1,10 +1,92 @@
 //! Runtime admission, cancellation, and shutdown lifecycle.
 
-use super::{RunId, RunState, Runtime, RuntimeError, ShutdownMode, close_mcp_sessions};
+use super::{
+    ProvisionalOutput, RunId, RunState, Runtime, RuntimeError, ToolActivitySubscription,
+    close_mcp_sessions,
+};
 use std::sync::PoisonError;
 use tokio_util::task::task_tracker::TaskTrackerToken;
 
+/// Shutdown behavior for active provider streams.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShutdownMode {
+    /// Persist cancellation for every active run, signal tokens only after commit, and wait for
+    /// accepted work to terminate before returning.
+    CancelActive,
+    /// Stop accepting new commands and wait for accepted work to finish before returning.
+    Drain,
+}
+
 impl Runtime {
+    /// Returns the in-progress response for an active run, if one has started.
+    #[must_use]
+    pub fn live_response(&self, run: RunId) -> Option<ProvisionalOutput> {
+        let active = self.inner.active.lock().ok()?.get(&run).cloned()?;
+        active.live_response.lock().ok()?.clone()
+    }
+
+    /// Subscribes one observer to changes in an active run's live response.
+    /// Read `live_response` after subscribing and on each wake; wakes can be coalesced.
+    ///
+    /// # Errors
+    /// Returns an error if the run is no longer active or already has a response observer.
+    pub fn observe_live_response(
+        &self,
+        run: RunId,
+    ) -> Result<tokio::sync::mpsc::Receiver<()>, RuntimeError> {
+        let active = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .get(&run)
+            .cloned()
+            .ok_or(RuntimeError::RunNotActive)?;
+        let mut observer = active
+            .response_wakeup
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        if observer.as_ref().is_some_and(|sender| !sender.is_closed()) {
+            return Err(RuntimeError::RunOutputAlreadyObserved);
+        }
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        *observer = Some(sender);
+        Ok(receiver)
+    }
+
+    /// Takes the coalesced durable-response notification for the active run.
+    pub fn take_response_commit(&self, run: RunId) -> bool {
+        self.inner
+            .active
+            .lock()
+            .ok()
+            .and_then(|active| active.get(&run).cloned())
+            .is_some_and(|active| {
+                active
+                    .response_committed
+                    .swap(false, std::sync::atomic::Ordering::AcqRel)
+            })
+    }
+
+    /// Prepares an authoritative, redacted activity watch before a generation is submitted.
+    ///
+    /// The subscription begins Pending. It reports Active only while an authorized tool
+    /// invocation is awaited, updates its attempt when route fallback changes attempts, and
+    /// reaches Finished when the run generation exits. Dropping the subscription unregisters
+    /// it. A duplicate live subscription for the same run is rejected.
+    ///
+    /// # Errors
+    /// Returns [`RuntimeError::ToolActivityAlreadyObserved`] if this run already has an activity observer.
+    pub fn prepare_tool_activity(
+        &self,
+        run: RunId,
+    ) -> Result<ToolActivitySubscription, RuntimeError> {
+        self.inner
+            .tool_activity
+            .prepare(run)
+            .ok_or(RuntimeError::ToolActivityAlreadyObserved)
+    }
+
     /// Stops new work, cancels or drains active generations, waits for admitted blocking work,
     /// then closes Runtime-owned MCP sessions and releases Store.
     ///
