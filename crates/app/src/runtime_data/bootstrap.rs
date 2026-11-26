@@ -121,7 +121,7 @@ pub(crate) enum SeatMessageResult {
 
 #[derive(Clone)]
 pub struct RuntimeHostData {
-    runtime: Runtime,
+    pub(crate) runtime: Runtime,
     project_contexts: Arc<ProjectRuntimeContexts>,
     executor: Handle,
     tracker: Arc<ReadTracker>,
