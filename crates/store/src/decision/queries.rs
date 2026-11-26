@@ -249,21 +249,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
-            let exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM decisions WHERE project_id IS ?1 AND decision_id=?2)",
-                params![project.map(|id| id.to_string()), decision.to_string()],
-                |row| row.get(0),
-            )?;
-            if !exists {
-                if before_id.is_some() {
-                    return Err(StoreError::InvalidCursor);
-                }
-                transaction.commit()?;
-                return Ok(DecisionHistoryPage {
-                    items: Vec::new(),
-                    next_before_id: None,
-                });
-            }
             let before = before_id.map(i64::try_from).transpose().map_err(|_| StoreError::InvalidCursor)?;
             let query_limit = i64::try_from(limit + 1 + usize::from(before.is_some()))
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
