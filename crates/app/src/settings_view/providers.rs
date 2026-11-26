@@ -28,7 +28,7 @@ use crate::{
 };
 use hull_runtime::{
     ProviderConnectionOption,
-    auth::{OAuthCredentialObservationState, OAuthProfileCredentialObservation},
+    auth::{AuthProvider, OAuthCredentialObservationState, OAuthProfileCredentialObservation},
 };
 
 struct DefaultModelToast;
@@ -58,15 +58,16 @@ struct ProviderProfileRow {
     observation_task: Option<Task<()>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ProfileFeedback {
     message: &'static str,
     is_error: bool,
     retry_sign_in: bool,
     retry_route_refresh: bool,
+    retry_metadata: Option<(AuthProvider, hull_runtime::CredentialRef)>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ActionCompletion {
     feedback: Option<ProfileFeedback>,
     return_to_context: bool,
@@ -163,6 +164,11 @@ impl ProviderProfiles {
                 .iter()
                 .find(|row| row.option.route_id == option.route_id);
             let busy = self.active_actions.contains(option.route_id.as_str());
+            let feedback = previous
+                .filter(|row| row.option.provider == option.provider)
+                .and_then(|row| row.feedback.as_ref())
+                .filter(|feedback| feedback.retry_metadata.is_some())
+                .cloned();
             self.rows.push(ProviderProfileRow {
                 option,
                 label,
@@ -176,7 +182,7 @@ impl ProviderProfiles {
                     |row| row.route_retry_focus.clone(),
                 ),
                 busy,
-                feedback: None,
+                feedback,
                 observation_task: None,
             });
         }
@@ -581,11 +587,15 @@ impl ProviderProfiles {
             return;
         }
         row.busy = true;
+        let retry_metadata = row
+            .feedback
+            .as_ref()
+            .and_then(|feedback| feedback.retry_metadata.clone());
         row.feedback = None;
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let outcome = complete_profile_action(&data, &route_id, action).await;
+            let outcome = complete_profile_action(&data, &route_id, action, retry_metadata).await;
             let return_to_context = outcome.return_to_context;
             let observe_status = outcome.observe_status;
             let updated = this.update(cx, |view, cx| {
@@ -642,9 +652,10 @@ async fn complete_profile_action(
     data: &RuntimeHostData,
     route_id: &hull_runtime::RouteId,
     action: ProfileAction,
+    retry_metadata: Option<(AuthProvider, hull_runtime::CredentialRef)>,
 ) -> ActionCompletion {
-    match action {
-        ProfileAction::SignIn | ProfileAction::ImportClaudeCode => match data
+    match (action, retry_metadata) {
+        (action @ (ProfileAction::SignIn | ProfileAction::ImportClaudeCode), _) => match data
             .reconnect_provider(
                 route_id.clone(),
                 matches!(action, ProfileAction::ImportClaudeCode),
@@ -654,46 +665,71 @@ async fn complete_profile_action(
             Ok(outcome) => reconnect_completion(&outcome),
             Err(error) => sign_in_error_completion(&error),
         },
-        ProfileAction::SignOut => ActionCompletion {
+        (ProfileAction::SignOut, _) => ActionCompletion {
             feedback: Some(match data.logout_provider(route_id.clone()).await {
                 Ok(()) => ProfileFeedback {
                     message: "Disconnected from this profile. Your model choice was left unchanged.",
                     is_error: false,
                     retry_sign_in: false,
                     retry_route_refresh: false,
+                    retry_metadata: None,
                 },
                 Err(_) => ProfileFeedback {
                     message: "Could not confirm sign-out. Check the profile status before retrying.",
                     is_error: true,
                     retry_sign_in: false,
                     retry_route_refresh: false,
+                    retry_metadata: None,
                 },
             }),
             return_to_context: false,
             observe_status: true,
         },
-        ProfileAction::RetryRoutes => match data.retry_provider_routes(route_id.clone()).await {
-            Ok(_) => ActionCompletion {
-                feedback: Some(ProfileFeedback {
-                    message: "Provider models refreshed.",
-                    is_error: false,
-                    retry_sign_in: false,
-                    retry_route_refresh: false,
-                }),
-                return_to_context: true,
-                observe_status: true,
-            },
-            Err(_) => ActionCompletion {
-                feedback: Some(ProfileFeedback {
-                    message: "Hull could not refresh provider models. Try again.",
-                    is_error: true,
-                    retry_sign_in: false,
-                    retry_route_refresh: true,
-                }),
-                return_to_context: false,
-                observe_status: true,
-            },
-        },
+        (ProfileAction::RetryRoutes, Some((provider, credential))) => {
+            match data
+                .retry_provider_metadata(route_id.clone(), provider, credential.clone())
+                .await
+            {
+                Ok(outcome) => reconnect_completion(&outcome),
+                Err(_) => ActionCompletion {
+                    feedback: Some(ProfileFeedback {
+                        message: "Hull couldn't update provider connection details.",
+                        is_error: true,
+                        retry_sign_in: false,
+                        retry_route_refresh: true,
+                        retry_metadata: Some((provider, credential)),
+                    }),
+                    return_to_context: false,
+                    observe_status: true,
+                },
+            }
+        }
+        (ProfileAction::RetryRoutes, None) => {
+            match data.retry_provider_routes(route_id.clone()).await {
+                Ok(_) => ActionCompletion {
+                    feedback: Some(ProfileFeedback {
+                        message: "Provider models refreshed.",
+                        is_error: false,
+                        retry_sign_in: false,
+                        retry_route_refresh: false,
+                        retry_metadata: None,
+                    }),
+                    return_to_context: true,
+                    observe_status: true,
+                },
+                Err(_) => ActionCompletion {
+                    feedback: Some(ProfileFeedback {
+                        message: "Hull could not refresh provider models. Try again.",
+                        is_error: true,
+                        retry_sign_in: false,
+                        retry_route_refresh: true,
+                        retry_metadata: None,
+                    }),
+                    return_to_context: false,
+                    observe_status: true,
+                },
+            }
+        }
     }
 }
 

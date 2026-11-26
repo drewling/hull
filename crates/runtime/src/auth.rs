@@ -136,10 +136,13 @@ pub enum AuthError {
     MetadataIoCause(#[source] std::io::Error),
     #[error("could not update provider authentication metadata")]
     MetadataWorker(#[source] tokio::task::JoinError),
-    #[error(
-        "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
-    )]
-    SignInMetadataUnconfirmed,
+    #[error("could not update provider authentication metadata")]
+    MetadataSave {
+        provider: AuthProvider,
+        credential: CredentialRef,
+        #[source]
+        source: Box<AuthError>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -272,7 +275,7 @@ fn write_metadata(data_dir: &Path, metadata: &AuthMetadata) -> Result<(), AuthEr
         .map_err(AuthError::MetadataIoCause)
 }
 
-async fn set_credential_async(
+pub(crate) async fn set_credential_async(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
@@ -286,7 +289,6 @@ async fn set_credential_async(
         set_credential(&data_dir, provider, &route_profile, &credential_ref)
     })
     .await
-    .map_err(|_| AuthError::SignInMetadataUnconfirmed)
 }
 
 // Keep diagnostics to fixed stage/class fields; never format OAuth causes or request data.
@@ -349,7 +351,14 @@ pub async fn login(
     };
     set_credential_async(data_dir, provider, route_profile, &credential)
         .await
-        .inspect_err(|_| log_auth_failure("metadata", "write_failed"))
+        .map_err(|source| {
+            log_auth_failure("metadata", "write_failed");
+            AuthError::MetadataSave {
+                provider,
+                credential,
+                source: Box::new(source),
+            }
+        })
 }
 
 async fn login_anthropic(

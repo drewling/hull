@@ -62,8 +62,64 @@ async fn route_retry_keeps_unrelated_provider_config_edits() {
         .unwrap();
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(settings.default_route, Some(anthropic));
+    assert_eq!(settings.default_route, Some(RouteId::from("openai_siwc")));
     assert_eq!(saved["routes"][0]["model"], "edited-model");
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn metadata_retry_saves_the_same_reference_without_sign_in() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path();
+    initialize_host_provider_routes(data_dir).unwrap();
+    let runtime = Runtime::open_local(data_dir).await.unwrap();
+    let route = RouteId::from("anthropic_subscription_oauth");
+    let credential = hull_providers::CredentialRef::from("synthetic-private-reference");
+    let path = data_dir.join("provider-auth.json");
+    fs::write(&path, b"invalid metadata").unwrap();
+    assert!(
+        runtime
+            .retry_provider_metadata(data_dir, &route, AuthProvider::Anthropic, &credential)
+            .await
+            .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"invalid metadata");
+    fs::remove_file(&path).unwrap();
+    let outcome = runtime
+        .retry_provider_metadata(data_dir, &route, AuthProvider::Anthropic, &credential)
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        ProviderReconnectOutcome::SignInCompleted { .. }
+    ));
+    assert_eq!(
+        runtime
+            .active_host_provider_route_settings()
+            .unwrap()
+            .unwrap()
+            .default_route,
+        Some(RouteId::from("openai_siwc"))
+    );
+    assert_eq!(
+        auth::route_credential_reference(data_dir, AuthProvider::Anthropic, route.as_str())
+            .unwrap(),
+        Some(credential.clone())
+    );
+    let saved = fs::read(&path).unwrap();
+    assert!(
+        runtime
+            .retry_provider_metadata(data_dir, &route, AuthProvider::OpenAi, &credential)
+            .await
+            .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    let error = auth::AuthError::MetadataSave {
+        provider: AuthProvider::Anthropic,
+        credential,
+        source: Box::new(auth::AuthError::MetadataIo),
+    };
+    assert!(!format!("{error:?}").contains("synthetic-private-reference"));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
@@ -113,7 +169,7 @@ async fn concurrent_fixture(
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
+async fn concurrent_catalog_and_route_refresh_preserve_the_current_default() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, data_dir, settings, project, seat) = concurrent_fixture(directory.path()).await;
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
@@ -162,7 +218,7 @@ async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
         .active_host_provider_route_settings()
         .unwrap()
         .unwrap();
-    assert_eq!(settings.default_route, Some(RouteId::from("anthropic")));
+    assert_eq!(settings.default_route, Some(RouteId::from("unusable")));
     assert_eq!(settings.route_summaries.len(), 4);
     let selection = runtime.seat_model_selection(project, seat).await.unwrap();
     assert!(
