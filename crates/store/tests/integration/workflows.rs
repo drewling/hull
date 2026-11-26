@@ -43,7 +43,7 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
 }
 
 #[test]
-fn snapshot_rejects_oversized_persisted_outcome_evidence() {
+fn snapshot_reads_large_persisted_outcome_evidence() {
     let directory = TempDir::new().unwrap();
     let path = database(&directory);
     let store = Store::open(&path).unwrap();
@@ -78,19 +78,31 @@ fn snapshot_rejects_oversized_persisted_outcome_evidence() {
         assert_eq!(snapshot.cancellation.is_some(), cancellation);
         assert_eq!(snapshot.completion.is_some(), !cancellation);
 
-        let evidence = format!("[\"{}\"]", "x".repeat(64 * 1024));
+        let evidence = (0..600)
+            .map(|index| hull_core::ArtifactRef {
+                path: hull_core::ProjectRelativePath::new(format!("item-{index}.txt")).unwrap(),
+                content_hash: hull_core::ContentHash::sha256(b"evidence"),
+                media_type: Some("text/plain".into()),
+                integrity_commitment: None,
+            })
+            .collect::<Vec<_>>();
+        let encoded = serde_json::to_string(&evidence).unwrap();
+        assert!(encoded.len() > 64 * 1024);
         let sql = if cancellation {
             "UPDATE tasks SET cancellation_evidence_json=?2 WHERE id=?1"
         } else {
             "UPDATE tasks SET outcome_evidence_json=?2 WHERE id=?1"
         };
         connection
-            .execute(sql, rusqlite::params![task.to_string(), evidence])
+            .execute(sql, rusqlite::params![task.to_string(), encoded])
             .unwrap();
-        assert!(matches!(
-            store.work_snapshot(project, task, 10),
-            Err(StoreError::LimitExceeded)
-        ));
+        let snapshot = store.work_snapshot(project, task, 10).unwrap();
+        let recorded = if cancellation {
+            snapshot.cancellation.unwrap().evidence
+        } else {
+            snapshot.completion.unwrap().evidence
+        };
+        assert_eq!(recorded, evidence);
     }
 }
 
