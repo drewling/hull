@@ -477,7 +477,7 @@ pub(crate) const SETTINGS_FONT_FAMILY: &str = "Inter";
 
 pub(crate) mod settings_layout {
     pub const BACK_BUTTON_TOP_SHIFT: f32 = 11.0;
-    pub const NAV_ROWS_EXTRA_TOP_INSET: f32 = 5.0;
+    pub const NAV_ROWS_EXTRA_TOP_INSET: f32 = 3.0;
 }
 
 pub(crate) const SETTINGS_PROVIDER_COLUMN_SHIFT: f32 = 14.0;

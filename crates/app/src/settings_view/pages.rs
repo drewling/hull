@@ -14,9 +14,7 @@ use crate::sidebar::{
     SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X,
     SIDEBAR_STATUS_GAP,
 };
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, settings_layout, spacing,
-};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, settings_layout, spacing};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SettingsPage {
@@ -118,7 +116,7 @@ impl SettingsView {
             .accessibility_label("Back to Hull")
             .child(
                 Icon::new(IconName::ArrowLeft)
-                    .size(px(ICON_SIZE_SM))
+                    .size(px(crate::theme::INLINE_ICON_SIZE))
                     .text_color(theme.text_faint),
             )
             .child("Back to Hull")
@@ -140,7 +138,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .pt(px(spacing::MD))
+            .pt(px(spacing::SM))
             .bg(if crate::sidebar_material_enabled() {
                 theme
                     .surface

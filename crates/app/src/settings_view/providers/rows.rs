@@ -75,8 +75,8 @@ fn provider_tile(provider: &str, cx: &Context<SettingsView>) -> gpui::AnyElement
 }
 
 fn compact_header(row: gpui::Div) -> gpui::Div {
-    row.min_h(px(spacing::XXXL))
-        .pt(px(spacing::LG - spacing::XXXS))
+    row.min_h(px(spacing::XXXL - spacing::XXS))
+        .pt(px(spacing::MD + spacing::XXXS))
         .pb(px(spacing::XXXS))
 }
 
@@ -137,7 +137,8 @@ pub(super) fn render_profile_row(
     let content = div()
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
-        .px(px(ROW_PAD_X))
+        .pl(px(ROW_PAD_X))
+        .pr(px(spacing::SM))
         .py(px(spacing::XS))
         .when(expanded, compact_header)
         .flex()
@@ -232,7 +233,8 @@ pub(super) fn render_saved_route_row(
     let content = div()
         .w_full()
         .min_h(px(ROW_MIN_HEIGHT))
-        .px(px(ROW_PAD_X))
+        .pl(px(ROW_PAD_X))
+        .pr(px(spacing::SM))
         .py(px(spacing::XS))
         .when(expanded, compact_header)
         .flex()
