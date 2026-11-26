@@ -90,6 +90,9 @@ impl PaletteResults {
 
     /// Consecutive results with the same group form one section.
     fn section_sizes(&self) -> Vec<usize> {
+        if self.query.trim().is_empty() {
+            return vec![self.results.len()];
+        }
         let mut sizes: Vec<usize> = Vec::new();
         let mut previous_group = None;
         for result in &self.results {
@@ -167,20 +170,30 @@ impl ListDelegate for PaletteResults {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<impl IntoElement> {
-        if self.query.trim().is_empty() {
+        let compact = self.query.trim().is_empty();
+        if compact && section != 0 {
             return None;
         }
-        let group = self
-            .result_at(IndexPath::new(0).section(section))?
-            .group
-            .clone();
+        let group = if compact {
+            "Actions".to_owned()
+        } else {
+            self.result_at(IndexPath::new(0).section(section))?
+                .group
+                .clone()
+        };
         Some(
             div()
                 .h(px(CONTROL_HEIGHT_SM))
-                .px(px(spacing::XS))
+                .px(px(if compact {
+                    spacing::MD + spacing::XXS
+                } else {
+                    spacing::XS
+                }))
                 .flex()
-                .items_center()
+                .when(compact, |row| row.items_start().pt(px(spacing::XXXS)))
+                .when(!compact, |row| row.items_center())
                 .text_size(px(LABEL_SIZE))
+                .when(compact, |row| row.font_weight(FontWeight::SEMIBOLD))
                 .text_color(cx.hull_theme().text_muted)
                 .child(group),
         )
@@ -219,13 +232,25 @@ impl ListDelegate for PaletteResults {
             return div().into_any_element();
         }
         div()
-            .h(px(spacing::XL * 2.0 + spacing::MD))
+            .h(px(spacing::XL * 3.0 + spacing::XXS))
             .w_full()
             .px(px(spacing::MD + spacing::XXS))
-            .pt(px(spacing::XL + spacing::XXXS))
+            .pt(px(spacing::XL + spacing::XXS))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(spacing::XS))
             .text_size(px(BODY_SIZE))
-            .text_color(theme.text_muted)
-            .child("No results found.")
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text)
+            .child("No results")
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(theme.text_muted)
+                    .child("Try a different search."),
+            )
             .into_any_element()
     }
 }
@@ -476,7 +501,9 @@ fn result_label(result: &PaletteResult, query: &str, cx: &App) -> impl IntoEleme
 pub(super) fn footer(compact: bool, no_results: bool, cx: &App) -> impl IntoElement + use<> {
     div()
         .h(px(if compact {
-            LIST_ROW_HEIGHT + spacing::LG - spacing::XXXS
+            LIST_ROW_HEIGHT + spacing::SM
+        } else if no_results {
+            LIST_ROW_HEIGHT + spacing::XS
         } else {
             LIST_ROW_HEIGHT
         }))
@@ -485,8 +512,12 @@ pub(super) fn footer(compact: bool, no_results: bool, cx: &App) -> impl IntoElem
         .px(px(spacing::MD + spacing::XXS))
         .flex()
         .items_center()
-        .when(compact, |row| row.items_start().pt(px(spacing::LG)))
-        .when(no_results, |row| row.items_start().pt(px(spacing::XXXS)))
+        .border_t_1()
+        .border_color(cx.hull_theme().border)
+        .when(compact, |row| row.items_start().pt(px(spacing::SM)))
+        .when(no_results, |row| {
+            row.items_start().pt(px(spacing::XS + spacing::XXXS))
+        })
         .text_size(px(META_SIZE))
         .text_color(cx.hull_theme().text_faint)
         .child(if no_results {
