@@ -414,7 +414,7 @@ fn replace_page_to_file(
     if cancellation.is_cancelled() {
         return Err(PageEditError::Cancelled);
     }
-    if content_hash(second_hash)? != *expected_hash {
+    if ContentHash::from_sha256_digest(second_hash.finalize().into()) != *expected_hash {
         return Err(PageEditError::Changed);
     }
     let after_copy = source.metadata().map_err(|_| PageEditError::Io)?;
@@ -455,7 +455,11 @@ fn scan_file(
     if pending_cr {
         endings.cr += 1;
     }
-    Ok((content_hash(digest)?, endings, total))
+    Ok((
+        ContentHash::from_sha256_digest(digest.finalize().into()),
+        endings,
+        total,
+    ))
 }
 
 fn copy_source_range(
@@ -485,17 +489,6 @@ fn copy_source_range(
         remaining -= read as u64;
     }
     Ok(())
-}
-
-fn content_hash(digest: Sha256) -> Result<ContentHash, PageEditError> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let bytes = digest.finalize();
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    ContentHash::new(encoded).map_err(|_| PageEditError::Io)
 }
 
 fn count_stream_line_endings(bytes: &[u8], counts: &mut LineEndingCounts, pending_cr: &mut bool) {

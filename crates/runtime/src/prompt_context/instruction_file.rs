@@ -85,12 +85,7 @@ pub(super) async fn read_instruction_file(
 }
 
 fn verify_hash(hasher: Sha256, expected: &ContentHash) -> Result<(), RuntimeError> {
-    let mut digest = String::with_capacity(64);
-    for byte in hasher.finalize() {
-        digest.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
-        digest.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
-    }
-    let actual = ContentHash::new(digest).map_err(|_| RuntimeError::ContextSourceUnavailable)?;
+    let actual = ContentHash::from_sha256_digest(hasher.finalize().into());
     if &actual != expected {
         return Err(RuntimeError::ContextSourceUnavailable);
     }
