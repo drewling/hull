@@ -1,9 +1,10 @@
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div, px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable, Selectable, Sizable,
-    button::Button,
+    button::{Button, ButtonVariants as _},
     dialog::{Confirm, Dialog, DialogClose, DialogContent, DialogFooter},
     h_flex,
     input::{Input, InputContentType},
@@ -34,7 +35,15 @@ pub(super) fn render_add_dialog(
     let keyboard_close = weak_close;
     let trigger = Button::new("settings-provider-add")
         .label("Add provider")
+        .primary()
         .small()
+        .when(enabled, |button| {
+            button
+                .bg(cx.hull_theme().accent)
+                .text_color(cx.hull_theme().on_accent)
+        })
+        .w(px(crate::theme::PROVIDER_ADD_WIDTH))
+        .h(px(crate::theme::CONTROL_HEIGHT))
         .disabled(!enabled)
         .on_click(move |event, window, app| {
             if !matches!(event, gpui::ClickEvent::Keyboard(_))
