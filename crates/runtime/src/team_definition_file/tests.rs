@@ -531,16 +531,14 @@ fn definition() -> ProjectTeamDefinition {
                 id: lead,
                 name: "Lead".to_owned(),
                 role: "lead".to_owned(),
-                model: SeatModelTarget::HostDefault,
+                model: None,
                 pod: None,
             },
             ProjectTeamSeat {
                 id: worker,
                 name: "Worker".to_owned(),
                 role: "implementer".to_owned(),
-                model: SeatModelTarget::Explicit(
-                    SeatModelRoute::new("route-a").expect("valid route"),
-                ),
+                model: Some(SeatModelRoute::new("route-a").expect("valid route")),
                 pod: Some(pod),
             },
         ],
