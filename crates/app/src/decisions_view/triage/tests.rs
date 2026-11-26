@@ -169,7 +169,7 @@ async fn narrow_detail_scroll_reaches_manual_answer_with_retry_visible(
             cx,
         )
     });
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(600.)));
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window
         .condition(&view, |view, _| {
             view.state.can_answer() && !view.history.is_empty()

@@ -63,7 +63,6 @@ metrics() {
   count generation_counter '(_generation|_epoch): u64' crates "${not_test[@]}"
   count command_id_new 'CommandId::new\(\)' crates "${not_test[@]}"
   count source_revision_new 'SourceRevision::new\(' crates "${not_test[@]}"
-  count const_max 'const MAX_' crates "${not_test[@]}"
   count legacy '(?i)\blegacy' crates --glob '*.rs'
   count process_code '\b[Ff][0-9]+[a-z]?[-_]|\b[Ss]lice ?0?[0-9]+|\bSLICE[0-9]|\bWP[0-9]+\b' crates --glob '*.rs'
   count model_literals '"(gpt-[0-9]|claude-(haiku|sonnet|opus|fable|mythos)-[0-9])' crates "${not_test[@]}" --glob '!crates/providers/src/catalog.rs'

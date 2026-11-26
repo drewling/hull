@@ -20,7 +20,7 @@ use gpui::{ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
 use std::rc::Rc;
 
 pub(super) const CHOOSE_ANSWER_HINT: &str = "Choose an answer";
-const ANSWER_FAILURE_STATUS: &str = "Something went wrong.";
+const ANSWER_FAILURE_STATUS: &str = "Couldn’t send your answer.";
 
 impl DecisionsView {
     pub(super) fn cancel_answer_recording(&mut self, cx: &mut Context<Self>) {
