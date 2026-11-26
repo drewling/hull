@@ -22,7 +22,7 @@ fn disabled_models_are_hidden_unless_saved() {
         ..HostProviderRouteSettings::default()
     };
     let mut selection = selected_catalog_fixture().1;
-    selection.selection.current = SeatModelTarget::Explicit(SeatModelRoute {
+    selection.selection.current = Some(SeatModelRoute {
         route_id: base.as_str().to_owned(),
     });
     selection.selection.pending = None;
@@ -32,7 +32,7 @@ fn disabled_models_are_hidden_unless_saved() {
     ];
     let shown = choices(&settings, Some(&selection), true, &discovered);
     assert!(!shown.iter().any(|choice| choice.label == "Model Old"));
-    selection.selection.current = SeatModelTarget::Explicit(SeatModelRoute {
+    selection.selection.current = Some(SeatModelRoute {
         route_id: disabled.as_str().to_owned(),
     });
     let shown = choices(&settings, Some(&selection), true, &discovered);

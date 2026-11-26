@@ -54,7 +54,10 @@ pub(super) fn choices(
         .collect();
     let mut choices = provider_choices(
         settings,
-        (selected, selection.and_then(|view| view.selection.current.as_ref())),
+        (
+            selected,
+            selection.and_then(|view| view.selection.current.as_ref()),
+        ),
         include_catalog,
         &discovered_identities,
         &route_display_names,
