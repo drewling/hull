@@ -37,7 +37,7 @@ impl SeatView {
         self.focus_composer(window, cx);
     }
 
-    fn render_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_welcome(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let first_run = self.showing_open_folder(cx);
         let title = if first_run {
@@ -114,7 +114,7 @@ impl SeatView {
                             .flex_col()
                             .gap(px(spacing::XS))
                             .when_some(
-                                self.render_command_suggestions(cx),
+                                self.render_command_suggestions(window, cx),
                                 gpui::ParentElement::child,
                             )
                             .child(self.composer.clone()),
@@ -277,11 +277,11 @@ impl Render for SeatView {
             .flex()
             .flex_col()
             .bg(cx.hull_theme().bg)
-            .when(welcome, |view| view.child(self.render_welcome(cx)))
+            .when(welcome, |view| view.child(self.render_welcome(window, cx)))
             .when(!welcome, |view| {
                 view.child(self.render_header(window, cx))
                     .child(self.transcript.clone())
-                    .child(self.render_composer_area(initial_history_pending, cx))
+                    .child(self.render_composer_area(initial_history_pending, window, cx))
             })
     }
 }
@@ -353,6 +353,7 @@ impl SeatView {
     fn render_composer_area(
         &self,
         initial_history_pending: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         Self::with_command_suggestion_actions(
@@ -366,7 +367,7 @@ impl SeatView {
                 .gap(px(spacing::XS))
                 .when_some(
                     (!initial_history_pending)
-                        .then(|| self.render_command_suggestions(cx))
+                        .then(|| self.render_command_suggestions(window, cx))
                         .flatten(),
                     |column, panel| {
                         column.child(div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).child(panel))
