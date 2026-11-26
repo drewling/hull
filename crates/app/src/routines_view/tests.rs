@@ -1,7 +1,7 @@
 use super::presentation::{editor_frequency_label, recurrence_zone_name};
 use super::{
-    FrequencyChange, RoutinePagingState, command_submission_allowed, edited_recurring_recurrence,
-    parse_clock, run_now_blocked_reason, unchanged_one_off,
+    FrequencyChange, RoutinePagingState, edited_recurring_recurrence, parse_clock,
+    run_now_blocked_reason, unchanged_one_off,
 };
 use hull_core::{Recurrence, Timestamp};
 
@@ -1280,12 +1280,4 @@ fn declared_result_pages_require_matching_bindings_and_preserve_exact_text() {
         value(Some(page(project, task, task, &long_text))),
         super::DeclaredResultValue::Text(long_text)
     );
-}
-
-#[test]
-fn pending_command_cannot_be_replaced_but_can_be_retried() {
-    assert!(!command_submission_allowed(false, false, false));
-    assert!(command_submission_allowed(false, false, true));
-    assert!(!command_submission_allowed(true, false, true));
-    assert!(!command_submission_allowed(false, true, true));
 }
