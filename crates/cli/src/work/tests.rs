@@ -124,7 +124,7 @@ async fn failed_work_reports_the_actual_error_without_replay_advice() {
     .unwrap_err()
     .to_string();
     assert!(
-        error.contains(&format!("Work {task} did not complete (run ")),
+        error.contains(&format!("Work {task} returned an error (run ")),
         "{error}"
     );
     assert!(

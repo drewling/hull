@@ -334,8 +334,11 @@ async fn start_created_work(
             .await
     };
     progress.abort();
-    generation
-        .map_err(|error| CliError(format!("Work {task} did not complete (run {run}): {error}")))?;
+    generation.map_err(|error| {
+        CliError(format!(
+            "Work {task} returned an error (run {run}): {error}"
+        ))
+    })?;
     let run_record = runtime.run_record(Some(project), run).await?;
     let Some(run_record) = run_record else {
         return Ok((run, "unknown", "queued"));
