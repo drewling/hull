@@ -32,7 +32,6 @@ impl DeliverSeatMessageInput {
 
 struct SeatMessageRun {
     input: DeliverSeatMessageInput,
-    use_seat_model_selection: bool,
     pending_message: Option<hull_store::PendingMessage>,
     started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
     completion: oneshot::Sender<Result<(), RuntimeError>>,
@@ -281,7 +280,6 @@ impl Runtime {
             .map(|watch| watch.finished.clone().drop_guard());
         queue.messages.push_back(crate::QueuedSeatMessage {
             input: input.take().ok_or(RuntimeError::StoreWorkerFailed)?,
-            use_seat_model_selection: true,
             pending_message: pending_message.take(),
             started,
             completion,
@@ -328,7 +326,6 @@ impl Runtime {
             runtime
                 .run_seat_message(SeatMessageRun {
                     input,
-                    use_seat_model_selection: true,
                     pending_message,
                     started,
                     completion,
@@ -408,7 +405,6 @@ impl Runtime {
     pub(super) async fn run_queued_seat_message(&self, queued: crate::QueuedSeatMessage) {
         let crate::QueuedSeatMessage {
             input,
-            use_seat_model_selection,
             pending_message,
             started,
             completion,
@@ -417,7 +413,6 @@ impl Runtime {
         } = queued;
         self.run_seat_message(SeatMessageRun {
             input,
-            use_seat_model_selection,
             pending_message,
             started,
             completion,
@@ -431,7 +426,6 @@ impl Runtime {
     async fn run_seat_message(&self, request: SeatMessageRun) {
         let SeatMessageRun {
             input,
-            use_seat_model_selection,
             pending_message,
             started,
             completion,
@@ -443,7 +437,6 @@ impl Runtime {
         let (admission_sender, mut admission) = oneshot::channel();
         let generation = self.generate_for_seat_message(
             input,
-            use_seat_model_selection,
             pending_message,
             crate::generation_commands::SeatMessageGenerationReceipts {
                 admission: Some(admission_sender),

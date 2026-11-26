@@ -5,7 +5,6 @@ use tokio_util::sync::DropGuard;
 
 pub(super) struct QueuedSeatMessage {
     pub(super) input: DeliverSeatMessageInput,
-    pub(super) use_seat_model_selection: bool,
     pub(super) pending_message: Option<hull_store::PendingMessage>,
     pub(super) started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
     pub(super) completion: oneshot::Sender<Result<(), RuntimeError>>,
