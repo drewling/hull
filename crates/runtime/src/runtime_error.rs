@@ -198,9 +198,6 @@ impl RuntimeError {
         if matches!(error, StoreError::RevisionConflict) {
             return Some(RuntimeStoreErrorKind::RevisionConflict);
         }
-        if self.answer_rejection().is_some() {
-            return Some(RuntimeStoreErrorKind::Other);
-        }
         let mut cause = error;
         while let StoreError::Caused { context, .. } = cause {
             cause = context;
