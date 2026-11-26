@@ -380,7 +380,13 @@ impl ProviderProfiles {
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
         if let Some(page) = &self.model_page {
-            return page.render(cx);
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .children(self.render_model_save_error(cx))
+                .child(page.render(cx))
+                .into_any_element();
         }
         let theme = cx.hull_theme();
         let add_provider = self.route_management.render_add_dialog(cx);
@@ -418,21 +424,7 @@ impl ProviderProfiles {
                 );
             }
             content = content.child(self.render_default_model(cx));
-            if self.model_save_retry.is_some() {
-                content = content.child(crate::components::error_state(
-                    "provider-model-save-retry",
-                    "Couldn’t save model selection.",
-                    false,
-                    cx.listener(|view, _, _, cx| {
-                        if let Some((route, models)) =
-                            view.provider_profiles.model_save_retry.clone()
-                        {
-                            view.provider_profiles.submit_model_save(route, models, cx);
-                        }
-                    }),
-                    cx,
-                ));
-            }
+            content = content.children(self.render_model_save_error(cx));
             if !self.rows.is_empty() || has_route {
                 content = content.child(render_connection_list(&self.rows, routes, cx));
             } else if self.route_management.is_loaded() {
@@ -453,6 +445,23 @@ impl ProviderProfiles {
             cx,
         )
         .into_any_element()
+    }
+
+    fn render_model_save_error(&self, cx: &mut Context<SettingsView>) -> Option<gpui::AnyElement> {
+        self.model_save_retry.as_ref().map(|_| {
+            crate::components::error_state(
+                "provider-model-save-retry",
+                "Couldn’t save model selection.",
+                false,
+                cx.listener(|view, _, _, cx| {
+                    if let Some((route, models)) = view.provider_profiles.model_save_retry.clone() {
+                        view.provider_profiles.submit_model_save(route, models, cx);
+                    }
+                }),
+                cx,
+            )
+            .into_any_element()
+        })
     }
 
     fn observe_row(&mut self, index: usize, cx: &mut Context<SettingsView>) {
