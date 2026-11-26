@@ -482,7 +482,7 @@ async fn async_auth_metadata_round_trips_local_opaque_reference() {
 }
 
 #[tokio::test]
-async fn failed_sign_in_metadata_binding_reports_unconfirmed_details_without_rewriting_data() {
+async fn failed_auth_metadata_binding_preserves_error_and_data() {
     use std::error::Error as _;
 
     let directory = tempfile::tempdir().unwrap();
@@ -498,14 +498,14 @@ async fn failed_sign_in_metadata_binding_reports_unconfirmed_details_without_rew
     )
     .await
     .unwrap_err();
-    assert!(matches!(error, AuthError::SignInMetadataUnconfirmed));
+    assert!(matches!(error, AuthError::InvalidMetadataJson(_)));
     assert_eq!(
         error.to_string(),
-        "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
+        "provider authentication metadata is invalid"
     );
     assert!(!error.to_string().contains(reference.as_str()));
     assert!(!format!("{error:?}").contains(reference.as_str()));
-    assert!(error.source().is_none());
+    assert!(error.source().is_some());
     assert_eq!(fs::read(metadata).unwrap(), b"invalid metadata");
 }
 

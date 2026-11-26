@@ -73,6 +73,29 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
     }
 
+    pub(crate) async fn retry_provider_metadata(
+        &self,
+        route_id: RouteId,
+        provider: hull_runtime::auth::AuthProvider,
+        credential: hull_runtime::CredentialRef,
+    ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
+        let data_dir = self.provider_data_dir()?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move {
+                let _guard = guard;
+                runtime
+                    .retry_provider_metadata(&data_dir, &route_id, provider, &credential)
+                    .await
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+    }
+
     /// Signs out only the chosen profile and leaves default route selection unchanged.
     pub(crate) async fn logout_provider(
         &self,

@@ -9,7 +9,7 @@ fn reconnect_message(outcome: &ProviderReconnectOutcome) -> &'static str {
             "Connected. Provider access is not verified until a request succeeds."
         }
         ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. } => {
-            "Connected, but Hull could not refresh provider models. Refresh models."
+            "Hull couldn't update provider settings."
         }
     }
 }
@@ -32,8 +32,8 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             ProviderConnectionError::Authentication(AuthError::Provider) => {
                 "Provider connection couldn't be completed. Check your provider account and try again."
             }
-            ProviderConnectionError::Authentication(AuthError::SignInMetadataUnconfirmed) => {
-                "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
+            ProviderConnectionError::Authentication(AuthError::MetadataSave { .. }) => {
+                "Hull couldn't update provider connection details."
             }
             ProviderConnectionError::Authentication(
                 AuthError::InvalidMetadata
@@ -62,12 +62,21 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
                 "Provider connection could not be completed. Review the provider settings and try again."
             }
         };
+        let retry_metadata = match error {
+            ProviderConnectionError::Authentication(AuthError::MetadataSave {
+                provider,
+                credential,
+                ..
+            }) => Some((*provider, credential.clone())),
+            _ => None,
+        };
         ActionCompletion {
             feedback: Some(ProfileFeedback {
                 message,
                 is_error: true,
-                retry_sign_in: true,
-                retry_route_refresh: false,
+                retry_sign_in: retry_metadata.is_none(),
+                retry_route_refresh: retry_metadata.is_some(),
+                retry_metadata,
             }),
             return_to_context: false,
             observe_status: true,
@@ -86,6 +95,7 @@ pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> Action
             is_error: refresh_failed,
             retry_sign_in: false,
             retry_route_refresh: refresh_failed,
+            retry_metadata: None,
         }),
         return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
         observe_status: true,
@@ -97,8 +107,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sign_in_metadata_binding_failure_reports_partial_success() {
-        let error = ProviderConnectionError::Authentication(AuthError::SignInMetadataUnconfirmed);
+    fn sign_in_metadata_failure_offers_save_retry() {
+        let error = ProviderConnectionError::Authentication(AuthError::MetadataSave {
+            provider: hull_runtime::auth::AuthProvider::OpenAi,
+            credential: hull_runtime::CredentialRef::from("synthetic-reference"),
+            source: Box::new(AuthError::MetadataIo),
+        });
         let completion = sign_in_error_completion(&error);
         let Some(feedback) = completion.feedback else {
             panic!("metadata binding failure should show feedback");
@@ -106,10 +120,12 @@ mod tests {
 
         assert_eq!(
             feedback.message,
-            "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
+            "Hull couldn't update provider connection details."
         );
         assert!(feedback.is_error);
-        assert!(!feedback.retry_route_refresh);
+        assert!(!feedback.retry_sign_in);
+        assert!(feedback.retry_route_refresh);
+        assert!(feedback.retry_metadata.is_some());
         assert!(!completion.return_to_context);
         assert!(completion.observe_status);
     }
