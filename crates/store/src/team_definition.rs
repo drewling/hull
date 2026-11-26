@@ -455,13 +455,13 @@ fn load_missions(
             row.get::<_, Option<String>>(3)?,
         ))
     })?;
+    let mut slice_statement = connection.prepare(
+        "SELECT id,name FROM slices WHERE project_id=?1 AND mission_id=?2 ORDER BY rowid",
+    )?;
     let mut missions = Vec::new();
     for row in rows {
         let (id, name, goal, done_condition) = row?;
         let id = parse_id::<MissionId>(&id)?;
-        let mut slice_statement = connection.prepare(
-            "SELECT id,name FROM slices WHERE project_id=?1 AND mission_id=?2 ORDER BY rowid",
-        )?;
         let slice_rows = slice_statement
             .query_map(params![project.to_string(), id.to_string()], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
