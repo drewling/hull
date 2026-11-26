@@ -1,7 +1,7 @@
 use super::{
     DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionReadScope, DecisionRecord,
-    canonical_projects, load_decision_record, validate_page_limit, validate_read_context,
-    validate_snapshot_scope,
+    canonical_projects, load_decision_record, read_decision_snapshot, validate_page_limit,
+    validate_read_context, validate_snapshot_scope,
 };
 use crate::{Store, StoreError};
 use hull_core::{Actor, DecisionActivity, DecisionActivityKind, DecisionId, ProjectId};
@@ -44,30 +44,27 @@ fn load_inbox_candidates(
     let query_limit = i64::try_from(limit.saturating_add(1))
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let mut statement = transaction.prepare(
-        "SELECT d.snapshot_json FROM decisions d
+        "SELECT d.* FROM decisions d
          WHERE (d.project_id IN (SELECT value FROM json_each(?1)) OR (?9=1 AND d.project_id IS NULL)) AND d.state=?2
            AND (?3 IS NULL OR (CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id)>(?3,?4,?5))
            AND (?6 IS NULL OR (?7=1 AND d.current_holder_json=?6) OR (?7=0 AND d.current_holder_json!=?6))
          ORDER BY CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id LIMIT ?8",
     )?;
-    let rows = statement.query_map(
-        params![
-            project_ids,
-            filter.state,
-            after.map(|key| key.0),
-            after.map(|key| key.1.as_str()),
-            after.map(|key| key.2.as_str()),
-            filter.holder_json.as_deref(),
-            filter.holder_equal,
-            query_limit,
-            include_host,
-        ],
-        |row| row.get::<_, String>(0),
-    )?;
-    let mut decisions = rows
-        .map(|row| serde_json::from_str(&row?).map_err(StoreError::from))
-        .collect::<Result<Vec<hull_core::DecisionSnapshot>, _>>()?;
-    drop(statement);
+    let mut rows = statement.query(params![
+        project_ids,
+        filter.state,
+        after.map(|key| key.0),
+        after.map(|key| key.1.as_str()),
+        after.map(|key| key.2.as_str()),
+        filter.holder_json.as_deref(),
+        filter.holder_equal,
+        query_limit,
+        include_host,
+    ])?;
+    let mut decisions = Vec::new();
+    while let Some(row) = rows.next()? {
+        decisions.push(read_decision_snapshot(row)?);
+    }
     let has_more = decisions.len() > limit;
     decisions.truncate(limit);
     Ok((decisions, has_more))
@@ -94,41 +91,32 @@ fn load_single_project_inbox_group(
     };
     let mut statement = transaction.prepare(sql)?;
     let project_id = project.to_string();
-    let snapshots = if let Some(cursor) = group.after {
-        statement
-            .query_map(
-                params![
-                    project_id.as_str(),
-                    filter.state,
-                    group.urgency,
-                    cursor.1.as_str(),
-                    cursor.2.as_str(),
-                    filter.holder_json.as_deref(),
-                    filter.holder_equal,
-                    query_limit,
-                ],
-                |row| row.get::<_, String>(0),
-            )?
-            .collect::<Result<Vec<_>, _>>()?
+    let mut rows = if let Some(cursor) = group.after {
+        statement.query(params![
+            project_id.as_str(),
+            filter.state,
+            group.urgency,
+            cursor.1.as_str(),
+            cursor.2.as_str(),
+            filter.holder_json.as_deref(),
+            filter.holder_equal,
+            query_limit,
+        ])?
     } else {
-        statement
-            .query_map(
-                params![
-                    project_id.as_str(),
-                    filter.state,
-                    group.urgency,
-                    filter.holder_json.as_deref(),
-                    filter.holder_equal,
-                    query_limit,
-                ],
-                |row| row.get::<_, String>(0),
-            )?
-            .collect::<Result<Vec<_>, _>>()?
+        statement.query(params![
+            project_id.as_str(),
+            filter.state,
+            group.urgency,
+            filter.holder_json.as_deref(),
+            filter.holder_equal,
+            query_limit,
+        ])?
     };
-    snapshots
-        .into_iter()
-        .map(|snapshot| serde_json::from_str(&snapshot).map_err(StoreError::from))
-        .collect()
+    let mut snapshots = Vec::new();
+    while let Some(row) = rows.next()? {
+        snapshots.push(read_decision_snapshot(row)?);
+    }
+    Ok(snapshots)
 }
 
 // The project-prefixed index provides ordered keyset pages when urgency buckets are queried separately.
