@@ -360,7 +360,6 @@ struct RuntimeInner {
     store_workers: tokio_util::task::TaskTracker,
     active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
     queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
-    provisional: broadcast::Sender<ProvisionalOutput>,
     admitted: broadcast::Sender<RunAdmitted>,
     changes: broadcast::Sender<RuntimeChange>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
@@ -483,14 +482,6 @@ impl Runtime {
     #[must_use]
     pub fn hull_seat_id(&self) -> SeatId {
         self.inner.hull_seat
-    }
-
-    /// Receives bounded provisional text and response-scoped context usage. Context-only events
-    /// have empty text. Durable lifecycle and usage are read through seat and run snapshots;
-    /// lagged provisional events may be omitted by design.
-    #[must_use]
-    pub fn subscribe_provisional(&self) -> broadcast::Receiver<ProvisionalOutput> {
-        self.inner.provisional.subscribe()
     }
 
     /// Receives notifications after Generate admission and durable run start succeed.

@@ -277,7 +277,6 @@ impl Runtime {
             }
         }
         ensure_project_tool_names_do_not_collide(&tool_map)?;
-        let (provisional, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
@@ -307,7 +306,6 @@ impl Runtime {
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
-                provisional,
                 admitted,
                 changes,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
