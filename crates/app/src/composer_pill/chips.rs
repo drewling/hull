@@ -242,22 +242,13 @@ impl Composer {
             .tab_stop(false)
             .on_click(move |event, window, cx| click_handler(event, window, cx))
             .into_any_element();
-        let focus = &self.focus.attach_file;
-        let ring = crate::theme::focus_ring(button, focus, window, cx)
-            .size(px(CONTROL_HEIGHT_SM))
-            .rounded_full()
-            .border_0()
-            .when(focus.is_focused(window), |ring| {
-                ring.shadow(vec![
-                    gpui::BoxShadow::new(
-                        gpui::Pixels::ZERO,
-                        gpui::Pixels::ZERO,
-                        cx.hull_theme().focus.into(),
-                    )
-                    .spread_radius(px(spacing::XXXS))
-                    .inset(),
-                ])
-            });
+        let ring = crate::theme::round_focus_ring(
+            button,
+            &self.focus.attach_file,
+            window,
+            cx,
+            CONTROL_HEIGHT_SM,
+        );
         let control = Self::focusable_control(ring, &listener);
         let selector = format!("{}.attach-file", self.config.id_prefix);
         div()
@@ -277,8 +268,10 @@ impl Composer {
         let id = format!("{}.send", config.id_prefix);
         let (send_fill, send_text) = if presentation.send_disabled {
             (theme.disabled_surface, theme.disabled_text)
-        } else {
+        } else if status.stop_active || status.sending {
             (theme.text, theme.on_accent)
+        } else {
+            (theme.send_fallback, theme.send_foreground)
         };
         let tooltip = if status.stop_active {
             "Stop (Esc)".to_owned()
@@ -319,11 +312,13 @@ impl Composer {
         let send_button = if presentation.send_disabled {
             send_button
         } else {
-            Self::focusable_control(
-                crate::theme::focus_ring(send_button, &self.focus.send, window, cx),
-                &handler,
-            )
-            .into_any_element()
+            let focus = &self.focus.send;
+            let ring = if status.stop_active || status.sending {
+                crate::theme::focus_ring(send_button, focus, window, cx)
+            } else {
+                crate::theme::round_focus_ring(send_button, focus, window, cx, COMPOSER_ACTION_SIZE)
+            };
+            Self::focusable_control(ring, &handler).into_any_element()
         };
         let selector = format!("{}.send", config.id_prefix);
         div()
