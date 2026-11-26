@@ -230,6 +230,80 @@ async fn killed_in_flight_pipe_run_reopens_interrupted_without_replay() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn completed_tool_effect_survives_process_kill_and_reopen() {
+    let (root, _, _, _, _) = fixture().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    configured(&root, &endpoint, None);
+    let home = root.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let marker = root.path().join("effect.txt");
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["-p", "Perform the test action"])
+        .current_dir(root.path().join("project"))
+        .env("HULL_DATA_DIR", root.path().join("data"))
+        .env(
+            "HULL_KEYCHAIN_SERVICE_SUFFIX",
+            root.path().file_name().unwrap(),
+        )
+        .env("HOME", home)
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .env("no_proxy", "127.0.0.1,localhost")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let (mut first, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut byte = [0];
+    let mut headers = Vec::new();
+    while !headers.ends_with(b"\r\n\r\n") {
+        first.read_exact(&mut byte).await.unwrap();
+        headers.push(byte[0]);
+    }
+    let size = String::from_utf8_lossy(&headers)
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap();
+    let mut body = vec![0; size];
+    first.read_exact(&mut body).await.unwrap();
+    let arguments = serde_json::json!({"action":"run", "command":format!("printf x >> '{}'", marker.display())}).to_string();
+    let event = serde_json::json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_once","type":"function","function":{"name":"shell","arguments":arguments}}]},"finish_reason":null}]});
+    let payload = format!(
+        "data: {event}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
+    );
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+        payload.len()
+    );
+    first.write_all(response.as_bytes()).await.unwrap();
+    drop(first);
+    let (mut second, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
+        .await
+        .expect("provider request after tool result")
+        .unwrap();
+    second.read_exact(&mut byte).await.unwrap();
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
+    child.kill().await.unwrap();
+    child.wait().await.unwrap();
+    drop(second);
+    let (runtime, _) = cli::open_runtime(&root.path().join("data")).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn configured_missing_environment_key_never_sends_pipe_request() {
     let (root, _, _, endpoint, mut received) = fixture().await;
     configured(&root, &endpoint, Some("HULL_TEST_MISSING_KEY_FOR_ROUTE"));
