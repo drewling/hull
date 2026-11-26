@@ -1,7 +1,6 @@
 use super::*;
 use crate::{ShutdownMode, Store};
 
-
 #[tokio::test]
 async fn saving_provider_models_keeps_disabled_routes_for_saved_seats() {
     let directory = tempfile::tempdir().unwrap();
