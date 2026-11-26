@@ -442,7 +442,12 @@ impl Render for Composer {
             presentation.send_disabled = status.stop_disabled;
         }
         self.configure_send_accessibility_label(&ask, &mut presentation);
-        let editor_height = px(LINE_HEIGHT * presentation.lines as f32 + 12.0);
+        let editor_height = px(LINE_HEIGHT * presentation.lines as f32
+            + if status.attachment_name.is_some() {
+                20.0
+            } else {
+                12.0
+            });
         let dictate_shortcut = cx
             .try_global::<KeymapState>()
             .and_then(|keymap| keymap::display_state_chord(ActionId::Dictate, keymap));
