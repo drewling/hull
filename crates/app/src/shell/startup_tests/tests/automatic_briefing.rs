@@ -33,6 +33,7 @@ fn answered_decision_briefing_opens_its_target(cx: &mut gpui::TestAppContext) {
         task: None,
         decision: Some(decision),
         run: None,
+        seat: None,
         summary: Some(QUESTION.to_owned()),
         detail: Some(ANSWER.to_owned()),
         reason: Some(BASIS.to_owned()),
