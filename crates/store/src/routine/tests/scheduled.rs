@@ -35,7 +35,6 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
         result: None,
     };
     let input = AdmitScheduledOccurrenceInput {
-        routine: fixture.input.occurrence.routine,
         expected_revision: RoutineRevision::FIRST,
         expected_due: due,
         following_due: None,
@@ -49,7 +48,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     assert_eq!(
         fixture
             .store
-            .routine_with_project(input.routine)
+            .routine_with_project(input.occurrence.routine)
             .unwrap()
             .unwrap()
             .1
@@ -76,7 +75,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
             &fixture.store,
             "routine_occurrences",
             "routine_id",
-            &input.routine.to_string(),
+            &input.occurrence.routine.to_string(),
         ),
         1
     );
@@ -97,7 +96,6 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
         .unwrap();
     let scheduled_at = Timestamp::now();
     let input = AdmitScheduledOccurrenceInput {
-        routine: fixture.input.occurrence.routine,
         expected_revision: RoutineRevision::FIRST,
         expected_due: due.clone(),
         following_due: None,

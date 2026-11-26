@@ -146,15 +146,16 @@ impl Store {
         project_scope: super::ProjectId,
     ) -> Result<hull_core::Occurrence, StoreError> {
         validate_scheduled_occurrence_input(&input)?;
+        let routine = input.occurrence.routine;
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let project = routine_project(&transaction, input.routine)?;
+            let project = routine_project(&transaction, routine)?;
             if project != project_scope {
                 return Err(StoreError::ProjectNotFound);
             }
             let key_json = serde_json::to_string(&input.occurrence.key)?;
-            let record = load_routine(&transaction, project, input.routine)?;
+            let record = load_routine(&transaction, project, routine)?;
             if record.deleted_at.is_some() {
                 return Err(StoreError::RoutineNotFound);
             }
@@ -173,7 +174,7 @@ impl Store {
                 "SELECT EXISTS(SELECT 1 FROM routine_occurrences
                  WHERE project_id=?1 AND routine_id=?2
                    AND disposition IN ('pending','enqueued','delivered','running','interrupted')) ",
-                params![project.to_string(), input.routine.to_string()],
+                params![project.to_string(), routine.to_string()],
                 |row| row.get(0),
             )?;
             let mut occurrence = input.occurrence.clone();
@@ -214,7 +215,7 @@ impl Store {
                 "UPDATE routines SET definition_json=?3,updated_at=?4 WHERE project_id=?1 AND routine_id=?2",
                 params![
                     project.to_string(),
-                    input.routine.to_string(),
+                    routine.to_string(),
                     serde_json::to_string(&advanced)?,
                     timestamp_text(input.scheduled_at),
                 ],
@@ -226,7 +227,7 @@ impl Store {
             transaction.execute(
                 "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES(?1,?2,?3,?4,?5,?6,'scheduled:'||?2,?7,?8)",
-                params![project.to_string(), occurrence.id.to_string(), input.routine.to_string(),
+                params![project.to_string(), occurrence.id.to_string(), routine.to_string(),
                     i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     key_json, occurrence_disposition_label(&occurrence.disposition),
                     serde_json::to_string(&occurrence)?, timestamp_text(input.scheduled_at)],
@@ -239,7 +240,7 @@ impl Store {
                     params![
                         project.to_string(),
                         historical.id.to_string(),
-                        input.routine.to_string(),
+                        routine.to_string(),
                         i64::try_from(input.expected_revision.get())
                             .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                         serde_json::to_string(&historical.key)?,

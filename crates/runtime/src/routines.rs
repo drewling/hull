@@ -201,7 +201,6 @@ fn prepare_scheduled_input(
     );
 
     Some(AdmitScheduledOccurrenceInput {
-        routine,
         expected_revision: definition.revision,
         expected_due,
         following_due,
@@ -275,7 +274,7 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         let (routine_project, item) = self
             .store_call({
-                let routine = input.routine;
+                let routine = input.occurrence.routine;
                 move |store| store.routine_with_project(routine)
             })
             .await?
