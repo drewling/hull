@@ -4,20 +4,19 @@ use hull_core::{
     WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
+use serde::de::{DeserializeSeed, SeqAccess, Visitor};
+use std::{fmt, io::BufReader};
 
 struct OutcomeHeader {
     project: String,
+    row_id: i64,
     completion_revision: Option<i64>,
     completion_source_task: Option<String>,
     completion_text_bytes: Option<i64>,
-    completion_evidence_json: Option<String>,
-    completion_evidence_bytes: Option<i64>,
     completion_flags: OutcomeFlags,
     cancellation_revision: Option<i64>,
     cancellation_source_task: Option<String>,
     cancellation_text_bytes: Option<i64>,
-    cancellation_evidence_json: Option<String>,
-    cancellation_evidence_bytes: Option<i64>,
     cancellation_flags: OutcomeFlags,
 }
 
@@ -32,6 +31,7 @@ struct Declaration {
     source_task: TaskId,
     text_bytes: u64,
     evidence: Vec<ArtifactRef>,
+    total_evidence: u64,
 }
 
 pub(super) fn load_page(
@@ -49,7 +49,8 @@ pub(super) fn load_page(
         return Ok(None);
     };
     validate_cursor_revision(cursor, kind, revision)?;
-    let declaration = declaration_for(&header, kind, task)?;
+    let offset = cursor.map_or(0, |cursor| cursor.evidence_offset);
+    let declaration = declaration_for(transaction, &header, kind, task, offset)?;
     build_page(transaction, project, task, &declaration, cursor).map(Some)
 }
 
@@ -67,13 +68,17 @@ pub(super) fn selected_evidence_artifact(
     if revision != selection.outcome_revision {
         return Err(StoreError::RevisionConflict);
     }
-    let declaration = declaration_for(&header, kind, selection.task)?;
-    let index =
-        usize::try_from(selection.evidence_index).map_err(|_| StoreError::WorkEvidenceMismatch)?;
+    let declaration = declaration_for(
+        transaction,
+        &header,
+        kind,
+        selection.task,
+        selection.evidence_index,
+    )?;
     declaration
         .evidence
-        .get(index)
-        .cloned()
+        .into_iter()
+        .next()
         .ok_or(StoreError::WorkEvidenceMismatch)
 }
 
@@ -92,7 +97,8 @@ fn build_page(
         text_offset,
         declaration.text_bytes,
     )?;
-    let (evidence, total_evidence) = load_evidence_page(declaration, evidence_offset)?;
+    let evidence = declaration.evidence.clone();
+    let total_evidence = declaration.total_evidence;
     let next_text_offset = text_offset
         .checked_add(text_length)
         .ok_or(StoreError::InvalidCursor)?;
@@ -127,37 +133,15 @@ fn build_page(
     })
 }
 
-fn load_evidence_page(
-    declaration: &Declaration,
-    offset: u64,
-) -> Result<(Vec<ArtifactRef>, u64), StoreError> {
-    let total = u64::try_from(declaration.evidence.len())
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let start = usize::try_from(offset).map_err(|_| StoreError::InvalidCursor)?;
-    let end = start
-        .saturating_add(WORK_OUTCOME_EVIDENCE_PAGE_SIZE)
-        .min(declaration.evidence.len());
-    let evidence = declaration
-        .evidence
-        .get(start..end)
-        .ok_or(StoreError::InvalidCursor)?
-        .to_vec();
-    Ok((evidence, total))
-}
-
 fn load_header(transaction: &Transaction<'_>, task: TaskId) -> Result<OutcomeHeader, StoreError> {
     transaction
         .query_row(
-            "SELECT project_id,outcome_revision,outcome_source_task_id,
+            "SELECT project_id,rowid,outcome_revision,outcome_source_task_id,
                     CASE WHEN outcome_result IS NOT NULL THEN length(CAST(outcome_result AS BLOB)) END,
-                    outcome_evidence_json,
-                    CASE WHEN outcome_evidence_json IS NOT NULL THEN length(CAST(outcome_evidence_json AS BLOB)) END,
                     outcome_source_task_id IS NOT NULL OR outcome_result IS NOT NULL OR outcome_actor_json IS NOT NULL OR outcome_declared_at IS NOT NULL OR outcome_evidence_json IS NOT NULL,
                     outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL AND outcome_evidence_json IS NOT NULL,
                     cancellation_revision,cancellation_source_task_id,
                     CASE WHEN cancellation_reason IS NOT NULL THEN length(CAST(cancellation_reason AS BLOB)) END,
-                    cancellation_evidence_json,
-                    CASE WHEN cancellation_evidence_json IS NOT NULL THEN length(CAST(cancellation_evidence_json AS BLOB)) END,
                     cancellation_source_task_id IS NOT NULL OR cancellation_source_run_id IS NOT NULL OR cancellation_source_attempt IS NOT NULL OR cancellation_revision IS NOT NULL OR cancellation_reason IS NOT NULL OR cancellation_actor_json IS NOT NULL OR cancellation_declared_at IS NOT NULL OR cancellation_evidence_json IS NOT NULL,
                     cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL AND cancellation_evidence_json IS NOT NULL
              FROM tasks WHERE id=?1",
@@ -165,23 +149,20 @@ fn load_header(transaction: &Transaction<'_>, task: TaskId) -> Result<OutcomeHea
             |row| {
                 Ok(OutcomeHeader {
                     project: row.get(0)?,
-                    completion_revision: row.get(1)?,
-                    completion_source_task: row.get(2)?,
-                    completion_text_bytes: row.get(3)?,
-                    completion_evidence_json: row.get(4)?,
-                    completion_evidence_bytes: row.get(5)?,
+                    row_id: row.get(1)?,
+                    completion_revision: row.get(2)?,
+                    completion_source_task: row.get(3)?,
+                    completion_text_bytes: row.get(4)?,
                     completion_flags: OutcomeFlags {
-                        has_fields: row.get(6)?,
-                        is_complete: row.get(7)?,
+                        has_fields: row.get(5)?,
+                        is_complete: row.get(6)?,
                     },
-                    cancellation_revision: row.get(8)?,
-                    cancellation_source_task: row.get(9)?,
-                    cancellation_text_bytes: row.get(10)?,
-                    cancellation_evidence_json: row.get(11)?,
-                    cancellation_evidence_bytes: row.get(12)?,
+                    cancellation_revision: row.get(7)?,
+                    cancellation_source_task: row.get(8)?,
+                    cancellation_text_bytes: row.get(9)?,
                     cancellation_flags: OutcomeFlags {
-                        has_fields: row.get(13)?,
-                        is_complete: row.get(14)?,
+                        has_fields: row.get(10)?,
+                        is_complete: row.get(11)?,
                     },
                 })
             },
@@ -231,26 +212,26 @@ fn validate_cursor_revision(
 }
 
 fn declaration_for(
+    transaction: &Transaction<'_>,
     header: &OutcomeHeader,
     kind: WorkOutcomeKind,
     task: TaskId,
+    offset: u64,
 ) -> Result<Declaration, StoreError> {
-    let (revision, source, text_bytes, evidence_json, evidence_bytes, complete) = match kind {
+    let (revision, source, text_bytes, complete, column) = match kind {
         WorkOutcomeKind::Completion => (
             header.completion_revision,
             header.completion_source_task.as_deref(),
             header.completion_text_bytes,
-            header.completion_evidence_json.as_deref(),
-            header.completion_evidence_bytes,
             header.completion_flags.is_complete,
+            "outcome_evidence_json",
         ),
         WorkOutcomeKind::Cancellation => (
             header.cancellation_revision,
             header.cancellation_source_task.as_deref(),
             header.cancellation_text_bytes,
-            header.cancellation_evidence_json.as_deref(),
-            header.cancellation_evidence_bytes,
             header.cancellation_flags.is_complete,
+            "cancellation_evidence_json",
         ),
     };
     if !complete {
@@ -268,9 +249,14 @@ fn declaration_for(
         return Err(StoreError::MalformedRecord);
     }
     let text_bytes = nonnegative_count(text_bytes)?;
-    nonnegative_count(evidence_bytes)?;
-    let evidence_json = evidence_json.ok_or(StoreError::MalformedRecord)?;
-    let evidence: Vec<ArtifactRef> = serde_json::from_str(evidence_json)
+    let blob = transaction.blob_open(rusqlite::MAIN_DB, "tasks", column, header.row_id, true)?;
+    let mut deserializer = serde_json::Deserializer::from_reader(BufReader::new(blob));
+    let (evidence, total_evidence) = EvidencePage { offset }
+        .deserialize(&mut deserializer)
+        .and_then(|page| {
+            deserializer.end()?;
+            Ok(page)
+        })
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     Ok(Declaration {
         kind,
@@ -278,7 +264,45 @@ fn declaration_for(
         source_task,
         text_bytes,
         evidence,
+        total_evidence,
     })
+}
+
+struct EvidencePage {
+    offset: u64,
+}
+
+impl<'de> DeserializeSeed<'de> for EvidencePage {
+    type Value = (Vec<ArtifactRef>, u64);
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+impl<'de> Visitor<'de> for EvidencePage {
+    type Value = (Vec<ArtifactRef>, u64);
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("an array of work evidence")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
+        let mut evidence = Vec::new();
+        let mut count = 0_u64;
+        while let Some(artifact) = sequence.next_element::<ArtifactRef>()? {
+            if count >= self.offset && evidence.len() < WORK_OUTCOME_EVIDENCE_PAGE_SIZE {
+                evidence.push(artifact);
+            }
+            count = count
+                .checked_add(1)
+                .ok_or_else(|| serde::de::Error::custom("too many evidence items"))?;
+        }
+        Ok((evidence, count))
+    }
 }
 
 fn validate_cursor_scope(
@@ -299,8 +323,7 @@ fn cursor_offsets(
     let Some(cursor) = cursor else {
         return Ok((0, 0));
     };
-    let evidence_count = u64::try_from(declaration.evidence.len())
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let evidence_count = declaration.total_evidence;
     if cursor.text_offset > declaration.text_bytes
         || cursor.evidence_offset > evidence_count
         || (cursor.text_offset == declaration.text_bytes
