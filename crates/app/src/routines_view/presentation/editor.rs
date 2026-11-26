@@ -14,7 +14,7 @@ impl RoutinesView {
         let target_name = self
             .selected_target
             .and_then(|id| self.seat_names.get(&id))
-            .map_or("No seat available", String::as_str);
+            .map_or("No seat available", |(name, _)| name.as_str());
         div()
             .absolute()
             .inset_0()

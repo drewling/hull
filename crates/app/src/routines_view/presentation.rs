@@ -47,11 +47,7 @@ impl RoutinesView {
         let theme = cx.hull_theme();
         let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
         let schedule_label = recurrence_label(&routine.recurrence);
-        let seat = self
-            .seat_names
-            .get(&routine.target)
-            .cloned()
-            .unwrap_or_else(|| "Seat removed".to_owned());
+        let seat = self.seat_names.get(&routine.target);
         let title = div()
             .min_w_0()
             .font_weight(gpui::FontWeight::SEMIBOLD)

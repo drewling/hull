@@ -1,4 +1,5 @@
 use crate::theme::{ActiveHullTheme as _, spacing};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
@@ -111,31 +112,35 @@ fn metadata_column(
 }
 
 pub(super) fn render_seat(
-    seat: String,
+    seat: Option<&(String, Option<String>)>,
     seat_id: SeatId,
     routine_id: RoutineId,
     cx: &gpui::App,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
-    let (path, tone) = crate::seat_symbol::seat_symbol(seat_id);
+    let name = seat.map_or_else(|| "Seat removed".to_owned(), |(name, _)| name.clone());
+    let (path, tone) =
+        crate::seat_symbol::seat_icon(seat_id, seat.and_then(|(_, icon)| icon.as_deref()));
     h_flex()
         .min_w_0()
         .items_center()
         .gap(px(spacing::XXS + spacing::XXXS))
-        .child(
-            gpui::svg()
-                .path(path)
-                .size(px(crate::theme::INLINE_ICON_SIZE))
-                .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
-        )
+        .when(seat.is_some(), |row| {
+            row.child(
+                gpui::svg()
+                    .path(path)
+                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                    .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
+            )
+        })
         .child(
             div()
                 .id(format!("routine-seat-{routine_id}"))
                 .min_w_0()
                 .text_size(px(crate::theme::META_SIZE))
                 .text_color(theme.text_muted)
-                .child(seat.clone())
-                .tooltip(move |window, cx| Tooltip::new(seat.clone()).build(window, cx)),
+                .child(name.clone())
+                .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx)),
         )
 }
 
