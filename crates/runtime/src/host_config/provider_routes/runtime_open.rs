@@ -58,7 +58,7 @@ pub async fn open_project_free_host_runtime(
             host_routes.routes,
             host_routes.providers,
             vec![
-                ToolRegistration::skill_with_roots(None, shell_environment.user_root.clone()),
+                ToolRegistration::skill_with_scope(None, shell_environment.user_root.clone()),
                 crate::web_search::registration(data_dir),
                 crate::web_fetch::registration(),
             ],
