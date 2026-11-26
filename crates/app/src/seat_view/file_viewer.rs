@@ -1,8 +1,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{
-    Context, Entity, Image, ImageFormat, IntoElement, PromptButton, PromptLevel, Styled,
-    StyledImage, Window, div, img, prelude::*, px,
+    Context, Entity, Image, ImageFormat, IntoElement, Styled, StyledImage, Window, div, img,
+    prelude::*, px,
 };
 use gpui_component::{
     Icon, Sizable,
@@ -47,55 +47,34 @@ impl SeatView {
             let result = data
                 .resolve_user_file_path(target.project, path.clone())
                 .await;
-            let response = this
-                .update_in(cx, |this, window, cx| {
-                    if this.target != target {
-                        return None;
+            // The seat or window can close while the project root is loading.
+            this.update_in(cx, |this, window, cx| {
+                if this.target != target {
+                    return;
+                }
+                if this.file_viewer.is_none() {
+                    this.file_viewer_focus = focus;
+                }
+                match result {
+                    Ok(resolved)
+                        if resolved.to_str().is_some_and(|label| {
+                            crate::transcript::without_control_and_bidi(label) == label
+                        }) =>
+                    {
+                        this.open_confirmed_file(resolved, window, cx)
                     }
-                    let Ok(resolved) = result else {
+                    _ => {
                         drop(this.file_viewer_task.take());
-                        if this.file_viewer.is_none() {
-                            this.file_viewer_focus = focus.clone();
-                        }
                         this.file_viewer = Some(FileViewer {
                             path,
                             content: FileContent::ResolutionError,
                         });
                         window.focus(&this.file_panel_focus, cx);
                         cx.notify();
-                        return None;
-                    };
-                    let Some(label) = resolved.to_str() else {
-                        return None;
-                    };
-                    if crate::transcript::without_control_and_bidi(label) != label {
-                        return None;
                     }
-                    let answer = window.prompt(
-                        PromptLevel::Info,
-                        "Open this file in Hull?",
-                        Some(label),
-                        &[PromptButton::cancel("Cancel"), PromptButton::new("Open")],
-                        cx,
-                    );
-                    Some((resolved, answer))
-                })
-                .ok()
-                .flatten();
-            let Some((resolved, answer)) = response else {
-                return;
-            };
-            if answer.await != Ok(1) {
-                return;
-            }
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.target == target {
-                    if this.file_viewer.is_none() {
-                        this.file_viewer_focus = focus;
-                    }
-                    this.open_confirmed_file(resolved, window, cx);
                 }
-            });
+            })
+            .ok();
         }));
     }
 
@@ -132,7 +111,14 @@ impl SeatView {
         drop(self.file_request_task.take());
         self.file_viewer = None;
         if let Some(focus) = self.file_viewer_focus.take() {
-            cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
+            let target = self.target;
+            cx.on_next_frame(window, move |_, window, cx| {
+                cx.on_next_frame(window, move |this, window, cx| {
+                    if this.target == target && this.file_viewer.is_none() {
+                        focus.focus(window, cx);
+                    }
+                });
+            });
         }
         cx.notify();
     }
