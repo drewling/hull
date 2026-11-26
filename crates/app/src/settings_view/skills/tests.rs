@@ -227,7 +227,9 @@ async fn agent_install_permission_is_off_by_default_and_persists_toggle(
     let fixture = skills_test_fixture();
     let (view, window) = mount_skills_view(cx, fixture.data.clone(), fixture.project_a);
     window
-        .condition(&view, |view, _| view.agent_install_enabled == Some(false))
+        .real_condition(&view, "Skills install permission load", |view, _| {
+            view.agent_install_enabled == Some(false)
+        })
         .await;
     let switch = window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -240,8 +242,12 @@ async fn agent_install_permission_is_off_by_default_and_persists_toggle(
         switch.expect("the persisted agent install switch is visible"),
         gpui::Modifiers::default(),
     );
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.agent_install_busy || view.agent_install_enabled == Some(true));
+    });
     window
-        .condition(&view, |view, _| {
+        .real_condition(&view, "Skills install permission save", |view, _| {
             view.agent_install_enabled == Some(true) && !view.agent_install_busy
         })
         .await;
@@ -258,7 +264,9 @@ async fn agent_install_permission_is_off_by_default_and_persists_toggle(
         });
     });
     window
-        .condition(&view, |view, _| view.agent_install_enabled == Some(true))
+        .real_condition(&view, "Skills install permission reload", |view, _| {
+            view.agent_install_enabled == Some(true)
+        })
         .await;
     fixture
         .runtime
