@@ -401,7 +401,14 @@ impl OpenAiSiwcSessionManager {
         guard: tokio::sync::OwnedMutexGuard<u64>,
         _file_lock: OAuthFileLock,
     ) -> Result<Secret, OAuthError> {
-        let response = self.refresh(&profile).await?;
+        let response: RefreshResponse = self
+            .token_request(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", profile.client_id.as_str()),
+                ("refresh_token", profile.refresh_token.as_str()),
+                ("resource", RESOURCE),
+            ])
+            .await?;
         validate_token_value(&response.access_token)?;
         if response.expires_in == 0 {
             return Err(OAuthError::Other);
@@ -505,16 +512,6 @@ impl OpenAiSiwcSessionManager {
             ("code", code),
             ("code_verifier", verifier),
             ("redirect_uri", redirect_uri),
-            ("resource", RESOURCE),
-        ];
-        self.token_request(&form).await
-    }
-
-    async fn refresh(&self, profile: &StoredProfile) -> Result<RefreshResponse, OAuthError> {
-        let form = [
-            ("grant_type", "refresh_token"),
-            ("client_id", profile.client_id.as_str()),
-            ("refresh_token", profile.refresh_token.as_str()),
             ("resource", RESOURCE),
         ];
         self.token_request(&form).await
