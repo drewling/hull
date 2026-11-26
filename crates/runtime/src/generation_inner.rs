@@ -416,7 +416,7 @@ impl Runtime {
                     let turn = match model_call::run(
                         self,
                         model_call::ProviderCallInput {
-                            run,
+                            context: &context,
                             attempt,
                             route: &route,
                             adapter: &provider.adapter,
@@ -425,8 +425,6 @@ impl Runtime {
                             max_output_tokens: call_output_tokens,
                             effort,
                             cancellation: &cancellation,
-                            project,
-                            owner,
                             call_kind,
                             completed_landing: completed_work_landing_turn,
                             usage_source,
