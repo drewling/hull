@@ -31,7 +31,7 @@ fn model_changes_reject_a_seat_outside_the_requested_scope() {
         Err(StoreError::SeatNotFound)
     ));
     assert!(matches!(
-        store.fail_pending_seat_model_change(other_project, seat, 0, &target),
+        store.fail_pending_seat_model_change(other_project, seat, 0),
         Err(StoreError::SeatNotFound)
     ));
     assert!(matches!(
@@ -39,7 +39,7 @@ fn model_changes_reject_a_seat_outside_the_requested_scope() {
         Err(StoreError::SeatNotFound)
     ));
     assert!(matches!(
-        store.fail_pending_seat_model_change(project, SeatId::new(), 0, &target),
+        store.fail_pending_seat_model_change(project, SeatId::new(), 0),
         Err(StoreError::SeatNotFound)
     ));
     let current = store.seat_model_selection(project, seat).unwrap();
@@ -264,18 +264,32 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
     store
         .request_seat_model_change(project, seat, 0, current_target.clone())
         .unwrap();
+    assert_eq!(
+        store
+            .fail_pending_seat_model_change(project, seat, 1)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store.seat_model_selection(project, seat).unwrap().revision,
+        1
+    );
     let run = create_running_test_run(&store, project, seat);
 
     let pending = store
-        .request_seat_model_change(project, seat, 1, pending_target.clone())
+        .request_seat_model_change(project, seat, 1, pending_target)
         .unwrap();
     assert_eq!(
         store
-            .fail_pending_seat_model_change(project, seat, pending.revision, &pending_target)
+            .fail_pending_seat_model_change(project, seat, pending.revision)
             .unwrap(),
         None
     );
     assert_eq!(store.seat_model_selection(project, seat).unwrap(), pending);
+    let replacement = route("new-selection");
+    let revised = store
+        .request_seat_model_change(project, seat, pending.revision, replacement.clone())
+        .unwrap();
     store
         .with_connection(|connection| {
             connection.execute(
@@ -285,21 +299,21 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
             Ok(())
         })
         .unwrap();
-    assert_eq!(store.seat_model_selection(project, seat).unwrap(), pending);
+    assert_eq!(store.seat_model_selection(project, seat).unwrap(), revised);
     assert_eq!(
         store
-            .fail_pending_seat_model_change(project, seat, pending.revision, &current_target)
+            .fail_pending_seat_model_change(project, seat, pending.revision)
             .unwrap(),
         None
     );
-    assert_eq!(store.seat_model_selection(project, seat).unwrap(), pending);
+    assert_eq!(store.seat_model_selection(project, seat).unwrap(), revised);
     let failed = store
-        .fail_pending_seat_model_change(project, seat, pending.revision, &pending_target)
+        .fail_pending_seat_model_change(project, seat, revised.revision)
         .unwrap()
         .unwrap();
-    assert_eq!(failed.revision, pending.revision + 1);
+    assert_eq!(failed.revision, revised.revision + 1);
     assert_eq!(failed.current, Some(current_target));
-    assert_eq!(failed.pending, Some(pending_target.clone()));
+    assert_eq!(failed.pending, Some(replacement));
     assert!(failed.pending_failed);
     drop(store);
     let reopened = Store::open(directory.path().join("release-pending.sqlite3")).unwrap();
@@ -309,8 +323,18 @@ fn terminal_run_keeps_pending_route_for_validated_admission() {
     );
     assert_eq!(
         reopened
-            .fail_pending_seat_model_change(project, seat, pending.revision, &pending_target)
+            .fail_pending_seat_model_change(project, seat, revised.revision)
             .unwrap(),
         None
+    );
+    assert_eq!(
+        reopened
+            .fail_pending_seat_model_change(project, seat, failed.revision)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        reopened.seat_model_selection(project, seat).unwrap(),
+        failed
     );
 }

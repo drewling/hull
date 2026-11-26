@@ -184,9 +184,9 @@ async fn prepare_seat_model_selection(
     let route = match crate::seat_model::resolve_target_route(registry, target.as_ref()) {
         Ok(route) => route,
         Err(error @ RuntimeError::SeatModelRouteUnavailable) if apply_pending => {
-            if let Some(target) = target.as_ref() {
+            if target.is_some() {
                 runtime
-                    .fail_unavailable_pending_selection(project, owner, selection.revision, target)
+                    .fail_unavailable_pending_selection(project, owner, selection.revision)
                     .await?;
             }
             return Err(error);

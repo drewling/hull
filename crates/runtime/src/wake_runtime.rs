@@ -590,14 +590,9 @@ impl Runtime {
         let route = match crate::seat_model::resolve_target_route(&registry, target.as_ref()) {
             Ok(route) => route,
             Err(RuntimeError::SeatModelRouteUnavailable) => {
-                if apply_pending && let Some(target) = target.as_ref() {
-                    self.fail_unavailable_pending_selection(
-                        project,
-                        seat,
-                        selection.revision,
-                        target,
-                    )
-                    .await?;
+                if apply_pending && target.is_some() {
+                    self.fail_unavailable_pending_selection(project, seat, selection.revision)
+                        .await?;
                 }
                 return Ok(Err(WakeUnavailableReason::RouteUnavailable));
             }
