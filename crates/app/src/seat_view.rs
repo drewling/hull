@@ -329,6 +329,7 @@ impl SeatView {
         let editor_for_events = editor.clone();
         let editor_subscription = cx.subscribe(&editor, move |view, _, event, cx| match event {
             InputEvent::Change => {
+                view.composer_send_generation = view.composer_send_generation.wrapping_add(1);
                 let raw_text = editor_for_events.read(cx).value().clone();
                 if raw_text.is_empty() && view.schedule_selected {
                     view.schedule_selected = false;
