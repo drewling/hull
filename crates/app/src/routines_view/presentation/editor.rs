@@ -163,7 +163,12 @@ impl RoutinesView {
                     .text_color(theme.text_muted)
                     .child("Work instruction"),
             )
-            .child(Textarea::new(&self.instruction_input).w_full().h(px(96.)))
+            .child(
+                Textarea::new(&self.instruction_input)
+                    .disabled(!self.instruction_loaded)
+                    .w_full()
+                    .h(px(96.)),
+            )
             .child(self.render_editor_schedule(cx))
             .child(
                 h_flex()
