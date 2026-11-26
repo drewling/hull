@@ -148,16 +148,6 @@ impl Store {
         })
     }
 
-    /// Renames a project-local pod atomically.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the pod is outside the project, the name is invalid or already used
-    /// in the project, or persistence fails.
-    pub fn rename_pod(&self, input: RenamePodInput) -> Result<(), StoreError> {
-        self.rename_pod_inner(input, None)
-    }
-
     /// Renames a pod for a verified project run owner.
     ///
     /// # Errors
@@ -168,23 +158,10 @@ impl Store {
         run: RunId,
         seat: SeatId,
     ) -> Result<(), StoreError> {
-        self.rename_pod_inner(input, Some((run, seat)))
-    }
-
-    fn rename_pod_inner(
-        &self,
-        input: RenamePodInput,
-        run_owner: Option<(RunId, SeatId)>,
-    ) -> Result<(), StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            validate_seat_mutation(&transaction, input.project, input.actor, run_owner)?;
-            if run_owner.is_none()
-                && let Actor::Seat(actor_seat) = input.actor
-            {
-                validate_seat_membership(&transaction, input.project, actor_seat)?;
-            }
+            validate_seat_mutation(&transaction, input.project, input.actor, Some((run, seat)))?;
             if !valid_team_name(&input.name) {
                 return Err(StoreError::InvalidPodName);
             }
