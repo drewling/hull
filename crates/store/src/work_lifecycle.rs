@@ -115,18 +115,16 @@ impl Store {
             return Err(StoreError::WorkEvidenceMismatch);
         }
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_work_not_cancelled(&transaction, task)?;
             validate_evidence_obligation(&transaction, task, owner)?;
             super::work_validation::persist_work_evidence(&transaction, task, owner, &evidence)?;
             increment_work_revision(&transaction, task)?;
-            let changed = transaction.execute(
-                "UPDATE tasks SET state='completed' WHERE id=?1 AND owner=?2 AND state='pending' AND blocked_reason IS NULL",
-                params![task.to_string(), owner.to_string()],
+            transaction.execute(
+                "UPDATE tasks SET state='completed' WHERE id=?1",
+                [task.to_string()],
             )?;
-            if changed != 1 {
-                return Err(StoreError::TaskNotActive);
-            }
             crate::work_activity::append_work_activity(
                 &transaction,
                 task,
