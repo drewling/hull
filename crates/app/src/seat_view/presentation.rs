@@ -173,7 +173,7 @@ impl SeatView {
             let data =
                 crate::runtime_data::RuntimeModelData::new(self.data.clone(), self.target.project);
             picker.update(cx, |picker, cx| {
-                picker.set_target(data, Some(self.target.seat), cx)
+                picker.set_target(data, Some(self.target.seat), window, cx)
             });
         }
         let recovery_notice = self.recovery_notice(cx);
@@ -213,8 +213,6 @@ impl SeatView {
                 .then_some("Images up to 5 MiB are sent to your provider when you send.")
             }),
             attachment_busy: self.attachment_task.is_some(),
-            attachment_error: self.attachment_error.clone(),
-            attachment_error_retry: self.attachment_error_retry,
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_chip_state: if provider_recovery_primary && self.showing_open_folder(cx) {
                 ModelChipState::Hidden
@@ -269,7 +267,7 @@ impl SeatView {
     ) {
         match event {
             ComposerEvent::Send => self.send_message(cx),
-            ComposerEvent::AttachFile => self.select_attachment(cx),
+            ComposerEvent::AttachFile => self.select_attachment(window, cx),
             ComposerEvent::RemoveAttachment => self.remove_attachment(window, cx),
             ComposerEvent::RoutineIntent(selected)
                 if self.project_lead == Some(true)
@@ -295,7 +293,7 @@ impl SeatView {
             }
             ComposerEvent::ModelChanged(target) => {
                 if let Some(picker) = &self.model_picker {
-                    picker.update(cx, |picker, cx| picker.select(target.clone(), cx));
+                    picker.update(cx, |picker, cx| picker.select(target.clone(), window, cx));
                 }
             }
             ComposerEvent::Stop => {

@@ -104,6 +104,59 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn failed_default_save_keeps_selection_and_retry_saves_that_route(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let path = hull_runtime::host_provider_routes_path(root.path());
+    let config = r#"{"default_route":"a","routes":[{"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","model":"model-a"},{"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","model":"model-b"}]}"#;
+    std::fs::write(&path, config).unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    click_label(&mut window, "Model A");
+    std::fs::write(&path, b"invalid config").unwrap();
+    click_label(&mut window, "Model B");
+    wait_for_route_management_state(&mut window, &settings, "default save fails", |view| {
+        view.provider_profiles
+            .default_retry
+            .as_ref()
+            .is_some_and(|route| route.as_str() == "b")
+    })
+    .await;
+    let labels = rendered_labels(&mut window);
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "Couldn’t change the default model.")
+    );
+    assert!(labels.iter().any(|label| label == "Model B"));
+    std::fs::write(&path, config).unwrap();
+    click_toast_retry(&mut window).await;
+    wait_for_route_management_state(&mut window, &settings, "default retry saves", |view| {
+        !view.provider_profiles.default_saving
+            && view.provider_profiles.default_retry.is_none()
+            && view
+                .provider_profiles
+                .data
+                .as_ref()
+                .and_then(|data| data.current_route_settings().ok())
+                .and_then(|settings| settings.default_route)
+                .is_some_and(|route| route.as_str() == "b")
+    })
+    .await;
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["default_route"], "b");
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     test_cx: &mut TestAppContext,
 ) {

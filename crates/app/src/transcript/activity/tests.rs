@@ -208,7 +208,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
                 },
                 cx,
             );
-            view.close_run_stream(target, run, cx);
+            view.finish_run_stream(target, run, cx);
         })
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
@@ -216,7 +216,7 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
         window
             .debug_bounds("transcript-inline-activity-status")
             .is_none(),
-        "closed run status disappears"
+        "completed run status disappears"
     );
     window.update(|_, cx| {
         assert_eq!(view.read(cx).list.item_count(), 30);

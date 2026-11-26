@@ -3555,17 +3555,13 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
         },
     };
     let first = RunId::new();
-    let first_runtime = runtime.clone();
-    let first_input = input(first);
     let mut admitted = runtime.subscribe_run_admitted();
-    let mut provisional = runtime.subscribe_provisional();
-    let generation = tokio::spawn(async move {
-        first_runtime
-            .send_to_seat_with_cancellation(first_input, tokio_util::sync::CancellationToken::new())
-            .await?
-            .wait_for_completion()
-            .await
-    });
+    let handle = runtime
+        .send_to_seat_with_cancellation(input(first), tokio_util::sync::CancellationToken::new())
+        .await
+        .unwrap();
+    let mut provisional = handle.deltas;
+    let generation = handle.completion;
     let event = admitted.recv().await.unwrap();
     assert_eq!(event.run, first);
     started.notified().await;
