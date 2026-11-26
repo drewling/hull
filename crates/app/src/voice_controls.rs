@@ -85,7 +85,7 @@ pub(crate) struct VoiceControlProps<'a> {
 struct ButtonSpec {
     suffix: &'static str,
     label: &'static str,
-    icon: IconName,
+    icon: Icon,
     handler: Option<Listener>,
     focus: Option<FocusHandle>,
     tooltip: String,
@@ -444,7 +444,7 @@ fn render_ready_control(
         ButtonSpec {
             suffix: "voice-record",
             label: "Dictate",
-            icon: IconName::Mic,
+            icon: Icon::new(IconName::Mic),
             handler,
             focus: props
                 .action_focus
@@ -473,7 +473,7 @@ fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Opti
             } else {
                 "Cancel voice capture"
             },
-            icon: IconName::Close,
+            icon: Icon::new(IconName::Close),
             handler: props.handlers.cancel.clone(),
             focus: props.action_focus.cloned().or_else(|| {
                 props
@@ -503,7 +503,7 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
         ButtonSpec {
             suffix: "voice-stop",
             label: "Stop and transcribe",
-            icon: IconName::Square,
+            icon: Icon::empty().path("icons/recording-stop.svg"),
             handler: props.handlers.stop.clone(),
             focus: props.stop_focus.cloned().or_else(|| {
                 props
