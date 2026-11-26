@@ -89,6 +89,7 @@ impl SeatView {
 
     pub(super) fn render_command_suggestions(
         &self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<gpui::Div>> {
         let text = self.editor.read(cx).value();
@@ -100,6 +101,7 @@ impl SeatView {
             return None;
         }
         let registry = self.command_registry.as_ref()?;
+        let focus_color = cx.hull_theme().focus;
         let mut panel = div()
             .id("seat-command-list")
             .w_full()
@@ -157,7 +159,8 @@ impl SeatView {
                         panel = panel.child(Self::render_command_entry(
                             index,
                             entry,
-                            selected == Some(index),
+                            selected == Some(index)
+                                && !self.command_footer_focus.is_focused(window),
                             cx,
                         ));
                     }
@@ -213,6 +216,10 @@ impl SeatView {
                                 .px(px(spacing::XXS))
                                 .justify_start()
                                 .ghost()
+                                .track_focus(&self.command_footer_focus)
+                                .focus_visible(move |style| {
+                                    style.border_2().border_color(focus_color)
+                                })
                                 .child(div().w_full().text_left().child("Manage skills…"))
                                 .on_click(cx.listener(|_, _, window, cx| {
                                     window.dispatch_action(Box::new(super::OpenSkillsSettings), cx);

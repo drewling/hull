@@ -389,6 +389,41 @@ async fn enter_inserts_the_initial_suggestion_without_sending(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+async fn escape_from_manage_skills_returns_to_the_unchanged_draft(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let host = ScriptedHost::new();
+    let mut admitted = host.runtime.subscribe_run_admitted();
+    let (view, window) = mount_chat(cx, &host.data);
+    window.simulate_input("/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.command_footer_focus.focus(window, cx));
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.ends_with(", selected")))
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/hull-team");
+        assert!(view.editor.read(cx).focus_handle(cx).is_focused(window));
+        assert_eq!(view.command_dismissed.as_deref(), Some("/hull-team"));
+        assert!(!view.composer_sending);
+    });
+    assert!(matches!(
+        admitted.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    host.shutdown();
+}
+
+#[gpui::test]
 async fn arrow_selection_inserts_a_hull_skill_without_sending(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
