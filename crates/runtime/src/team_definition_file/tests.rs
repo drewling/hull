@@ -15,6 +15,8 @@ fn team_definition_file_round_trips_authored_data_and_omits_runtime_secrets() {
     let text = fs::read_to_string(&path).expect("read written file");
     assert!(text.contains("goal = \"Ship the project\""));
     assert!(text.contains("model_route = \"route-a\""));
+    assert!(text.contains("icon = \"terminal\""));
+    assert!(text.contains("role_prompt = \"Build carefully.\""));
     assert!(!text.contains("credential"));
     assert!(!text.contains("transcript"));
     assert_eq!(
@@ -531,6 +533,8 @@ fn definition() -> ProjectTeamDefinition {
                 id: lead,
                 name: "Lead".to_owned(),
                 role: "lead".to_owned(),
+                icon: None,
+                role_prompt: None,
                 model: None,
                 pod: None,
             },
@@ -538,6 +542,8 @@ fn definition() -> ProjectTeamDefinition {
                 id: worker,
                 name: "Worker".to_owned(),
                 role: "implementer".to_owned(),
+                icon: Some("terminal".to_owned()),
+                role_prompt: Some("Build carefully.".to_owned()),
                 model: Some(SeatModelRoute::new("route-a").expect("valid route")),
                 pod: Some(pod),
             },

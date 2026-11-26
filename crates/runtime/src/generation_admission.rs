@@ -55,7 +55,23 @@ async fn add_portable_instructions(
     runtime: &Runtime,
     input: &mut GenerateInnerInput,
 ) -> Result<(), RuntimeError> {
-    let Some(project) = input.project() else {
+    let project = input.project();
+    let owner = input.owner;
+    if let Some(text) = runtime
+        .store_call(move |store| store.seat_role_prompt(project, owner))
+        .await?
+    {
+        let identity = format!("{owner}:{}", input.run);
+        input.messages.insert(
+            0,
+            Message::new(
+                stable_synthetic_message_id("seat-role-prompt", &identity),
+                Role::System,
+                vec![ContentBlock::Text { text }],
+            ),
+        );
+    }
+    let Some(project) = project else {
         return Ok(());
     };
     match runtime
