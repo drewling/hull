@@ -107,6 +107,7 @@ pub struct ProviderRouteSnapshot {
 /// Non-secret route details suitable for provider settings and confirmation surfaces.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderRouteSummary {
+    pub route_id: hull_providers::RouteId,
     pub provider_name: &'static str,
     pub display_name: String,
     pub model_id: String,
@@ -137,7 +138,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// Lists configured routes without returning raw route IDs, provider IDs, endpoints, or keys.
+    /// Lists configured routes without returning provider IDs, endpoints, or keys.
     ///
     /// # Errors
     /// Returns an error when provider settings cannot be read or are invalid.
@@ -456,6 +457,7 @@ fn snapshot_from_file(
             let credential_mode = credential_mode(&entry);
             let is_default = entry.id == default_route;
             Ok(ProviderRouteSummary {
+                route_id: hull_providers::RouteId::from(entry.id.as_str()),
                 provider_name,
                 display_name: format!("{provider_name} {ordinal}"),
                 model_id: entry.model,
