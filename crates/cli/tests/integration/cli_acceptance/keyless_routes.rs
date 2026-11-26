@@ -11,7 +11,7 @@ async fn fixture() -> (
     ProjectId,
     SeatId,
     String,
-    mpsc::UnboundedReceiver<()>,
+    mpsc::UnboundedReceiver<serde_json::Value>,
 ) {
     let root = TempDir::new().unwrap();
     let data = root.path().join("data");
@@ -44,7 +44,7 @@ async fn fixture() -> (
     (root, project, seat, endpoint, received)
 }
 
-async fn serve(listener: TcpListener, sender: mpsc::UnboundedSender<()>) {
+async fn serve(listener: TcpListener, sender: mpsc::UnboundedSender<serde_json::Value>) {
     while let Ok((mut socket, _)) = listener.accept().await {
         let sender = sender.clone();
         tokio::spawn(async move {
@@ -70,7 +70,7 @@ async fn serve(listener: TcpListener, sender: mpsc::UnboundedSender<()>) {
             if socket.read_exact(&mut body).await.is_err() {
                 return;
             }
-            sender.send(()).unwrap();
+            sender.send(serde_json::from_slice(&body).unwrap()).unwrap();
             let payload = concat!(
                 "data: {\"choices\":[{\"delta\":{\"content\":\"local reply\"},\"finish_reason\":null}]}\n\n",
                 "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
@@ -175,7 +175,7 @@ async fn work_create_runs_with_explicit_keyless_route() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn killed_in_flight_pipe_run_reopens_interrupted_without_replay() {
+async fn killed_pipe_run_reopens_interrupted_and_accepts_a_new_prompt() {
     let (root, _, _, _, _) = fixture().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -227,6 +227,35 @@ async fn killed_in_flight_pipe_run_reopens_interrupted_without_replay() {
         "reopen must not replay the provider request"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let (sender, mut received) = mpsc::unbounded_channel();
+    let server = tokio::spawn(serve(listener, sender));
+    let continued = command(&root, &["-p", "Continue with a new prompt"]).await;
+    assert!(
+        continued.status.success(),
+        "{}",
+        String::from_utf8_lossy(&continued.stderr)
+    );
+    assert!(String::from_utf8_lossy(&continued.stdout).contains("local reply"));
+    let request = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| {
+                message["role"] == "user" && message["content"] == "Continue with a new prompt"
+            })
+    );
+    assert!(matches!(
+        received.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+    server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
