@@ -315,6 +315,7 @@ pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TRANSCRIPT_SENDER_SIZE: f32 = 10.0;
+pub(crate) const TRANSCRIPT_RESULT_LINE_HEIGHT: f32 = 16.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub(crate) const INBOX_QUESTION_SIZE: f32 = 20.0;
 pub(crate) const INBOX_DETAIL_WIDTH: f32 = 647.0;
