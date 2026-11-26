@@ -2,10 +2,10 @@ mod row;
 
 use super::{
     Button, ButtonVariants, CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS,
-    MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, Message, Selectable,
-    ToolFileCardDetails, ToolResult, TranscriptMessageKey, TranscriptRenderContext, append_content,
-    bounded_text, div, inbox_question_result_for_tool_result, px, redact_embedded_urls,
-    render_plain_message_row, research_result_from_content, visible_tool_error,
+    MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, Message, ToolFileCardDetails,
+    ToolResult, TranscriptMessageKey, TranscriptRenderContext, append_content, bounded_text, div,
+    inbox_question_result_for_tool_result, px, redact_embedded_urls, render_plain_message_row,
+    research_result_from_content, visible_tool_error,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
@@ -115,7 +115,6 @@ fn render_tool_call_card(
     let button = Button::new(id.clone())
         .debug_selector(move || id.clone())
         .ghost()
-        .selected(expanded && !failed_or_denied && !message_success)
         .accessibility_label(accessibility_label)
         .tooltip(if expanded {
             "Hide tool details"
