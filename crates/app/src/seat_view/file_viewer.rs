@@ -88,7 +88,8 @@ impl SeatView {
         window.focus(&self.file_panel_focus, cx);
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.read_user_confirmed_file(path.clone()).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            // The seat or window may close before the read finishes.
+            this.update_in(cx, |this, window, cx| {
                 if this
                     .file_viewer
                     .as_ref()
@@ -102,7 +103,8 @@ impl SeatView {
                     }
                     cx.notify();
                 }
-            });
+            })
+            .ok();
         }));
         cx.notify();
     }
@@ -289,7 +291,8 @@ impl SeatView {
                                             .small()
                                             .outline()
                                             .on_click(move |_, window, cx| {
-                                                let _ = weak.update(cx, |this, cx| {
+                                                // The seat may have closed before the click.
+                                                weak.update(cx, |this, cx| {
                                                     if let Some(viewer) = &this.file_viewer {
                                                         this.open_confirmed_file(
                                                             viewer.path.clone(),
@@ -297,7 +300,8 @@ impl SeatView {
                                                             cx,
                                                         );
                                                     }
-                                                });
+                                                })
+                                                .ok();
                                             }),
                                     )
                                     .into_any_element()
