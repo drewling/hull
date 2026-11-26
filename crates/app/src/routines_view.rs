@@ -65,6 +65,7 @@ impl gpui::EventEmitter<RoutinesEvent> for RoutinesView {}
 
 pub(crate) struct RoutinesView {
     data: RuntimeProjectData,
+    window_handle: gpui::AnyWindowHandle,
     selection: ProjectSelection,
     state: RoutinesViewState,
     seat_names: HashMap<SeatId, String>,
@@ -320,6 +321,7 @@ impl RoutinesView {
         let selection = ProjectSelection::new(data.project(), CommandId::new());
         let view = Self {
             data,
+            window_handle: window.window_handle(),
             selection,
             state: RoutinesViewState::default(),
             seat_names,
@@ -362,12 +364,17 @@ impl RoutinesView {
         &mut self,
         data: RuntimeProjectData,
         seat_names: HashMap<SeatId, String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let changed = self.selection.project() != data.project();
         self.data = data;
         self.seat_names = seat_names;
         if changed {
+            use gpui_component::WindowExt as _;
+            window.remove_notification::<Self>(cx);
+            self.editor_open = false;
+            self.editing = None;
             self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
             self.state = RoutinesViewState::default();
             self.pending_command = None;

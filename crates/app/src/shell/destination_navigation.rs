@@ -383,7 +383,7 @@ impl AppShell {
             .map(|seat| (seat.seat, seat.display_name.clone()))
             .collect();
         if let Some(view) = &self.routines_view {
-            view.update(cx, |view, cx| view.set_target(data, seat_names, cx));
+            view.update(cx, |view, cx| view.set_target(data, seat_names, window, cx));
         } else {
             let view = cx.new(|cx| RoutinesView::new(data, seat_names, window, cx));
             self.routines_subscription =

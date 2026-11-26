@@ -1,4 +1,40 @@
 use super::*;
+use crate::theme::ActiveHullTheme as _;
+use gpui_component::WindowExt as _;
+
+fn show_save_error(
+    view: gpui::WeakEntity<RoutinesView>,
+    selection: ProjectSelection,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    window.push_notification(
+        gpui_component::notification::Notification::new()
+            .id::<RoutinesView>()
+            .message("Couldn’t save routine.")
+            .autohide(false)
+            .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+            .bg(cx.hull_theme().bg)
+            .action(move |_, _, cx| {
+                let view = view.clone();
+                let notification = cx.weak_entity();
+                Button::new("retry-routine-save")
+                    .label("Retry")
+                    .on_click(move |_, window, cx| {
+                        notification
+                            .update(cx, |notice, cx| notice.dismiss(window, cx))
+                            .ok();
+                        view.update(cx, |view, cx| {
+                            if view.selection == selection {
+                                view.retry_command(cx);
+                            }
+                        })
+                        .ok();
+                    })
+            }),
+        cx,
+    );
+}
 
 impl RoutinesView {
     pub(super) fn pause_or_resume(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
@@ -155,7 +191,6 @@ impl RoutinesView {
             scheduled_at: Timestamp::now(),
             definition,
         };
-        self.editor_open = false;
         self.submit_command(PendingCommand::Edit(input), cx);
     }
 
@@ -165,64 +200,70 @@ impl RoutinesView {
         let project = self.data.project();
         self.mutation_busy = true;
         self.editor_error = None;
-        self.editor_open = false;
+        let window_handle = self.window_handle;
         cx.spawn(async move |this, cx| {
             let artifact = data
                 .author_routine_input(selection, author.request, author.instruction.clone())
                 .await;
             // The view or window may already be closed.
-            this.update(cx, |view, cx| {
-                if view.selection != selection {
-                    return;
-                }
-                if artifact.selection != selection || artifact.request != author.request {
-                    return;
-                }
-                let Ok(pins) = artifact.result else {
+            let show_error = this
+                .update(cx, |view, cx| {
+                    if view.selection != selection {
+                        return false;
+                    }
+                    if artifact.selection != selection || artifact.request != author.request {
+                        return false;
+                    }
+                    let Ok(pins) = artifact.result else {
+                        view.mutation_busy = false;
+                        cx.notify();
+                        return true;
+                    };
+                    let Ok(recurrence) = make_recurrence(author.weekly, author.hour, author.minute)
+                    else {
+                        view.mutation_busy = false;
+                        view.mutation_error = Some("Routine time zone is unavailable.");
+                        cx.notify();
+                        return false;
+                    };
+                    let Ok(scope) = Scope::new(project, None, None) else {
+                        view.mutation_busy = false;
+                        view.mutation_error = Some("Couldn't prepare the routine. Try again.");
+                        cx.notify();
+                        return false;
+                    };
+                    let definition = RoutineDefinition {
+                        id: RoutineId::new(),
+                        revision: RoutineRevision::FIRST,
+                        scope,
+                        target: author.target,
+                        work: PinnedRoutineWork {
+                            outcome: author.title,
+                            done_condition: "The requested work is complete.".to_owned(),
+                            payload: pins,
+                        },
+                        recurrence,
+                        enabled: true,
+                        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                        paused_ranges: Vec::new(),
+                        next_due: None,
+                    };
+                    let input = CreateRoutineInput {
+                        scheduled_at: Timestamp::now(),
+                        definition,
+                    };
+                    view.pending_author = None;
                     view.mutation_busy = false;
-                    view.mutation_error =
-                        Some("Couldn't save the routine input. Retry the same request.");
-                    cx.notify();
-                    return;
-                };
-                let Ok(recurrence) = make_recurrence(author.weekly, author.hour, author.minute)
-                else {
-                    view.mutation_busy = false;
-                    view.mutation_error = Some("Routine time zone is unavailable.");
-                    cx.notify();
-                    return;
-                };
-                let Ok(scope) = Scope::new(project, None, None) else {
-                    view.mutation_busy = false;
-                    view.mutation_error = Some("Couldn't prepare the routine. Try again.");
-                    cx.notify();
-                    return;
-                };
-                let definition = RoutineDefinition {
-                    id: RoutineId::new(),
-                    revision: RoutineRevision::FIRST,
-                    scope,
-                    target: author.target,
-                    work: PinnedRoutineWork {
-                        outcome: author.title,
-                        done_condition: "The requested work is complete.".to_owned(),
-                        payload: pins,
-                    },
-                    recurrence,
-                    enabled: true,
-                    missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
-                    paused_ranges: Vec::new(),
-                    next_due: None,
-                };
-                let input = CreateRoutineInput {
-                    scheduled_at: Timestamp::now(),
-                    definition,
-                };
-                view.pending_author = None;
-                view.mutation_busy = false;
-                view.submit_command(PendingCommand::Create(input), cx);
-            })
-            .ok();
+                    view.submit_command(PendingCommand::Create(input), cx);
+                    false
+                })
+                .unwrap_or(false);
+            if show_error {
+                cx.update_window(window_handle, |_, window, cx| {
+                    show_save_error(this, selection, window, cx);
+                })
+                .ok();
+            }
         })
         .detach();
     }
@@ -266,8 +307,10 @@ impl RoutinesView {
             _ => None,
         };
         let data = self.data.clone();
+        let window_handle = self.window_handle;
         cx.spawn(async move |this, cx| {
             let submitted = command.clone();
+            let is_save = matches!(submitted, PendingCommand::Create(_) | PendingCommand::Edit(_));
             let (outcome_selection, result) = match command {
                 PendingCommand::Pause(input) => {
                     let outcome = data.set_routine_paused(selection, input).await;
@@ -291,15 +334,18 @@ impl RoutinesView {
                 }
             };
             // The view or window may already be closed.
-            this.update(cx, move |view, cx| {
+            let show_error = this.update(cx, move |view, cx| {
                 let matches_pending = view.pending_command.as_ref() == Some(&submitted);
                 if view.selection != outcome_selection || !matches_pending {
-                    return;
+                    return false;
                 }
                 view.mutation_busy = false;
                 match result {
                     Ok(()) => {
                         view.pending_command = None;
+                        if is_save {
+                            view.editor_open = false;
+                        }
                         if let Some(accepted_run) = accepted_run {
                             view.accepted_runs
                                 .insert(accepted_run.routine, accepted_run);
@@ -314,12 +360,22 @@ impl RoutinesView {
                         view.refresh_after_revision_conflict(edited_routine, conflict_draft, cx);
                     }
                     Err(_) => {
+                        if is_save {
+                            cx.notify();
+                            return true;
+                        }
                         view.mutation_error =
                             Some("Routine change failed. Retry the same command.");
                         cx.notify();
                     }
                 }
-            }).ok();
+                false
+            }).unwrap_or(false);
+            if show_error {
+                cx.update_window(window_handle, |_, window, cx| {
+                    show_save_error(this, selection, window, cx);
+                }).ok();
+            }
         })
         .detach();
         cx.notify();
