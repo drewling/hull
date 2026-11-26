@@ -44,7 +44,7 @@ fn insert_seat(
                 .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
         })
         .transpose()?;
-    if role.trim().is_empty() || role.chars().count() > 128 || role.chars().any(char::is_control) {
+    if !crate::team_composition::valid_team_text(&role) {
         return Err(StoreError::InvalidSeatRole);
     }
     validate_seat_identity(&icon, &role_prompt)?;
