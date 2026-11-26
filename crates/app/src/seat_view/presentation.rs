@@ -290,7 +290,7 @@ impl SeatView {
             ComposerEvent::Retry => self.restore_failed_draft(window, cx),
             ComposerEvent::ModelMenuOpen(open) => {
                 if let Some(picker) = &self.model_picker {
-                    picker.update(cx, |picker, cx| picker.set_open(*open, cx));
+                    picker.update(cx, |picker, cx| picker.set_open(*open, window, cx));
                 }
             }
             ComposerEvent::ModelChanged(target) => {

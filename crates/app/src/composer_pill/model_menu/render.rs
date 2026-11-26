@@ -167,12 +167,6 @@ impl Render for ModelMenu {
                                     .child(label),
                             )
                         }
-                        ModelMenuNotice::Text(status)
-                            if status == crate::model_picker::MODEL_DISCOVERY_FAILED
-                                || status == crate::model_picker::MODEL_DISCOVERY_TIMED_OUT =>
-                        {
-                            menu.child(super::model_warning::discovery_warning(&status, cx))
-                        }
                         ModelMenuNotice::Text(status) => menu.child(
                             div()
                                 .id("model-session-status")
