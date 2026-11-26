@@ -16,6 +16,7 @@ use super::SeatView;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AttachmentError {
     ImageTooLarge,
+    FileTooLarge,
     ReadFailed,
 }
 
@@ -23,6 +24,7 @@ impl AttachmentError {
     pub(super) fn message(self) -> &'static str {
         match self {
             Self::ImageTooLarge => "Image exceeds 5 MiB. Choose a smaller image.",
+            Self::FileTooLarge => "File exceeds 5 MiB. Choose a smaller file.",
             Self::ReadFailed => "Couldn't read file. Try again.",
         }
     }
@@ -61,8 +63,12 @@ pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
             bytes,
         }
     } else {
-        file.read_to_end(&mut bytes)
+        file.take((5 * 1024 * 1024 - 8 + 1) as u64)
+            .read_to_end(&mut bytes)
             .map_err(|_| AttachmentError::ReadFailed)?;
+        if bytes.len() > 5 * 1024 * 1024 {
+            return Err(AttachmentError::FileTooLarge);
+        }
         AttachmentContent::File(bytes)
     };
     let display_name = safe_basename(path);
@@ -110,7 +116,7 @@ impl SeatView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Attach file".into()),
+            prompt: Some("Files up to 5 MiB.".into()),
         });
         let background = cx.background_executor().clone();
         let target = self.target;

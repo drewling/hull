@@ -35,6 +35,10 @@ fn attachments_keep_binary_bytes_and_reject_non_files() {
         AttachmentContent::File(bytes) if bytes == b"before\0after"
     ));
 
+    let large = directory.path().join("large.weird");
+    std::fs::write(&large, vec![0xff; 5 * 1024 * 1024 + 1]).unwrap();
+    assert_eq!(read_attachment(&large), Err(AttachmentError::FileTooLarge));
+
     let non_file = directory.path().join("folder.txt");
     std::fs::create_dir(&non_file).unwrap();
     assert_eq!(read_attachment(&non_file), Err(AttachmentError::ReadFailed));

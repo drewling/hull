@@ -233,8 +233,8 @@ impl Composer {
         let click_handler = listener.clone();
         let button = Button::new(id.clone())
             .accessibility_id(id)
-            .accessibility_label("Attach file")
-            .tooltip("Attach file")
+            .accessibility_label("Attach file. Files up to 5 MiB.")
+            .tooltip("Files up to 5 MiB.")
             .icon(IconName::Plus)
             .size(px(COMPOSER_ACTION_SIZE))
             .rounded_full()
