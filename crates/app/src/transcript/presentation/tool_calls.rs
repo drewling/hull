@@ -197,7 +197,6 @@ fn render_tool_call_card(
                     .w_full()
                     .when(message_success, |this| {
                         this.max_w(px(crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH))
-                            .px(px(crate::theme::spacing::MD))
                     })
                     .pb(px(crate::theme::spacing::XS))
                     .child(result_block)
@@ -263,28 +262,22 @@ fn render_tool_result_block(
     message: bool,
     cx: &gpui::App,
 ) -> gpui::Div {
-    let denied = is_denied_result(result);
     let failed_or_denied = is_failure_or_denied(result);
     let theme = cx.hull_theme();
     let mut content = div()
         .w_full()
-        .min_h(px(crate::theme::TOOL_RESULT_PANEL_HEIGHT))
         .rounded(px(crate::theme::CONTROL_RADIUS))
         .bg(theme.surface)
-        .px(px(if denied || message {
-            crate::theme::spacing::MD
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::SM))
+        .text_size(px(if message {
+            crate::theme::BODY_SIZE
         } else {
-            crate::theme::spacing::SM
+            crate::theme::META_SIZE
         }))
-        .py(px(if message {
-            crate::theme::spacing::MD
-        } else {
-            crate::theme::spacing::XS
-        }))
-        .text_size(px(crate::theme::META_SIZE))
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text);
-    if failed_or_denied {
+    if failed_or_denied || message {
         content = content.font_family(".AppleSystemUIFont");
     } else {
         content = content.font_family("Menlo");

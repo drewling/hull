@@ -212,7 +212,7 @@ impl Store {
             let mut advanced = definition.clone();
             advanced.next_due.clone_from(&input.following_due);
             validate_routine_definition(&advanced)?;
-            let updated = transaction.execute(
+            transaction.execute(
                 "UPDATE routines SET definition_json=?3,updated_at=?4 WHERE project_id=?1 AND routine_id=?2",
                 params![
                     project.to_string(),
@@ -221,9 +221,6 @@ impl Store {
                     timestamp_text(input.occurrence.created_at),
                 ],
             )?;
-            if updated != 1 {
-                return Err(StoreError::RevisionConflict);
-            }
 
             transaction.execute(
                 "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)

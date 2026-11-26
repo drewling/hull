@@ -1,6 +1,7 @@
 use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*, px, rgb, rgba};
 
 pub(crate) const ERROR_TOAST_HEIGHT: f32 = 48.0;
+pub(crate) const ERROR_TOAST_WIDTH: f32 = 320.0;
 pub(crate) const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 pub(crate) const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const PROJECT_RENAME_RETRY_WIDTH: f32 = 144.0;
@@ -338,9 +339,12 @@ pub(crate) const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_WIDTH: f32 = 280.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_HEIGHT: f32 = 314.0;
 pub(crate) const SETTINGS_DEFAULT_RETRY_WIDTH: f32 = 96.0;
+pub(crate) const PROVIDER_ADD_WIDTH: f32 = 120.0;
+pub(crate) const PROVIDER_MODEL_HEADING_SIZE: f32 = 14.0;
 pub(crate) const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
-pub(crate) const PROVIDER_MODEL_LIST_HEIGHT: f32 = 336.0;
+pub(crate) const PROVIDER_MODEL_LIST_HEIGHT: f32 = 144.0;
 pub(crate) const PROVIDER_MODEL_SAVE_WIDTH: f32 = 144.0;
+pub(crate) const PROVIDER_MODEL_FIND_WIDTH: f32 = 126.0;
 /// The composer card is the largest surface in a chat, so it rounds one step more than menus.
 pub const COMPOSER_RADIUS: f32 = 12.0;
 /// FigCraft color/composer-gradient-blue, -pink, -amber; the doc uses the same values in light and dark.
@@ -386,7 +390,6 @@ pub(crate) const NARROW_TOOL_ROW_MAX_WIDTH: f32 = 464.0;
 pub(crate) const TOOL_ROW_NARROW_BREAKPOINT: f32 = 960.0;
 pub(crate) const COLLAPSED_TOOL_ROW_HEIGHT: f32 = 32.0;
 /// Minimum height of an expanded tool-result panel in the live component frames.
-pub(crate) const TOOL_RESULT_PANEL_HEIGHT: f32 = 36.0;
 pub(crate) const RESULT_EVIDENCE_WIDTH: f32 = 320.0;
 pub(crate) const RESULT_EVIDENCE_HEIGHT: f32 = 36.0;
 pub(crate) const RESULT_EVIDENCE_MORE_WIDTH: f32 = 132.0;
