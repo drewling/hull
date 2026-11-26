@@ -106,6 +106,7 @@ impl Composer {
         let disclosure = div()
             .id(format!("{}.attachment-disclosure", self.config.id_prefix))
             .text_size(px(LABEL_SIZE))
+            .line_height(px(crate::theme::COMPOSER_DISCLOSURE_LINE_HEIGHT))
             .text_color(theme.text_muted)
             .child(self.status.attachment_disclosure.unwrap_or(
                 "The full text is sent to your provider and saved in this chat when you send.",
@@ -155,7 +156,8 @@ impl Composer {
             .overflow_hidden()
             .text_ellipsis()
             .text_size(px(META_SIZE))
-            .text_color(theme.text_muted)
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme.text)
             .tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
             .child(name.to_owned())
             .test_support();
@@ -217,6 +219,9 @@ impl Composer {
             })
             .child(
                 Textarea::new(&self.editor)
+                    .when(self.status.attachment_name.is_some(), |input| {
+                        input.xsmall()
+                    })
                     .appearance(false)
                     .bordered(false)
                     .disabled(self.status.editor_disabled || voice_busy)
