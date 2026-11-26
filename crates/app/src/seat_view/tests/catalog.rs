@@ -36,13 +36,7 @@ async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::Te
         serde_json::to_vec(&config).unwrap(),
     )
     .unwrap();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("hull.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (data, target, seat) = project_seat_fixture(&runtime, root.path(), &executor, "Retry");
     let (view, window) = mount_catalog_view(test_cx, data, target, seat);
@@ -673,13 +667,7 @@ fn catalog_fixture(
         serde_json::to_vec(&document).unwrap(),
     )
     .unwrap();
-    let runtime = Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root)).unwrap();
     runtime.refresh_host_provider_routes(root).unwrap();
     let (data, target, seat_view) = project_seat_fixture(&runtime, root, executor, "Catalog");
     (runtime, data, target, seat_view)
