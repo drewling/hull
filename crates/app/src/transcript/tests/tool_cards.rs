@@ -433,7 +433,7 @@ fn send_message_row_says_queued_or_sent_and_never_delivered() {
         args.clone(),
         text_success("Message accepted for delivery to Garden lead (seat s, task t)."),
     );
-    assert_eq!(queued.title, "Message to Garden lead");
+    assert_eq!(queued.title, "Queued message · Garden lead");
     assert_eq!(
         queued.preview.as_deref(),
         Some("Queued · \"Plant tomatoes\"")
@@ -443,7 +443,7 @@ fn send_message_row_says_queued_or_sent_and_never_delivered() {
         serde_json::json!({"project_id": "p", "seat_id": "s", "text": "Say hi"}),
         text_success("Message accepted for delivery to Greeting Helper (seat s, task t)."),
     );
-    assert_eq!(named_by_result.title, "Message to Greeting Helper");
+    assert_eq!(named_by_result.title, "Queued message · Greeting Helper");
     let delimiter_in_name = team_card(
         "send_message",
         serde_json::json!({"project_id": "p", "seat_id": "s", "text": "Say hi"}),
@@ -453,13 +453,14 @@ fn send_message_row_says_queued_or_sent_and_never_delivered() {
     );
     assert_eq!(
         delimiter_in_name.title,
-        "Message to Helper (seat captain); reviewer"
+        "Queued message · Helper (seat captain); reviewer"
     );
     let sent = team_card(
         "send_message",
         args.clone(),
         text_success("Message sent to Garden lead."),
     );
+    assert_eq!(sent.title, "Sent message · Garden lead");
     assert_eq!(sent.preview.as_deref(), Some("Sent · \"Plant tomatoes\""));
     let waiting = team_card("send_message", args.clone(), None);
     assert_eq!(waiting.preview.as_deref(), Some("\"Plant tomatoes\""));
