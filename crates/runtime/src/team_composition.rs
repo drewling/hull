@@ -207,12 +207,7 @@ pub(super) async fn create_seat(
     let name = arguments.name;
     let initial_model = match runtime.initial_seat_model() {
         Ok(model) => model,
-        Err(error) => {
-            return ToolOutcome::Error {
-                code: "seat_model_unavailable".into(),
-                message: error.to_string(),
-            };
-        }
+        Err(error) => return tool_error("seat_model_unavailable", error.to_string()),
     };
     let created = runtime
         .store_change_with_team_definition(
@@ -258,12 +253,12 @@ pub(super) async fn create_seat(
             .await
         {
             return match error {
-                RuntimeError::ProjectTeamDefinitionSyncFailed => ToolOutcome::Error {
-                    code: "project_team_definition_sync_failed".into(),
-                    message: format!(
+                RuntimeError::ProjectTeamDefinitionSyncFailed => tool_error(
+                    "project_team_definition_sync_failed",
+                    format!(
                         "seat {seat} was created but remains unassigned because the project team-file update failed; its initial instructions were not sent. Resolve the sync issue, then assign the seat and send those instructions."
                     ),
-                },
+                ),
                 error => command_failure(error),
             };
         }
@@ -304,18 +299,18 @@ async fn project_root_for_seat_creation(
         .ok()
         .filter(|roster| roster.project.id == project)
     else {
-        return Err(ToolOutcome::Error {
-            code: "project_roster_unavailable".into(),
-            message: "the current project roster is unavailable".into(),
-        });
+        return Err(tool_error(
+            "project_roster_unavailable",
+            "the current project roster is unavailable",
+        ));
     };
     if let Some(pod) = pod
         && !roster.pods.iter().any(|row| row.id == *pod)
     {
-        return Err(ToolOutcome::Error {
-            code: "invalid_team_command".into(),
-            message: "the requested pod was not found in this project".into(),
-        });
+        return Err(tool_error(
+            "invalid_team_command",
+            "the requested pod was not found in this project",
+        ));
     }
     Ok(Some(roster.project.root))
 }
@@ -332,10 +327,10 @@ async fn resolve_seat_instructions(
                 return Err(invalid_seat_arguments());
             };
             let Some(root) = project_root else {
-                return Err(ToolOutcome::Error {
-                    code: "project_root_unavailable".into(),
-                    message: "the current project root is unavailable for seat instructions".into(),
-                });
+                return Err(tool_error(
+                    "project_root_unavailable",
+                    "the current project root is unavailable for seat instructions",
+                ));
             };
             match tokio::task::spawn_blocking(move || {
                 crate::project_file_read::read_project_text(&root, &relative)
@@ -344,11 +339,10 @@ async fn resolve_seat_instructions(
             {
                 Ok(Ok(instructions)) => instructions,
                 Ok(Err(_)) | Err(_) => {
-                    return Err(ToolOutcome::Error {
-                        code: "seat_instructions_unavailable".into(),
-                        message: "seat instructions could not be read from the current project"
-                            .into(),
-                    });
+                    return Err(tool_error(
+                        "seat_instructions_unavailable",
+                        "seat instructions could not be read from the current project",
+                    ));
                 }
             }
         }
@@ -397,12 +391,10 @@ async fn create_first_instruction_work(
         )
         .await;
     if let Err(error) = work {
-        return Err(ToolOutcome::Error {
-            code: "initial_work_failed".into(),
-            message: format!(
-                "the seat was created, but initial work could not be completed: {error}"
-            ),
-        });
+        return Err(tool_error(
+            "initial_work_failed",
+            format!("the seat was created, but initial work could not be completed: {error}"),
+        ));
     }
     Ok(task)
 }
