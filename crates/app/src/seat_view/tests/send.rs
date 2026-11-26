@@ -1197,7 +1197,7 @@ async fn hull_chat_enter_on_empty_draft_does_not_insert_newline_or_send(
             matches!(view.current_run, Ok(None)) && !view.composer_sending
         })
         .await;
-    let mut admitted = fixture.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&fixture.runtime);
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_keystrokes("enter");
     window.update(|_, cx| {
@@ -1251,7 +1251,7 @@ async fn hull_chat_shift_enter_keeps_a_draft_until_send_is_clicked(
             matches!(view.current_run, Ok(None)) && !view.composer_sending
         })
         .await;
-    let mut admitted = fixture.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&fixture.runtime);
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Hello");
     window.update(|window, cx| {

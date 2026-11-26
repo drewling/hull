@@ -196,7 +196,6 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
     let seat = host.hull_seat_id();
     let mut changes = host.subscribe_changes();
-    let mut admitted = host.runtime.subscribe_run_admitted();
     let send_event_observer = (preset == "ollama")
         .then(|| window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx)));
     type_message(window, &chat, FIRST_PROMPT);
@@ -206,9 +205,8 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
         .catch_unwind()
         .await
     {
-        let evidence = window.update(|_, cx| {
-            first_reply_failure_evidence(chat.read(cx), cx, seat, &mut changes, &mut admitted)
-        });
+        let evidence = window
+            .update(|_, cx| first_reply_failure_evidence(chat.read(cx), cx, seat, &mut changes));
         let send_event_count = send_event_observer
             .as_ref()
             .map(|(_, count)| count.load(Ordering::Relaxed));
@@ -269,7 +267,6 @@ fn first_reply_failure_evidence(
     cx: &gpui::App,
     seat: hull_core::SeatId,
     changes: &mut tokio::sync::broadcast::Receiver<hull_runtime::RuntimeChange>,
-    admitted: &mut tokio::sync::broadcast::Receiver<hull_runtime::RunAdmitted>,
 ) -> String {
     let submission = crate::seat_view::tests::submission_diagnostic(chat, cx);
     let mut matching_running = 0;
@@ -300,32 +297,8 @@ fn first_reply_failure_evidence(
             }
         }
     }
-    let mut matching_admitted = 0;
-    let mut admissions_lagged = 0_u64;
-    let mut admissions_closed = false;
-    let mut admissions_scan_limit_reached = true;
-    for _ in 0..64 {
-        match admitted.try_recv() {
-            Ok(event) if event.project.is_none() && event.owner == seat => {
-                matching_admitted += 1;
-            }
-            Ok(_) => {}
-            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(count)) => {
-                admissions_lagged = admissions_lagged.saturating_add(count);
-            }
-            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
-                admissions_closed = true;
-                admissions_scan_limit_reached = false;
-                break;
-            }
-            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {
-                admissions_scan_limit_reached = false;
-                break;
-            }
-        }
-    }
     format!(
-        "{submission}; matching_running={matching_running}; changes_lagged={changes_lagged}; changes_closed={changes_closed}; changes_scan_limit_reached={changes_scan_limit_reached}; matching_admitted={matching_admitted}; admissions_lagged={admissions_lagged}; admissions_closed={admissions_closed}; admissions_scan_limit_reached={admissions_scan_limit_reached}"
+        "{submission}; matching_running={matching_running}; changes_lagged={changes_lagged}; changes_closed={changes_closed}; changes_scan_limit_reached={changes_scan_limit_reached}"
     )
 }
 
