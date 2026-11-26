@@ -124,6 +124,8 @@ pub enum RuntimeError {
     InvalidSeatTurnLimit,
     #[error("File exceeds 5 MiB. Choose a smaller file.")]
     FileTooLarge,
+    #[error("could not read file: {0}")]
+    UserFileRead(#[source] std::io::Error),
     #[error("provider stream output could not be durably written")]
     ArtifactWrite,
     #[error("provider stream output could not be durably written")]
