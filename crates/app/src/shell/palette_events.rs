@@ -29,22 +29,6 @@ impl AppShell {
             .and_then(|index| self.snapshot.seats.get(index))
             .map(|seat| seat.seat);
         let mut items = app_palette_results(&self.snapshot, selected_id);
-        let expanded = if window.bounds().size.width < gpui::px(960.) {
-            self.ui.roster.sidebar_overlay
-        } else {
-            self.ui.roster.wide_sidebar_visibility == super::WideSidebarVisibility::Visible
-        };
-        if let Some(item) = items
-            .iter_mut()
-            .find(|item| item.id == PaletteResultId::Command(PaletteCommandId::ToggleSidebar))
-        {
-            item.label = if expanded {
-                "Collapse sidebar"
-            } else {
-                "Expand sidebar"
-            }
-            .to_owned();
-        }
         if let Some(keymap) = cx.try_global::<KeymapState>() {
             apply_keymap_shortcuts(&mut items, keymap);
         }
