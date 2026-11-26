@@ -5,6 +5,41 @@ use tokio_util::sync::CancellationToken;
 
 use crate::skills::{SkillLoadError, SkillRegistry, SkillScope};
 
+pub(super) async fn configured(
+    runtime: &crate::Runtime,
+    roots: (
+        Option<hull_core::ProjectId>,
+        Option<std::path::PathBuf>,
+        Option<std::path::PathBuf>,
+    ),
+    name: Option<String>,
+    cancellation: CancellationToken,
+) -> ToolOutcome {
+    let (project, project_root, user_root) = roots;
+    let config_path = crate::skill_management::configuration_path(&runtime.inner.artifact_root);
+    let config_lock = std::sync::Arc::clone(&runtime.inner.skill_config_lock);
+    dispatch(
+        cancellation,
+        runtime.blocking_call(move || {
+            let _guard = config_lock
+                .lock()
+                .map_err(|_| crate::RuntimeError::StoreWorkerFailed)?;
+            let registry = crate::skill_management::configured_registry(
+                &config_path,
+                project,
+                project_root.as_deref(),
+                user_root.as_deref(),
+            )?;
+            Ok(invoke_registry(
+                &registry,
+                user_root.is_none(),
+                name.as_deref(),
+            ))
+        }),
+    )
+    .await
+}
+
 pub(super) async fn dispatch<F>(cancellation: CancellationToken, work: F) -> ToolOutcome
 where
     F: Future<Output = Result<ToolOutcome, crate::RuntimeError>>,
