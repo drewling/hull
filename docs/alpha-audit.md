@@ -178,7 +178,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-51 One seat kind and common tools:** Finish catalog parity and the default-off project-folder file-tool limit with cross-seat acceptance; 0 `requires_project_lead` references remain.
 
-**P2-53 Work-size limits:** Remove or justify the 1,000,000-byte todo plan and 64 KiB work-outcome limits, with continuation or a disclosed resource failure.
+**P2-53 Work-size limits:** Remove or justify the 64 KiB work-outcome limit, with continuation or a disclosed resource failure.
 
 **P2-24 One agent loop:** Move run lifecycle and request state out of the facade; `RuntimeInner` and `GenerateInnerInput` remain and `lib.rs` is 491 lines.
 
