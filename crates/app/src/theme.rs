@@ -269,6 +269,7 @@ impl Theme {
             let colors = &mut kit.colors;
             colors.background = self.bg.into();
             colors.foreground = self.text.into();
+            colors.table_head_foreground = self.text.into();
             colors.muted = self.hover.into();
             colors.muted_foreground = self.text_muted.into();
             colors.border = self.border.into();
