@@ -146,8 +146,6 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
-**P1-07 Test-only seams**: remove or move 3 remaining test-only fixture seams (`AppLaunch.fixture`, `AppShell.capture_mode`, project-home wait); the sidebar test page-size override is gone.
-
 ### Phase 2: rewrite and collapse
 
 #### 2a. Store hot paths and store replacement
