@@ -15,7 +15,13 @@ gpui_kit::assets::icon_assets!(
         Bird,
         ListChecks,
         Files,
-        Target
+        Target,
+        CalendarClock,
+        Timer,
+        CircleMinus,
+        CircleCheck,
+        CircleX,
+        LoaderCircle
     ]
 );
 
@@ -92,6 +98,20 @@ impl AssetSource for AppAssets {
 mod tests {
     use super::*;
     use gpui_kit::assets::IconName;
+
+    #[test]
+    fn routine_metadata_icons_are_available_to_the_application() {
+        for icon in [
+            IconName::CalendarClock,
+            IconName::Timer,
+            IconName::CircleMinus,
+            IconName::CircleCheck,
+            IconName::CircleX,
+            IconName::LoaderCircle,
+        ] {
+            assert!(AppAssets.load(&icon.path()).unwrap().is_some());
+        }
+    }
 
     #[test]
     fn welcome_prompt_icons_are_available_to_the_application() {
