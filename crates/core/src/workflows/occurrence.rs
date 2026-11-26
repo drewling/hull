@@ -136,12 +136,6 @@ pub struct NominalRange {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OccurrenceError {
-    #[error("command ID was reused with a different payload")]
-    IdempotencyPayloadConflict,
-    #[error("scheduled occurrence key was reused with different pinned inputs")]
-    ScheduledKeyPayloadConflict,
-    #[error("routine revision is missing")]
-    MissingRoutineRevision,
     #[error("routine revision is stale")]
     StaleRoutineRevision,
     #[error("occurrence transition is invalid")]
@@ -150,14 +144,8 @@ pub enum OccurrenceError {
     InvalidRange,
     #[error("occurrence range must not be empty")]
     EmptyRange,
-    #[error("occurrence count overflowed")]
-    CountOverflow,
     #[error("occurrence scope does not match routine scope")]
     ScopeMismatch,
-    #[error("occurrence target is not authorized")]
-    TargetNotAuthorized,
-    #[error("routine already has an active occurrence")]
-    ActiveOccurrenceExists,
     #[error("occurrence resolution blocks execution")]
     ResolutionBlocked,
 }
