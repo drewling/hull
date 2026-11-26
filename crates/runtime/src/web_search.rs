@@ -620,20 +620,13 @@ fn load_providers(data_dir: &Path) -> (Vec<SearchProvider>, bool) {
         }
         Err(_) => return (Vec::new(), true),
     };
-    let parsed = serde_json::from_slice::<SearchConfigFile>(&contents);
-    match parsed.and_then(|config| {
-        if config.providers.len() > 2 {
-            return Err(serde_json::Error::io(std::io::Error::other(
-                "too many providers",
-            )));
-        }
-        Ok(config.providers)
-    }) {
-        Ok(entries) => match providers_from_entries(entries) {
+    match serde_json::from_slice::<SearchConfigFile>(&contents) {
+        Ok(config) if config.providers.len() <= 2 => match providers_from_entries(config.providers)
+        {
             Some(providers) => (providers, false),
             None => (Vec::new(), true),
         },
-        Err(_) => (Vec::new(), true),
+        _ => (Vec::new(), true),
     }
 }
 
