@@ -12,14 +12,13 @@ use rows::PaletteResults;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, ScrollStrategy, Styled, Subscription, Task, Window, WindowAppearance,
-    div, px,
+    ParentElement, Render, ScrollStrategy, Styled, Subscription, Task, Window, div, px,
 };
 use gpui_component::IndexPath;
 use gpui_component::list::{List, ListEvent, ListState};
 
 use crate::runtime_data::RuntimeProjectData;
-use crate::theme::{ActiveHullTheme as _, SURFACE_RADIUS, effective_appearance};
+use crate::theme::{ActiveHullTheme as _, SURFACE_RADIUS};
 
 /// Room for the wrapped incomplete-discovery notice above the palette legend.
 const PALETTE_NOTICE_RESERVE_HEIGHT: f32 = 64.0;
@@ -261,7 +260,7 @@ impl Render for CommandPalette {
             .and_then(|path| delegate.result_at(path));
         // ponytail: List needs equal row heights, so wrapping diagnostic details and the seat
         // overflow line sit under the list instead of between its rows.
-        let mut panel = div()
+        let panel = div()
             .absolute()
             .top(px(top))
             .left(px((window_width - width) / 2.0))
@@ -274,12 +273,14 @@ impl Render for CommandPalette {
             .border_1()
             .border_color(theme.border)
             .bg(theme.raised)
+            .shadow(vec![crate::theme::menu_shadow()])
             .child(
                 List::new(&self.list)
                     .search_placeholder("Search seats and actions")
                     .scrollbar_visible(false)
                     .when(compact, |list| {
-                        list.pt(px(crate::theme::spacing::LG + crate::theme::spacing::XXXS))
+                        list.pt(px(crate::theme::spacing::MD + crate::theme::spacing::XXXS))
+                            .pb(px(crate::theme::spacing::SM))
                     })
                     .text_color(theme.text)
                     .max_h(px((max_height - notice_height - 112.0).max(0.0))),
@@ -300,12 +301,6 @@ impl Render for CommandPalette {
                     .map(|notice| rows::notice(notice, cx)),
             )
             .child(rows::footer(compact, no_results, cx));
-        if matches!(
-            effective_appearance(window.appearance(), cx),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        ) {
-            panel = panel.shadow_lg();
-        }
         div()
             .absolute()
             .top(px(0.0))
