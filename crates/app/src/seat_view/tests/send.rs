@@ -306,11 +306,21 @@ async fn choosing_a_discovered_command_inserts_it_without_starting_a_run(
         .build()
         .unwrap();
     let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
+    let (root, window) = test_cx.add_window_view(|window, cx| {
         let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
-        SeatViewFocusHarness { view }
+        let harness = cx.new(|_| SeatViewFocusHarness { view });
+        gpui_kit::base::Root::new(harness, window, cx)
     });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    let view = window.update(|_, cx| {
+        root.read(cx)
+            .view()
+            .clone()
+            .downcast::<SeatViewFocusHarness>()
+            .unwrap()
+            .read(cx)
+            .view
+            .clone()
+    });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         view.update(cx, |view, cx| view.focus_composer(window, cx));
@@ -372,7 +382,7 @@ async fn choosing_a_discovered_command_inserts_it_without_starting_a_run(
         window.draw(cx).clear(cx);
     });
     let mut focused = false;
-    for _ in 0..6 {
+    for _ in 0..7 {
         window.simulate_keystrokes("shift-tab");
         focused = window.update(|window, cx| {
             window.draw(cx).clear(cx);
