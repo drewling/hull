@@ -1,11 +1,12 @@
 use super::{
-    MAX_WORK_OUTCOME_PAYLOAD_BYTES, MissionId, ProjectId, Scope, SliceId, StoreError, TaskId,
-    TaskState, Timestamp, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot, parse_id,
-    parse_task_state, parse_timestamp, to_sql_conversion_error,
+    MissionId, ProjectId, Scope, SliceId, StoreError, TaskId, TaskState, Timestamp,
+    WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot, parse_id, parse_task_state,
+    parse_timestamp, to_sql_conversion_error,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
 pub const MAX_WORK_EVIDENCE_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_SNAPSHOT_OUTCOME_BYTES: usize = 64 * 1024;
 
 type SnapshotHeaderRow = (
     String,
@@ -147,7 +148,7 @@ fn load_completion(
     current_revision: i64,
 ) -> Result<Option<hull_core::WorkOutcomeRecord>, StoreError> {
     type CompletionRow = (i64, String, String, String, String, Option<String>);
-    let byte_limit = i64::try_from(MAX_WORK_OUTCOME_PAYLOAD_BYTES)
+    let byte_limit = i64::try_from(MAX_SNAPSHOT_OUTCOME_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let row: Option<CompletionRow> = transaction
         .query_row(
@@ -189,7 +190,7 @@ pub(super) fn load_cancellation(
         u32,
         Option<String>,
     );
-    let byte_limit = i64::try_from(MAX_WORK_OUTCOME_PAYLOAD_BYTES)
+    let byte_limit = i64::try_from(MAX_SNAPSHOT_OUTCOME_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let row: Option<CancellationRow> = transaction
         .query_row(

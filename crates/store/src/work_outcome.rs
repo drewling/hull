@@ -10,8 +10,6 @@ use super::{
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-pub const MAX_WORK_OUTCOME_PAYLOAD_BYTES: usize = 64 * 1024;
-pub const MAX_WORK_OUTCOME_BYTES: usize = MAX_WORK_OUTCOME_PAYLOAD_BYTES;
 struct WorkOutcomeDeclaration {
     task: TaskId,
     run: RunId,
@@ -22,7 +20,7 @@ struct WorkOutcomeDeclaration {
 }
 
 fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreError> {
-    if result.trim().is_empty() || result.contains('\0') || result.len() > MAX_WORK_OUTCOME_BYTES {
+    if result.trim().is_empty() || result.contains('\0') {
         return Err(StoreError::InvalidWorkOutcomeInput);
     }
     if evidence
@@ -31,12 +29,6 @@ fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreEr
         .any(|(index, reference)| evidence[..index].contains(reference))
     {
         return Err(StoreError::WorkEvidenceMismatch);
-    }
-    if !hull_core::json_size::serialized_json_fits(
-        &(result, evidence),
-        MAX_WORK_OUTCOME_PAYLOAD_BYTES,
-    )? {
-        return Err(StoreError::LimitExceeded);
     }
     Ok(())
 }

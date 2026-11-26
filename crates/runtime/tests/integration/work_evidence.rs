@@ -322,42 +322,29 @@ async fn project_file_is_not_silently_accepted_as_completion_evidence() {
 }
 
 #[tokio::test]
-async fn oversized_work_outcomes_disclose_utf8_and_serialized_limits_without_mutation() {
-    for (tool, arguments, custom_error) in oversized_outcome_calls() {
-        assert_outcome_rejected(tool, arguments, custom_error).await;
+async fn large_unverified_outcome_evidence_is_rejected_without_mutation() {
+    for (tool, arguments) in oversized_outcome_calls() {
+        assert_outcome_rejected(tool, arguments).await;
     }
 }
 
-fn oversized_outcome_calls() -> Vec<(&'static str, serde_json::Value, bool)> {
-    let oversized_text = "é".repeat(hull_store::MAX_WORK_OUTCOME_BYTES / 2 + 1);
+fn oversized_outcome_calls() -> Vec<(&'static str, serde_json::Value)> {
     let evidence = serde_json::json!([{
         "path": "out.txt", "content_hash": ContentHash::sha256(b"out"), "media_type": "\\".repeat(40_000)
     }]);
     vec![
         (
             "project.complete_work",
-            serde_json::json!({"result": oversized_text}),
-            true,
-        ),
-        (
-            "project.cancel_work",
-            serde_json::json!({"reason": oversized_text}),
-            true,
-        ),
-        (
-            "project.complete_work",
             serde_json::json!({"result":"done", "evidence": evidence}),
-            true,
         ),
         (
             "project.cancel_work",
             serde_json::json!({"reason":"done", "evidence": evidence}),
-            true,
         ),
     ]
 }
 
-async fn assert_outcome_rejected(tool: &str, arguments: serde_json::Value, custom_error: bool) {
+async fn assert_outcome_rejected(tool: &str, arguments: serde_json::Value) {
     let root = tempfile::tempdir().unwrap();
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     let provider = Arc::new(ScriptedProvider::new(vec![
@@ -369,13 +356,13 @@ async fn assert_outcome_rejected(tool: &str, arguments: serde_json::Value, custo
         .await
         .unwrap()
         .unwrap();
-    assert_outcome_tool_error(&provider, tool, custom_error);
+    assert_outcome_tool_error(&provider, tool);
     let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
     assert!(snapshot.completion.is_none() && snapshot.cancellation.is_none());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str, custom_error: bool) {
+fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str) {
     provider.requests(|requests| {
         let schema = &requests[0]
             .tools
@@ -383,8 +370,6 @@ fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str, custom_err
             .find(|schema| schema.name == tool)
             .unwrap()
             .schema;
-        assert!(schema.to_string().contains("65536 UTF-8 bytes"));
-        assert!(schema.to_string().contains("65536 bytes"));
         assert!(!schema.to_string().contains("\"maxItems\""));
         let errors = requests[1]
             .messages
@@ -398,18 +383,9 @@ fn assert_outcome_tool_error(provider: &ScriptedProvider, tool: &str, custom_err
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let has_expected_error = if custom_error {
-            errors.iter().any(|(_, message)| {
-                message.contains("65536 UTF-8 bytes")
-                    && message.contains("distinct attached evidence references")
-                    && message.contains("65536 bytes")
-                    && message.contains("this call recorded no outcome")
-            })
-        } else {
-            errors
-                .iter()
-                .any(|(code, _)| code == "invalid_tool_arguments")
-        };
+        let has_expected_error = errors
+            .iter()
+            .any(|(code, _)| code == "invalid_work_evidence");
         assert!(
             has_expected_error,
             "{tool} returned unexpected errors: {errors:?}"
@@ -461,8 +437,8 @@ async fn assert_large_work_outcome_round_trips(
     let provider = large_outcome_provider(tool, text_field, &evidence_slot, &text_slot);
     let runtime = fixture(&root, project, seat, task, provider.clone()).await;
     let evidence = create_large_outcome_evidence(&runtime, project).await;
-    let text = "🧭".repeat(3_000);
-    assert!(text.len() > 8 * 1024);
+    let text = "🧭".repeat(20_000);
+    assert!(text.len() > 64 * 1024);
     *evidence_slot.lock().unwrap() = Some(evidence.clone());
     *text_slot.lock().unwrap() = Some(text.clone());
     let expected = LargeOutcomeExpectation {
@@ -541,7 +517,7 @@ fn assert_large_outcome_tool_succeeded(provider: &ScriptedProvider, tool: &str) 
             .find(|item| item.name == tool)
             .unwrap()
             .schema;
-        assert!(schema.to_string().contains("65536 UTF-8 bytes"));
+        assert!(!schema.to_string().contains("65536 UTF-8 bytes"));
         assert!(!schema.to_string().contains("\"maxItems\""));
         assert!(
             requests[1]

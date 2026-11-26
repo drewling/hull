@@ -1,4 +1,3 @@
-use super::super::MAX_WORK_OUTCOME_PAYLOAD_BYTES;
 use crate::{ProjectId, StoreError, TaskId};
 use hull_core::{
     ArtifactRef, WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES,
@@ -147,24 +146,22 @@ fn load_evidence_page(
 }
 
 fn load_header(transaction: &Transaction<'_>, task: TaskId) -> Result<OutcomeHeader, StoreError> {
-    let evidence_limit = i64::try_from(MAX_WORK_OUTCOME_PAYLOAD_BYTES)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     transaction
         .query_row(
             "SELECT project_id,outcome_revision,outcome_source_task_id,
                     CASE WHEN outcome_result IS NOT NULL THEN length(CAST(outcome_result AS BLOB)) END,
-                    CASE WHEN length(CAST(outcome_evidence_json AS BLOB))<=?2 THEN outcome_evidence_json END,
+                    outcome_evidence_json,
                     CASE WHEN outcome_evidence_json IS NOT NULL THEN length(CAST(outcome_evidence_json AS BLOB)) END,
                     outcome_source_task_id IS NOT NULL OR outcome_result IS NOT NULL OR outcome_actor_json IS NOT NULL OR outcome_declared_at IS NOT NULL OR outcome_evidence_json IS NOT NULL,
                     outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL AND outcome_evidence_json IS NOT NULL,
                     cancellation_revision,cancellation_source_task_id,
                     CASE WHEN cancellation_reason IS NOT NULL THEN length(CAST(cancellation_reason AS BLOB)) END,
-                    CASE WHEN length(CAST(cancellation_evidence_json AS BLOB))<=?2 THEN cancellation_evidence_json END,
+                    cancellation_evidence_json,
                     CASE WHEN cancellation_evidence_json IS NOT NULL THEN length(CAST(cancellation_evidence_json AS BLOB)) END,
                     cancellation_source_task_id IS NOT NULL OR cancellation_source_run_id IS NOT NULL OR cancellation_source_attempt IS NOT NULL OR cancellation_revision IS NOT NULL OR cancellation_reason IS NOT NULL OR cancellation_actor_json IS NOT NULL OR cancellation_declared_at IS NOT NULL OR cancellation_evidence_json IS NOT NULL,
                     cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL AND cancellation_evidence_json IS NOT NULL
              FROM tasks WHERE id=?1",
-            params![task.to_string(), evidence_limit],
+            params![task.to_string()],
             |row| {
                 Ok(OutcomeHeader {
                     project: row.get(0)?,
@@ -271,10 +268,7 @@ fn declaration_for(
         return Err(StoreError::MalformedRecord);
     }
     let text_bytes = nonnegative_count(text_bytes)?;
-    let evidence_bytes = nonnegative_count(evidence_bytes)?;
-    if evidence_bytes > MAX_WORK_OUTCOME_PAYLOAD_BYTES as u64 {
-        return Err(StoreError::LimitExceeded);
-    }
+    nonnegative_count(evidence_bytes)?;
     let evidence_json = evidence_json.ok_or(StoreError::MalformedRecord)?;
     let evidence: Vec<ArtifactRef> = serde_json::from_str(evidence_json)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;

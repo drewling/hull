@@ -566,7 +566,16 @@ fn completed_result_and_task_title_are_explicitly_paged() {
     assert!(second_outcome.next_cursor.is_none());
 
     let connection = rusqlite::Connection::open(&database).unwrap();
-    let oversized_evidence = format!("[]{}", " ".repeat(70 * 1024));
+    let large_evidence: Vec<_> = evidence
+        .iter()
+        .cloned()
+        .map(|mut item| {
+            item.media_type = Some("x".repeat(8_000));
+            item
+        })
+        .collect();
+    let oversized_evidence = serde_json::to_string(&large_evidence).unwrap();
+    assert!(oversized_evidence.len() > 64 * 1024);
     connection
         .execute(
             "UPDATE tasks SET outcome_evidence_json=?1 WHERE id=?2",
@@ -578,10 +587,16 @@ fn completed_result_and_task_title_are_explicitly_paged() {
         store.project_completed_work(project, 1, 0).unwrap().len(),
         1
     );
-    assert!(matches!(
-        store.get_work_outcome_page_for_user(&[project], project, task, None),
-        Err(hull_store::StoreError::LimitExceeded)
-    ));
+    let first = store
+        .get_work_outcome_page_for_user(&[project], project, task, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.evidence, large_evidence[..8]);
+    let second = store
+        .get_work_outcome_page_for_user(&[project], project, task, first.next_cursor)
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.evidence, large_evidence[8..]);
 
     let connection = rusqlite::Connection::open(&database).unwrap();
     connection
