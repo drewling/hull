@@ -38,17 +38,6 @@ pub(super) fn invoke(
     invoke_registry(&registry, user_root.is_none(), name)
 }
 
-pub(super) fn invoke_registry(
-    registry: &SkillRegistry,
-    user_root_missing: bool,
-    name: Option<&str>,
-) -> ToolOutcome {
-    match name {
-        Some(name) => load_from_registry(registry, user_root_missing, name),
-        None => list_from_registry(registry, user_root_missing),
-    }
-}
-
 fn load_from_registry(
     registry: &SkillRegistry,
     user_root_missing: bool,
@@ -74,7 +63,14 @@ fn load_from_registry(
     }
 }
 
-fn list_from_registry(registry: &SkillRegistry, user_root_missing: bool) -> ToolOutcome {
+pub(super) fn invoke_registry(
+    registry: &SkillRegistry,
+    user_root_missing: bool,
+    name: Option<&str>,
+) -> ToolOutcome {
+    if let Some(name) = name {
+        return load_from_registry(registry, user_root_missing, name);
+    }
     let page = registry.list();
     let mut text = String::from(
         "Available skills (metadata only). Call skill with a name to load one explicitly.\n",
