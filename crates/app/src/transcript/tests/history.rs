@@ -82,6 +82,116 @@ async fn internal_system_messages_stay_stored_but_not_in_chat(test_cx: &mut gpui
     );
 }
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Seeds both history sources and checks them in one mounted transcript."
+)]
+async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContext) {
+    use hull_core::{CreateWorkInput, Scope, TaskId};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, runtime, executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let project = data.project();
+    let seat = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let relayed = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Review the plan".into(),
+        }],
+    )
+    .with_sender_label("Hull".into());
+    let distinct = Message::new(MessageId::new(), Role::User, relayed.content().to_vec())
+        .with_sender_label("Hull".into());
+    executor.block_on(async {
+        runtime
+            .create_seat(project, seat, "Reviewer".into(), "reviewer".into())
+            .await
+            .unwrap();
+        runtime
+            .create_work_with_message(
+                CreateWorkInput {
+                    task,
+                    scope: Scope::of_project(project),
+                    title: "Review the plan".into(),
+                    outcome: "Review".into(),
+                    done_condition: "Review delivered".into(),
+                    owner: seat,
+                },
+                relayed.clone(),
+            )
+            .await
+            .unwrap();
+    });
+    store
+        .begin_run(&NewRun {
+            id: run,
+            target: RunTarget::Project { project, task },
+            seat,
+            route_id: "route".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+    for message in [&relayed, &distinct] {
+        store
+            .append_transcript(run, AttemptId::FIRST, message)
+            .unwrap();
+    }
+    store
+        .finish_run(run, hull_core::RunState::Completed, seat, None)
+        .unwrap();
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat,
+    };
+    let snapshot = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap();
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        let selected = snapshot
+            .seats
+            .iter()
+            .find(|candidate| candidate.seat == target.seat)
+            .unwrap();
+        TranscriptView::new(
+            data.host_data(),
+            target,
+            "Reviewer".into(),
+            Some(selected),
+            window,
+            cx,
+        )
+    });
+    window
+        .condition(&view, |view, _| {
+            view.rows
+                .iter()
+                .any(|row| row.message().id() == distinct.id())
+                || view.error.is_some()
+        })
+        .await;
+    window.update(|window, cx| {
+        assert!(view.read(cx).error.is_none(), "{:?}", view.read(cx).error);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(|item| item.label().is_some_and(
+                    |label| label.starts_with("Copy message ") && label.ends_with(" from Hull")
+                ))
+                .count(),
+            2,
+            "one relayed prompt and one distinct message with the same text"
+        );
+    });
+}
+
 fn append_finished_host_run(store: &Store, run: RunId, text: &str) {
     store
         .begin_run(&NewRun {
