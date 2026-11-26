@@ -32,34 +32,6 @@ impl Store {
         self.with_connection(|connection| load_selection(connection, project, seat))
     }
 
-    /// Pins an unselected seat to a configured route without overwriting an explicit choice.
-    ///
-    /// # Errors
-    /// Returns an error for an invalid route, missing seat, or persistence failure.
-    pub fn pin_default_seat_model(
-        &self,
-        project: impl Into<Option<ProjectId>>,
-        seat: SeatId,
-        route: &SeatModelRoute,
-    ) -> Result<SeatModelSelection, StoreError> {
-        let project = project.into();
-        validate_route(route)?;
-        self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mut selection = load_selection(&transaction, project, seat)?;
-            if selection.current.is_none() && selection.pending.is_none() {
-                selection.current = Some(route.clone());
-                selection.revision = selection.revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
-                transaction.execute(
-                    "UPDATE seats SET model_route_current_json=?3,model_route_pending_json=?4,model_route_revision=?5 WHERE project_id IS ?1 AND id=?2",
-                    params![project.map(|id| id.to_string()), seat.to_string(), selection.current.as_ref().map(serde_json::to_string).transpose()?, selection.pending.as_ref().map(serde_json::to_string).transpose()?, i64::try_from(selection.revision).map_err(|_| StoreError::MalformedRecord)?],
-                )?;
-            }
-            transaction.commit()?;
-            Ok(selection)
-        })
-    }
-
     /// Requests a route change with last-selection-wins semantics. A busy admitted turn stores
     /// the target as pending; an idle seat stores it as current for its next admission.
     ///
@@ -217,7 +189,23 @@ pub(super) fn validate_and_apply_admission(
         return Ok(());
     }
     if selection.pending_failed && selection.pending.is_some() {
-        return Err(StoreError::RevisionConflict);
+        if selection.current.is_some() || admission.target.is_some() {
+            return Err(StoreError::RevisionConflict);
+        }
+        let revision = selection
+            .revision
+            .checked_add(1)
+            .ok_or(StoreError::MalformedRecord)?;
+        persist_selection(
+            transaction,
+            project,
+            seat,
+            revision,
+            Some(&admission.route),
+            selection.pending.as_ref(),
+            true,
+        )?;
+        return Ok(());
     }
     let selected = selection.pending.as_ref().or(selection.current.as_ref());
     if selected != admission.target.as_ref()

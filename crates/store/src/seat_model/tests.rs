@@ -13,33 +13,6 @@ fn route_identifier_rejects_empty_control_and_unbounded_values() {
 }
 
 #[test]
-fn project_free_lead_model_is_pinned_and_persists_across_reopen() {
-    let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
-    let store = Store::open(&database).unwrap();
-    let seat = SeatId::HULL_LEAD;
-    let pinned = store
-        .pin_default_seat_model(None, seat, &route("first"))
-        .unwrap();
-    assert_eq!(pinned.project, None);
-    assert_eq!(pinned.current, Some(route("first")));
-    let unchanged = store
-        .pin_default_seat_model(None, seat, &route("new-default"))
-        .unwrap();
-    assert_eq!(unchanged, pinned);
-    let selected = store
-        .request_seat_model_change(None, seat, pinned.revision, route("chosen"))
-        .unwrap();
-    assert!(matches!(
-        store.seat_model_selection(ProjectId::new(), seat),
-        Err(StoreError::SeatNotFound)
-    ));
-    drop(store);
-    let reopened = Store::open(&database).unwrap();
-    assert_eq!(reopened.seat_model_selection(None, seat).unwrap(), selected);
-}
-
-#[test]
 fn model_changes_reject_a_seat_outside_the_requested_scope() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("wrong-scope.sqlite3")).unwrap();

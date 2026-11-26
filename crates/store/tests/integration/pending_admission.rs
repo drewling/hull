@@ -18,12 +18,7 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     let current = hull_core::SeatModelRoute::new("current").unwrap();
     let next = hull_core::SeatModelRoute::new("next").unwrap();
     let selected = store
-        .request_seat_model_change(
-            None,
-            seat,
-            0,
-            hull_core::SeatModelTarget::Explicit(current.clone()),
-        )
+        .request_seat_model_change(None, seat, 0, current.clone())
         .unwrap();
     let first = NewRun {
         id: RunId::new(),
@@ -34,21 +29,10 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     };
     store.begin_run(&first).unwrap();
     let pending = store
-        .request_seat_model_change(
-            None,
-            seat,
-            selected.revision,
-            hull_core::SeatModelTarget::Explicit(next.clone()),
-        )
+        .request_seat_model_change(None, seat, selected.revision, next.clone())
         .unwrap();
-    assert_eq!(
-        pending.current,
-        hull_core::SeatModelTarget::Explicit(current.clone())
-    );
-    assert_eq!(
-        pending.pending,
-        Some(hull_core::SeatModelTarget::Explicit(next.clone()))
-    );
+    assert_eq!(pending.current, Some(current.clone()));
+    assert_eq!(pending.pending, Some(next.clone()));
     assert_eq!(
         store.run_record(None, first.id).unwrap().unwrap().route_id,
         current.route_id
@@ -57,12 +41,7 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
         .finish_run(first.id, RunState::Completed, seat, None)
         .unwrap();
     let failed = store
-        .fail_pending_seat_model_change(
-            None,
-            seat,
-            pending.revision,
-            &hull_core::SeatModelTarget::Explicit(next.clone()),
-        )
+        .fail_pending_seat_model_change(None, seat, pending.revision, &next)
         .unwrap()
         .unwrap();
     let rejected = NewRun {
@@ -73,7 +52,7 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     let failed_selection = hull_store::SeatModelAdmission {
         expected_revision: failed.revision,
         route: next.clone(),
-        target: hull_core::SeatModelTarget::Explicit(next.clone()),
+        target: Some(next.clone()),
         apply_pending: true,
     };
     assert!(matches!(
@@ -98,7 +77,7 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     let override_selection = hull_store::SeatModelAdmission {
         expected_revision: pending.revision,
         route: override_route.clone(),
-        target: hull_core::SeatModelTarget::Explicit(override_route),
+        target: Some(override_route),
         apply_pending: false,
     };
     let stale_override = hull_store::SeatModelAdmission {
@@ -126,12 +105,7 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
         .unwrap();
     assert_eq!(store.seat_model_selection(None, seat).unwrap(), pending);
     let pending = store
-        .request_seat_model_change(
-            None,
-            seat,
-            pending.revision,
-            hull_core::SeatModelTarget::Explicit(next.clone()),
-        )
+        .request_seat_model_change(None, seat, pending.revision, next.clone())
         .unwrap();
     store
         .finish_run(override_run.id, RunState::Completed, seat, None)
@@ -139,7 +113,7 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
     let apply = hull_store::SeatModelAdmission {
         expected_revision: pending.revision,
         route: next.clone(),
-        target: hull_core::SeatModelTarget::Explicit(next.clone()),
+        target: Some(next.clone()),
         apply_pending: true,
     };
     let collision = NewRun {
@@ -147,7 +121,7 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
         ..first.clone()
     };
     let mismatched = hull_store::SeatModelAdmission {
-        target: hull_core::SeatModelTarget::HostDefault,
+        target: None,
         ..apply.clone()
     };
     assert!(matches!(
@@ -186,9 +160,61 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
         )
         .unwrap();
     let applied = store.seat_model_selection(None, seat).unwrap();
-    assert_eq!(applied.current, hull_core::SeatModelTarget::Explicit(next));
+    assert_eq!(applied.current, Some(next));
     assert_eq!(applied.pending, None);
     assert_eq!(applied.revision, pending.revision + 1);
+}
+
+#[test]
+fn failed_pending_route_does_not_block_pinning_an_unselected_seat() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let seat = SeatId::HULL_LEAD;
+    let override_route = hull_core::SeatModelRoute::new("override").unwrap();
+    let pending_route = hull_core::SeatModelRoute::new("pending").unwrap();
+    let default_route = hull_core::SeatModelRoute::new("default").unwrap();
+    let active = NewRun {
+        id: RunId::new(),
+        target: RunTarget::Host,
+        seat,
+        route_id: override_route.route_id,
+        model: "model".into(),
+    };
+    store.begin_run(&active).unwrap();
+    let pending = store
+        .request_seat_model_change(None, seat, 0, pending_route.clone())
+        .unwrap();
+    store
+        .finish_run(active.id, RunState::Completed, seat, None)
+        .unwrap();
+    let failed = store
+        .fail_pending_seat_model_change(None, seat, pending.revision, &pending_route)
+        .unwrap()
+        .unwrap();
+    let next = NewRun {
+        id: RunId::new(),
+        route_id: default_route.route_id.clone(),
+        ..active
+    };
+    let selection = hull_store::SeatModelAdmission {
+        expected_revision: failed.revision,
+        route: default_route.clone(),
+        target: None,
+        apply_pending: true,
+    };
+    store
+        .admit_generate(
+            &next,
+            GenerateAdmissionOptions {
+                selection: Some(&selection),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let saved = store.seat_model_selection(None, seat).unwrap();
+    assert_eq!(saved.current, Some(default_route));
+    assert_eq!(saved.pending, Some(pending_route));
+    assert!(saved.pending_failed);
 }
 
 #[test]
@@ -299,7 +325,7 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
     let stale_selection = hull_store::SeatModelAdmission {
         expected_revision: 1,
         route: route.clone(),
-        target: hull_core::SeatModelTarget::Explicit(route),
+        target: Some(route),
         apply_pending: false,
     };
     assert!(matches!(

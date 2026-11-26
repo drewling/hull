@@ -262,6 +262,9 @@ fn sync_seat_model(
     project: ProjectId,
     seat: &ProjectTeamSeat,
 ) -> Result<(), StoreError> {
+    if seat.model.is_none() {
+        return Ok(());
+    }
     let row: Option<(Option<String>, Option<String>, i64)> = transaction
         .query_row(
             "SELECT model_route_current_json,model_route_pending_json,model_route_revision
@@ -284,9 +287,7 @@ fn sync_seat_model(
     }
     let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
     let model_json = seat.model.as_ref().map(serde_json::to_string).transpose()?;
-    if seat.model.is_some()
-        && super::seat_model::seat_has_active_work(transaction, Some(project), seat.id)?
-    {
+    if super::seat_model::seat_has_active_work(transaction, Some(project), seat.id)? {
         transaction.execute(
             "UPDATE seats SET model_route_pending_json=?3,model_route_revision=?4,model_route_outcome='pending'
              WHERE project_id=?1 AND id=?2",

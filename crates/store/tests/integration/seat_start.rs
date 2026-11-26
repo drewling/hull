@@ -56,7 +56,7 @@ fn a_second_auto_start_reuses_the_idle_seat_and_keeps_its_model() {
     assert_eq!(second, first);
     assert_eq!(
         store.seat_model_selection(project, first).unwrap().current,
-        hull_core::SeatModelTarget::Explicit(first_model)
+        Some(first_model)
     );
     assert_eq!(
         store.seat_view_snapshot(project, 500).unwrap().seats.len(),
