@@ -190,7 +190,10 @@ pub(super) async fn work_status(
     let task = parse_id::<TaskId>(task, "task")?;
     let work = match runtime.work_snapshot(project, task, 500).await {
         Ok(work) => work,
-        Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::WorkNotFound)) => {
+        Err(error)
+            if error.store_error_kind()
+                == Some(hull_runtime::RuntimeStoreErrorKind::WorkNotFound) =>
+        {
             return Err(CliError("work was not found in this project".into()));
         }
         Err(error) => return Err(error.into()),

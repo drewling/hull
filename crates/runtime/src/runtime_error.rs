@@ -46,6 +46,9 @@ pub enum RuntimeStoreErrorKind {
     OwnerBusy,
     WakeNotEligible,
     WorkBlocked,
+    ProjectNotFound,
+    SeatNotFound,
+    WorkNotFound,
     InvalidContinuationCursor,
     RevisionConflict,
     Database,
@@ -180,7 +183,7 @@ pub enum RuntimeError {
 
 impl RuntimeError {
     /// Classifies Store failures for App control flow and safe diagnostics without matching Store variants.
-    /// Wake-control and revision kinds stay direct-only; cursor and diagnostics inspect causes.
+    /// Control-flow kinds stay direct-only; cursor and diagnostics inspect causes.
     #[must_use]
     pub fn store_error_kind(&self) -> Option<RuntimeStoreErrorKind> {
         let Self::Store(error) = self else {
@@ -212,6 +215,9 @@ impl RuntimeError {
             StoreError::OwnerBusy => RuntimeStoreErrorKind::OwnerBusy,
             StoreError::WakeNotEligible => RuntimeStoreErrorKind::WakeNotEligible,
             StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
+            StoreError::ProjectNotFound => RuntimeStoreErrorKind::ProjectNotFound,
+            StoreError::SeatNotFound => RuntimeStoreErrorKind::SeatNotFound,
+            StoreError::WorkNotFound => RuntimeStoreErrorKind::WorkNotFound,
             _ => RuntimeStoreErrorKind::Other,
         })
     }
