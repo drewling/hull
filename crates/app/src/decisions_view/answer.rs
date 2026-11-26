@@ -219,7 +219,6 @@ impl DecisionsView {
         let window_handle = self.window_handle;
         self.answer_task = Some(cx.spawn(async move |this, cx| {
             let result = data.answer_decision(input).await;
-            let definitive = !matches!(&result, Err(AnswerSubmissionError::RetrySameCommand(_)));
             let retryable = matches!(&result, Err(AnswerSubmissionError::RetrySameCommand(_)));
             // The view or window may already be closed.
             let applied = this.update(cx, |this, cx| {
@@ -250,7 +249,7 @@ impl DecisionsView {
                 cx.notify();
                 this.state.can_retry_answer()
             });
-            if definitive && retrying {
+            if !retryable && retrying {
                 cx.update_window(window_handle, |_, window, cx| {
                     use gpui_component::WindowExt as _;
                     window.remove_notification1::<DecisionsView>(ANSWER_FAILURE_STATUS, cx);
@@ -287,10 +286,8 @@ impl DecisionsView {
         if self.state.answer_in_flight {
             return;
         }
-        if self.state.can_retry_answer() {
-            if let Some(input) = self.state.retry_answer() {
-                self.submit(input, true, cx);
-            }
+        if let Some(input) = self.state.retry_answer() {
+            self.submit(input, true, cx);
         } else if let Some((project, decision)) =
             self.direct_decision_target.filter(|(_, decision)| {
                 self.state.selected == Some(*decision)
