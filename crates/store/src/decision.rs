@@ -1,7 +1,8 @@
 use hull_core::{
-    Actor, AnswerDecisionInput, AttemptId, DecisionBlockerPin, DecisionId, DecisionInboxFilter,
-    DecisionInboxPage, DecisionRequest, DecisionRevision, DecisionScope, DecisionSnapshot,
-    DecisionSource, DecisionState, DecisionUrgency, ProjectId, RunId, SeatId, TaskId,
+    Actor, AdvanceDecisionRouteInput, AnswerDecisionInput, AttemptId, CreateDecisionInput,
+    DecisionBlockerPin, DecisionId, DecisionInboxFilter, DecisionInboxPage, DecisionRequest,
+    DecisionScope, DecisionSnapshot, DecisionSource, DecisionState, DecisionUrgency, ProjectId,
+    RunId, SeatId, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -11,13 +12,6 @@ use crate::StoreError;
 mod create;
 
 const MAX_DECISION_PAGE: usize = 100;
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct CreateDecisionInput {
-    pub actor: Actor,
-    pub owner: SeatId,
-    pub request: DecisionRequest,
-}
 
 /// Creates a decision from the exact active run attempt that asked the user.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -35,15 +29,6 @@ pub struct StopRunWithDecisionInput {
     pub attempt: AttemptId,
     pub owner: SeatId,
     pub decision: DecisionRequest,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct AdvanceDecisionRouteInput {
-    pub decision: DecisionId,
-    pub expected_revision: DecisionRevision,
-    pub actor: Actor,
-    pub owner: Option<SeatId>,
-    pub user_override_reason: Option<String>,
 }
 
 /// Authorization and target scope for one decision read.
