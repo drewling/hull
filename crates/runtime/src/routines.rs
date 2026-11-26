@@ -524,7 +524,9 @@ impl Runtime {
             })
             .await?
             .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
-        if item.definition.revision != input.expected_revision || item.deleted_at.is_some() {
+        if item.definition.revision != input.occurrence.routine_revision
+            || item.deleted_at.is_some()
+        {
             let outcome = self
                 .with_routine_admission(project, move |store, project| {
                     store.run_routine_now(input, project)
