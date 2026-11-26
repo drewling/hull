@@ -66,6 +66,18 @@ fn repeating_current_idle_selection_is_applied_and_persists() {
     assert_eq!(initial.revision, 0);
     assert_eq!(initial.current, None);
     assert_eq!(initial.pending, None);
+    let initial_json: Option<String> = store
+        .with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT model_route_current_json FROM seats WHERE id=?1",
+                    [seat.to_string()],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)
+        })
+        .unwrap();
+    assert!(initial_json.is_none());
 
     let first = store
         .request_seat_model_change(project, seat, initial.revision, target.clone())
@@ -73,6 +85,18 @@ fn repeating_current_idle_selection_is_applied_and_persists() {
     assert_eq!(first.revision, 1);
     assert_eq!(first.current, Some(target.clone()));
     assert_eq!(first.pending, None);
+    let saved_json: String = store
+        .with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT model_route_current_json FROM seats WHERE id=?1",
+                    [seat.to_string()],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)
+        })
+        .unwrap();
+    assert_eq!(saved_json, r#"{"route_id":"fast"}"#);
     let repeated = store
         .request_seat_model_change(project, seat, first.revision, target)
         .unwrap();
