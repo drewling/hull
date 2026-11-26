@@ -2,7 +2,9 @@ use super::*;
 use crate::keymap::{ActionId, KeymapState};
 
 #[gpui::test]
-fn persisted_alias_conflict_uses_the_displayed_winner_in_the_shell(cx: &mut gpui::TestAppContext) {
+async fn persisted_alias_conflict_uses_the_displayed_winner_in_the_shell(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -11,15 +13,14 @@ fn persisted_alias_conflict_uses_the_displayed_winner_in_the_shell(cx: &mut gpui
         r#"{"open_settings":"cmd-n","find_in_chat":"invalid--key"}"#,
     )
     .unwrap();
-    let launch = crate::launch::AppLaunch {
-        data_dir: Some(root.path().to_owned()),
-        shell_path: None,
-        inherited_shell_environment: Vec::new(),
-        fixture: Some(crate::view_model::fixture_snapshot(
-            crate::view_model::CaptureState::Populated,
-        )),
-    };
+    let shell_path = super::startup_tests::controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = super::startup_tests::scratch_launch(root.path(), &shell_path);
     let (shell, window) = cx.add_window_view(move |window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && shell.hull_conversation.is_some()
+        })
+        .await;
     window.update(|window, cx| {
         let keymap = cx.global::<KeymapState>();
         assert!(
