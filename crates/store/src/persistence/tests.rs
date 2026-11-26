@@ -144,7 +144,9 @@ fn leave_uncheckpointed_older_database(path: &Path, older: i64) {
             "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
              CREATE TABLE preserved_data(value TEXT); INSERT INTO preserved_data VALUES('keep');
              CREATE TABLE project_mutation_snapshots(before_bytes BLOB);
-             INSERT INTO project_mutation_snapshots VALUES(X'0068ff');",
+             INSERT INTO project_mutation_snapshots VALUES(X'0068ff');
+             CREATE TABLE decisions(snapshot_json TEXT, answer_command_json TEXT, override_reasons_json TEXT);
+             INSERT INTO decisions VALUES('{\"request\":\"question\"}', '{\"answer\":\"yes\"}', '[\"reason\"]');",
         )
         .unwrap();
     connection
@@ -181,6 +183,21 @@ fn reset_moves_the_old_database_and_its_wal_to_a_versioned_backup() {
         )
         .unwrap();
     assert_eq!(snapshot, b"\0h\xff");
+    let decision: (String, String, String) = backup
+        .query_row(
+            "SELECT snapshot_json,answer_command_json,override_reasons_json FROM decisions",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        decision,
+        (
+            "{\"request\":\"question\"}".into(),
+            "{\"answer\":\"yes\"}".into(),
+            "[\"reason\"]".into()
+        )
+    );
 }
 
 #[test]
