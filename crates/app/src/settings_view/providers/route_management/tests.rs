@@ -240,7 +240,20 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
         &mut window,
         &settings,
         "first provider retry succeeds",
-        |view| view.provider_profiles.model_save_retry.is_none(),
+        |view| {
+            view.provider_profiles.model_save_retry.is_none()
+                && view
+                    .provider_profiles
+                    .data
+                    .as_ref()
+                    .and_then(|data| data.current_route_settings().ok())
+                    .is_some_and(|settings| {
+                        settings
+                            .route_summaries
+                            .iter()
+                            .any(|route| route.id.as_str() == "a2" && !route.enabled)
+                    })
+        },
     )
     .await;
     let saved: serde_json::Value =
