@@ -7,11 +7,6 @@ pub(super) struct RouteContext {
     pub(super) projected_transcript: Vec<Message>,
 }
 
-pub(super) struct CompactionContext {
-    pub(super) protected_messages: Vec<Message>,
-    pub(super) history: Vec<Message>,
-}
-
 pub(super) fn prepare_route_context(
     prompt_messages: &[Message],
     prior_chat_history: &[Message],
@@ -51,7 +46,7 @@ pub(super) fn prepare_compaction_context(
     projected_transcript: &[Message],
     prior_chat_history: &[Message],
     raw_projected_transcript: &[Message],
-) -> CompactionContext {
+) -> (Vec<Message>, Vec<Message>) {
     let mut transcript_ids = projected_transcript
         .iter()
         .map(Message::id)
@@ -77,8 +72,5 @@ pub(super) fn prepare_compaction_context(
             .cloned(),
     );
 
-    CompactionContext {
-        protected_messages,
-        history,
-    }
+    (protected_messages, history)
 }
