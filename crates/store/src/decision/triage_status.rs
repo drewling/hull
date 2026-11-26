@@ -65,8 +65,8 @@ pub(super) fn pending_away_triage(
     transaction: &Transaction<'_>,
     hull: SeatId,
 ) -> Result<Option<crate::PendingMessage>, StoreError> {
-    let mut statement = transaction
-        .prepare("SELECT * FROM decisions ORDER BY created_at,decision_id")?;
+    let mut statement =
+        transaction.prepare("SELECT * FROM decisions ORDER BY created_at,decision_id")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let snapshot = super::read_decision_snapshot(row)?;
