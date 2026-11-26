@@ -122,7 +122,6 @@ pub async fn install_voice_model(
     if cancellation.is_cancelled() {
         return Err(VoiceError::Cancelled);
     }
-    fs::write(staging.path().join("NOTICE.txt"), ATTRIBUTION)?;
     promote_verified_model(staging.path(), &destination, &voice_root)
 }
 
