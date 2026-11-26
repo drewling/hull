@@ -363,6 +363,110 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Exercises a create and subsequent edit through the mounted editor."
+)]
+async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_core::{ProjectId, SeatId};
+    use hull_runtime::{Runtime, Store};
+    use std::collections::HashMap;
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().expect("test directory");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let artifact_root = root.path().join("artifacts");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("routines.sqlite")).expect("store"),
+        artifact_root.clone(),
+        vec![],
+        vec![],
+    )
+    .expect("runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("executor");
+    executor
+        .block_on(runtime.create_project(project, "Scratch".to_owned(), root.path().to_owned()))
+        .expect("project");
+    executor
+        .block_on(runtime.create_seat(project, seat, "Worker".to_owned(), "worker".to_owned()))
+        .expect("seat");
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Scratch",
+    );
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        super::RoutinesView::new(
+            data,
+            HashMap::from([(seat, "Worker".to_owned())]),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    wait_for_routine_view_idle(window, &view).await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(None, window, cx);
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Daily check", window, cx));
+            view.instruction_input.update(cx, |input, cx| {
+                input.set_value("Original instruction", window, cx)
+            });
+            view.time_input
+                .update(cx, |input, cx| input.set_value("09:00", window, cx));
+            view.weekly = Some(false);
+            view.begin_save(window, cx);
+            view.instruction_input.update(cx, |input, cx| {
+                input.set_value("Updated instruction", window, cx)
+            });
+        })
+    });
+    wait_for_routine_view_idle(window, &view).await;
+    let routine = window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.editor_open,
+            "newer instruction must remain available for explicit Save"
+        );
+        assert_eq!(
+            view.instruction_input.read(cx).value(),
+            "Updated instruction"
+        );
+        view.state.rows.first().expect("created routine").id
+    });
+    window.update(|window, cx| view.update(cx, |view, cx| view.begin_save(window, cx)));
+    wait_for_routine_view_idle(window, &view).await;
+    let saved = executor
+        .block_on(runtime.routine(project, routine))
+        .expect("lookup")
+        .expect("same routine")
+        .definition;
+    assert_eq!(
+        saved.revision,
+        hull_core::RoutineRevision::FIRST
+            .next()
+            .expect("next revision")
+    );
+    let bytes = std::fs::read_to_string(artifact_root.join(saved.work.payload.path.as_str()))
+        .expect("saved input");
+    assert!(bytes.contains("Updated instruction"));
+    let routines = executor
+        .block_on(runtime.list_routines(project, 0, 10))
+        .expect("routines");
+    assert_eq!(routines.routines.len(), 1);
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Exercises the real mounted Routines edit conflict through refresh and draft review."
 )]
 async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
