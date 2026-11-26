@@ -1,4 +1,4 @@
-use super::team_composition::valid_team_text;
+use super::valid_team_text;
 use super::{
     ContentHash, MissionId, ProjectId, ProjectRelativePath, SeatId, SliceId, Store, StoreError,
     Timestamp, normalize_project_name, parse_id,
