@@ -216,8 +216,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - P3-23 proposed, page 02: Rebuilt 4294967406; Picker loaded 30064771989, dark 30064771922, empty search 30064771863, keyboard focus 30064771803, selected and pending 30064771740, discovery failed 30064771665, not connected 30064771606, loading 30064771239, long list 30064772086; /skill list 30064772278, filtered 30064772359, no match 30064772437, inserted 30064772512, dark 30064772541; page 00 Dropdown 64424519432, Dropdown / Option 64424515401.
 - P3-24 approved (thread 55834574917), page 01: Transcript views 60129542594; page 00 Transcript / Tool activity 64424511008 (Running 64424510987, Collapsed 64424510994, Expanded 64424511001). Proposed generic fallback: Working 64424518431, Progress / Hull spinner 64424518416, page 01 working between actions 64424518445. Obsolete, never build: the hidden compaction summary 60129542613 and its toggle 60129542959 (owner direction 55834574860); the Compaction divider 60129542612 stays.
 
-**P3-03 Inline questions**: verify manual inline answering and continuation with a real model on a clean install in both Hull and project-seat chats (2 journeys); the shared view and scripted journeys exist, and Inbox remains the aggregate.
-
 **P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
 - Remaining: Match the 760 rail row scale and pitch and underlying Hull layout to live FigCraft; verify hover, focus, closed and wide states.
 
@@ -258,7 +256,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-34 Project results and evidence**: verify multiple named artifacts, conversation text, unsupported content, continuation and stale Retry in the native app against live FigCraft; preserve authorization and stale-response safety.
 
 **P3-36 App-wide polish through a few shared systems**, high, simplify, M-L
-- Remaining: Reproduce any visible expand or scroll jump on the newest main build and compare it with live FigCraft. Retain distinct GPUI scroll calls; do not add a shared layer without a reproduced defect.
+- Remaining: Use shared toasts for failures, errors and notifications; remove redundant error screens without losing explicit Retry, drafts or durable activity. Reproduce any visible expand or scroll jump on the newest main build and compare it with live FigCraft. Retain distinct GPUI scroll calls; do not add a shared layer without a reproduced defect.
 
 **P3-37 Seat identity and role instructions:** Let the creating agent choose a relevant icon from the approved seat catalog and a persistent role-specific system-prompt addendum. Keep first-message instructions separate and retain the existing icon fallback for seats without a selection. Show the seat's icon and tone in Inbox. Verify persistence and use on a later turn. (FigCraft thread 128849018897.)
 
