@@ -22,7 +22,7 @@ use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, LABEL_SIZE, META_SIZE, spacing,
 };
 
-const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 30.0;
+const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 28.0;
 const SIDEBAR_GROUP_PAD_X: f32 = 12.0;
 const SIDEBAR_SEAT_AVATAR_SIZE: f32 = 20.0;
 /// Where seat text and its status lines start, measured inside the inset row highlight.
@@ -248,7 +248,7 @@ impl Sidebar {
                     .h(px(PROJECT_LIST_ROW_HEIGHT))
                     .flex_1()
                     .min_w_0()
-                    .px(px(SIDEBAR_ROW_PAD_X))
+                    .px(px(SIDEBAR_ROW_PAD_X - spacing::XXXS / 2.0))
                     .text_size(px(BODY_SIZE))
                     .justify_start()
                     .focus_visible(crate::theme::inset_focus_ring(cx))
@@ -257,10 +257,10 @@ impl Sidebar {
                         h_flex()
                             .w_full()
                             .min_w_0()
-                            .gap(px(SIDEBAR_STATUS_GAP))
+                            .gap(px(SIDEBAR_STATUS_GAP + spacing::XXXS / 2.0))
                             .child(
                                 Icon::new(IconName::Folder)
-                                    .size(px(16.))
+                                    .size(px(crate::sidebar::SIDEBAR_NAV_ICON_SIZE))
                                     .text_color(theme.text_faint),
                             )
                             .child(
@@ -268,11 +268,7 @@ impl Sidebar {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .font_weight(if current {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
+                                    .font_weight(FontWeight::NORMAL)
                                     .child(project.name.clone())
                                     .when(!active, |name| name.text_color(theme.text_muted)),
                             )
@@ -281,7 +277,7 @@ impl Sidebar {
                                 |row, count| {
                                     row.child(
                                         div()
-                                            .text_size(px(LABEL_SIZE))
+                                            .text_size(px(META_SIZE))
                                             .text_color(theme.text_muted)
                                             .child(count.to_string()),
                                     )
@@ -328,13 +324,15 @@ fn project_header(
     h_flex()
         .group("projects-header")
         .w_full()
-        .h(px(spacing::LG))
+        .h(px(spacing::XL))
         .mt(px(spacing::XXS))
+        .mb(px(spacing::XXXS))
+        .pt(px(spacing::XS))
         .px(px(SIDEBAR_GROUP_PAD_X))
         .items_center()
         .justify_between()
         .text_size(px(LABEL_SIZE))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::NORMAL)
         .text_color(cx.hull_theme().text_faint)
         .child("PROJECTS")
         .when(!loading, |header| {
@@ -455,11 +453,7 @@ fn seat_row(
                     div()
                         .min_w_0()
                         .truncate()
-                        .font_weight(if selected {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
+                        .font_weight(FontWeight::NORMAL)
                         .child(seat.display_name.clone()),
                 )
                 .when_some(task, |line, task| {

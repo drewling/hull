@@ -106,7 +106,7 @@ fn hull_chat_button(
             .accessibility_label(label)
             .w_full()
             .h(px(PROJECT_LIST_ROW_HEIGHT))
-            .px(px(SIDEBAR_ROW_PAD_X))
+            .px(px(SIDEBAR_ROW_PAD_X - spacing::XXXS))
             .rounded(px(CONTROL_RADIUS))
             .child(
                 div()
@@ -151,7 +151,7 @@ pub(super) fn inbox_row(active: bool, count: InboxCountState, cx: &gpui::App) ->
         .h(px(SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
         .items_center()
-        .px(px(SIDEBAR_ROW_PAD_X))
+        .px(px(SIDEBAR_ROW_PAD_X - spacing::XXXS))
         .py_0()
         .rounded(px(CONTROL_RADIUS))
         .text_size(px(BODY_SIZE))
@@ -225,7 +225,7 @@ pub(super) fn settings_row(
     row.h(px(SIDEBAR_NAV_ROW_HEIGHT))
         .w_full()
         .items_center()
-        .px(px(SIDEBAR_ROW_PAD_X))
+        .px(px(SIDEBAR_ROW_PAD_X - spacing::XXXS))
         .rounded(px(CONTROL_RADIUS))
         .text_size(px(BODY_SIZE))
         .child(
