@@ -12,6 +12,7 @@ pub(super) struct ActiveRun {
     pub(super) hook_diagnostics: std::sync::Mutex<Vec<crate::hooks::HookDiagnostic>>,
     pub(super) provisional_events: Option<mpsc::Sender<crate::ProvisionalOutput>>,
     pub(super) live_response: Arc<std::sync::Mutex<Option<crate::ProvisionalOutput>>>,
+    pub(super) output_sequence: Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub(super) struct ActiveRunGuard {
