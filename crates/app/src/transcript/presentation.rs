@@ -844,7 +844,12 @@ fn render_message_row_labels(
         .child(
             div()
                 .text_size(px(crate::theme::TRANSCRIPT_SENDER_SIZE))
-                .font_weight(gpui::FontWeight::NORMAL)
+                .line_height(px(crate::theme::TRANSCRIPT_SENDER_LINE_HEIGHT))
+                .font_weight(if is_user {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
                 .text_color(if is_user {
                     theme.transcript_user
                 } else {
