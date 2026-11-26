@@ -190,6 +190,27 @@ impl Runtime {
         .await
     }
 
+    /// Counts decisions waiting on the user in the authorized scope.
+    /// # Errors
+    /// Returns an error if any inbox page cannot be read.
+    pub async fn decision_inbox_count(
+        &self,
+        context: &DecisionReadContext,
+    ) -> Result<usize, RuntimeError> {
+        let mut after_id = None;
+        let mut count = 0usize;
+        loop {
+            let page = self
+                .decision_inbox_page(context, DecisionInboxFilter::WaitingOnYou, after_id, 100)
+                .await?;
+            count = count.saturating_add(page.decisions.len());
+            after_id = page.next_after_id;
+            if after_id.is_none() {
+                return Ok(count);
+            }
+        }
+    }
+
     /// Reads the current decision and its recorded answer in a host-authorized project set.
     ///
     /// `Ok(None)` means the decision is missing or the project is outside the authorized set.
