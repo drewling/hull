@@ -27,7 +27,7 @@ Finish the exit boxes first, then reduce machinery under the kept features in pa
 
 **Also: code mode.** Add simple pi-rust-style code mode for tool and MCP calls through Hull's existing shared dispatch (P3-29). This is separate from MCP add/remove.
 
-**Then: UI matches FigCraft.** Complete the remaining section 3 visual journeys, shared motion and polish without adding unrequested states or review gates. In parallel, FigCraft and App take the owner-requested in-app file viewer (P3-38, live thread `128849023457`). Start with one read-only panel beside chat.
+**Then: UI matches FigCraft.** Complete the remaining section 3 visual journeys, shared motion and polish without adding unrequested states or review gates. In parallel, FigCraft and App take the owner-requested in-app file viewer (P3-38, live thread `128849023457`). Start with one read-only panel beside chat; add the simple project file tree from live thread `128849023459` as a follow-up in the same viewer.
 
 ## 1. Verdict
 
@@ -245,7 +245,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Use shared toasts for failures, errors and notifications; remove redundant error screens without losing explicit Retry, drafts or durable activity. Reproduce any visible expand or scroll jump on the newest main build and compare it with live FigCraft. Retain distinct GPUI scroll calls; do not add a shared layer without a reproduced defect. Revised FigCraft tabs and segmented controls require in-content native refractive glass; Inbox uses GPUI div/Button, while GPUI macOS window blur uses an `NSVisualEffectView` with `UnderWindowBackground` and `BehindWindow`. No in-content material seam exists; keep the current accessible surface without simulated refraction or a new native overlay.
 
 **P3-38 In-app file and Markdown viewer**, build, M
-- Open confirmed local file links in one read-only side panel that adapts chat without losing draft, scroll position or focus on return. Reuse existing Markdown, text and PNG/JPEG rendering. Show an explicit external-open option for unsupported files and one plain error with Retry for read failures. Preserve originating project context and existing authorization; do not prefetch remote content or change file-tool or MCP scope. Verify open, close, resize, missing file and unsupported states against live FigCraft.
+- Open confirmed local file links in one read-only side panel that adapts chat without losing draft, scroll position or focus on return. Reuse existing Markdown, text and PNG/JPEG rendering. Show an explicit external-open option for unsupported files and one plain error with Retry for read failures. Preserve originating project context and existing authorization; do not prefetch remote content or change file-tool or MCP scope. The project tree browses the current project and opens selected files in the same viewer; it adds no file management or tool access. Verify tree navigation, open, close, resize, missing file and unsupported states against live FigCraft.
 
 ## 4. What to keep
 
