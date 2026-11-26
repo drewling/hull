@@ -988,6 +988,81 @@ fn route_override_reason_is_preserved_in_event_history() {
 }
 
 #[test]
+fn answered_decision_retains_full_override_reason_after_reopen() {
+    let (directory, store, project, requester, task, item, owner) = setup();
+    let request = request(project, requester, task, item);
+    let decision = request.id;
+    let option = request.response_options[0].id;
+    let reason = format!("Before: {} end", "é".repeat(4_000));
+    store
+        .create_decision(CreateDecisionInput {
+            actor: Actor::Seat(requester),
+            owner,
+            request,
+        })
+        .unwrap();
+    store
+        .advance_decision_route(AdvanceDecisionRouteInput {
+            decision,
+            expected_revision: DecisionRevision::FIRST,
+            actor: Actor::User,
+            owner: None,
+            user_override_reason: Some(reason.clone()),
+        })
+        .unwrap();
+    let answer = DecisionAnswer {
+        decision,
+        command: CommandId::new(),
+        actor: Actor::User,
+        origin: hull_core::AnswerOrigin::Manual,
+        selected_option: option,
+        payload: DecisionResponsePayload::Choose {
+            value: DecisionValue::Text("keep".into()),
+        },
+        proposal: None,
+        note: Some("Keep this answer".into()),
+    };
+    store
+        .answer_decision(AnswerDecisionInput {
+            answer: answer.clone(),
+            owner: None,
+            continuation_wake: None,
+        })
+        .unwrap();
+    drop(store);
+    let reopened = Store::open(directory.path().join("decision.sqlite3")).unwrap();
+    let record = reopened
+        .get_decision(
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
+            decision,
+        )
+        .unwrap();
+    assert_eq!(record.answer, Some(answer));
+    assert!(record.overrides.iter().any(|entry| entry.reason == reason));
+    let first = reopened
+        .decision_history_page(&[project], false, Some(project), decision, None, 1)
+        .unwrap();
+    let second = reopened
+        .decision_history_page(
+            &[project],
+            false,
+            Some(project),
+            decision,
+            first.next_before_id,
+            1,
+        )
+        .unwrap();
+    let preview: String = reason.chars().take(512).collect();
+    assert!(
+        first
+            .items
+            .iter()
+            .chain(second.items.iter())
+            .any(|entry| entry.reason.as_deref() == Some(preview.as_str()))
+    );
+}
+
+#[test]
 fn inbox_pages_continue_after_the_last_decision_id() {
     let (_directory, store, project, requester, task, item, owner) = setup();
     for _ in 0..2 {
