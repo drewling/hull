@@ -1,4 +1,4 @@
-use crate::{ProjectId, RunId, SeatId, TaskId};
+use crate::{AttemptId, ProjectId, RunId, RunState, SeatId, TaskId};
 use serde::{Deserialize, Serialize};
 
 /// A run to admit. It starts at attempt 1 on the given route and model.
@@ -24,6 +24,18 @@ pub struct RunContext {
     pub run: RunId,
     pub owner: SeatId,
     pub target: RunTarget,
+}
+
+/// A durable run and its current execution state.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RunRecord {
+    pub context: RunContext,
+    pub state: RunState,
+    pub attempt: AttemptId,
+    pub route_id: String,
+    pub model: String,
+    pub error: Option<String>,
+    pub source_task_id: Option<TaskId>,
 }
 
 impl RunContext {
