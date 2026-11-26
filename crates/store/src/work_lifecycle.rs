@@ -15,7 +15,8 @@ impl Store {
             return Err(StoreError::WorkNotAuthorized);
         }
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let state: Option<(String, Option<String>)> = transaction
                 .query_row(
                     "SELECT state,accepted_at FROM tasks WHERE id=?1",
@@ -31,7 +32,7 @@ impl Store {
             }
             if accepted_at.is_none() {
                 transaction.execute(
-                    "UPDATE tasks SET accepted_at=?2 WHERE id=?1 AND accepted_at IS NULL AND state='completed'",
+                    "UPDATE tasks SET accepted_at=?2 WHERE id=?1",
                     params![task.to_string(), timestamp_text(Timestamp::now())],
                 )?;
             }
