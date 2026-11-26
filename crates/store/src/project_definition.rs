@@ -396,30 +396,39 @@ fn insert_definition(
         [],
         |row| row.get(0),
     )?;
-    insert_project(transaction, input, name, root, sort_order, now)?;
+    transaction.execute(
+        "INSERT INTO projects(id,name,created_at,root,sort_order,lead_state,lead_seat_id) VALUES(?1,?2,?3,?4,?5,'uninitialized',NULL)",
+        params![input.project.to_string(), name, super::seat_view::timestamp_text(now), root, sort_order],
+    )?;
     for seat in &input.seats {
         insert_definition_seat(transaction, input, seat, now)?;
     }
     for pod in &input.pods {
-        insert_definition_pod(transaction, input, pod, now)?;
+        transaction.execute(
+            "INSERT INTO pods(id,project_id,name,created_at) VALUES(?1,?2,?3,?4)",
+            params![
+                pod.id.to_string(),
+                input.project.to_string(),
+                pod.name,
+                super::seat_view::timestamp_text(now)
+            ],
+        )?;
+        for member in &pod.members {
+            transaction.execute(
+                "UPDATE seats SET pod_id=?2 WHERE id=?1",
+                params![member.to_string(), pod.id.to_string()],
+            )?;
+        }
     }
     for mission in &input.missions {
         insert_definition_mission(transaction, input, mission)?;
     }
-    designate_project_lead(transaction, input)
-}
-
-fn insert_project(
-    transaction: &Transaction<'_>,
-    input: &ImportProjectDefinition,
-    name: &str,
-    root: &str,
-    sort_order: i64,
-    now: Timestamp,
-) -> Result<(), StoreError> {
     transaction.execute(
-        "INSERT INTO projects(id,name,created_at,root,sort_order,lead_state,lead_seat_id) VALUES(?1,?2,?3,?4,?5,'uninitialized',NULL)",
-        params![input.project.to_string(), name, super::seat_view::timestamp_text(now), root, sort_order],
+        "UPDATE projects SET lead_state='designated',lead_seat_id=?2 WHERE id=?1",
+        params![
+            input.project.to_string(),
+            input.project_lead_seat_id.to_string()
+        ],
     )?;
     Ok(())
 }
@@ -457,30 +466,6 @@ fn insert_definition_seat(
         &seat.id.to_string(),
         &seat.instructions,
     )?;
-    Ok(())
-}
-
-fn insert_definition_pod(
-    transaction: &Transaction<'_>,
-    input: &ImportProjectDefinition,
-    pod: &ImportProjectDefinitionPod,
-    now: Timestamp,
-) -> Result<(), StoreError> {
-    transaction.execute(
-        "INSERT INTO pods(id,project_id,name,created_at) VALUES(?1,?2,?3,?4)",
-        params![
-            pod.id.to_string(),
-            input.project.to_string(),
-            pod.name,
-            super::seat_view::timestamp_text(now)
-        ],
-    )?;
-    for member in &pod.members {
-        transaction.execute(
-            "UPDATE seats SET pod_id=?2 WHERE id=?1",
-            params![member.to_string(), pod.id.to_string()],
-        )?;
-    }
     Ok(())
 }
 
@@ -526,21 +511,6 @@ fn insert_definition_mission(
             )?;
         }
     }
-    Ok(())
-}
-
-fn designate_project_lead(
-    transaction: &Transaction<'_>,
-    input: &ImportProjectDefinition,
-) -> Result<(), StoreError> {
-    transaction.execute(
-        "UPDATE projects SET lead_state='designated',lead_seat_id=?2 WHERE id=?1",
-        params![
-            input.project.to_string(),
-            input.project_lead_seat_id.to_string()
-        ],
-    )?;
-
     Ok(())
 }
 
