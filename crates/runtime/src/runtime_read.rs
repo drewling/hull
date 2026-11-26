@@ -327,16 +327,41 @@ impl Runtime {
         &self,
         context: &DecisionReadContext,
     ) -> Result<usize, RuntimeError> {
+        let (count, _) = self
+            .decision_inbox_summary(context, DecisionInboxFilter::WaitingOnYou, 0)
+            .await?;
+        Ok(count)
+    }
+
+    /// Counts matching decisions and retains whole pages until `retain_limit` rows are loaded
+    /// or the inbox is exhausted. A zero limit returns only the count.
+    ///
+    /// # Errors
+    /// Returns an error if any inbox page cannot be read.
+    pub async fn decision_inbox_summary(
+        &self,
+        context: &DecisionReadContext,
+        filter: DecisionInboxFilter,
+        retain_limit: usize,
+    ) -> Result<(usize, DecisionInboxPage), RuntimeError> {
         let mut after_id = None;
         let mut count = 0usize;
+        let mut retained = DecisionInboxPage {
+            decisions: Vec::new(),
+            next_after_id: None,
+        };
         loop {
             let page = self
-                .decision_inbox_page(context, DecisionInboxFilter::WaitingOnYou, after_id, 100)
+                .decision_inbox_page(context, filter, after_id, 100)
                 .await?;
             count = count.saturating_add(page.decisions.len());
             after_id = page.next_after_id;
+            if retained.decisions.len() < retain_limit {
+                retained.next_after_id = after_id;
+                retained.decisions.extend(page.decisions);
+            }
             if after_id.is_none() {
-                return Ok(count);
+                return Ok((count, retained));
             }
         }
     }
