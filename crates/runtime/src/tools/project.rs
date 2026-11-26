@@ -79,6 +79,22 @@ pub(super) fn rename_seat_schema() -> hull_core::ToolSchema {
     )
 }
 
+pub(super) fn create_slice_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.create_slice",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "mission_id": {"type": "string", "description": "ID of an existing mission in the current project."},
+                "name": {"type": "string", "minLength": 1}
+            },
+            "required": ["mission_id", "name"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 impl ToolRegistration {
     /// Registers a read-only file tool bound to one project root.
     #[must_use]
@@ -516,27 +532,6 @@ impl ToolRegistration {
         Self {
             backend: ToolBackend::ProjectCreateMission { project },
             schema,
-        }
-    }
-
-    /// Registers project-scoped slice creation.
-    #[must_use]
-    pub fn project_create_slice(project: ProjectId) -> Self {
-        Self {
-            backend: ToolBackend::ProjectCreateSlice { project },
-            schema: schema(
-                "project.create_slice",
-                serde_json::json!({
-                    "type": "object",
-                    "properties": {
-                        "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                        "mission_id": {"type": "string", "description": "ID of an existing mission in the current project."},
-                        "name": {"type": "string", "minLength": 1}
-                    },
-                    "required": ["mission_id", "name"],
-                    "additionalProperties": false
-                }),
-            ),
         }
     }
 }
