@@ -483,7 +483,6 @@ fn latest_terminal_run(
                 routine,
                 occurrence: occurrence.id,
                 task: occurrence.task.ok_or(StoreError::MalformedRecord)?,
-                run: occurrence.run.ok_or(StoreError::MalformedRecord)?,
                 state,
                 at,
             })

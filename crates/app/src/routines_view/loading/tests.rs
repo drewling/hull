@@ -23,7 +23,6 @@ fn context() -> (
         routine,
         occurrence: hull_core::OccurrenceId::new(),
         task,
-        run: hull_core::RunId::new(),
         state: hull_core::RoutineLastRunState::Ok,
         at: hull_core::Timestamp::now(),
     };
