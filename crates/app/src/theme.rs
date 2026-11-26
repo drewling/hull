@@ -2,6 +2,7 @@ use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*,
 
 pub(crate) const ERROR_TOAST_HEIGHT: f32 = 48.0;
 pub(crate) const ERROR_TOAST_WIDTH: f32 = 320.0;
+pub(crate) const ERROR_TOAST_RETRY_WIDTH: f32 = 68.0;
 pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
 pub(crate) const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 pub(crate) const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
@@ -352,7 +353,6 @@ pub(crate) const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
 pub(crate) const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_WIDTH: f32 = 280.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_HEIGHT: f32 = 314.0;
-pub(crate) const SETTINGS_DEFAULT_RETRY_WIDTH: f32 = 96.0;
 pub(crate) const PROVIDER_ADD_WIDTH: f32 = 120.0;
 pub(crate) const PROVIDER_MODEL_HEADING_SIZE: f32 = 14.0;
 pub(crate) const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
