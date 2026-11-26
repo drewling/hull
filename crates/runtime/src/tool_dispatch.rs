@@ -410,19 +410,14 @@ impl Runtime {
                 ),
             );
         }
-        if let Err(error) =
-            validate_tool_backend(&registration.backend, context, &call, targeted_project)
-        {
-            if matches!(error, RuntimeError::InvalidToolArguments) {
-                return not_dispatched(
-                    &call,
-                    ToolOutcome::Error {
-                        code: "invalid_tool_arguments".into(),
-                        message: "tool arguments are invalid; correct them and try again".into(),
-                    },
-                );
-            }
-            return Err(error);
+        if validate_tool_backend(&registration.backend, context, &call).is_err() {
+            return not_dispatched(
+                &call,
+                ToolOutcome::Error {
+                    code: "invalid_tool_arguments".into(),
+                    message: "tool arguments are invalid; correct them and try again".into(),
+                },
+            );
         }
         if cancellation.is_cancelled() {
             return not_dispatched(&call, ToolOutcome::Cancelled);
