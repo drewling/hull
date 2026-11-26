@@ -1,7 +1,6 @@
 mod mcp;
 mod validation;
 
-use super::bounded_process::{ProcessRunConfig, run_bounded_process_with_output};
 use super::project_shell::validate_project_shell_arguments;
 use super::{
     NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext, ToolFailure,
@@ -423,9 +422,7 @@ impl Runtime {
                     | "project.apply_patch"
             ) && matches!(
                 &registration.backend,
-                ToolBackend::Host(_)
-                    | ToolBackend::BuiltinWeb(_)
-                    | ToolBackend::BoundedProcess { .. }
+                ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_)
             ) {
                 None
             } else {
@@ -504,59 +501,6 @@ impl Runtime {
                 context,
                 &call,
                 cancellation,
-            )
-            .await
-        } else if let ToolBackend::BoundedProcess {
-            project,
-            root,
-            executable,
-            fixed_args,
-            timeout,
-            max_input_bytes,
-            max_output_bytes,
-        } = &registration.backend
-        {
-            let bounded_root = root.clone();
-            if !self
-                .blocking_call(move || Ok(hull_store::validate_project_root(&bounded_root).is_ok()))
-                .await?
-            {
-                return not_dispatched(&call, ToolOutcome::Error {
-                    code: "invalid_project_root".into(),
-                    message: "The registered process root has changed or is unavailable; no tool was run.".into(),
-                });
-            }
-            let Some(environment) = self.inner.shell_environment.as_ref() else {
-                return not_dispatched(
-                    &call,
-                    ToolOutcome::Error {
-                        code: "shell_environment_unavailable".into(),
-                        message: "Login shell environment is unavailable; command was not started."
-                            .into(),
-                    },
-                );
-            };
-            run_bounded_process_with_output(
-                ProcessRunConfig {
-                    authority: super::bounded_process::ProcessAuthority::Project(*project),
-                    root: root.clone(),
-                    executable: executable.clone(),
-                    fixed_args: fixed_args.clone(),
-                    stdin_data: Some(
-                        call.arguments()["input"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
-                    ),
-                    timeout: Some(*timeout),
-                    environment: environment.values.clone(),
-                    max_input_bytes: *max_input_bytes,
-                    max_output_bytes: *max_output_bytes,
-                    capture_error_output: false,
-                },
-                context,
-                cancellation,
-                None,
             )
             .await
         } else if let ToolBackend::Mcp {

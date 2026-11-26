@@ -617,6 +617,78 @@ impl RuntimeTool for UpdateInstructionsTool {
     }
 }
 
+struct BoundedProcessTool {
+    project: ProjectId,
+    root: PathBuf,
+    executable: PathBuf,
+    fixed_args: Arc<[String]>,
+    limits: ProcessLimits,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for BoundedProcessTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        context.project() == Some(self.project)
+            && call.arguments()["input"]
+                .as_str()
+                .is_some_and(|value| value.len() <= self.limits.max_input_bytes)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let root = self.root.clone();
+            if !context
+                .runtime
+                .blocking_call(move || Ok(hull_store::validate_project_root(&root).is_ok()))
+                .await
+                .map_err(|_| ToolFailure)?
+            {
+                return Ok(tool_error(
+                    "invalid_project_root",
+                    "The registered process root has changed or is unavailable; no tool was run.",
+                ));
+            }
+            let Some(environment) = context.runtime.inner.shell_environment.as_ref() else {
+                return Ok(tool_error(
+                    "shell_environment_unavailable",
+                    "Login shell environment is unavailable; command was not started.",
+                ));
+            };
+            Ok(crate::bounded_process::run_bounded_process_with_output(
+                crate::bounded_process::ProcessRunConfig {
+                    authority: crate::bounded_process::ProcessAuthority::Project(self.project),
+                    root: self.root.clone(),
+                    executable: self.executable.clone(),
+                    fixed_args: self.fixed_args.clone(),
+                    stdin_data: call.arguments()["input"].as_str().map(str::to_owned),
+                    timeout: Some(self.limits.timeout),
+                    environment: environment.values.clone(),
+                    max_input_bytes: self.limits.max_input_bytes,
+                    max_output_bytes: self.limits.max_output_bytes,
+                    capture_error_output: false,
+                },
+                &context.run,
+                cancellation,
+                None,
+            )
+            .await)
+        })
+    }
+}
+
 struct FileReadTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -1141,15 +1213,6 @@ pub(crate) enum ToolBackend {
     ProjectCreateSlice {
         project: ProjectId,
     },
-    BoundedProcess {
-        project: ProjectId,
-        root: PathBuf,
-        executable: PathBuf,
-        fixed_args: Arc<[String]>,
-        timeout: Duration,
-        max_input_bytes: usize,
-        max_output_bytes: usize,
-    },
     Mcp {
         project: ProjectId,
         session: Arc<McpSession>,
@@ -1187,7 +1250,6 @@ impl ToolRegistration {
             | ToolBackend::ProjectRenameSeat { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
-            | ToolBackend::BoundedProcess { project, .. }
             | ToolBackend::Mcp { project, .. } => Some(*project),
         }
     }
@@ -1386,22 +1448,18 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Ok(Self {
-            backend: ToolBackend::BoundedProcess {
-                project,
-                root,
-                executable,
-                fixed_args: fixed_args
-                    .into_iter()
-                    .map(|arg| String::from(arg.into_boxed_str()))
-                    .collect::<Vec<_>>()
-                    .into(),
-                timeout: limits.timeout,
-                max_input_bytes: limits.max_input_bytes,
-                max_output_bytes: limits.max_output_bytes,
-            },
+        Ok(Self::new(Arc::new(BoundedProcessTool {
+            project,
+            root,
+            executable,
+            fixed_args: fixed_args
+                .into_iter()
+                .map(|arg| String::from(arg.into_boxed_str()))
+                .collect::<Vec<_>>()
+                .into(),
+            limits,
             schema,
-        })
+        })))
     }
 
     #[must_use]
