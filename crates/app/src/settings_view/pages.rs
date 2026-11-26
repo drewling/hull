@@ -37,8 +37,8 @@ impl SettingsPage {
         Self::Shortcuts,
         Self::Voice,
         Self::Skills,
-        Self::Tools,
         Self::Mcp,
+        Self::Tools,
         Self::Appearance,
     ];
 

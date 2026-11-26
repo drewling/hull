@@ -30,29 +30,16 @@ pub(crate) struct CursorKeyFile {
 impl CursorKeyFile {
     /// Signs a task-result cursor payload with the per-database key.
     pub(crate) fn sign(&self, payload: &[u8]) -> Result<String, StoreError> {
-        self.sign_with_domain(TASK_RESULT_CURSOR_DOMAIN, payload)
-    }
-
-    /// Verifies a task-result cursor payload with the per-database key.
-    pub(crate) fn verify(&self, payload: &[u8], encoded_mac: &str) -> Result<(), StoreError> {
-        self.verify_with_domain(TASK_RESULT_CURSOR_DOMAIN, payload, encoded_mac)
-    }
-
-    fn sign_with_domain(&self, domain: &[u8], payload: &[u8]) -> Result<String, StoreError> {
         let key = self.load_or_create_key()?;
         let mut mac =
             CursorMac::new_from_slice(&key).map_err(|_| StoreError::CursorSigningUnavailable)?;
-        mac.update(domain);
+        mac.update(TASK_RESULT_CURSOR_DOMAIN);
         mac.update(payload);
         Ok(URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
     }
 
-    fn verify_with_domain(
-        &self,
-        domain: &[u8],
-        payload: &[u8],
-        encoded_mac: &str,
-    ) -> Result<(), StoreError> {
+    /// Verifies a task-result cursor payload with the per-database key.
+    pub(crate) fn verify(&self, payload: &[u8], encoded_mac: &str) -> Result<(), StoreError> {
         let key = self.load_or_create_key()?;
         let supplied = URL_SAFE_NO_PAD
             .decode(encoded_mac)
@@ -62,7 +49,7 @@ impl CursorKeyFile {
         }
         let mut mac =
             CursorMac::new_from_slice(&key).map_err(|_| StoreError::CursorSigningUnavailable)?;
-        mac.update(domain);
+        mac.update(TASK_RESULT_CURSOR_DOMAIN);
         mac.update(payload);
         mac.verify_slice(&supplied)
             .map_err(|_| StoreError::InvalidCursor)

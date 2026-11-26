@@ -109,11 +109,28 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(hull_runtime::host_provider_routes_path(root.path()), r#"{"default_route":"a","routes":[{"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","model":"model-a"},{"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","credential_route":"a","model":"model-b"}]}"#).unwrap();
-    let mut host =
-        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
-    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    let (root, _store, runtime, executor, project_data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (endpoint, server) =
+        model_list_server(1, r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#);
+    let config = serde_json::json!({"default_route":"a","routes":[
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"},
+        {"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-b"}
+    ]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
     wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
         view.provider_profiles.route_management.is_loaded()
     })
@@ -123,9 +140,75 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
         view.provider_profiles
             .model_page
             .as_ref()
+            .and_then(|route| view.provider_profiles.model_drafts.get(route))
             .is_some_and(|page| !page.loading)
     })
     .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model B");
+    wait_for_route_management_state(&mut window, &settings, "new default saves", |view| {
+        !view.provider_profiles.default_saving
+            && view
+                .provider_profiles
+                .data
+                .as_ref()
+                .and_then(|data| data.current_route_settings().ok())
+                .and_then(|settings| settings.default_route)
+                .is_some_and(|route| route.as_str() == "b")
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Model A");
+    click_label(&mut window, "Save");
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "old default can be deselected",
+        |view| {
+            view.provider_profiles
+                .data
+                .as_ref()
+                .and_then(|data| data.current_route_settings().ok())
+                .is_some_and(|settings| {
+                    settings
+                        .route_summaries
+                        .iter()
+                        .any(|route| route.id.as_str() == "a" && !route.enabled)
+                })
+        },
+    )
+    .await;
+    click_label(&mut window, "Model A");
+    click_label(&mut window, "Save");
+    wait_for_route_management_state(&mut window, &settings, "old default is reenabled", |view| {
+        view.provider_profiles
+            .data
+            .as_ref()
+            .and_then(|data| data.current_route_settings().ok())
+            .is_some_and(|settings| {
+                settings
+                    .route_summaries
+                    .iter()
+                    .any(|route| route.id.as_str() == "a" && route.enabled)
+            })
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Model B");
+    click_label(&mut window, "Model A");
+    wait_for_route_management_state(&mut window, &settings, "original default saves", |view| {
+        !view.provider_profiles.default_saving
+            && view
+                .provider_profiles
+                .data
+                .as_ref()
+                .and_then(|data| data.current_route_settings().ok())
+                .and_then(|settings| settings.default_route)
+                .is_some_and(|route| route.as_str() == "a")
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Model B");
     click_label(&mut window, "Save");
     wait_for_route_management_state(&mut window, &settings, "model selection saves", |view| {
@@ -149,7 +232,68 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     assert_eq!(routes.len(), 2);
     assert_eq!(routes[1]["id"], "b");
     assert_eq!(routes[1]["enabled"], false);
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    server.join().unwrap();
+}
+
+#[gpui::test]
+async fn failed_model_discovery_retries_from_the_toast(test_cx: &mut TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (root, _store, runtime, executor, project_data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (endpoint, server) = model_list_server(2, "invalid model response");
+    let config = serde_json::json!({"default_route":"a","routes":[
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+    ]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(3),
+        |snapshots| {
+            snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("Couldn’t load OpenAI-compatible 1 models.")
+            })
+        },
+    )
+    .await;
+    click_toast_retry(&mut window).await;
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "discovery retry completes",
+        |view| {
+            view.provider_profiles
+                .model_page
+                .as_ref()
+                .and_then(|route| view.provider_profiles.model_drafts.get(route))
+                .is_some_and(|page| !page.loading)
+        },
+    )
+    .await;
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Couldn’t load OpenAI-compatible 1 models.")
+    );
+    server.join().unwrap();
 }
 
 #[gpui::test]
@@ -158,18 +302,46 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
+    let (root, _store, runtime, executor, project_data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
     let route_path = hull_runtime::host_provider_routes_path(root.path());
-    let config = r#"{"default_route":"a","routes":[{"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","model":"model-a"},{"id":"a2","provider_id":"local-a2","provider":"chat_completions","preset":"lmstudio","credential_route":"a","model":"model-a2"},{"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","model":"model-b"},{"id":"b2","provider_id":"local-b2","provider":"chat_completions","preset":"lmstudio","credential_route":"b","model":"model-b2"}]}"#;
-    std::fs::write(&route_path, config).unwrap();
-    let mut host =
-        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
-    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    let (endpoint, server) = model_list_server(
+        2,
+        r#"{"data":[{"id":"model-a"},{"id":"model-a2"},{"id":"model-b"},{"id":"model-b2"}]}"#,
+    );
+    let config = serde_json::to_vec(&serde_json::json!({"default_route":"a","routes":[
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"},
+        {"id":"a2","provider_id":"local-a2","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-a2"},
+        {"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-b"},
+        {"id":"b2","provider_id":"local-b2","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"b","model":"model-b2"}
+    ]})).unwrap();
+    std::fs::write(&route_path, &config).unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
     wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
         view.provider_profiles.route_management.is_loaded()
     })
     .await;
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "provider A discovery finishes",
+        |view| {
+            view.provider_profiles
+                .model_drafts
+                .get(&hull_runtime::RouteId::from("a"))
+                .is_some_and(|page| !page.loading)
+        },
+    )
+    .await;
     click_label(&mut window, "Model A2");
     std::fs::remove_file(&route_path).unwrap();
     assert!(
@@ -180,8 +352,20 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
             .success()
     );
     click_label(&mut window, "Save");
-    click_label(&mut window, "Back to providers");
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Manage OpenAI-compatible 3 models");
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "provider B discovery finishes",
+        |view| {
+            view.provider_profiles
+                .model_drafts
+                .get(&hull_runtime::RouteId::from("b"))
+                .is_some_and(|page| !page.loading)
+        },
+    )
+    .await;
     assert!(
         rendered_labels(&mut window)
             .iter()
@@ -192,8 +376,9 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
             settings
                 .read(cx)
                 .provider_profiles
-                .model_save_retry
-                .is_none()
+                .model_drafts
+                .values()
+                .all(|page| !page.save_error)
         )
     });
     let pipe = route_path.clone();
@@ -203,7 +388,12 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
         &mut window,
         &settings,
         "first provider save fails after opening B",
-        |view| view.provider_profiles.model_save_retry.is_some(),
+        |view| {
+            view.provider_profiles
+                .model_drafts
+                .values()
+                .any(|page| page.save_error)
+        },
     )
     .await;
     writer.join().unwrap();
@@ -211,11 +401,46 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
     assert!(
         rendered_labels(&mut window)
             .iter()
-            .any(|label| label == "Retry")
+            .any(|label| label == "Couldn’t save OpenAI-compatible 1 models.")
     );
-    std::fs::write(&route_path, config).unwrap();
+    std::fs::write(&route_path, &config).unwrap();
     click_label(&mut window, "Model B2");
+    std::fs::write(&route_path, b"invalid provider config").unwrap();
     click_label(&mut window, "Save");
+    wait_for_route_management_state(&mut window, &settings, "both provider saves fail", |view| {
+        view.provider_profiles
+            .model_drafts
+            .values()
+            .filter(|page| page.save_error)
+            .count()
+            == 2
+    })
+    .await;
+    let labels = rendered_labels(&mut window);
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "Couldn’t save OpenAI-compatible 3 models.")
+    );
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label == "Couldn’t save OpenAI-compatible 1 models.")
+    );
+    std::fs::write(&route_path, &config).unwrap();
+    click_toast_retry(&mut window).await;
+    window.update(|_, cx| {
+        assert!(
+            !settings
+                .read(cx)
+                .provider_profiles
+                .model_drafts
+                .get(&hull_runtime::RouteId::from("b"))
+                .unwrap()
+                .save_error,
+            "B Retry starts B save"
+        )
+    });
     wait_for_route_management_state(&mut window, &settings, "second provider saves", |view| {
         view.provider_profiles
             .data
@@ -232,16 +457,19 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
     assert!(
         rendered_labels(&mut window)
             .iter()
-            .any(|label| label == "Retry")
+            .any(|label| label == "Couldn’t save OpenAI-compatible 1 models.")
     );
-    click_label(&mut window, "Back to providers");
-    click_label(&mut window, "Retry");
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_toast_retry(&mut window).await;
     wait_for_route_management_state(
         &mut window,
         &settings,
         "first provider retry succeeds",
         |view| {
-            view.provider_profiles.model_save_retry.is_none()
+            view.provider_profiles
+                .model_drafts
+                .values()
+                .all(|page| !page.save_error)
                 && view
                     .provider_profiles
                     .data
@@ -267,7 +495,7 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
         routes.iter().find(|route| route["id"] == "b2").unwrap()["enabled"],
         false
     );
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    server.join().unwrap();
 }
 
 #[gpui::test]
@@ -489,7 +717,8 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         "host startup leaves route setup explicit"
     );
     let data = host.data();
-    let (endpoint, server) = model_list_server();
+    let (endpoint, server) =
+        model_list_server(1, r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#);
     let (settings, mut window) = open_provider_settings(test_cx, data);
     assert!(
         route_path.exists(),
@@ -773,32 +1002,33 @@ fn append_openrouter_route(data_dir: &std::path::Path) {
     .expect("write test route");
 }
 
-fn model_list_server() -> (String, std::thread::JoinHandle<()>) {
+fn model_list_server(requests: usize, body: &'static str) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind local model endpoint");
     let endpoint = format!(
         "http://{}/v1",
         listener.local_addr().expect("endpoint address")
     );
     let server = std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().expect("preview request reaches server");
-        socket
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .expect("set local request timeout");
-        let mut request = Vec::new();
-        let mut buffer = [0; 1024];
-        loop {
-            let count = socket.read(&mut buffer).expect("read preview request");
-            assert_ne!(count, 0, "preview request ends before headers");
-            request.extend_from_slice(&buffer[..count]);
-            if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                break;
+        for _ in 0..requests {
+            let (mut socket, _) = listener.accept().expect("preview request reaches server");
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set local request timeout");
+            let mut request = Vec::new();
+            let mut buffer = [0; 1024];
+            loop {
+                let count = socket.read(&mut buffer).expect("read preview request");
+                assert_ne!(count, 0, "preview request ends before headers");
+                request.extend_from_slice(&buffer[..count]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
             }
-        }
-        assert!(String::from_utf8_lossy(&request).starts_with("GET /v1/models HTTP/1.1"));
-        let body = r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#;
-        write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+            assert!(String::from_utf8_lossy(&request).starts_with("GET /v1/models HTTP/1.1"));
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
             .expect("write model response");
-        socket.flush().expect("flush model response");
+            socket.flush().expect("flush model response");
+        }
     });
     (endpoint, server)
 }
@@ -811,6 +1041,22 @@ fn rendered_labels(window: &mut VisualTestContext) -> Vec<String> {
             .filter_map(|snapshot| snapshot.label().map(str::to_owned))
             .collect()
     })
+}
+
+async fn click_toast_retry(window: &mut VisualTestContext) {
+    let height = window.update(|window, _| window.bounds().size.height);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(3),
+        |snapshots| {
+            snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("Retry")
+                    && snapshot.bounds().origin.y + snapshot.bounds().size.height <= height
+            })
+        },
+    )
+    .await;
+    click_label(window, "Retry");
 }
 
 fn click_label(window: &mut VisualTestContext, label: &'static str) {
