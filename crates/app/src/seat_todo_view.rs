@@ -16,16 +16,20 @@ use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 use crate::{
     runtime_data::{RuntimeHostData, RuntimeProjectData},
     seat_view::SeatViewTarget,
-    theme::{
-        BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing,
-    },
+    theme::{BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing},
 };
 use paging::{TodoPlanLoadState, TodoPlanPages};
 
-const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 20.0;
+const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 19.0;
+const WORK_PLAN_HEADER_HEIGHT: f32 = 48.0;
+const WORK_PLAN_HEADER_TOP: f32 = 10.0;
+const WORK_PLAN_TITLE_LINE_HEIGHT: f32 = 16.0;
+const WORK_PLAN_COUNT_LINE_HEIGHT: f32 = 15.0;
+const WORK_PLAN_STATUS_LINE_HEIGHT: f32 = 13.0;
+const WORK_PLAN_TITLE_BOTTOM: f32 = 3.0;
 const TODO_PLAN_ITEM_HEIGHT: f32 = 40.0;
-const TODO_PLAN_ICON_COLUMN_WIDTH: f32 = 19.0;
-const TODO_PLAN_ICON_GAP: f32 = 5.0;
+const TODO_PLAN_ICON_COLUMN_WIDTH: f32 = 14.0;
+const TODO_PLAN_ICON_GAP: f32 = 10.0;
 const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 const WORK_PLAN_POPOVER_WIDTH: f32 = 272.0;
 const WORK_PLAN_PANEL_RADIUS: f32 = 12.0;
@@ -119,9 +123,9 @@ impl SeatTodoView {
             .w_full()
             .items_start()
             .justify_between()
+            .h(px(WORK_PLAN_HEADER_HEIGHT))
             .px(px(spacing::MD))
-            .pt(px(spacing::SM))
-            .pb(px(spacing::SM))
+            .pt(px(WORK_PLAN_HEADER_TOP))
             .border_b_1()
             .border_color(cx.hull_theme().border)
             .child(
@@ -132,6 +136,7 @@ impl SeatTodoView {
                         div()
                             .id("seat-work-plan-heading")
                             .text_size(px(BODY_SIZE))
+                            .line_height(px(WORK_PLAN_TITLE_LINE_HEIGHT))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(cx.hull_theme().text)
                             .child("Work plan")
@@ -148,6 +153,7 @@ impl SeatTodoView {
                             header.child(
                                 div()
                                     .text_size(px(META_SIZE))
+                                    .line_height(px(WORK_PLAN_COUNT_LINE_HEIGHT))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(cx.hull_theme().text_muted)
                                     .child(summary),
@@ -302,20 +308,20 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
     } else {
         match item.status {
             TodoStatus::Pending => Icon::new(IconName::Circle)
-                .size(px(ICON_SIZE_SM))
+                .size(px(INLINE_ICON_SIZE))
                 .text_color(theme.text_muted)
                 .into_any_element(),
             TodoStatus::InProgress => div()
-                .size(px(ICON_SIZE_SM))
+                .size(px(INLINE_ICON_SIZE))
                 .rounded_full()
                 .bg(theme.status_running)
                 .into_any_element(),
             TodoStatus::Completed => Icon::new(IconName::CircleCheck)
-                .size(px(ICON_SIZE_SM))
+                .size(px(INLINE_ICON_SIZE))
                 .text_color(theme.text_muted)
                 .into_any_element(),
             TodoStatus::Cancelled => Icon::new(IconName::CircleX)
-                .size(px(ICON_SIZE_SM))
+                .size(px(INLINE_ICON_SIZE))
                 .text_color(theme.text_faint)
                 .into_any_element(),
         }
@@ -337,24 +343,33 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
     } else {
         theme.text
     };
-    let mut details = div().flex_1().min_w_0().flex().flex_col().child(
-        div()
-            .id(format!("seat-plan-item-title-{}", item.id))
-            .w_full()
-            .min_h(px(TODO_PLAN_ITEM_ROW_HEIGHT))
-            .flex()
-            .items_center()
-            .text_size(px(BODY_SIZE))
-            .text_color(title_color)
-            .whitespace_normal()
-            .child(title.to_owned())
-            .test_support(),
-    );
+    let mut details = div()
+        .flex_1()
+        .min_w_0()
+        .pb(px(spacing::XS))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .id(format!("seat-plan-item-title-{}", item.id))
+                .w_full()
+                .min_h(px(TODO_PLAN_ITEM_ROW_HEIGHT))
+                .pb(px(WORK_PLAN_TITLE_BOTTOM))
+                .flex()
+                .items_start()
+                .text_size(px(BODY_SIZE))
+                .line_height(px(WORK_PLAN_TITLE_LINE_HEIGHT))
+                .text_color(title_color)
+                .whitespace_normal()
+                .child(title.to_owned())
+                .test_support(),
+        );
     details = details.child(
         div()
             .id(format!("seat-plan-item-status-{}", item.id))
             .w_full()
             .text_size(px(LABEL_SIZE))
+            .line_height(px(WORK_PLAN_STATUS_LINE_HEIGHT))
             .text_color(if item.blocked_reason.is_some() {
                 theme.status_waiting
             } else if item.status == TodoStatus::InProgress {
@@ -376,8 +391,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
         .child(
             div()
                 .w(px(TODO_PLAN_ICON_COLUMN_WIDTH))
-                .flex()
-                .justify_end()
+                .pt(px(spacing::XXXS))
                 .child(status_icon),
         )
         .child(details)
