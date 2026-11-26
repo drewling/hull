@@ -1,0 +1,153 @@
+use gpui::{App, PromptButton, PromptLevel, WeakEntity, Window};
+use std::{path::PathBuf, sync::Arc};
+
+use super::{TranscriptEvent, TranscriptView, without_control_and_bidi};
+
+pub(crate) fn suppress_image(_: &gpui::SharedUri) -> gpui::ImageSource {
+    gpui::ImageSource::Custom(Arc::new(|_, _| None))
+}
+
+#[derive(Debug, PartialEq)]
+enum LinkTarget {
+    File(PathBuf),
+    Web(String),
+}
+
+fn link_target(value: &str) -> Option<LinkTarget> {
+    if without_control_and_bidi(value) != value {
+        return None;
+    }
+    let value = value.trim();
+    if value.is_empty() || value.starts_with('#') {
+        return None;
+    }
+    match url::Url::parse(value) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") => Some(LinkTarget::Web(url.into())),
+        Ok(url) if url.scheme() == "file" && valid_escapes(value) => {
+            let path = url.to_file_path().ok()?;
+            let text = path.to_str()?;
+            (without_control_and_bidi(text) == text).then_some(LinkTarget::File(path))
+        }
+        Ok(_) => None,
+        Err(url::ParseError::RelativeUrlWithoutBase) if valid_escapes(value) => {
+            let decoded = percent_encoding::percent_decode_str(value)
+                .decode_utf8()
+                .ok()?;
+            (without_control_and_bidi(&decoded) == decoded)
+                .then(|| LinkTarget::File(PathBuf::from(decoded.as_ref())))
+        }
+        Err(_) => None,
+    }
+}
+
+fn valid_escapes(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.iter().enumerate().all(|(index, byte)| {
+        *byte != b'%'
+            || bytes
+                .get(index + 1..index + 3)
+                .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+    })
+}
+
+pub(crate) fn confirm_link(
+    weak: &WeakEntity<TranscriptView>,
+    value: &str,
+    base: Option<&std::path::Path>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(target) = link_target(value) else {
+        return;
+    };
+    let url = match target {
+        LinkTarget::File(path) => {
+            let path = if path.is_relative() {
+                base.map_or(path.clone(), |base| base.join(path))
+            } else {
+                path
+            };
+            // The transcript may have closed before the click.
+            weak.update(cx, |view, cx| {
+                cx.emit(TranscriptEvent::OpenFileRequested {
+                    target: view.target,
+                    path,
+                });
+            })
+            .ok();
+            return;
+        }
+        LinkTarget::Web(url) => url,
+    };
+    let response = window.prompt(
+        PromptLevel::Info,
+        "Open this link in your browser?",
+        Some(&url),
+        &[PromptButton::cancel("Cancel"), PromptButton::new("Open")],
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        if response.await == Ok(1) {
+            cx.update(|cx| cx.open_url(&url));
+        }
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LinkTarget, link_target, suppress_image};
+    use std::path::PathBuf;
+
+    #[test]
+    fn links_keep_local_paths_and_web_urls_but_reject_other_schemes() {
+        assert_eq!(
+            link_target("docs/readme.md"),
+            Some(LinkTarget::File(PathBuf::from("docs/readme.md")))
+        );
+        assert_eq!(
+            link_target("/tmp/readme.md"),
+            Some(LinkTarget::File(PathBuf::from("/tmp/readme.md")))
+        );
+        assert_eq!(
+            link_target("file:///tmp/a%20b.md"),
+            Some(LinkTarget::File(PathBuf::from("/tmp/a b.md")))
+        );
+        assert_eq!(
+            link_target("https://example.com/a"),
+            Some(LinkTarget::Web("https://example.com/a".into()))
+        );
+        assert_eq!(link_target("javascript:alert(1)"), None);
+        assert_eq!(link_target("#section"), None);
+    }
+
+    #[test]
+    fn markdown_image_sources_never_resolve_to_a_resource() {
+        for url in [
+            "https://example.com/image.png",
+            "file:///tmp/image.png",
+            "data:image/png;base64,AAAA",
+        ] {
+            assert!(matches!(
+                suppress_image(&url.into()),
+                gpui::ImageSource::Custom(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn local_link_rejects_controls_and_decodes_relative_paths() {
+        assert_eq!(link_target("file:///tmp/a%0Ab.md"), None);
+        assert_eq!(link_target("docs/a\u{202e}b.md"), None);
+        assert_eq!(link_target("docs/a%20b%0A.md"), None);
+        assert_eq!(link_target("docs/a%ZZ.md"), None);
+        assert_eq!(
+            link_target("docs/a%20b.md"),
+            Some(LinkTarget::File(PathBuf::from("docs/a b.md")))
+        );
+        assert_eq!(
+            link_target("../a%2Bb.md"),
+            Some(LinkTarget::File(PathBuf::from("../a+b.md")))
+        );
+    }
+}

@@ -161,10 +161,6 @@ async fn generation_records_the_resolved_route_and_model() {
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("scripted-route")),
-            route_source: Some(SourceRevision::new(
-                ProjectRelativePath::new("routes.toml").unwrap(),
-                ContentHash::sha256(b"refreshed route settings"),
-            )),
             configured_routes: vec![RouteId::from("scripted-route")],
             ..HostProviderRouteSettings::default()
         })

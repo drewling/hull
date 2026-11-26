@@ -77,7 +77,31 @@ impl ModelMenu {
         } else {
             MODEL_ROW_INSET_LEFT
         };
-        let tooltip = choice_accessible_label(choice, self.route_suffix(index).as_deref());
+        let route_suffix = self.route_suffix(index);
+        let tooltip = choice_accessible_label(choice, route_suffix.as_deref());
+        let heading = self.choices.get(..=index).and_then(|choices| {
+            choices
+                .iter()
+                .rev()
+                .find_map(|choice| choice.heading.as_deref())
+        });
+        let ordinal = route_suffix
+            .as_deref()
+            .and_then(|suffix| suffix.strip_prefix(" · OpenAI-compatible "))
+            .filter(|ordinal| {
+                heading == Some("OpenAI-compatible")
+                    && !ordinal.is_empty()
+                    && ordinal.bytes().all(|byte| byte.is_ascii_digit())
+            });
+        let label = ordinal.map_or_else(
+            || choice.label.clone(),
+            |ordinal| format!("{} · {ordinal}", choice.label),
+        );
+        let suffix = if ordinal.is_some() {
+            None
+        } else {
+            route_suffix
+        };
         div()
             .h(px(MODEL_ROW_HEIGHT))
             .w_full()
@@ -104,8 +128,8 @@ impl ModelMenu {
                     .inset(),
                 ])
             })
-            .child(model_choice_label(index, choice.label.clone(), tooltip))
-            .when_some(self.route_suffix(index), |row, suffix| {
+            .child(model_choice_label(index, label, tooltip))
+            .when_some(suffix, |row, suffix| {
                 row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
             })
             .children(choice.tags.iter().map(|tag| model_tag(tag, cx)))

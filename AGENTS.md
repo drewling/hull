@@ -24,9 +24,7 @@ Hull is a fast, light Rust + GPUI macOS app for running teams of AI agents on on
 
 ## Required commands
 
-- `cargo fmt --all`; `cargo clippy --workspace --all-targets -- -D warnings`.
-- `cargo nextest run -p <crate>` for each changed crate before pushing.
-- `scripts/check --fast` before pushing; CI runs `scripts/check` in full.
+- Run `scripts/pre-push` before pushing. CI runs Clippy, nextest and `scripts/check`.
 - Machine-specific target and sccache settings belong in `~/.cargo/config.toml`, never committed.
 - Tests and captures default to `--data-dir <scratch>`. Using the real data dir is fine when it helps.
 - Screenshots: `scripts/ui-capture/dev.sh shot <out-dir> <scenario> [light|dark]`. Do not commit them to git; attach them to the PR description or a PR comment when taken. Attaching is not required to merge.

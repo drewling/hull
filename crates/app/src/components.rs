@@ -9,11 +9,9 @@ pub(crate) const DIALOG_WIDTH: f32 = 420.0;
 
 mod copy_button;
 mod list_state;
-mod markdown;
 
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{empty_state, empty_state_note, error_state, loading_state};
-pub(crate) use markdown::markdown_text;
 
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
     div()

@@ -17,13 +17,10 @@ Finish the exit boxes first, then reduce machinery under the kept features in pa
 6. Tests: keep the ones that guard behaviour a plausible change could break; delete the ones that pin removed machinery in the same PR (P2-39). Add none for sign-in.
 7. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
 8. When an item is done, delete its entry from section 3 (Complete change list) in the same change, or right after as a docs edit straight to main. The list only holds open work.
-9. Pace: aim for about 30 small deleting PRs an hour across the team. Pure-deletion PRs (additions at most 15% of deletions) need no review; others need one verdict at their head from any other seat; trains run every 10 minutes.
 
 **First: finish exit boxes** in section 5, including real core-loop and microphone evidence where available.
 
 **Next: machinery reduction, in parallel.** Use families B and C in `~/.openrig/evidence/hull/OVERBUILT-MASTER-LIST.md` as the work list. Runtime owns C1-C5 (admission, run lifecycle, dual tool systems, single-flight and effect/reconciliation machinery); Store owns C6-C9 (CommandId/CAS, cursors, outbox/wake ledger and StoreError); App owns B-side code under seat, decisions, routines and provider views; Cleanup removes tests pinning deleted machinery and lowers ratchets. Check current main first, preserve every kept feature and its FigCraft appearance, remove code rather than adding gates, and report lines removed and ratchet impact in each PR.
-
-**Current-main premise check (25 Nov, 708cc3694):** `rg -o` across crates found 88 `begin_public_operation`, 208 `ToolBackend`, 398 `CommandId`, 318 `expected_revision`, 29 `snapshot_json`, 124 `wake_intents|occurrence_`, 7 `generation: u64|epoch: u64`, and 74 `unknown.outcome|reconcil` matches. These are occurrences, including tests, not proof that every match is unwanted. Away briefing cursor signing was removed in #3875; recheck each family before deletion.
 
 **Then: UI matches FigCraft.** Complete the remaining section 3 visual journeys, shared motion and polish without adding unrequested states or review gates. In parallel, FigCraft and App take the owner-requested in-app file viewer (P3-38, live thread `128849023457`). Start with one read-only panel beside chat; add the simple project file tree from live thread `128849023459` as a follow-up in the same viewer.
 
@@ -133,115 +130,48 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 
 ## 3. Complete change list
 
-Format for each item: **ID**, severity, kind, effort. Then the source findings it merges, the evidence, the fix, and its dependencies. Effort scale: S (hours to 1 day), M (2 to 4 days), L (1 to 2 weeks), XL (more than 2 weeks).
+### Near-term cuts
 
-### Phase 0: freeze, rules and cheap blockers
+- **P2-17 · Runtime:** Collapse redundant `generation_admission.rs` admission and project single-flight machinery. Preserve shutdown drain, rejection of late writes and one MCP child.
+- **P2-23 · Runtime:** Consolidate duplicate `tool_dispatch.rs` paths without weakening distinct Host, trusted BuiltinWeb or MCP checks. Keep web provenance, MCP project/session/catalog identity, hooks, targets, cancellation, read-before-edit and skill validation.
+- **P2-11 · Store + Runtime:** Collapse the occurrence/wake ledger and consumers into one Runtime scheduler with atomic due advancement. Preserve catch-up, DST skips and Run Now retry. Switching projects discards the save form and Retry, including before a RoutineId exists; the earlier save may still have landed.
+- **P2-09 · Store:** Simplify decision cursor state around `decision/commands.rs`; preserve manual answers, full override reasons, Away, drafts and transactional continuation.
+- **P2-16 · Store:** Remove demonstrably redundant CommandId and CAS checks, starting in `generation_admission.rs`. Preserve Run Now and decision Retry identity, edit and admission fences, pending sends, drafts and atomic writes.
+- **P2-44 · App/Cleanup:** Move only independent non-text shortcuts to GPUI actions. Leave RoutineEditor Escape in key-down handling because actions run before shell capture. Preserve overlay priority, editable shortcuts, ordinary editing and held-key suppression.
+- **P3-23 · Cleanup (picker), App (composer):** Collapse duplicate picker projections in `model_picker/choices.rs`. Preserve the selected provider/model route and cached rows during refresh; unify configured/discovered rows and match picker and slash-skill states to live FigCraft.
 
-Do these first. Most are small, and several stop real damage now.
+### Remaining harness and store work
 
-### Phase 1: delete dead, reversed and test-only code
+- **P1-07:** Remove or move `AppLaunch.fixture` and `AppShell.capture_mode`; retain mounted-shell behavior and deterministic stale-read race coverage.
+- **P2-10:** Delete only demonstrably redundant seat state work. Retain model/todo CAS and revision-bound cursors protecting concurrent edits, pending promotion and admission; preserve next-turn model changes and drafts.
+- **P2-14:** Move remaining orchestration and read admission from `crates/app/src/runtime_data` into Runtime.
+- **P2-15:** Hide `Store` and `StoreError` from the Runtime constructor, classifiers and fixtures only where a production replacement removes the dependency without shifting imports or adding a test-only builder. CLI `/init` already validates its project root locally (#4231).
+- **P2-20:** Consolidate StoreError variants with their callers; preserve public classifications.
+- **P2-24:** Move run lifecycle and request state (`RuntimeInner`, `GenerateInnerInput`) out of the facade while keeping one agent loop.
+- **P2-51:** Implement and verify Hull direct access to project-scoped MCP using existing project, session and root guards. Built-ins and cross-seat user skills are covered. Refusal-labelled bound-root MCP and the optional project-folder file-tool limit (#3283) are outside alpha.
+- **P2-53:** Address full-array rescans and unbounded single references in outcome evidence paging. Preserve authorization, continuation and explicit resource errors; do not restore the former 64 KiB declaration/finalization cap.
+- **P2-70:** Verify project-chat wake interruption without replay. Existing synthetic subprocess tests cover admitted routine and host-chat wakes, mid-tool kill, explicit continuation and answer Retry after reopen, but observe no replay only for a bounded time. Preserve Retry with the same CommandId; add no recovery machinery.
+- **P2-71:** Simplify team definitions and work admission. Preserve next-turn model behavior, stable IDs, project ownership, collision and active-work checks, and the team-file UX.
+- **P2-72:** Reduce remaining Inbox, Away, Learned and Routines ledger and cursor machinery through P2-09 and P2-11; preserve behavior and FigCraft.
+- **P2-73:** Finish unifying tools and run lifecycle across seats, chat, providers and composer; preserve FigCraft, edit/restore draft ordering, shutdown drain and MCP-child safety.
 
-These are small, low-risk PRs. Each one deletes its tests in the same PR.
+### Remaining app and design work
 
-**P1-07 Test-only seams:** Remove or move `AppLaunch.fixture` and `AppShell.capture_mode` without losing mounted-shell behavior coverage; retain deterministic stale-read race coverage.
+- **P2-43:** Move destination state into its view entities and stop mirroring sidebar state in `shell.rs`.
+- **P2-74:** Finish safe action migration for the palette and editable shortcuts. Match live FigCraft in-content glass where supported; pinned GPUI can only blur behind the window. Keep the opaque fallback for Reduce Transparency and Increase Contrast.
+- **P3-18:** Address only reproduced Welcome differences after #4397: [signed 760 dark comparison](https://github.com/tayoonabule/hull/pull/4397#issuecomment-7203396367) found a taller composer, broader resting glow, heavier placeholder/card text, tighter no-model chip and different rail glyphs. Check rail scale/pitch and Hull layout against FigCraft in light, wide, closed, hover, native focus and scroll states; do not redo the layout.
+- **P3-21:** Verify both composer focus treatments in native light and dark, including keyboard vs pointer and reduced motion. Use opaque blue/white Send with no simulated glass or halo; keep its inset keyboard ring, Disabled/Stop and separate composer focus. Compare #4414 on the signed merged build against live master `64424509657` (thread `128849023468`).
+- **P3-24:** Match the shared tool-activity line in streaming and expanded states, light and dark; verify redaction and reduced motion. Keep the Compaction divider, not the obsolete hidden summary or its toggle.
+- **P3-26:** Compare the shared seat breadcrumb and work-plan popover with all live FigCraft states at 1280 and 760.
+- **P3-27:** Simplify OAuth in `openai_siwc.rs` without changing provider behavior, losing credentials or automatically retrying sign-in.
+- **P3-28:** Complete the Settings model-list journey for configured OpenAI, Anthropic and OpenAI-compatible routes using one renderer and the shared latest-family filter.
+- **P3-30:** Verify native reduced motion at launch and on window activation; keep one shared timing set for transcript scrolling.
+- **P3-31:** Say “This file is sent to your provider and saved in this chat when you send.” for generic files (#4230 sends original bytes); leave image copy unchanged (FigCraft master `90194331586`, generic `90194331594`, image `562640717631`). Check draft restoration, unsupported files, provider errors and attachment states. PNG worked in native scratch Hull chat; verify JPEG independently with a real provider, since the prior JPEG shared the PNG conversation, and verify both formats in seat chat.
+- **P3-34:** Verify multiple named artifacts, conversation text, unsupported content, continuation and stale Retry in the native app against FigCraft. Preserve authorization and stale-response safety.
+- **P3-36:** Consolidate failures and notices into shared toasts; retain explicit Retry, drafts and durable activity. Reproduce expand/scroll jumps on newest main before changing them; keep distinct GPUI scroll calls absent a reproduced defect. Keep accessible tabs/segments without simulated refraction or a new native overlay where GPUI lacks in-content material.
+- **P3-38:** Use one read-only panel for confirmed local links and project-tree selections, reusing Markdown, text and PNG/JPEG. Preserve draft, scroll and return focus, originating project and authorization; no remote prefetch or expanded file-tool/MCP scope. Provide external open for unsupported files and plain Retry for read failures; no file management. Keep titlebar Folder; use Lucide `panel-left` (14 px in the existing 24 px control, selected styling unchanged) only for Show/Hide project files within the preview, with no layout or narrow behavior change. In Source view, use the tokenized line-number gutter (master `128849023514`): fixed horizontally, synced vertically with source. Center loading, read-error and unsupported groups within the reading area (live status frames starting at `562640741005`); preserve existing actions. Check tree navigation, open, close, resize and all three status groups in wide/narrow light/dark against live FigCraft (toggle master `562640739724`, thread `128849023465`; wide `562640739735`/`562640742293`, narrow `562640743557`/`562640746538`).
 
-### Phase 2: rewrite and collapse
-
-#### 2a. Store hot paths and store replacement
-
-**P2-09 Decisions:** Simplify remaining decision cursor machinery while preserving answers, full override reasons, Away, drafts and transactional continuation.
-
-**P2-10 Seat state:** Remove only demonstrated redundant work. Retain model and todo CAS and revision-bound cursors that protect concurrent edits, pending promotion and admission; preserve next-turn model behavior and draft safety.
-
-**P2-11 Routines:** Replace occurrence/wake ledger and multiple consumers with one Runtime scheduler and atomic due advancement, preserving catch-up and DST skips; 120 `wake_intents|occurrence_` references remain across crates. Follow up cross-project in-flight save: switching projects discards the form and retry, including the pre-RoutineId authoring stage; the prior save's outcome may be unknown.
-
-**P2-14 Intent-level Runtime API:** Move orchestration and read admission into Runtime; `crates/app/src/runtime_data` remains 10,598 Rust lines.
-
-**P2-15 Runtime facade:** The Runtime constructor, error classification and current fixtures still expose `Store` and `StoreError`. Keep those seams unless a production replacement removes the dependency without shifting imports or adding a test-only builder. CLI `/init` validates the project root locally (#4231).
-
-**P2-16 Command IDs and revisions:** Remove only demonstrably redundant IDs and revision CAS. Preserve Run Now and decision Retry identity, user-edit and admission fences, pending sends, drafts and atomic writes.
-
-**P2-17 Cancellation and shutdown:** Simplify 44 Runtime `begin_public_operation` occurrences and project single-flight while preserving shutdown drain, rejection of late writes and prevention of duplicate MCP children.
-
-**P2-20 StoreError:** Consolidate error variants alongside their callers while preserving public classifications; 66 variants remain.
-
-#### 2b. Harness engine
-
-**P2-23 One tool system:** Simplify the remaining `Host`, trusted `BuiltinWeb` and `Mcp` dispatch without weakening their distinct validation. Skill, file, process and team commands use host dispatch; preserve web provenance, MCP project/session/catalog identity, hooks, targets, cancellation, read-before-edit and skill validation.
-
-**P2-51 One seat kind and common tools:** Built-in catalog and shared user-skill cross-seat acceptance are covered. Hull direct access to project-scoped MCP remains unobserved and unimplemented; preserve project, session and root guards. Refusal-labelled bound-root MCP and the project-folder file-tool limit (#3283) are outside alpha scope.
-
-**P2-53 Work-size limits:** Outcome declarations and finalization no longer have the former 64 KiB cap. Outcome evidence paging retains only the requested page and one decoded reference, but scans the full array on each page and a single reference remains unbounded. Preserve authorization, continuation and explicit resource errors.
-
-**P2-24 One agent loop:** Move run lifecycle and request state out of the facade; `RuntimeInner` and `GenerateInnerInput` remain and `lib.rs` is 491 lines.
-
-#### 2c. Tests
-
-#### 2d. App architecture
-
-**P2-43 Shell becomes a thin Workspace with one Entity per destination, organised by feature**, high, split, XL
-- Remaining: Shell still owns destination and sidebar state: `shell.rs` is 732 lines; move remaining destination state into its views and stop mirroring sidebar state.
-
-**P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
-- Remaining: Migrate safe non-text keyboard handling to existing GPUI actions without changing editable shortcut precedence or ordinary text entry. GPUI keybinding actions do not expose held-key state, so retain key-down handling where held-key suppression is required.
-
-**P2-70 Interrupted runs:** Verify the remaining project-chat wake interruption path. Synthetic subprocess tests cover admitted routine and host-chat wakes, a mid-tool kill, explicit continuation and answer Retry after reopen; their no-replay observations are bounded, not long-term proof. Preserve explicit answer Retry with the same `CommandId`; add no recovery machinery.
-
-**P2-71 Missions, slices and pods:** Simplify team definitions and work admission where redundant. Team-file import still synchronizes current and pending seat models using revisions and active-work checks; preserve next-turn behavior, stable IDs, project ownership, collision checks and the team-file UX.
-
-**P2-72 Inbox, Away, Learned and Routines**: preserve the kept features and FigCraft while completing P2-09, P2-11 and P2-13; the remaining ledger and cursor machinery needs reduction.
-
-**P2-73 Seats, chat, providers, composer and tools**: preserve kept features and FigCraft while completing one tool system and run lifecycle; preserve edit-and-restore draft ordering, shutdown drain and MCP-child safety while simplifying the machinery.
-
-**P2-74 Command palette and editable shortcuts: keep, simplify, draw the palette**, medium, simplify, M
-- Remaining: Finish safe GPUI action migration and match the live FigCraft palette's in-content refractive glass, with opaque fallback for Reduce Transparency and Increase Contrast. Pinned GPUI exposes whole-window backdrop blur, not an in-content glass surface.
-
-### Phase 3: the UX core loop
-
-**Design source for P3-17, P3-18 and P3-20 to P3-24.** Use the live "Hull · Product design" document in FigCraft, saved by its host at `/Users/light/Documents/Hull-design/Hull · Product design.figcraft`. The following node IDs and tags are historical references from 2026-11-15, not a substitute for the current live frames or proof that code matches them.
-- P3-17 proposed, page 01: Sidebar parts and states 34359738369 (Rail buttons 34359738447, focus 34359738454); Shell collapsed rail light 30064772799, dark 34359738487; Narrow 760 rail 30064772867, dark 34359738555; overlay 30064772933, dark 34359738621.
-- P3-18 proposed, page 01: Shell expanded light 30064772623, dark 30064772711, plus the P3-17 frames; Project switcher states 34359738745; Dropdown / Project examples 64424512447. Page 00: App shell / Titlebar 64424516218; generic Rail / Seat 64424526011 and Sidebar / Seat 64424526022 (proposed, thread 55834574921; thread 55834574922 is Send/Stop icon-link feedback, not seat approval). Seat icon catalog 60129542206 is approved (thread 55834574909). The overlay shadow numbers are not approved.
-- P3-20 approved (thread 55834574894), page 03: Providers 64424512529, connected 64424513912; Learned sample 64424512742, empty 64424513795, Reset confirmation 64424514016; Shortcuts 64424512955, interactions 64424512086; Voice 64424513168 (approved for the existing dictation controls only; the install card inside it is a later proposal); page 00 Settings / Sidebar 64424517601. Voice install (thread 55834574918; implemented in #3543): page 00 Settings / Voice model 64424520814 (Not installed 64424520798, Downloading 64424520815, Verifying 64424520831, Failed 64424520847, Installed 64424520863); page 03 light cards 64424520903, 64424520938, 64424520973, 64424521008, 64424521043 and dark card frames 64424520919, 64424520954, 64424520989, 64424521024, 64424521059 (cards only, not full dark Settings).
-- P3-21 approved (thread 55834574901), page 01: Hull chat light rest 64424514072, focused 64424514099; dark rest 64424514126, focused 64424514153; seat and lead keyboard focus 24 (composer 27) and 249 (composer 252). Other composer states, parity unknown: Empty 2, Provider not connected 46 (superseded by first-run recovery), Running (Stop) 72, Failed send 103, Schedule 128, Model changed 150, Dark Empty 227.
-- P3-22: welcome Shell expanded 30064772623 and 30064772711 is adopted in this audit.
-- P3-23 proposed, page 02: Rebuilt 4294967406; Picker loaded 30064771989, dark 30064771922, empty search 30064771863, keyboard focus 30064771803, selected and pending 30064771740, discovery failed 30064771665, not connected 30064771606, loading 30064771239, long list 30064772086; /skill list 30064772278, filtered 30064772359, no match 30064772437, inserted 30064772512, dark 30064772541; page 00 Dropdown 64424519432, Dropdown / Option 64424515401.
-- P3-24 approved (thread 55834574917), page 01: Transcript views 60129542594; page 00 Transcript / Tool activity 64424511008 (Running 64424510987, Collapsed 64424510994, Expanded 64424511001). Proposed generic fallback: Working 64424518431, Progress / Hull spinner 64424518416, page 01 working between actions 64424518445. Obsolete, never build: the hidden compaction summary 60129542613 and its toggle 60129542959 (owner direction 55834574860); the Compaction divider 60129542612 stays.
-
-**P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
-- Remaining: Match the 760 rail row scale and pitch and underlying Hull layout to live FigCraft; verify hover, focus, closed and wide states.
-
-**P3-21 Composer focus and glow states as approved**, medium, fix, S
-- Remaining: Verify the 2 composer focus treatments in native light and dark, including keyboard versus pointer focus and reduced-motion behavior.
-
-
-**P3-23 Composer menus: model picker and / skill list**, medium, fix, M
-- Remaining: Unify configured and discovered rows, keep cached models visible during refresh, and match picker and skill-list states to live FigCraft; `choices.rs`, `discovery.rs` and `menu.rs` total 1,653 lines including tests.
-
-**P3-24 Transcript activity line and approved states**, medium, fix, S-M
-- Remaining: Verify and match streaming and expanded tool-activity states in light and dark, including credential redaction and reduced motion; 1 shared tool-activity presentation path remains.
-
-**P3-26 Seat chat breadcrumb and work-plan bar replace the old header**, medium, build, M
-- Remaining: Compare the existing breadcrumb and work-plan popover against all live FigCraft states at 1280 and 760; 1 seat header implementation remains.
-
-**P3-27 Provider sign-in: simplify OAuth, learning from pi-rust and jcode**, high, simplify, M
-- Remaining: Simplify OAuth sign-in without changing provider behavior; `openai_siwc.rs` remains 773 lines. Preserve credentials and do not automatically repeat sign-in.
-
-**P3-28 Providers screen lists every model from Codex, Claude and any OpenAI-compatible provider**, medium, fix, S
-- Remaining: Complete the Settings provider model-list journey for configured OpenAI, Anthropic and OpenAI-compatible routes; 1 model-list renderer uses the shared latest filter.
-
-**P3-30 Shared interaction animation from one timing set**, medium, build, M
-- Remaining: Verify native reduced-motion behavior at launch and window activation; transcript scrolling uses the shared timing set.
-
-**P3-31 File/upload entry in the composer**, medium, build, M
-- Remaining: Verify JPEG independently with a real provider, PNG/JPEG in seat chat, and attachment states against FigCraft, including draft restoration, unsupported-file and provider errors. A valid PNG received a correct real-provider answer in native scratch Hull chat; the following JPEG shared that conversation, so its image-specific acceptance is unproven. One shared composer attachment tray exists.
-
-**P3-34 Project results and evidence**: verify multiple named artifacts, conversation text, unsupported content, continuation and stale Retry in the native app against live FigCraft; preserve authorization and stale-response safety.
-
-**P3-36 App-wide polish through a few shared systems**, high, simplify, M-L
-- Remaining: Use shared toasts for failures, errors and notifications; remove redundant error screens without losing explicit Retry, drafts or durable activity. Reproduce any visible expand or scroll jump on the newest main build and compare it with live FigCraft. Retain distinct GPUI scroll calls; do not add a shared layer without a reproduced defect. Revised FigCraft tabs and segmented controls require in-content native refractive glass; Inbox uses GPUI div/Button, while GPUI macOS window blur uses an `NSVisualEffectView` with `UnderWindowBackground` and `BehindWindow`. No in-content material seam exists; keep the current accessible surface without simulated refraction or a new native overlay.
-
-**P3-38 In-app file and Markdown viewer**, build, M
-- Open confirmed local file links in one read-only side panel that adapts chat without losing draft, scroll position or focus on return. Reuse existing Markdown, text and PNG/JPEG rendering. Show an explicit external-open option for unsupported files and one plain error with Retry for read failures. Preserve originating project context and existing authorization; do not prefetch remote content or change file-tool or MCP scope. The project tree browses the current project and opens selected files in the same viewer; it adds no file management or tool access. Verify tree navigation, open, close, resize, missing file and unsupported states against live FigCraft.
+> **FigCraft reference:** Use the live “Hull · Product design” document, saved at `/Users/light/Documents/Hull-design/Hull · Product design.figcraft`. The [historical frame, thread and approval index](https://github.com/tayoonabule/hull/blob/d30aacec55eb777f886ce0e04f267983b121517e/docs/alpha-audit.md#3-complete-change-list) covers the sidebar, shell, Settings, composer, menus and transcript. Those references are not a second work list or evidence of app parity.
 
 ## 4. What to keep
 
@@ -271,7 +201,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - The jiff bundled tz and the DST rules in DECISIONS.
 
 **App and UX**
-- Major surfaces already as Entities. gpui-component Input, Button, PopupMenu, Tooltip and Kbd. `components/markdown.rs` on TextView.
+- Major surfaces already as Entities. gpui-component Input, Button, PopupMenu, Tooltip and Kbd. Transcript and file viewer Markdown use `gpui_kit::base::text::TextView` directly.
 - `format.rs`, `list_nav`, `list_state`, `theme.rs` tokens with increase-contrast, the token ratchet, and the editable keymap feature.
 - tokio confined to one runtime thread bridged into GPUI. `panic_log.rs`.
 - Offscreen capture as an opt-in feature, `scripts/ui-capture/dev.sh`, and the `capture_seed` example.

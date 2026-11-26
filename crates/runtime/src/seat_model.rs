@@ -1,6 +1,6 @@
 use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use crate::{HostProviderRouteSettings, RouteRegistry, Runtime, RuntimeError};
-use hull_core::{ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SourceRevision};
+use hull_core::{ProjectId, SeatId, SeatModelRoute, SeatModelSelection};
 use hull_providers::{ModelListCompleteness, ProviderError, RouteId};
 use tokio_util::sync::CancellationToken;
 
@@ -48,7 +48,7 @@ pub struct SeatModelSelectionView {
     pub pending_route: Option<SeatModelRouteStatus>,
 }
 
-/// A catalog candidate and the exact configuration and seat revision on which it was offered.
+/// A catalog candidate and the seat revision on which it was offered.
 #[derive(Clone, Debug)]
 pub struct CatalogModelRequest {
     pub project: Option<ProjectId>,
@@ -56,7 +56,6 @@ pub struct CatalogModelRequest {
     pub expected_revision: u64,
     pub source_route: RouteId,
     pub model: String,
-    pub route_source: SourceRevision,
 }
 
 /// Hull's static model catalog for a provider; this is not account entitlement information.
@@ -127,29 +126,13 @@ impl Runtime {
     /// A failed selection can leave an unused route, but never automatically repeats a turn.
     ///
     /// # Errors
-    /// Returns an error if configuration changed, the base route is unavailable, or selection fails.
+    /// Returns an error if the base route is unavailable or selection fails.
     pub async fn request_catalog_model_change(
         &self,
         data_dir: &std::path::Path,
         request: CatalogModelRequest,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let registry = self.route_registry_snapshot()?;
-        let settings = registry
-            .host_settings
-            .as_ref()
-            .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
-        if settings.route_source.as_ref() != Some(&request.route_source) {
-            return Err(RuntimeError::SeatModelRouteUnavailable);
-        }
-        let source = settings
-            .route_summaries
-            .iter()
-            .find(|route| route.id == request.source_route)
-            .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
-        if source.oauth_provider.is_some() && !source.has_credential_metadata {
-            return Err(RuntimeError::SeatModelRouteUnavailable);
-        }
         let runtime = self.clone();
         let data_dir = data_dir.to_path_buf();
         let route = tokio::task::spawn_blocking(move || {
@@ -158,14 +141,10 @@ impl Runtime {
                 .provider_config_writes
                 .lock()
                 .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
-            let current = runtime.route_registry_snapshot()?;
-            let route_source =
-                revalidate_catalog_source(&registry, &current, &request.source_route)?;
             let route = crate::host_config::ensure_catalog_route(
                 &data_dir,
                 &request.source_route,
                 &request.model,
-                &route_source,
             )
             .map_err(|_| RuntimeError::SeatModelRouteUnavailable)?;
             runtime
@@ -280,45 +259,6 @@ impl Runtime {
             }
         }
     }
-}
-
-fn revalidate_catalog_source(
-    original: &RouteRegistry,
-    current: &RouteRegistry,
-    source: &RouteId,
-) -> Result<SourceRevision, RuntimeError> {
-    let old = original
-        .host_settings
-        .as_ref()
-        .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
-    let new = current
-        .host_settings
-        .as_ref()
-        .ok_or(RuntimeError::SeatModelRouteUnavailable)?;
-    let summary = |settings: &HostProviderRouteSettings| {
-        settings
-            .route_summaries
-            .iter()
-            .find(|route| &route.id == source)
-            .cloned()
-    };
-    let defaults = |settings: &HostProviderRouteSettings| {
-        settings
-            .request_defaults
-            .iter()
-            .find(|(id, _)| id == source)
-            .cloned()
-    };
-    if !original.routes.contains_key(source)
-        || original.routes.get(source) != current.routes.get(source)
-        || summary(old) != summary(new)
-        || defaults(old) != defaults(new)
-    {
-        return Err(RuntimeError::SeatModelRouteUnavailable);
-    }
-    new.route_source
-        .clone()
-        .ok_or(RuntimeError::SeatModelRouteUnavailable)
 }
 
 pub(crate) fn admission_target(selection: &SeatModelSelection) -> (Option<&SeatModelRoute>, bool) {
