@@ -103,7 +103,7 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
         ..HostProviderRouteSettings::default()
     };
     let route_names = route_display_names(&settings);
-    let offered = discovered_choices(
+    let (offered, _) = discovered_choices(
         &settings,
         &[
             (route_id.clone(), "gpt-offered".to_owned()),
@@ -139,6 +139,7 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
             None,
             &route_names,
         )
+        .0
         .is_empty()
     );
 }
