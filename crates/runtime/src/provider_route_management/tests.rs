@@ -81,7 +81,6 @@ async fn provider_route_snapshot_keeps_ids_and_endpoints_opaque() {
     let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
 
     assert_eq!(snapshot.routes.len(), 1);
-    assert!(snapshot.revision.is_some());
     let route = snapshot.routes.first().expect("one configured route");
     assert_eq!(route.provider_name, "OpenAI");
     assert_eq!(route.display_name, "OpenAI 1");
@@ -153,7 +152,6 @@ async fn add_provider_route_does_not_create_a_missing_route_file() {
     let runtime = new_runtime(data_dir);
     let snapshot = runtime.provider_route_snapshot(data_dir).unwrap();
     assert!(snapshot.routes.is_empty());
-    assert!(snapshot.revision.is_none());
     assert!(!path.exists());
 
     let draft = preview_keyless_compatible_route(&runtime).await;
@@ -307,7 +305,7 @@ fn route_add_clears_api_key_after_a_real_definitive_file_write_failure() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path();
     crate::initialize_host_provider_routes(data_dir).unwrap();
-    let (_file, document, _source_revision) = read_host_provider_route_document(data_dir)
+    let (_file, document) = read_host_provider_route_document(data_dir)
         .unwrap()
         .unwrap();
     let draft = ProviderRouteDraftHandle {
