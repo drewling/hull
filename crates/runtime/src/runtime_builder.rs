@@ -30,6 +30,21 @@ fn ensure_project_tool_names_do_not_collide(
 }
 
 impl Runtime {
+    /// Opens local data without initializing providers, MCP servers or tools.
+    /// Call [`Self::pin_project_roots`] before accepting work on saved projects.
+    ///
+    /// # Errors
+    /// Returns an error if the Store cannot be opened.
+    pub async fn open_local(data_dir: &std::path::Path) -> Result<Self, RuntimeError> {
+        let data_dir = data_dir.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let store = Store::open(data_dir.join("hull.sqlite"))?;
+            Self::new(store, data_dir.join("artifacts"), Vec::new(), Vec::new())
+        })
+        .await
+        .map_err(RuntimeError::StoreWorkerFailedCause)?
+    }
+
     /// Constructs a Runtime over a real Store, approved routes, provider adapters and artifact root.
     ///
     /// Duplicate route IDs or provider IDs are rejected. The artifact root is owned by the caller
