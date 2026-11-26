@@ -49,6 +49,16 @@ fn insert_seat(
     }
     validate_seat_identity(&icon, &role_prompt)?;
     validate_project_exists(transaction, project)?;
+    if let Some(pod) = pod {
+        let valid: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pods WHERE id=?1 AND project_id=?2)",
+            params![pod.to_string(), project.to_string()],
+            |row| row.get(0),
+        )?;
+        if !valid {
+            return Err(StoreError::PodNotFound);
+        }
+    }
     let seat_exists: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
         [seat.to_string()],
@@ -144,27 +154,23 @@ impl Store {
                 input.actor,
                 Some((work.run, work.owner)),
             )?;
-            crate::work_for_run_owner::validate_work_execution_input(work)?;
             if work.work.scope.project() != input.project || work.work.owner != input.seat {
                 return Err(StoreError::InvalidWorkExecutionInput);
             }
+            crate::work_creation::validate_task_input_artifact(input.project, &work.execution_input)?;
             crate::validate_scope_parents(&transaction, &work.work.scope)?;
-            if let Some(pod) = pod {
-                let valid: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM pods WHERE id=?1 AND project_id=?2)",
-                    params![pod.to_string(), input.project.to_string()],
-                    |row| row.get(0),
-                )?;
-                if !valid {
-                    return Err(StoreError::PodNotFound);
-                }
-            }
             insert_seat(&transaction, input, pod)?;
-            crate::work_for_run_owner::insert_run_owner_work_rows(
-                &transaction,
-                &work.work,
-                &work.execution_input,
-                work.wake,
+            let first = &work.work;
+            transaction.execute(
+                "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,execution_input_revision,execution_input_json)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,?9)",
+                params![first.task.to_string(), first.scope.project().to_string(), first.title, first.owner.to_string(),
+                    first.scope.mission().map(|id| id.to_string()), first.scope.slice().map(|id| id.to_string()),
+                    first.outcome, first.done_condition, serde_json::to_string(&work.execution_input)?],
+            )?;
+            transaction.execute(
+                "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
+                params![work.wake.to_string(), first.scope.project().to_string(), first.task.to_string(), first.owner.to_string()],
             )?;
             transaction.commit()?;
             Ok(())

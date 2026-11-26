@@ -49,7 +49,6 @@ mod wake_commands;
 mod wake_queries;
 mod work_activity;
 mod work_creation;
-mod work_for_run_owner;
 mod work_lifecycle;
 mod work_outcome;
 mod work_snapshot;

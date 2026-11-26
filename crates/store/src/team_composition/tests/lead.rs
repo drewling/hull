@@ -263,33 +263,22 @@ fn live_run_cannot_change_roster_in_an_archived_target() {
 #[test]
 fn live_run_cannot_delegate_work_to_an_archived_target() {
     let f = archived_target();
-    let task = hull_core::TaskId::new();
-    let wake = hull_core::WakeId::new();
-    let input = hull_core::CreateProjectLeadWorkInput {
-        work: hull_core::CreateWorkInput {
-            task,
-            scope: Scope::of_project(f.target),
-            title: "First instructions".into(),
-            outcome: "Do the work".into(),
-            done_condition: "Done".into(),
-            owner: f.worker,
-        },
-        execution_input: hull_core::ArtifactRef {
-            path: hull_core::ProjectRelativePath::new(format!(
-                "{}/work-execution-inputs/{task}/input.json",
-                f.target
-            ))
-            .unwrap(),
-            content_hash: hull_core::ContentHash::sha256(b"instructions"),
-            media_type: Some("application/json".into()),
-            integrity_commitment: None,
-        },
-        run: f.run,
-        owner: f.owner,
-        wake,
+    let seat = SeatId::new();
+    let work = first_work(f.target, seat, f.run, f.owner);
+    let task = work.work.task;
+    let wake = work.wake;
+    let input = hull_core::CreateSeatInput {
+        project: f.target,
+        seat,
+        name: "New seat".into(),
+        role: "worker".into(),
+        icon: None,
+        role_prompt: None,
+        actor: Actor::Seat(f.owner),
+        initial_model: None,
     };
     assert!(matches!(
-        f.store.create_work_for_run_owner(&input),
+        f.store.create_seat_for_run(input, None, &work),
         Err(StoreError::ProjectArchived)
     ));
     f.store
@@ -360,15 +349,14 @@ fn seat_creation_requires_a_live_project_member_run() {
         actor: Actor::Seat(worker),
         initial_model: None,
     };
-    assert!(
-        store
-            .create_seat_for_run(
-                input.clone(),
-                None,
-                &first_work(project, new_seat, authority.run, lead)
-            )
-            .is_err()
-    );
+    assert!(matches!(
+        store.create_seat_for_run(
+            input.clone(),
+            None,
+            &first_work(project, new_seat, authority.run, lead)
+        ),
+        Err(StoreError::WrongOwner)
+    ));
     store
         .finish_run(authority.run, hull_core::RunState::Cancelled, worker, None)
         .unwrap();
@@ -444,6 +432,14 @@ fn seat_creation_requires_a_live_project_member_run() {
     let pod = create_test_pod(&store, project, worker, "Review");
     store.create_seat_for_run(input, Some(pod), &work).unwrap();
     assert_eq!(
+        store.task_execution_input(project, work.work.task).unwrap(),
+        Some(work.execution_input.clone())
+    );
+    let snapshot = store.work_snapshot(project, work.work.task, 8).unwrap();
+    assert_eq!(snapshot.owner, new_seat);
+    assert_eq!(snapshot.state, crate::TaskState::Pending);
+    assert_eq!(snapshot.execution_input.as_ref().unwrap().revision, 1);
+    assert_eq!(
         store
             .project_roster(project, 10)
             .unwrap()
@@ -496,6 +492,11 @@ fn seat_creation_requires_a_live_project_member_run() {
     );
     drop(store);
     let reopened = Store::open(directory.path().join("team.sqlite3")).unwrap();
+    let reopened_snapshot = reopened.work_snapshot(project, work.work.task, 8).unwrap();
+    assert_eq!(reopened_snapshot.title, snapshot.title);
+    assert_eq!(reopened_snapshot.execution_input, snapshot.execution_input);
+    assert_eq!(reopened_snapshot.owner, snapshot.owner);
+    assert_eq!(reopened_snapshot.state, snapshot.state);
     assert!(
         reopened
             .pending_wakes(project)

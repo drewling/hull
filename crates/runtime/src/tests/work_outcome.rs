@@ -401,9 +401,6 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         .seat
         .unwrap();
     let worker = SeatId::new();
-    store
-        .create_seat(project, worker, "Worker", "worker")
-        .unwrap();
     let source_task = TaskId::new();
     store
         .create_task(project, source_task, "Lead turn", lead)
@@ -431,21 +428,34 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         owner: worker,
     };
     store
-        .create_work_for_run_owner(&hull_core::CreateProjectLeadWorkInput {
-            work,
-            execution_input: ArtifactRef {
-                path: ProjectRelativePath::new(format!(
-                    "{project}/work-execution-inputs/{task}/input.json"
-                ))
-                .unwrap(),
-                content_hash: ContentHash::sha256(b"lead-authored input"),
-                media_type: Some("application/json".into()),
-                integrity_commitment: None,
+        .create_seat_for_run(
+            hull_core::CreateSeatInput {
+                project,
+                seat: worker,
+                name: "Worker".into(),
+                role: "worker".into(),
+                icon: None,
+                role_prompt: None,
+                actor: Actor::Seat(lead),
+                initial_model: None,
             },
-            run,
-            owner: lead,
-            wake: hull_core::WakeId::new(),
-        })
+            None,
+            &hull_core::CreateProjectLeadWorkInput {
+                work,
+                execution_input: ArtifactRef {
+                    path: ProjectRelativePath::new(format!(
+                        "{project}/work-execution-inputs/{task}/input.json"
+                    ))
+                    .unwrap(),
+                    content_hash: ContentHash::sha256(b"lead-authored input"),
+                    media_type: Some("application/json".into()),
+                    integrity_commitment: None,
+                },
+                run,
+                owner: lead,
+                wake: hull_core::WakeId::new(),
+            },
+        )
         .unwrap();
     store
         .finish_run(run, RunState::Completed, lead, None)
