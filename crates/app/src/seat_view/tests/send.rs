@@ -1562,6 +1562,21 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
             && view.attachment.as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()))
     }).await;
 
+    let too_large = fixture.root.path().join("large.weird");
+    std::fs::write(&too_large, vec![0xff; 5 * 1024 * 1024 + 1]).unwrap();
+    select_attachment_path(window, Some(too_large));
+    window
+        .condition(&view, |view, _| {
+            view.attachment_error.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.attachment_error.as_deref(), Some("File exceeds 5 MiB. Choose a smaller file."));
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
+        assert_eq!(view.editor.read(cx).value(), "Review this file");
+    });
+
     let unreadable_path = fixture.root.path().join("directory.txt");
     std::fs::create_dir(&unreadable_path).unwrap();
     select_attachment_path(window, Some(unreadable_path));
