@@ -259,14 +259,17 @@ impl Store {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
             let project_id = input.project.to_string();
-            let seat_project: Option<String> = transaction
+            let seat: Option<(String, Option<String>)> = transaction
                 .query_row(
-                    "SELECT project_id FROM seats WHERE id=?1",
+                    "SELECT project_id,pod_id FROM seats WHERE id=?1",
                     [input.seat.to_string()],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            if seat_project.as_deref() != Some(project_id.as_str()) {
+            let Some((seat_project, current_pod)) = seat else {
+                return Err(StoreError::SeatNotFound);
+            };
+            if seat_project != project_id {
                 return Err(StoreError::SeatNotFound);
             }
             if let Some(pod) = input.pod {
@@ -281,11 +284,6 @@ impl Store {
                     return Err(StoreError::PodNotFound);
                 }
             }
-            let current_pod: Option<String> = transaction.query_row(
-                "SELECT pod_id FROM seats WHERE id=?1 AND project_id=?2",
-                params![input.seat.to_string(), input.project.to_string()],
-                |row| row.get(0),
-            )?;
             let new_pod = input.pod.map(|pod| pod.to_string());
             if current_pod == new_pod {
                 transaction.commit()?;
