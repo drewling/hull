@@ -733,11 +733,20 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
 }
 
 #[tokio::test]
+async fn portable_lead_instruction_update_persists_pinned_source() {
+    portable_lead_instruction_update(false).await;
+}
+
+#[tokio::test]
+async fn portable_lead_instruction_update_preserves_external_edit_after_read() {
+    portable_lead_instruction_update(true).await;
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "The public test covers import, read, update, and the committed tool result together."
 )]
-async fn portable_lead_instruction_update_persists_pinned_source() {
+async fn portable_lead_instruction_update(change_after_read: bool) {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     fs::create_dir_all(project_root.join(".hull")).unwrap();
@@ -750,19 +759,24 @@ async fn portable_lead_instruction_update_persists_pinned_source() {
     fs::write(project_root.join(".hull/project.json"), manifest).unwrap();
     let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let observer = store.clone();
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "read",
-            "project.read_file",
-            serde_json::json!({"path":"lead.md"}),
-        ),
-        tool_turn(
-            "update",
-            "project.update_lead_seat_instructions",
-            serde_json::json!({"instructions":"after instruction"}),
-        ),
-        text_turn("updated"),
-    ]));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "read",
+                "project.read_file",
+                serde_json::json!({"path":"lead.md"}),
+            ),
+            tool_turn(
+                "update",
+                "project.update_lead_seat_instructions",
+                serde_json::json!({"instructions":"after instruction"}),
+            ),
+            text_turn("updated"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
     let route_id = RouteId::from("qa-portable-route");
     let provider_id = ProviderId::from("qa-scripted-provider");
     let runtime = Runtime::new_with_tools(
@@ -792,35 +806,56 @@ async fn portable_lead_instruction_update_persists_pinned_source() {
         .await
         .unwrap();
     let run = RunId::new();
-    runtime
-        .generate(
-            lead,
-            hull_runtime::SeatMessageExecution {
-                run,
-                work: Some((Scope::new(project, None, None).unwrap(), task)),
-                route: route_id,
-                max_output_tokens: Some(64),
-            },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "update your instructions".into(),
-                }],
-            )],
-            None,
-        )
-        .await
-        .unwrap();
+    let generation = runtime.generate(
+        lead,
+        hull_runtime::SeatMessageExecution {
+            run,
+            work: Some((Scope::new(project, None, None).unwrap(), task)),
+            route: route_id,
+            max_output_tokens: Some(64),
+        },
+        vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "update your instructions".into(),
+            }],
+        )],
+        None,
+    );
+    let edit_between_rounds = async {
+        started.notified().await;
+        release.notify_one();
+        started.notified().await;
+        if change_after_read {
+            fs::write(project_root.join("lead.md"), "external instruction").unwrap();
+        }
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(generation, edit_between_rounds)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    let expected = if change_after_read {
+        "external instruction"
+    } else {
+        "after instruction"
+    };
     assert_eq!(
         fs::read_to_string(project_root.join("lead.md")).unwrap(),
-        "after instruction"
+        expected
     );
     let transcript = observer.transcripts_for_run(run).unwrap();
-    assert!(transcript.iter().any(|record| record.message.content().iter().any(|block| matches!(block,
-        ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
-            if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("updated lead seat instructions"))))
-    ))));
+    assert!(transcript.iter().any(|record| record.message.content().iter().any(|block| match block {
+        ContentBlock::ToolResult(result) if change_after_read => matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "source_revision_changed"),
+        ContentBlock::ToolResult(result) => matches!(result.outcome(), hull_core::ToolOutcome::Success { content }
+            if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("updated lead seat instructions")))),
+        _ => false,
+    })));
     assert_eq!(provider.request_count(), 3);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
