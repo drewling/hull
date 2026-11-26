@@ -5,7 +5,7 @@ mod tests;
 use gpui::Modifiers;
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
-fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
+pub(super) fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
     let shell = root.join("login-shell");
     std::fs::write(
         &shell,
@@ -853,7 +853,7 @@ fn assert_composer_focused(window: &mut gpui::VisualTestContext, message: &str) 
     });
 }
 
-fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {
+pub(super) fn scratch_launch(root: &Path, shell: &Path) -> crate::launch::AppLaunch {
     crate::launch::AppLaunch {
         data_dir: Some(root.to_owned()),
         shell_path: Some(shell.to_owned()),
