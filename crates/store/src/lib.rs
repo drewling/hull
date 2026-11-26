@@ -80,8 +80,7 @@ pub use project_paths::validate_project_root;
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
 pub use runs::NewRun;
 pub(crate) use runs::{
-    RUN_COLUMNS, load_run, load_run_context, parse_run, raw_run, validate_run_attempt_owner,
-    validate_run_owner,
+    RUN_COLUMNS, load_run, parse_run, raw_run, validate_run_attempt_owner, validate_run_owner,
 };
 pub use seat_model::SeatModelAdmission;
 pub use seat_view::active_work::{ActiveWorkSeat, ActiveWorkSeatSnapshot};
