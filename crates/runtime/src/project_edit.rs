@@ -8,7 +8,7 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     ops::Range,
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -143,20 +143,19 @@ pub(super) async fn edit(
     if raw_path.is_empty() || raw_path.as_bytes().contains(&0) {
         return error("invalid_path", "file path is invalid");
     }
-    match crate::project_root::file_tool_path_allowed(runtime, &root, Path::new(raw_path)).await {
-        Ok(true) => {}
-        Ok(false) => {
-            return ToolOutcome::Denied {
-                reason: "file path is outside the project folder".into(),
-            };
-        }
+    let limited_root = match runtime.project_file_tool_limit_enabled().await {
+        Ok(false) => None,
+        Ok(true) => match runtime.bound_project_root(project).await {
+            Ok(root) => Some(root),
+            Err(_) => return error("invalid_path", "The project folder is unavailable."),
+        },
         Err(_) => {
             return error(
                 "file_limit_unavailable",
                 "Could not check the file-tool limit. Retry.",
             );
         }
-    }
+    };
     let raw_path = raw_path.to_owned();
     let old_string = call.arguments()["old_string"].as_str().unwrap_or_default();
     let new_string = call.arguments()["new_string"].as_str().unwrap_or_default();
@@ -190,6 +189,14 @@ pub(super) async fn edit(
             );
         }
     };
+    if limited_root
+        .as_ref()
+        .is_some_and(|root| !target.absolute_path.starts_with(root.path()))
+    {
+        return ToolOutcome::Denied {
+            reason: "file path is outside the project folder".into(),
+        };
+    }
     if target.identity != read_receipt.identity {
         invalidate_read(runtime, project, run.owner, run.run, &raw_path);
         return error(
@@ -237,9 +244,11 @@ pub(super) async fn edit(
         let old_for_edit = old_string.to_owned();
         let new_for_edit = new_string.to_owned();
         let page_cancellation = cancellation.clone();
+        let page_root = limited_root.clone();
         let prepared = tokio::task::spawn_blocking(move || {
             replace_page_to_file(
                 &target_for_edit,
+                page_root.as_deref(),
                 offset,
                 &old_for_edit,
                 &new_for_edit,
@@ -274,8 +283,15 @@ pub(super) async fn edit(
             );
         }
         let path_for_read = target.absolute_path.clone();
+        let read_root = limited_root.clone();
         let Ok(Ok(current)) = tokio::task::spawn_blocking(move || {
-            crate::project_file_read::read_project_text_path(&path_for_read)
+            if let Some(root) = read_root {
+                crate::project_file_read::read_text(
+                    crate::project_file_read::open_target_in_project(&root, &path_for_read)?,
+                )
+            } else {
+                crate::project_file_read::read_project_text_path(&path_for_read)
+            }
         })
         .await
         else {
@@ -310,7 +326,13 @@ pub(super) async fn edit(
 
     invalidate_read(runtime, project, run.owner, run.run, &raw_path);
     match runtime
-        .write_project_file(target, Some(current_hash), Some(updated), cancellation)
+        .write_project_file(
+            target,
+            Some(current_hash),
+            Some(updated),
+            cancellation,
+            limited_root,
+        )
         .await
     {
         Ok(Some(_)) => crate::tools::tool_success(format!(
@@ -350,6 +372,7 @@ struct LineEndingCounts {
 
 fn replace_page_to_file(
     target: &ProjectMutationTarget,
+    root: Option<&crate::project_root::BoundProjectRoot>,
     offset: u64,
     old: &str,
     new: &str,
@@ -361,8 +384,11 @@ fn replace_page_to_file(
     }
     crate::project_file_write::verify_target_identity(target)
         .map_err(|_| PageEditError::Changed)?;
-    let mut source = crate::project_file_read::open_project_path(&target.absolute_path)
-        .map_err(|_| PageEditError::Io)?;
+    let mut source = match root {
+        Some(root) => crate::project_file_read::open_target_in_project(root, &target.absolute_path),
+        None => crate::project_file_read::open_project_path(&target.absolute_path),
+    }
+    .map_err(|_| PageEditError::Io)?;
     let before = source.metadata().map_err(|_| PageEditError::Io)?;
     let (observed_hash, source_endings, source_len) = scan_file(&mut source, cancellation)?;
     let after_scan = source.metadata().map_err(|_| PageEditError::Io)?;

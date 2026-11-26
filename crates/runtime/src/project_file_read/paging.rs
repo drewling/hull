@@ -1,9 +1,12 @@
 //! Bounded observed-version reads. These do not promise an atomic filesystem snapshot.
+#[cfg(test)]
 use super::open::open_path;
 use hull_core::{ContentHash, ToolOutcome};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{io::Read, path::Path};
+use std::io::Read;
+#[cfg(test)]
+use std::path::Path;
 use tokio_util::sync::CancellationToken;
 
 pub(super) const MAX_PAGE_BYTES: usize = 64 * 1024;
@@ -116,6 +119,7 @@ pub(super) struct PageRead {
     pub(super) end_offset: u64,
 }
 
+#[cfg(test)]
 pub(super) fn read(
     path: &Path,
     request: &Request,

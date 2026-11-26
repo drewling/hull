@@ -84,21 +84,6 @@ impl BoundProjectRoot {
     }
 }
 
-pub(crate) async fn file_tool_path_allowed(
-    runtime: &Runtime,
-    root: &Path,
-    path: &Path,
-) -> Result<bool, RuntimeError> {
-    if !runtime.project_file_tool_limit_enabled().await? {
-        return Ok(true);
-    }
-    let root = root.to_path_buf();
-    let path = path.to_path_buf();
-    runtime
-        .blocking_call(move || Ok(file_tool_path_within_root(&root, &path)))
-        .await
-}
-
 pub(crate) fn file_tool_path_within_root(root: &Path, path: &Path) -> bool {
     file_tool_resolved_path(root, path).is_some()
 }
@@ -138,6 +123,25 @@ mod file_tool_limit_tests {
     use super::file_tool_path_within_root;
     use std::os::unix::fs::symlink;
     use std::path::Path;
+
+    #[test]
+    fn bounded_new_parent_rejects_swapped_outside_symlink() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("inside")).unwrap();
+        let root = std::fs::canonicalize(root.path()).unwrap();
+        let target =
+            super::file_tool_resolved_path(&root, Path::new("inside/new/file.txt")).unwrap();
+        let relative = hull_core::ProjectRelativePath::new(
+            target.strip_prefix(&root).unwrap().to_str().unwrap(),
+        )
+        .unwrap();
+        let bound = super::BoundProjectRoot::open(root.clone()).unwrap();
+        std::fs::rename(root.join("inside"), root.join("moved")).unwrap();
+        symlink(outside.path(), root.join("inside")).unwrap();
+        assert!(bound.open_parent(&relative, true).is_err());
+        assert!(!outside.path().join("new").exists());
+    }
 
     #[test]
     fn canonical_existing_ancestor_must_remain_within_the_project() {

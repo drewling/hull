@@ -10,6 +10,7 @@ mod open;
 mod paging;
 pub use open::open as open_project_file;
 pub(crate) use open::open_path as open_project_path;
+pub(crate) use open::open_target_in_project;
 
 // JSON can expand a control byte to six bytes. Keep inline text reads small enough for that
 // expansion plus the transcript Message/ToolResult wrapper to fit Store's 1 MiB page budget.
@@ -36,11 +37,11 @@ impl Runtime {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        if !crate::project_root::file_tool_path_allowed(self, &root, Path::new(&path)).await? {
-            return Ok(ToolOutcome::Denied {
-                reason: "file path is outside the project folder".into(),
-            });
-        }
+        let limited_root = if self.project_file_tool_limit_enabled().await? {
+            Some(self.bound_project_root(project).await?)
+        } else {
+            None
+        };
         let resolve_root = root.clone();
         let resolve_path = path.clone();
         let target = tokio::task::spawn_blocking(move || {
@@ -58,19 +59,43 @@ impl Runtime {
             .map(|target| target.absolute_path.clone())
             .unwrap_or_else(|| root.join(&path));
         let identity = target.map(|target| target.identity);
-        if ["offset", "max_bytes", "version"]
+        let request = if ["offset", "max_bytes", "version"]
             .iter()
             .any(|field| call.arguments().get(field).is_some())
         {
-            // A continuation replaces the prior receipt with authority for only this page.
             crate::project_edit::invalidate_read(self, project, context.owner, context.run, &path);
-            let request = match paging::Request::parse(call.arguments()) {
-                Ok(request) => request,
+            match paging::Request::parse(call.arguments()) {
+                Ok(request) => Some(request),
                 Err(error) => return Ok(error.outcome()),
+            }
+        } else {
+            None
+        };
+        let relative = if let Some(bound) = &limited_root {
+            let Some(relative) = resolved_path
+                .strip_prefix(bound.path())
+                .ok()
+                .and_then(Path::to_str)
+                .and_then(|path| ProjectRelativePath::new(path).ok())
+            else {
+                return Ok(ToolOutcome::Denied {
+                    reason: "file path is outside the project folder".into(),
+                });
             };
-            let page_path = resolved_path.clone();
+            Some(relative)
+        } else {
+            None
+        };
+        let open_path = resolved_path.clone();
+        let file = tokio::task::spawn_blocking(move || match (limited_root, relative) {
+            (Some(bound), Some(relative)) => open::open_bound(&bound, &relative),
+            _ => open::open_path(&open_path),
+        })
+        .await
+        .map_err(RuntimeError::StoreWorkerFailedCause)??;
+        if let Some(request) = request {
             let page = tokio::task::spawn_blocking(move || {
-                paging::read(&page_path, &request, &cancellation)
+                paging::read_file(file, &request, &cancellation)
             })
             .await
             .map_err(RuntimeError::StoreWorkerFailedCause)?;
@@ -97,10 +122,9 @@ impl Runtime {
             }
             return Ok(page.outcome);
         }
-        let read_path = resolved_path.clone();
         let read_cancellation = cancellation.clone();
         let result = tokio::task::spawn_blocking(move || {
-            read_project_text_or_first_page(&read_path, &read_cancellation)
+            read_open_file_or_first_page(file, &read_cancellation)
         })
         .await
         .map_err(RuntimeError::StoreWorkerFailedCause)??;
@@ -156,11 +180,10 @@ enum DefaultProjectRead {
 }
 
 /// Files over the size cap return their first bounded page and support versioned continuation.
-fn read_project_text_or_first_page(
-    path: &Path,
+fn read_open_file_or_first_page(
+    mut file: std::fs::File,
     cancellation: &CancellationToken,
 ) -> Result<DefaultProjectRead, RuntimeError> {
-    let mut file = open::open_path(path)?;
     if file.metadata().map_err(project_read_cause)?.len() > MAX_INLINE_PROJECT_READ_BYTES {
         return Ok(read_first_page(file, cancellation));
     }
@@ -197,7 +220,7 @@ pub(crate) fn read_project_text_path(path: &Path) -> Result<String, RuntimeError
     read_text(open::open_path(path)?)
 }
 
-fn read_text(mut file: std::fs::File) -> Result<String, RuntimeError> {
+pub(crate) fn read_text(mut file: std::fs::File) -> Result<String, RuntimeError> {
     let Ok(capacity) = usize::try_from(file.metadata().map_err(project_read_cause)?.len()) else {
         return Err(RuntimeError::ArtifactWrite);
     };
@@ -260,8 +283,8 @@ mod tests {
         )
         .unwrap();
 
-        let read = read_project_text_or_first_page(
-            &directory.path().join(path.as_str()),
+        let read = read_open_file_or_first_page(
+            open::open_path(&directory.path().join(path.as_str())).unwrap(),
             &CancellationToken::new(),
         )
         .unwrap();

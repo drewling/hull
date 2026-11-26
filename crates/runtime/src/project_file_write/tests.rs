@@ -229,6 +229,30 @@ fn replacement_rejects_a_replaced_temporary_entry() {
 }
 
 #[test]
+fn limited_write_rejects_parent_moved_outside_before_open() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("parent")).unwrap();
+    fs::write(root.path().join("parent/file"), b"before").unwrap();
+    let root_path = fs::canonicalize(root.path()).unwrap();
+    let bound = crate::project_root::BoundProjectRoot::open(root_path.clone()).unwrap();
+    let target = resolve_project_mutation_target(&root_path, "parent/file", false).unwrap();
+    fs::rename(root_path.join("parent"), outside.path().join("moved")).unwrap();
+    symlink(outside.path().join("moved"), root_path.join("parent")).unwrap();
+    let result = atomic_replace_in_project(
+        &bound,
+        &target,
+        Some(&ContentHash::sha256(b"before")),
+        Some(&b"after"[..]),
+    );
+    assert!(result.is_err());
+    assert_eq!(
+        fs::read(outside.path().join("moved/file")).unwrap(),
+        b"before"
+    );
+}
+
+#[test]
 fn opened_parent_anchors_writes_after_a_symlink_swap() {
     let root = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();

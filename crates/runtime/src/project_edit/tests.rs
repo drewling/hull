@@ -151,6 +151,7 @@ fn page_edit_preserves_replacement_newline_before_untouched_suffix_newline() {
     .unwrap();
     let (mut edited, count) = replace_page_to_file(
         &target,
+        None,
         0,
         "x",
         "y\n",

@@ -94,7 +94,7 @@ fn add_to_missing_parent_reports_the_missing_directory() {
     let root = std::fs::canonicalize(directory.path()).unwrap();
     let patch = "*** Begin Patch\n*** Add File: new/nested/file.txt\n+content\n*** End Patch";
 
-    let error = validate_patch(patch, |path| read_project_file(&root, path)).unwrap_err();
+    let error = validate_patch(patch, |path| read_project_file(&root, path, None)).unwrap_err();
 
     assert_eq!(
         error,
@@ -118,7 +118,7 @@ fn project_file_reads_follow_symlink_targets() {
     std::os::unix::fs::symlink(&outside, root.join("linked.txt")).unwrap();
 
     assert_eq!(
-        read_project_file(&std::fs::canonicalize(&root).unwrap(), "linked.txt"),
+        read_project_file(&std::fs::canonicalize(&root).unwrap(), "linked.txt", None),
         Ok(Some(b"outside\n".to_vec()))
     );
 }

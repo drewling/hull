@@ -24,6 +24,7 @@ impl Runtime {
         expected_hash: Option<ContentHash>,
         after: Option<R>,
         cancellation: CancellationToken,
+        root: Option<std::sync::Arc<crate::project_root::BoundProjectRoot>>,
     ) -> Result<Option<ProjectMutationWriteResult>, ProjectMutationWriteError>
     where
         R: Read + Send + 'static,
@@ -43,11 +44,16 @@ impl Runtime {
                         hull_providers::ProviderError::Cancelled,
                     ));
                 }
-                Ok(atomic_replace_project_file(
-                    &target,
-                    expected_hash.as_ref(),
-                    after,
-                ))
+                Ok(if let Some(root) = root {
+                    crate::project_file_write::atomic_replace_in_project(
+                        &root,
+                        &target,
+                        expected_hash.as_ref(),
+                        after,
+                    )
+                } else {
+                    atomic_replace_project_file(&target, expected_hash.as_ref(), after)
+                })
             })
             .await;
         let installed = match result {

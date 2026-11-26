@@ -36,6 +36,25 @@ pub(crate) fn open_path(path: &Path) -> Result<File, RuntimeError> {
     Ok(file)
 }
 
+pub(crate) fn open_target_in_project(
+    root: &BoundProjectRoot,
+    path: &Path,
+) -> Result<File, RuntimeError> {
+    let relative = path
+        .strip_prefix(root.path())
+        .map_err(|_| RuntimeError::ArtifactWrite)?;
+    let relative = relative.to_str().ok_or(RuntimeError::ArtifactWrite)?;
+    let relative = ProjectRelativePath::new(relative).map_err(|_| RuntimeError::ArtifactWrite)?;
+    open_bound(root, &relative)
+}
+
+pub(super) fn open_bound(
+    root: &BoundProjectRoot,
+    relative: &ProjectRelativePath,
+) -> Result<File, RuntimeError> {
+    open_bound_inner(root, relative).map_err(|failure| failure.error)
+}
+
 fn open_bound_inner(
     root: &BoundProjectRoot,
     relative: &ProjectRelativePath,
@@ -73,6 +92,35 @@ mod tests {
     use super::open_bound_inner;
     use hull_core::ProjectRelativePath;
     use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn bounded_read_rejects_parent_swapped_for_outside_symlink() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("project");
+        let outside = scratch.path().join("outside");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::create_dir(root.join("inside")).unwrap();
+        fs::write(root.join("inside/file.txt"), "inside").unwrap();
+        fs::write(outside.join("file.txt"), "secret").unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let target = crate::project_root::file_tool_resolved_path(
+            &root,
+            std::path::Path::new("inside/file.txt"),
+        )
+        .unwrap();
+        let relative =
+            ProjectRelativePath::new(target.strip_prefix(&root).unwrap().to_str().unwrap())
+                .unwrap();
+        let bound = super::BoundProjectRoot::open(root.clone()).unwrap();
+        fs::rename(root.join("inside"), root.join("moved")).unwrap();
+        symlink(&outside, root.join("inside")).unwrap();
+        assert!(super::open_bound(&bound, &relative).is_err());
+        assert_eq!(
+            fs::read_to_string(outside.join("file.txt")).unwrap(),
+            "secret"
+        );
+    }
 
     #[test]
     fn opened_project_root_does_not_follow_a_later_symlink_replacement() {

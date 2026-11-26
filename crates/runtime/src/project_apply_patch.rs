@@ -103,13 +103,40 @@ impl Runtime {
             Ok(operations) => operations,
             Err(error) => return patch_error("invalid_patch", &error.to_string()),
         };
-        for operation in &operations {
-            let path = match operation {
-                Operation::Add { path, .. }
-                | Operation::Update { path, .. }
-                | Operation::Delete { path } => path,
-            };
-            match crate::project_root::file_tool_path_allowed(self, &root, Path::new(path)).await {
+        let limited_root = match self.project_file_tool_limit_enabled().await {
+            Ok(false) => None,
+            Ok(true) => match self.bound_project_root(project).await {
+                Ok(root) => Some(root),
+                Err(_) => return patch_error("invalid_path", "The project folder is unavailable."),
+            },
+            Err(_) => {
+                return patch_error(
+                    "file_limit_unavailable",
+                    "Could not check the file-tool limit. Retry.",
+                );
+            }
+        };
+        if let Some(bound) = &limited_root {
+            let paths = operations
+                .iter()
+                .map(|operation| match operation {
+                    Operation::Add { path, .. }
+                    | Operation::Update { path, .. }
+                    | Operation::Delete { path } => path.clone(),
+                })
+                .collect::<Vec<_>>();
+            let bound = bound.clone();
+            match self
+                .blocking_call(move || {
+                    Ok(paths.iter().all(|path| {
+                        crate::project_root::file_tool_path_within_root(
+                            bound.path(),
+                            Path::new(path),
+                        )
+                    }))
+                })
+                .await
+            {
                 Ok(true) => {}
                 Ok(false) => {
                     return ToolOutcome::Denied {
@@ -143,7 +170,14 @@ impl Runtime {
             }
             receipts.insert(path.clone(), receipt);
         }
-        let planned = match validate_project_patch(root.clone(), patch.to_owned(), receipts).await {
+        let planned = match validate_project_patch(
+            root.clone(),
+            patch.to_owned(),
+            receipts,
+            limited_root.clone(),
+        )
+        .await
+        {
             Ok(planned) => planned,
             Err(error) => return error,
         };
@@ -171,11 +205,12 @@ impl Runtime {
                         &partial_patch_message("patch was cancelled", &applied),
                     ));
                 }
-                match atomic_replace_project_file(
-                    &change.target,
-                    change.before_hash.as_ref(),
-                    change.after,
-                ) {
+                let result = if let Some(root) = &limited_root {
+                    crate::project_file_write::atomic_replace_in_project(root, &change.target, change.before_hash.as_ref(), change.after)
+                } else {
+                    atomic_replace_project_file(&change.target, change.before_hash.as_ref(), change.after)
+                };
+                match result {
                     Ok(_) => applied.push(change.path),
                     Err(ProjectFileWriteError::Conflict) => {
                         return Ok(patch_error(
@@ -219,12 +254,13 @@ async fn validate_project_patch(
     root: PathBuf,
     patch: String,
     receipts: HashMap<String, crate::project_edit::ReadReceipt>,
+    limited_root: Option<std::sync::Arc<crate::project_root::BoundProjectRoot>>,
 ) -> Result<Vec<StreamPlannedFileChange>, ToolOutcome> {
     match tokio::task::spawn_blocking(move || {
         let mut seen_targets = BTreeSet::new();
         plan_patch_with_after(
             &patch,
-            |path| read_project_file(&root, path),
+            |path| read_project_file(&root, path, limited_root.as_deref()),
             |operation, before| {
                 match operation {
                     Operation::Update { path, hunks } => {
@@ -265,6 +301,12 @@ async fn validate_project_patch(
                 let target =
                     crate::project_file_write::resolve_project_mutation_target(&root, &path, false)
                         .map_err(|_| ApplyPatchError::InvalidPath)?;
+                if limited_root
+                    .as_ref()
+                    .is_some_and(|root| !target.absolute_path.starts_with(root.path()))
+                {
+                    return Err(ApplyPatchError::InvalidPath);
+                }
                 let identity = &target.identity;
                 let key = format!(
                     "{}:{}:{}",
@@ -463,7 +505,11 @@ fn spool_patch_after(
     Ok(Some(PlannedAfter { content: spool }))
 }
 
-fn read_project_file(root: &Path, path: &str) -> Result<Option<Vec<u8>>, ApplyPatchError> {
+fn read_project_file(
+    root: &Path,
+    path: &str,
+    limited_root: Option<&crate::project_root::BoundProjectRoot>,
+) -> Result<Option<Vec<u8>>, ApplyPatchError> {
     let target = crate::project_file_write::resolve_project_mutation_target(root, path, false)
         .map_err(|_| {
             let requested = Path::new(path);
@@ -478,10 +524,16 @@ fn read_project_file(root: &Path, path: &str) -> Result<Option<Vec<u8>>, ApplyPa
                 ApplyPatchError::InvalidPath
             }
         })?;
-    read_project_target(&target)
+    if limited_root.is_some_and(|root| !target.absolute_path.starts_with(root.path())) {
+        return Err(ApplyPatchError::InvalidPath);
+    }
+    read_project_target(&target, limited_root)
 }
 
-fn read_project_target(target: &ProjectMutationTarget) -> Result<Option<Vec<u8>>, ApplyPatchError> {
+fn read_project_target(
+    target: &ProjectMutationTarget,
+    limited_root: Option<&crate::project_root::BoundProjectRoot>,
+) -> Result<Option<Vec<u8>>, ApplyPatchError> {
     crate::project_file_write::verify_target_identity(target)
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;
     let metadata = match fs::metadata(&target.absolute_path) {
@@ -492,8 +544,11 @@ fn read_project_target(target: &ProjectMutationTarget) -> Result<Option<Vec<u8>>
     if !metadata.is_file() {
         return Err(ApplyPatchError::InvalidPath);
     }
-    let mut file = crate::project_file_read::open_project_path(&target.absolute_path)
-        .map_err(|_| ApplyPatchError::FilesystemFailure)?;
+    let mut file = match limited_root {
+        Some(root) => crate::project_file_read::open_target_in_project(root, &target.absolute_path),
+        None => crate::project_file_read::open_project_path(&target.absolute_path),
+    }
+    .map_err(|_| ApplyPatchError::FilesystemFailure)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)
         .map_err(|_| ApplyPatchError::FilesystemFailure)?;

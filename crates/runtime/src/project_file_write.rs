@@ -136,6 +136,34 @@ pub(crate) fn atomic_replace_project_file<R: Read>(
     replace_in_directory(&parent, &leaf, expected, after)
 }
 
+pub(crate) fn atomic_replace_in_project<R: Read>(
+    root: &crate::project_root::BoundProjectRoot,
+    target: &ProjectMutationTarget,
+    expected: Option<&ContentHash>,
+    after: Option<R>,
+) -> Result<Option<ContentHash>, ProjectFileWriteError> {
+    let relative = target
+        .absolute_path
+        .strip_prefix(root.path())
+        .map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let relative = relative
+        .to_str()
+        .ok_or(ProjectFileWriteError::InvalidPath)?;
+    let relative = hull_core::ProjectRelativePath::new(relative)
+        .map_err(|_| ProjectFileWriteError::InvalidPath)?;
+    let (parent, leaf) = root
+        .open_parent(&relative, false)
+        .map_err(|_| ProjectFileWriteError::Conflict)?;
+    let metadata = parent.metadata().map_err(|_| ProjectFileWriteError::Io)?;
+    if metadata.dev() != target.identity.parent_device
+        || metadata.ino() != target.identity.parent_inode
+        || hex(leaf.as_bytes()) != target.identity.leaf_name_hex
+    {
+        return Err(ProjectFileWriteError::Conflict);
+    }
+    replace_in_directory(&parent, &leaf, expected, after)
+}
+
 fn open_target_parent(
     target: &ProjectMutationTarget,
 ) -> Result<(File, CString), ProjectFileWriteError> {
@@ -484,6 +512,7 @@ impl Runtime {
         let resolve_root = root.clone();
         let resolve_path = raw_path.clone();
         let resolve_cancellation = cancellation.clone();
+        let mutation_root = limited_root.clone();
         let path = match tokio::task::spawn_blocking(move || {
             if let Some(bound) = limited_root {
                 if resolve_cancellation.is_cancelled() {
@@ -546,6 +575,7 @@ impl Runtime {
                 expected_hash,
                 Some(std::io::Cursor::new(bytes)),
                 cancellation,
+                mutation_root,
             )
             .await
         {
