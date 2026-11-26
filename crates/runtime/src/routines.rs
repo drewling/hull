@@ -344,7 +344,7 @@ impl Runtime {
         &self,
         project: ProjectId,
         routine: RoutineId,
-    ) -> Result<(hull_core::RoutineRevision, String), RuntimeError> {
+    ) -> Result<(hull_core::RoutineRevision, Option<String>), RuntimeError> {
         let item = self
             .routine(project, routine)
             .await?
@@ -358,16 +358,14 @@ impl Runtime {
                 crate::workflows::read_work_execution_input(&root, project, &artifact)
             })
             .await?;
-        let [message] = input.messages.as_slice() else {
-            return Err(RuntimeError::InvalidWorkExecutionInput);
+        let instruction = match input.messages.as_slice() {
+            [message] if message.role() == Role::User => match message.content() {
+                [ContentBlock::Text { text }] => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
         };
-        let [ContentBlock::Text { text }] = message.content() else {
-            return Err(RuntimeError::InvalidWorkExecutionInput);
-        };
-        if message.role() != Role::User {
-            return Err(RuntimeError::InvalidWorkExecutionInput);
-        }
-        Ok((revision, text.clone()))
+        Ok((revision, instruction))
     }
 
     /// Persists a validated routine after confirming its immutable work payload is present and pinned.

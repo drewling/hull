@@ -94,7 +94,7 @@ impl RuntimeProjectData {
     pub async fn load_routine_instruction(
         &self,
         routine: RoutineId,
-    ) -> Result<(RoutineRevision, String), ProjectLoadError> {
+    ) -> Result<(RoutineRevision, Option<String>), ProjectLoadError> {
         let runtime = self.runtime.clone();
         let project = self.project;
         self.run_tracked_read(async move { runtime.routine_instruction(project, routine).await })
