@@ -28,7 +28,6 @@ pub(super) struct StreamPublication {
     pub(super) context_usage: bool,
     pub(super) provisional_events: Option<mpsc::Sender<ProvisionalOutput>>,
     snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
-    change: Option<crate::RunChange>,
 }
 
 struct StartedToolCall {
@@ -117,12 +116,6 @@ impl Runtime {
                 || Arc::new(Mutex::new(None)),
                 |run| run.live_response.clone(),
             ),
-            change: active.as_ref().map(|active| crate::RunChange {
-                project: active.project,
-                owner: active.owner,
-                run,
-                state: None,
-            }),
         });
         self.collect_provider_stream(
             adapter,
@@ -165,9 +158,6 @@ impl Runtime {
                 }
             }
         }
-        if let Some(change) = publication.change {
-            drop(self.inner.changes.send(crate::RuntimeChange::Run(change)));
-        }
         drop(self.inner.provisional.send(output));
     }
 
@@ -198,6 +188,7 @@ impl Runtime {
             text: String::new(),
             context_usage: None,
         });
+        let is_published = publication.is_some();
         let result = self
             .collect_provider_stream_inner(
                 adapter,
@@ -209,11 +200,19 @@ impl Runtime {
                 snapshot.clone(),
             )
             .await;
-        let text = snapshot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map_or_else(String::new, |value| value.text.clone());
+        let text = is_published
+            .then(|| self.live_response(run))
+            .flatten()
+            .map_or_else(
+                || {
+                    snapshot
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .as_ref()
+                        .map_or_else(String::new, |value| value.text.clone())
+                },
+                |value| value.text,
+            );
         match result {
             Ok(mut turn) => {
                 turn.text = text;
