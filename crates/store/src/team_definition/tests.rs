@@ -67,6 +67,31 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
 }
 
 #[test]
+fn team_file_import_preserves_existing_seat_identity() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path().join("store.sqlite")).unwrap();
+    let mut definition = team_definition();
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    definition.seats[1].icon = Some("hammer".into());
+    definition.seats[1].role_prompt = None;
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    let restored = store.project_team_definition(definition.project).unwrap();
+    assert_eq!(
+        restored.definition.seats[1].icon.as_deref(),
+        Some("telescope")
+    );
+    assert_eq!(
+        restored.definition.seats[1].role_prompt.as_deref(),
+        Some("Research carefully.")
+    );
+}
+
+#[test]
 fn omitted_team_model_keeps_existing_and_pending_routes_during_a_run() {
     let data = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -141,6 +166,8 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
         id: SeatId::new(),
         name: "Retained seat".to_owned(),
         role: "worker".to_owned(),
+        icon: None,
+        role_prompt: None,
         model: None,
         pod: None,
     };
@@ -199,6 +226,8 @@ fn team_definition() -> ProjectTeamDefinition {
                 id: lead,
                 name: "Lead".to_owned(),
                 role: "lead".to_owned(),
+                icon: None,
+                role_prompt: None,
                 model: None,
                 pod: None,
             },
@@ -206,6 +235,8 @@ fn team_definition() -> ProjectTeamDefinition {
                 id: worker,
                 name: "Worker".to_owned(),
                 role: "implementer".to_owned(),
+                icon: Some("telescope".into()),
+                role_prompt: Some("Research carefully.".into()),
                 model: Some(SeatModelRoute::new("route-a").expect("valid model route")),
                 pod: Some(pod),
             },

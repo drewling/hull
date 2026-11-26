@@ -3,10 +3,89 @@ use super::{
     ProjectRoster, ProjectSeatCursor, ProjectSeatPage, SeatId, SeatRecord, Store, StoreError,
     Timestamp, TransactionBehavior, params, parse_id, parse_timestamp, validate_project_exists,
 };
-use hull_core::{Actor, CreateSeatInput, RunId};
+use hull_core::{Actor, CreateProjectLeadWorkInput, CreateSeatInput, PodId, RunId};
 use std::path::PathBuf;
 
+pub(crate) fn validate_seat_identity(
+    icon: &Option<String>,
+    role_prompt: &Option<String>,
+) -> Result<(), StoreError> {
+    if icon
+        .as_ref()
+        .is_some_and(|icon| !hull_core::SEAT_ICON_NAMES.contains(&icon.as_str()))
+        || role_prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.trim().is_empty() || prompt.len() > 1_048_576)
+    {
+        return Err(StoreError::InvalidSeatIdentity);
+    }
+    Ok(())
+}
+
+fn insert_seat(
+    transaction: &rusqlite::Transaction<'_>,
+    input: CreateSeatInput,
+    pod: Option<PodId>,
+) -> Result<(), StoreError> {
+    let CreateSeatInput {
+        project,
+        seat,
+        name,
+        role,
+        icon,
+        role_prompt,
+        initial_model,
+        ..
+    } = input;
+    let initial_model = initial_model
+        .map(|route| {
+            hull_core::SeatModelRoute::new(route.route_id)
+                .map_err(|_| StoreError::InvalidSeatModelRoute)
+                .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
+        })
+        .transpose()?;
+    if role.trim().is_empty() || role.chars().count() > 128 || role.chars().any(char::is_control) {
+        return Err(StoreError::InvalidSeatRole);
+    }
+    validate_seat_identity(&icon, &role_prompt)?;
+    validate_project_exists(transaction, project)?;
+    let seat_exists: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
+        [seat.to_string()],
+        |row| row.get(0),
+    )?;
+    if seat_exists {
+        return Err(StoreError::Conflict("seat already exists"));
+    }
+    transaction.execute(
+        "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json,icon,role_prompt,pod_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![seat.to_string(), project.to_string(), name, role, Timestamp::now().to_string(), initial_model, icon, role_prompt, pod.map(|id| id.to_string())],
+    )?;
+    Ok(())
+}
+
 impl Store {
+    /// Returns the persistent role instructions for a seat.
+    ///
+    /// # Errors
+    /// Returns an error if the seat is absent from the requested scope or the read fails.
+    pub fn seat_role_prompt(
+        &self,
+        project: Option<ProjectId>,
+        seat: SeatId,
+    ) -> Result<Option<String>, StoreError> {
+        self.with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT role_prompt FROM seats WHERE project_id IS ?1 AND id=?2",
+                    params![project.map(|id| id.to_string()), seat.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(StoreError::SeatNotFound)
+        })
+    }
+
     /// Creates a durable project member with a descriptive role.
     ///
     /// # Errors
@@ -20,17 +99,16 @@ impl Store {
         name: &str,
         role: &str,
     ) -> Result<(), StoreError> {
-        self.create_seat_inner(
-            CreateSeatInput {
-                project,
-                seat,
-                name: name.to_owned(),
-                role: role.to_owned(),
-                actor: Actor::User,
-                initial_model: None,
-            },
-            None,
-        )
+        self.create_seat_configured(CreateSeatInput {
+            project,
+            seat,
+            name: name.to_owned(),
+            role: role.to_owned(),
+            icon: None,
+            role_prompt: None,
+            actor: Actor::User,
+            initial_model: None,
+        })
     }
 
     /// Creates a project member with the model chosen at creation.
@@ -38,28 +116,25 @@ impl Store {
     /// # Errors
     /// Returns an error when seat creation or the initial route is invalid.
     pub fn create_seat_configured(&self, input: CreateSeatInput) -> Result<(), StoreError> {
-        self.create_seat_inner(input, None)
+        self.with_connection(|connection| {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            insert_seat(&transaction, input, None)?;
+            transaction.commit()?;
+            Ok(())
+        })
     }
 
-    /// Creates a project member under a live run owner's authority.
+    /// Creates a project member and its first work under a live run owner's authority.
     ///
     /// # Errors
-    /// Returns an error if the actor or run is invalid, or seat creation fails.
+    /// Returns an error if the actor, run, pod, work or seat is invalid, or persistence fails.
     pub fn create_seat_for_run(
         &self,
         input: CreateSeatInput,
-        run: RunId,
-        owner: SeatId,
+        pod: Option<PodId>,
+        work: &CreateProjectLeadWorkInput,
     ) -> Result<(), StoreError> {
-        self.create_seat_inner(input, Some((run, owner)))
-    }
-
-    fn create_seat_inner(
-        &self,
-        input: CreateSeatInput,
-        authority: Option<(RunId, SeatId)>,
-    ) -> Result<(), StoreError> {
-        let created_at = Timestamp::now();
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -67,46 +142,29 @@ impl Store {
                 &transaction,
                 input.project,
                 input.actor,
-                authority,
+                Some((work.run, work.owner)),
             )?;
-            let CreateSeatInput {
-                project,
-                seat,
-                name,
-                role,
-                initial_model,
-                ..
-            } = input;
-            let initial_model = initial_model.map(|route| {
-                hull_core::SeatModelRoute::new(route.route_id)
-                    .map_err(|_| StoreError::InvalidSeatModelRoute)
-                    .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
-            }).transpose()?;
-            if role.trim().is_empty()
-                || role.chars().count() > 128
-                || role.chars().any(char::is_control)
-            {
-                return Err(StoreError::InvalidSeatRole);
+            crate::work_for_run_owner::validate_work_execution_input(work)?;
+            if work.work.scope.project() != input.project || work.work.owner != input.seat {
+                return Err(StoreError::InvalidWorkExecutionInput);
             }
-            validate_project_exists(&transaction, project)?;
-            let seat_exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1)",
-                [seat.to_string()],
-                |row| row.get(0),
-            )?;
-            if seat_exists {
-                return Err(StoreError::Conflict("seat already exists"));
+            crate::validate_scope_parents(&transaction, &work.work.scope)?;
+            if let Some(pod) = pod {
+                let valid: bool = transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pods WHERE id=?1 AND project_id=?2)",
+                    params![pod.to_string(), input.project.to_string()],
+                    |row| row.get(0),
+                )?;
+                if !valid {
+                    return Err(StoreError::PodNotFound);
+                }
             }
-            transaction.execute(
-                "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json) VALUES (?1,?2,?3,?4,?5,?6)",
-                params![
-                    seat.to_string(),
-                    project.to_string(),
-                    name,
-                    role,
-                    created_at.to_string(),
-                    initial_model
-                ],
+            insert_seat(&transaction, input, pod)?;
+            crate::work_for_run_owner::insert_run_owner_work_rows(
+                &transaction,
+                &work.work,
+                &work.execution_input,
+                work.wake,
             )?;
             transaction.commit()?;
             Ok(())

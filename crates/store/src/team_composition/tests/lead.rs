@@ -5,6 +5,35 @@ struct LeadRunAuthority {
     run: RunId,
 }
 
+fn first_work(
+    project: ProjectId,
+    seat: SeatId,
+    run: RunId,
+    owner: SeatId,
+) -> hull_core::CreateProjectLeadWorkInput {
+    let task = hull_core::TaskId::new();
+    hull_core::CreateProjectLeadWorkInput {
+        work: hull_core::CreateWorkInput {
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Initial instructions".into(),
+            outcome: "Ready".into(),
+            done_condition: "Instructions read".into(),
+            owner: seat,
+        },
+        execution_input: hull_core::ArtifactRef {
+            path: hull_core::ProjectRelativePath::new(format!("{project}/work/{task}/input.json"))
+                .unwrap(),
+            content_hash: hull_core::ContentHash::sha256(b"instructions"),
+            media_type: Some("application/json".into()),
+            integrity_commitment: None,
+        },
+        run,
+        owner,
+        wake: hull_core::WakeId::new(),
+    }
+}
+
 fn lead_run_authority(store: &Store, project: ProjectId, lead: SeatId) -> LeadRunAuthority {
     let task = hull_core::TaskId::new();
     store
@@ -101,6 +130,8 @@ fn live_run_cannot_create_seats_or_pods_in_an_archived_target() {
         seat,
         name: "New worker".into(),
         role: "worker".into(),
+        icon: None,
+        role_prompt: None,
         actor: Actor::Seat(f.owner),
         initial_model: None,
     };
@@ -114,7 +145,11 @@ fn live_run_cannot_create_seats_or_pods_in_an_archived_target() {
         Err(StoreError::ProjectArchived)
     ));
     assert!(matches!(
-        f.store.create_seat_for_run(seat_input, f.run, f.owner),
+        f.store.create_seat_for_run(
+            seat_input,
+            None,
+            &first_work(f.target, seat, f.run, f.owner)
+        ),
         Err(StoreError::ProjectArchived)
     ));
     f.store
@@ -320,12 +355,18 @@ fn seat_creation_requires_a_live_project_member_run() {
         seat: new_seat,
         name: "New seat".into(),
         role: "worker".into(),
+        icon: Some("telescope".into()),
+        role_prompt: Some("Review evidence carefully.".into()),
         actor: Actor::Seat(worker),
         initial_model: None,
     };
     assert!(
         store
-            .create_seat_for_run(input.clone(), authority.run, lead)
+            .create_seat_for_run(
+                input.clone(),
+                None,
+                &first_work(project, new_seat, authority.run, lead)
+            )
             .is_err()
     );
     store
@@ -333,7 +374,11 @@ fn seat_creation_requires_a_live_project_member_run() {
         .unwrap();
     assert!(
         store
-            .create_seat_for_run(input.clone(), authority.run, worker)
+            .create_seat_for_run(
+                input.clone(),
+                None,
+                &first_work(project, new_seat, authority.run, worker)
+            )
             .is_err()
     );
     assert!(
@@ -345,7 +390,86 @@ fn seat_creation_requires_a_live_project_member_run() {
             .any(|seat| seat.id == new_seat)
     );
     let live = lead_run_authority(&store, project, worker);
-    store.create_seat_for_run(input, live.run, worker).unwrap();
+    let work = first_work(project, new_seat, live.run, worker);
+    let mut invalid = input.clone();
+    invalid.icon = Some("unapproved".into());
+    assert!(matches!(
+        store.create_seat_for_run(invalid, None, &work),
+        Err(StoreError::InvalidSeatIdentity)
+    ));
+    let mut invalid = input.clone();
+    invalid.role_prompt = Some("  ".into());
+    assert!(matches!(
+        store.create_seat_for_run(invalid, None, &work),
+        Err(StoreError::InvalidSeatIdentity)
+    ));
+    assert!(matches!(
+        store.create_seat_for_run(input.clone(), Some(PodId::new()), &work),
+        Err(StoreError::PodNotFound)
+    ));
+    assert!(matches!(
+        store.seat_role_prompt(Some(project), new_seat),
+        Err(StoreError::SeatNotFound)
+    ));
+    let existing_task = hull_core::TaskId::new();
+    store
+        .create_task(project, existing_task, "Existing", worker)
+        .unwrap();
+    let mut conflicting = work.clone();
+    conflicting.work.task = existing_task;
+    assert!(matches!(
+        store.create_seat_for_run(input.clone(), None, &conflicting),
+        Err(StoreError::Sqlite(_))
+    ));
+    assert!(matches!(
+        store.seat_role_prompt(Some(project), new_seat),
+        Err(StoreError::SeatNotFound)
+    ));
+    let pod = create_test_pod(&store, project, worker, "Review");
+    store.create_seat_for_run(input, Some(pod), &work).unwrap();
+    assert_eq!(
+        store
+            .project_roster(project, 10)
+            .unwrap()
+            .seats
+            .iter()
+            .find(|seat| seat.id == new_seat)
+            .unwrap()
+            .pod,
+        Some(pod)
+    );
+    assert!(
+        store
+            .pending_wakes(project)
+            .unwrap()
+            .iter()
+            .any(|wake| wake.id == work.wake
+                && wake.target
+                    == hull_core::WakeTarget::Project {
+                        project,
+                        task: work.work.task,
+                        seat: new_seat
+                    })
+    );
+    assert_eq!(
+        store
+            .seat_role_prompt(Some(project), new_seat)
+            .unwrap()
+            .as_deref(),
+        Some("Review evidence carefully.")
+    );
+    assert_eq!(
+        store
+            .seat_view_snapshot(project, 10)
+            .unwrap()
+            .seats
+            .iter()
+            .find(|seat| seat.seat == new_seat)
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("telescope")
+    );
     assert!(
         store
             .project_roster(project, 10)
@@ -353,6 +477,34 @@ fn seat_creation_requires_a_live_project_member_run() {
             .seats
             .iter()
             .any(|seat| seat.id == new_seat)
+    );
+    drop(store);
+    let reopened = Store::open(directory.path().join("team.sqlite3")).unwrap();
+    assert!(
+        reopened
+            .pending_wakes(project)
+            .unwrap()
+            .iter()
+            .any(|wake| wake.id == work.wake)
+    );
+    assert_eq!(
+        reopened
+            .seat_role_prompt(Some(project), new_seat)
+            .unwrap()
+            .as_deref(),
+        Some("Review evidence carefully.")
+    );
+    assert_eq!(
+        reopened
+            .seat_view_snapshot(project, 10)
+            .unwrap()
+            .seats
+            .iter()
+            .find(|seat| seat.seat == new_seat)
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("telescope")
     );
 }
 
