@@ -59,6 +59,7 @@ pub struct SeatView {
     pub seat: SeatId,
     pub pod: Result<Option<PodId>, ViewError>,
     pub display_name: String,
+    pub icon: Option<String>,
     pub execution: ExecutionState,
     pub attention: SeatAttention,
     pub current_task: Result<Option<SeatTaskSummary>, ViewError>,
