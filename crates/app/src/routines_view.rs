@@ -125,14 +125,6 @@ fn run_now_blocked_reason(command_busy: bool, queued: bool) -> Option<&'static s
     }
 }
 
-fn command_submission_allowed(
-    mutation_busy: bool,
-    author_pending: bool,
-    pending_matches: bool,
-) -> bool {
-    !mutation_busy && !author_pending && pending_matches
-}
-
 enum EditorReturnTarget {
     Focus(FocusHandle),
 }
@@ -286,14 +278,13 @@ impl RoutinesView {
     }
 
     fn can_submit_command(&self, command: &PendingCommand) -> bool {
-        command_submission_allowed(
-            self.mutation_busy,
-            self.pending_author.is_some()
-                && !matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_)),
-            self.pending_command
+        !self.mutation_busy
+            && (self.pending_author.is_none()
+                || matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_)))
+            && self
+                .pending_command
                 .as_ref()
-                .is_none_or(|pending| pending == command),
-        )
+                .is_none_or(|pending| pending == command)
     }
 
     pub(crate) fn new(
