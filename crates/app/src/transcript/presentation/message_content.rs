@@ -160,24 +160,23 @@ pub(super) fn render_message_content(
                 let rendered = if let Some(rich) =
                     context.find.and_then(|find| find.rich(key, segment_index))
                 {
-                    gpui_component::text::TextView::new(rich)
-                        .style(
-                            gpui_component::text::TextViewStyle::default()
-                                .paragraph_gap(gpui::rems(0.5)),
-                        )
-                        .selectable(true)
-                        .text_size(px(crate::theme::BODY_SIZE))
-                        .text_color(context.cx.hull_theme().text)
-                        .into_any_element()
+                    gpui_kit::base::text::TextView::new(rich)
                 } else {
-                    crate::components::markdown_text(
+                    gpui_kit::base::text::TextView::markdown(
                         format!("transcript-markdown-{key_suffix}-{text_index}"),
                         text,
-                        false,
-                        context.cx,
                     )
-                    .into_any_element()
                 };
+                let weak = context.weak.clone();
+                let rendered = rendered
+                    .image_source(crate::transcript::links::suppress_image)
+                    .on_link_click(move |url, _, window, cx| {
+                        crate::transcript::links::confirm_link(&weak, url, None, window, cx);
+                    })
+                    .selectable(true)
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(context.cx.hull_theme().text)
+                    .into_any_element();
                 message_content = message_content.child(div().w_full().child(rendered));
                 text_index += 1;
             }

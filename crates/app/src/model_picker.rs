@@ -338,24 +338,16 @@ async fn save_model_choice(
         ModelChoiceTarget::Catalog {
             source_route,
             model,
-        } => match data
-            .current_route_settings()
-            .ok()
-            .and_then(|settings| settings.route_source)
-        {
-            Some(route_source) => {
-                data.request_catalog_model_change(hull_runtime::CatalogModelRequest {
-                    project: data.project(),
-                    seat,
-                    expected_revision: revision,
-                    source_route,
-                    model,
-                    route_source,
-                })
-                .await
-            }
-            None => return Err(()),
-        },
+        } => {
+            data.request_catalog_model_change(hull_runtime::CatalogModelRequest {
+                project: data.project(),
+                seat,
+                expected_revision: revision,
+                source_route,
+                model,
+            })
+            .await
+        }
         ModelChoiceTarget::OpenSettings | ModelChoiceTarget::RefreshSelection => {
             return Err(());
         }

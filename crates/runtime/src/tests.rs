@@ -4,8 +4,7 @@ use crate::testing::{
 };
 use futures_util::stream;
 use hull_core::{
-    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, SourceRevision, ToolOutcome,
-    ToolSchema,
+    ContentHash, MessageId, ProjectRelativePath, ProviderCallId, Role, ToolOutcome, ToolSchema,
 };
 use hull_providers::{ProviderFuture, ProviderId, RouteId};
 use std::path::Path;
@@ -65,10 +64,6 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
     let task = TaskId::new();
     create_project_and_task(&runtime, project, seat, task).await;
 
-    let initial_source = SourceRevision::new(
-        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
-        ContentHash::sha256(b"host route registry v1"),
-    );
     let current_route = RouteId::from("scripted-route");
     let pending_route = RouteId::from("route-b");
     let mut route_b = runtime
@@ -91,7 +86,6 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(current_route.clone()),
-            route_source: Some(initial_source.clone()),
             configured_routes: vec![current_route.clone(), pending_route.clone()],
             ..HostProviderRouteSettings::default()
         })
@@ -136,14 +130,9 @@ async fn failed_pending_route_keeps_the_current_route_available_for_next_generat
         .await
         .unwrap();
     assert_eq!(pending.pending, Some(pending_target.clone()));
-    let current_source = SourceRevision::new(
-        ProjectRelativePath::new("host/provider-routes.json").unwrap(),
-        ContentHash::sha256(b"host route registry v2"),
-    );
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(current_route.clone()),
-            route_source: Some(current_source.clone()),
             configured_routes: vec![current_route.clone()],
             ..HostProviderRouteSettings::default()
         })
@@ -192,7 +181,7 @@ async fn catalog_model_change_admitted_before_drain_finishes_selection() {
     let root = tempfile::tempdir().unwrap();
     let runtime = test_runtime_with(root.path(), Arc::new(ScriptedProvider::new(vec![])));
     std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
-    let settings = runtime.refresh_host_provider_routes(root.path()).unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     create_project_and_task(&runtime, project, seat, task).await;
     let request = crate::CatalogModelRequest {
@@ -201,7 +190,6 @@ async fn catalog_model_change_admitted_before_drain_finishes_selection() {
         expected_revision: 0,
         source_route: RouteId::from("base"),
         model: "chosen-model".to_owned(),
-        route_source: settings.route_source.unwrap(),
     };
     let (locked, ready) = std::sync::mpsc::sync_channel(0);
     let (release, released) = std::sync::mpsc::sync_channel(0);

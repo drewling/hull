@@ -1,8 +1,7 @@
 use std::{fs, path::Path, sync::Arc};
 
 use hull_core::{
-    ContentHash, MissedRunPolicy, ProjectId, ProjectRelativePath, Recurrence, RoutineId, Scope,
-    SeatId, SourceRevision, Timestamp, WakeId,
+    MissedRunPolicy, ProjectId, Recurrence, RoutineId, Scope, SeatId, Timestamp, WakeId,
 };
 use hull_runtime::{
     HostProviderRouteSettings, HostProviderRoutes, Provider, ProviderId, ProviderRegistration,
@@ -22,10 +21,6 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
     let seat = SeatId::new();
     let route_id = RouteId::from("foreground-test-route");
     let provider_id = ProviderId::from("foreground-test-provider");
-    let source_revision = SourceRevision::new(
-        ProjectRelativePath::new("provider-routes.json").expect("valid route source path"),
-        ContentHash::sha256(b"foreground test route"),
-    );
     let scripted = Arc::new(ScriptedProvider::new(vec![text_turn("hi")]));
     let adapter: Arc<dyn Provider> = scripted.clone();
     let route = Route::new(
@@ -50,7 +45,6 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
-            route_source: Some(source_revision.clone()),
             configured_routes: vec![route_id.clone()],
             ..HostProviderRouteSettings::default()
         })
@@ -63,7 +57,6 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
             adapter,
         }],
         default_route: Some(route_id),
-        route_source: Some(source_revision.clone()),
         request_defaults: Vec::new(),
         route_summaries: Vec::new(),
     };

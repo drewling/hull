@@ -1,6 +1,6 @@
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
-    RunId, SeatId, SeatModelRoute, SourceRevision,
+    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, SeatId,
+    SeatModelRoute,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -866,14 +866,9 @@ async fn garden_with_project(
         None,
     )
     .unwrap();
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("route.toml").unwrap(),
-        ContentHash::sha256(b"route"),
-    );
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("hull-route")),
-            route_source: Some(source.clone()),
             configured_routes: vec![RouteId::from("hull-route"), RouteId::from("lead-route")],
             ..HostProviderRouteSettings::default()
         })
