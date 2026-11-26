@@ -480,12 +480,8 @@ fn insert_definition_pod(
     )?;
     for member in &pod.members {
         transaction.execute(
-            "UPDATE seats SET pod_id=?3 WHERE project_id=?1 AND id=?2",
-            params![
-                input.project.to_string(),
-                member.to_string(),
-                pod.id.to_string()
-            ],
+            "UPDATE seats SET pod_id=?2 WHERE id=?1",
+            params![member.to_string(), pod.id.to_string()],
         )?;
     }
     Ok(())
