@@ -944,23 +944,19 @@ fn switching_questions_keeps_their_drafts_and_cancels_recording(
 ) {
     use crate::runtime_data::RuntimeProjectData;
     use hull_core::ProjectId;
-    use hull_runtime::{DecisionInboxFilter, Runtime, Store};
+    use hull_runtime::{DecisionInboxFilter, Runtime};
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().expect("draft directory");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("draft.sqlite")).expect("draft store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("draft runtime");
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("draft executor");
+    let runtime = executor
+        .block_on(Runtime::open_local(root.path()))
+        .expect("draft runtime");
     let project = ProjectId::new();
     let data =
         RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Draft review");
