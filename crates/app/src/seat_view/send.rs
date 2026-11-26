@@ -15,13 +15,7 @@ impl SeatView {
             .composer_attachments()
             .get(self.target.project, self.target.seat);
         let message = submitted_draft.trim().to_owned();
-        let binary_attached = attachment.as_ref().is_some_and(|attachment| {
-            matches!(
-                &attachment.contents,
-                AttachmentContent::Image { .. } | AttachmentContent::File(_)
-            )
-        });
-        if (message.trim().is_empty() && !binary_attached)
+        if (message.is_empty() && attachment.is_none())
             || self.attachment_task.is_some()
             || self.composer_sending
             || self.dictation_active(cx)
@@ -81,7 +75,7 @@ impl SeatView {
                             name: display_name.clone(),
                         })
                     }),
-                _ => Ok(None),
+                None => Ok(None),
             };
             let result = match (block, schedule, project_seat) {
                 (Err(error), _, _) => Err(error),
