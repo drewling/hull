@@ -23,6 +23,42 @@ fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() 
 }
 
 #[test]
+fn dropping_an_executor_read_cancels_the_task_before_shutdown() {
+    struct NotifyDrop(std::sync::mpsc::Sender<()>);
+    impl Drop for NotifyDrop {
+        fn drop(&mut self) {
+            self.0.send(()).unwrap();
+        }
+    }
+    let root = std::env::temp_dir().join(format!("hull-read-cancel-{}", Uuid::now_v7()));
+    let mut host = crate::runtime_data::test_support::start_test_host(root.clone()).unwrap();
+    let data = host.data();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (dropped_tx, dropped_rx) = std::sync::mpsc::channel();
+    block_on_without_tokio(async {
+        let mut read = Box::pin(data.run_on_executor(async move {
+            let _drop = NotifyDrop(dropped_tx);
+            started_tx.send(()).unwrap();
+            std::future::pending::<Result<(), ProjectLoadError>>().await
+        }));
+        assert!(
+            futures_util::future::poll_immediate(&mut read)
+                .await
+                .is_none()
+        );
+        started_rx.await.unwrap();
+        drop(read);
+    });
+    dropped_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    drop(data);
+    host.shutdown_and_join();
+    drop(host);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn app_runtime_starts_without_invalid_provider_routes_and_preserves_the_file() {
     let root = std::env::temp_dir().join(format!("hull-invalid-routes-{}", Uuid::now_v7()));
     fs::create_dir_all(&root).expect("app data directory exists");
