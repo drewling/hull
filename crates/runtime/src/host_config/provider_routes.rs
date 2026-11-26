@@ -9,7 +9,6 @@ use hull_providers::{ProviderKind, RouteAuth, RouteFile, RouteSession, resolve_r
 use route_config::read_routes;
 pub use runtime_open::{open_host_runtime, open_project_free_host_runtime};
 
-use hull_core::{ContentHash, ProjectRelativePath, SourceRevision};
 use hull_providers::{
     CredentialRef, ProviderEffort, ProviderId, Route, RouteId,
     adapters::{
@@ -32,7 +31,6 @@ pub use crate::tools::host_tool_registrations;
 use crate::{ProviderRegistration, Runtime, RuntimeError};
 
 const CONFIG_FILE: &str = "provider-routes.json";
-const CONFIG_SOURCE: &str = "hull-cli/provider-routes.json";
 const DEFAULT_OAUTH_ROUTES: &str = r#"{
   "default_route": "openai_siwc",
   "routes": [
@@ -81,7 +79,6 @@ pub struct HostProviderRoutes {
     pub routes: Vec<Route>,
     pub providers: Vec<ProviderRegistration>,
     pub default_route: Option<RouteId>,
-    pub route_source: Option<SourceRevision>,
     pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
     pub route_summaries: Vec<ConfiguredRouteSummary>,
 }
@@ -92,7 +89,6 @@ impl HostProviderRoutes {
             routes: Vec::new(),
             providers: Vec::new(),
             default_route: None,
-            route_source: None,
             request_defaults: Vec::new(),
             route_summaries: Vec::new(),
         }
@@ -101,7 +97,6 @@ impl HostProviderRoutes {
     pub(crate) fn settings(&self) -> HostProviderRouteSettings {
         HostProviderRouteSettings {
             default_route: self.default_route.clone(),
-            route_source: self.route_source.clone(),
             request_defaults: self.request_defaults.clone(),
             configured_routes: self.routes.iter().map(|route| route.id.clone()).collect(),
             route_summaries: self.route_summaries.clone(),
@@ -114,7 +109,6 @@ impl HostProviderRoutes {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostProviderRouteSettings {
     pub default_route: Option<RouteId>,
-    pub route_source: Option<SourceRevision>,
     pub request_defaults: Vec<(RouteId, ProviderRequestDefaults)>,
     pub configured_routes: Vec<RouteId>,
     pub route_summaries: Vec<ConfiguredRouteSummary>,
@@ -231,8 +225,6 @@ pub enum HostProviderConfigError {
     AuthMetadata(#[source] auth::AuthError),
     #[error("Provider settings are invalid.")]
     OAuthSession(#[source] OAuthError),
-    #[error("Provider settings could not be checked.")]
-    Fingerprint,
     #[error("Provider settings could not be refreshed.")]
     Runtime(#[source] RuntimeError),
 }
@@ -300,7 +292,7 @@ fn load_host_provider_routes_with_sources(
         -> Result<OpenAiSiwcSessionManager, hull_providers::adapters::OAuthError>,
     openrouter_credentials: &Arc<dyn CredentialSource>,
 ) -> Result<HostProviderRoutes, HostProviderConfigError> {
-    let Some((file, contents)) = read_routes(&host_provider_routes_path(data_dir))? else {
+    let Some((file, _)) = read_routes(&host_provider_routes_path(data_dir))? else {
         return Ok(HostProviderRoutes::empty());
     };
 
@@ -397,12 +389,10 @@ fn load_host_provider_routes_with_sources(
         ));
         routes.push(route);
     }
-    let route_source = route_source(&contents)?;
     Ok(HostProviderRoutes {
         routes,
         providers,
         default_route: Some(RouteId::from(file.default_route.as_str())),
-        route_source: Some(route_source),
         request_defaults,
         route_summaries,
     })
@@ -464,12 +454,6 @@ pub(crate) fn read_host_provider_route_document(
     let document =
         serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
     Ok(Some((file, document)))
-}
-
-fn route_source(contents: &[u8]) -> Result<SourceRevision, HostProviderConfigError> {
-    let path = ProjectRelativePath::new(CONFIG_SOURCE)
-        .map_err(|_| HostProviderConfigError::Fingerprint)?;
-    Ok(SourceRevision::new(path, ContentHash::sha256(contents)))
 }
 
 /// Creates the default OAuth routes for a new Hull data directory without replacing user config.

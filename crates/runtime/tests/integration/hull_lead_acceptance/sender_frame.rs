@@ -220,10 +220,6 @@ async fn reopened_runtime(
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("lead-route")),
-            route_source: Some(SourceRevision::new(
-                ProjectRelativePath::new("route.toml").unwrap(),
-                ContentHash::sha256(b"route"),
-            )),
             configured_routes: vec![RouteId::from("lead-route")],
             ..HostProviderRouteSettings::default()
         })
