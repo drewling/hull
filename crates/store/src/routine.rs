@@ -8,8 +8,8 @@ use hull_core::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
     EditRoutineInput, Occurrence, OccurrenceDisposition, OccurrenceFailureReason,
     RoutineDefinition, RoutineId, RoutineLastRun, RoutineLastRunState, RoutineListItem,
-    RoutineListPage, RoutineRevision, RoutineSchedulerPage, RunId, RunRoutineNowInput, RunState,
-    SeatId, SetRoutinePausedInput, TaskId,
+    RoutineListPage, RoutineRevision, RoutineSchedulerPage, RunId, RunState, SeatId,
+    SetRoutinePausedInput, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -418,6 +418,7 @@ fn occurrence_disposition_label(disposition: &OccurrenceDisposition) -> &'static
 
 fn routine_task_title(outcome: &str) -> String {
     const MAX_TITLE_CHARS: usize = 256;
+    let outcome = outcome.trim();
     let first_line = outcome.lines().next().unwrap_or(outcome).trim();
     let mut title = first_line.chars().take(MAX_TITLE_CHARS).collect::<String>();
     if title.is_empty() {

@@ -1,10 +1,10 @@
+use hull_core::CreateRoutineInput;
 use hull_core::PendingWorkObligations;
 use hull_core::{
     CommandId, MissedRunPolicy, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
     OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
     RoutineRevision, Scope, SeatId, TaskId, Timestamp, WakeId,
 };
-use hull_core::{CreateRoutineInput, RunRoutineNowInput};
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
@@ -164,13 +164,42 @@ async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
         vec![],
     )?;
     create_project_and_seat(&runtime, &directory, project, seat).await?;
-    let (task, wake) = admit_routine_task(&runtime, project, seat).await?;
+    let (task, wake) = admit_routine_task(&runtime, project, seat, "Release plan reviewed").await?;
     runtime.shutdown(ShutdownMode::Drain).await?;
     drop(runtime);
 
     let reopened = Runtime::new(Store::open(&database)?, artifact_root, vec![], vec![])?;
     assert_reopened_task(&reopened, project, seat, task, wake).await?;
     reopened.shutdown(ShutdownMode::Drain).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn run_now_preserves_long_outcome_and_admits_a_bounded_title()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = TempDir::new()?;
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite3"))?,
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )?;
+    create_project_and_seat(&runtime, &directory, project, seat).await?;
+    let outcome = format!("\n{}\nAdditional detail", "x".repeat(300));
+    let (task, wake) = admit_routine_task(&runtime, project, seat, &outcome).await?;
+    let snapshot = runtime.work_snapshot(project, task, 8).await?;
+    assert_eq!(snapshot.outcome.as_deref(), Some(outcome.as_str()));
+    assert_eq!(snapshot.title, format!("{}…", "x".repeat(256)));
+    assert!(
+        runtime
+            .pending_wakes_due(project, Timestamp::now(), 10)
+            .await?
+            .iter()
+            .any(|item| item.id == wake)
+    );
+    runtime.shutdown(ShutdownMode::Drain).await?;
     Ok(())
 }
 
@@ -360,6 +389,7 @@ async fn admit_routine_task(
     runtime: &Runtime,
     project: ProjectId,
     seat: SeatId,
+    outcome: &str,
 ) -> Result<(TaskId, WakeId), Box<dyn std::error::Error>> {
     let routine = RoutineId::new();
     let now = Timestamp::now();
@@ -375,7 +405,7 @@ async fn admit_routine_task(
                 scope: Scope::new(project, None, None)?,
                 target: seat,
                 work: PinnedRoutineWork {
-                    outcome: "Release plan reviewed".into(),
+                    outcome: outcome.into(),
                     done_condition: "The plan has been checked".into(),
                     payload: authored,
                 },
@@ -391,25 +421,22 @@ async fn admit_routine_task(
     let wake = WakeId::new();
     let command_id = CommandId::new();
     runtime
-        .run_routine_now(RunRoutineNowInput {
-            occurrence: Occurrence {
-                id: OccurrenceId::new(),
-                key: OccurrenceKey::RunNow {
-                    command: command_id,
-                },
-                routine,
-                routine_revision: RoutineRevision::FIRST,
-                timing: OccurrenceTiming::RunNow { requested_at: now },
-                disposition: OccurrenceDisposition::Pending,
-                task: Some(task),
-                wake: Some(wake),
-                run: None,
-                created_at: now,
-                started_at: None,
-                finished_at: None,
-                result: None,
+        .run_routine_now(Occurrence {
+            id: OccurrenceId::new(),
+            key: OccurrenceKey::RunNow {
+                command: command_id,
             },
-            title: "Review release plan".into(),
+            routine,
+            routine_revision: RoutineRevision::FIRST,
+            timing: OccurrenceTiming::RunNow { requested_at: now },
+            disposition: OccurrenceDisposition::Pending,
+            task: Some(task),
+            wake: Some(wake),
+            run: None,
+            created_at: now,
+            started_at: None,
+            finished_at: None,
+            result: None,
         })
         .await?;
     Ok((task, wake))
