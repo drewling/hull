@@ -82,7 +82,7 @@ impl MerkleAccumulator {
             &content_hash_bytes,
             &tree_root,
         )?;
-        if encode_hash(actual_root)? != commitment.merkle_root {
+        if ContentHash::from_sha256_digest(actual_root) != commitment.merkle_root {
             return Err(RuntimeError::ArtifactWrite);
         }
         Ok(())
@@ -138,7 +138,7 @@ pub(crate) fn create_integrity_index(
         version: COMMITMENT_VERSION,
         chunk_size_bytes: CHUNK_SIZE_BYTES_U32,
         total_bytes,
-        merkle_root: encode_hash(root_bytes)?,
+        merkle_root: ContentHash::from_sha256_digest(root_bytes),
     };
     let index = encode_index(
         IndexHeader {
@@ -242,15 +242,6 @@ pub(super) fn decode_hash(hash: &ContentHash) -> Result<HashBytes, RuntimeError>
         *slot = value;
     }
     Ok(decoded)
-}
-
-pub(super) fn encode_hash(hash: HashBytes) -> Result<ContentHash, RuntimeError> {
-    let mut text = String::with_capacity(64);
-    for byte in hash {
-        use std::fmt::Write as _;
-        write!(&mut text, "{byte:02x}").map_err(|_| RuntimeError::ArtifactWrite)?;
-    }
-    ContentHash::new(text).map_err(|_| RuntimeError::ArtifactWrite)
 }
 
 fn build_tree(bytes: &[u8]) -> Result<(Vec<HashBytes>, u64, u64, HashBytes), RuntimeError> {
