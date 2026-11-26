@@ -399,28 +399,23 @@ async fn execute(
             )
             .await
         }
-        "project.ask_user" | "todo" => {
+        "project.ask_user" | "todo" | "skill" => {
+            let skill = call.name() == "skill";
             let Some(crate::ToolBackend::Host(tool)) = runtime
                 .inner
                 .tools
                 .get(&(None, call.name().to_owned()))
+                .filter(|registration| !skill || registration.skill_user_root.is_some())
                 .map(|registration| &registration.backend)
             else {
-                return tool_error("unknown_tool", "The requested tool is unavailable.");
-            };
-            tool.invoke(context, call.clone(), cancellation)
-                .await
-                .unwrap_or_else(|_| tool_error("tool_failed", "Tool execution failed."))
-        }
-        "skill" => {
-            let Some(crate::ToolBackend::Host(tool)) = runtime
-                .inner
-                .tools
-                .get(&(None, "skill".to_owned()))
-                .filter(|registration| registration.skill_user_root.is_some())
-                .map(|registration| &registration.backend)
-            else {
-                return tool_error("unknown_tool", "skill is unavailable");
+                return tool_error(
+                    "unknown_tool",
+                    if skill {
+                        "skill is unavailable"
+                    } else {
+                        "The requested tool is unavailable."
+                    },
+                );
             };
             tool.invoke(context, call.clone(), cancellation)
                 .await
