@@ -174,8 +174,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-23 One tool system:** Finish file edit, patch, shell and bounded-process migrations, then the seven remaining backends: create seat, rename seat, create mission, create slice, GitHub skill install, MCP and skill. Reuse host dispatch for team commands; preserve hooks, targets, cancellation and read-before-edit. Keep MCP and skill separate until their validation can be preserved.
 
-**P2-57 Provider settings**: simplify the 1 stale-save branch in `settings_view/providers/route_management.rs` to direct Save and one Retry; keep credentials and never retry provider refusals.
-
 **P2-51 One seat kind and common tools:** Finish catalog parity and the default-off project-folder file-tool limit with cross-seat acceptance; 0 `requires_project_lead` references remain.
 
 **P2-53 Work-size limits:** Remove or justify the 1,000,000-byte todo plan and 64 KiB work-outcome limits, with continuation or a disclosed resource failure.
