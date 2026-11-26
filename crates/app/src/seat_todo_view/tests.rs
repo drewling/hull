@@ -166,6 +166,43 @@ async fn hull_plan_reads_and_refreshes_saved_steps(test_cx: &mut gpui::TestAppCo
                 if plan.items.first().is_some_and(|item| item.title == "Updated Hull step"))
         })
         .await;
+    let long_title = "Implement the approved work plan and validate the result across light and dark appearances";
+    save_hull_step(&store, seat, 2, long_title);
+    window.update(|window, cx| view.update(cx, |view, cx| view.refresh(window, cx)));
+    window
+        .condition(&view, |view, _| {
+            matches!(&view.state, TodoPlanLoadState::Ready(plan)
+                if plan.items.first().is_some_and(|item| item.title == long_title))
+        })
+        .await;
+    let id = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let TodoPlanLoadState::Ready(plan) = &view.read(cx).state else {
+            panic!("saved plan should be ready");
+        };
+        plan.items.first().unwrap().id
+    });
+    let title_id = gpui::ElementId::from(format!("seat-plan-item-title-{id}"));
+    let status_id = gpui::ElementId::from(format!("seat-plan-item-status-{id}"));
+    let (title, status) = window.update(|window, _| {
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let title = items
+            .iter()
+            .find(|item| item.path().last() == Some(&title_id))
+            .expect("long title is rendered")
+            .bounds();
+        let status = items
+            .iter()
+            .find(|item| item.path().last() == Some(&status_id))
+            .expect("status is rendered")
+            .bounds();
+        (title, status)
+    });
+    assert!(title.size.height > px(WORK_PLAN_TITLE_LINE_HEIGHT + WORK_PLAN_TITLE_BOTTOM));
+    assert!(
+        status.top() >= title.bottom(),
+        "status must not overlap the wrapped title"
+    );
 }
 
 #[gpui::test]
