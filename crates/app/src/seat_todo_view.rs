@@ -9,7 +9,7 @@ use gpui::{
     StatefulInteractiveElement, Task, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Icon, h_flex};
+use gpui_component::{Icon, Sizable, h_flex};
 use gpui_kit::{TestSupportExt, assets::IconName};
 use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 
@@ -167,9 +167,13 @@ impl SeatTodoView {
                 Button::new("close-seat-work-plan")
                     .accessibility_label("Close work plan")
                     .tooltip("Close work plan")
+                    .small()
                     .w(px(crate::theme::CONTROL_HEIGHT))
                     .h(px(crate::theme::CONTROL_HEIGHT))
+                    .mr(px(-spacing::XS))
+                    .mt(px(-spacing::XXXS))
                     .ghost()
+                    .text_color(cx.hull_theme().text_muted)
                     .icon(IconName::X)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
             )
@@ -190,7 +194,8 @@ impl SeatTodoView {
             .child(
                 div()
                     .id("seat-work-plan-error")
-                    .text_size(px(META_SIZE))
+                    .text_size(px(BODY_SIZE))
+                    .font_weight(gpui::FontWeight::NORMAL)
                     .text_color(cx.hull_theme().text)
                     .role(gpui::Role::Status)
                     .child(message)
