@@ -212,22 +212,6 @@ impl SearchState {
 }
 
 impl WebSearchTool {
-    async fn search(
-        &self,
-        query: String,
-        max_results: usize,
-        cancellation: &CancellationToken,
-        native_search: Option<&NativeSearchContext>,
-    ) -> Result<SearchOutput, SearchFailure> {
-        let operation = self.search_routes(&query, max_results, cancellation, native_search);
-        tokio::select! {
-            () = cancellation.cancelled() => Err(SearchFailure::Cancelled),
-            result = tokio::time::timeout(REQUEST_DEADLINE, operation) => {
-                result.unwrap_or(Err(SearchFailure::Deadline))
-            }
-        }
-    }
-
     async fn search_routes(
         &self,
         query: &str,
@@ -522,15 +506,15 @@ impl WebSearchTool {
                     "Web search could not initialize its HTTP client. Check the host TLS and network configuration, then restart Hull.",
                 ));
             }
-            match self
-                .search(
-                    query.to_owned(),
-                    max_results,
-                    &cancellation,
-                    native_search.as_ref(),
-                )
-                .await
-            {
+            let operation =
+                self.search_routes(query, max_results, &cancellation, native_search.as_ref());
+            let result = tokio::select! {
+                () = cancellation.cancelled() => Err(SearchFailure::Cancelled),
+                result = tokio::time::timeout(REQUEST_DEADLINE, operation) => {
+                    result.unwrap_or(Err(SearchFailure::Deadline))
+                }
+            };
+            match result {
                 Ok(output) => match serde_json::to_string(&output) {
                     Ok(text) => Ok(crate::tools::tool_success(text)),
                     Err(_) => Err(ToolFailure),
