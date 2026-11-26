@@ -161,10 +161,6 @@ impl Store {
     /// Returns an error if the replay payload conflicts, scope ancestry or seat membership is
     /// invalid, or any database or serialization operation fails.
     pub fn create_work(&self, input: CreateWorkInput) -> Result<(), StoreError> {
-        self.create_work_inner(input)
-    }
-
-    fn create_work_inner(&self, input: CreateWorkInput) -> Result<(), StoreError> {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
