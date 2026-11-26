@@ -14,12 +14,12 @@ pub(super) fn user_message(
     instruction: Option<String>,
     text: String,
     display_text: Option<String>,
+    attachment: Option<ContentBlock>,
 ) -> Message {
-    let message = Message::new(
-        MessageId::new(),
-        Role::User,
-        message_blocks(instruction, text),
-    );
+    let mut blocks = message_blocks(instruction, text);
+    blocks.retain(|block| !matches!(block, ContentBlock::Text { text } if text.trim().is_empty()));
+    blocks.extend(attachment);
+    let message = Message::new(MessageId::new(), Role::User, blocks);
     match display_text {
         Some(display_text) => message.with_display_text(display_text),
         None => message,

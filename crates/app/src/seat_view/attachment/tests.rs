@@ -1,6 +1,4 @@
-use super::{
-    AttachmentContent, AttachmentError, PendingAttachment, message_with_attachment, read_attachment,
-};
+use super::{AttachmentContent, AttachmentError, read_attachment};
 
 #[test]
 fn text_attachments_accept_full_utf8_content_without_extension_restrictions() {
@@ -11,32 +9,35 @@ fn text_attachments_accept_full_utf8_content_without_extension_restrictions() {
     let attachment = read_attachment(&markdown).unwrap();
     assert_eq!(attachment.display_name, "notes.MD");
     assert!(
-        matches!(attachment.contents, AttachmentContent::Text(text) if text == "# notes\nhello")
+        matches!(attachment.contents, AttachmentContent::File(bytes) if bytes == b"# notes\nhello")
     );
 
     let text = directory.path().join("source.rs");
     std::fs::write(&text, vec![b'a'; 1024 * 1024 + 1]).unwrap();
     assert!(
-        matches!(read_attachment(&text).unwrap().contents, AttachmentContent::Text(text) if text.len() == 1024 * 1024 + 1)
+        matches!(read_attachment(&text).unwrap().contents, AttachmentContent::File(bytes) if bytes.len() == 1024 * 1024 + 1)
     );
 }
 
 #[test]
-fn text_attachments_reject_non_utf8_and_non_files() {
+fn attachments_keep_binary_bytes_and_reject_non_files() {
     let directory = tempfile::tempdir().unwrap();
     let invalid = directory.path().join("invalid.md");
     std::fs::write(&invalid, [0xff, 0xfe]).unwrap();
-    assert_eq!(
-        read_attachment(&invalid),
-        Err(AttachmentError::UnsupportedFile)
+    assert!(
+        matches!(read_attachment(&invalid).unwrap().contents, AttachmentContent::File(bytes) if bytes == [0xff, 0xfe])
     );
 
     let text_with_nul = directory.path().join("with-nul.txt");
     std::fs::write(&text_with_nul, b"before\0after").unwrap();
     assert!(matches!(
         read_attachment(&text_with_nul).unwrap().contents,
-        AttachmentContent::Text(text) if text == "before\0after"
+        AttachmentContent::File(bytes) if bytes == b"before\0after"
     ));
+
+    let large = directory.path().join("large.weird");
+    std::fs::write(&large, vec![0xff; 5 * 1024 * 1024 + 1]).unwrap();
+    assert_eq!(read_attachment(&large), Err(AttachmentError::FileTooLarge));
 
     let non_file = directory.path().join("folder.txt");
     std::fs::create_dir(&non_file).unwrap();
@@ -76,41 +77,4 @@ fn attachment_display_name_drops_control_and_bidi_characters() {
 
     let attachment = read_attachment(&path).unwrap();
     assert_eq!(attachment.display_name, "notes.txt");
-}
-
-#[test]
-fn sending_an_attachment_keeps_its_full_text_and_safe_name() {
-    let attachment = PendingAttachment {
-        display_name: "notes.md".to_owned(),
-        contents: AttachmentContent::Text("first line\nsecond line\n".to_owned()),
-    };
-
-    assert_eq!(
-        message_with_attachment("Review this", Some(&attachment)),
-        "Attached text file: notes.md\n\nfirst line\nsecond line\n\n\nUser message:\nReview this"
-    );
-    assert_eq!(
-        message_with_attachment("  ", Some(&attachment)),
-        "Attached text file: notes.md\n\nfirst line\nsecond line\n"
-    );
-    assert_eq!(
-        message_with_attachment("  Keep spacing  ", None),
-        "Keep spacing"
-    );
-}
-
-#[test]
-fn sending_a_large_attachment_does_not_truncate_its_text() {
-    let contents = "x".repeat(1024 * 1024 + 1);
-    let attachment = PendingAttachment {
-        display_name: "full.txt".to_owned(),
-        contents: AttachmentContent::Text(contents.clone()),
-    };
-    let message = message_with_attachment("", Some(&attachment));
-
-    assert!(message.ends_with(&contents));
-    assert_eq!(
-        message.len(),
-        "Attached text file: full.txt\n\n".len() + contents.len()
-    );
 }

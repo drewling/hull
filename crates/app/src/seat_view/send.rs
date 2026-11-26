@@ -15,22 +15,19 @@ impl SeatView {
             .composer_attachments()
             .get(self.target.project, self.target.seat);
         self.attachment = attachment.clone();
-        let message =
-            super::attachment::message_with_attachment(&submitted_draft, attachment.as_deref());
-        let image_attached = attachment.as_ref().is_some_and(|attachment| {
-            matches!(&attachment.contents, AttachmentContent::Image { .. })
+        let message = submitted_draft.trim().to_owned();
+        let binary_attached = attachment.as_ref().is_some_and(|attachment| {
+            matches!(
+                &attachment.contents,
+                AttachmentContent::Image { .. } | AttachmentContent::File(_)
+            )
         });
-        if (message.trim().is_empty() && !image_attached)
+        if (message.trim().is_empty() && !binary_attached)
             || self.attachment_task.is_some()
             || self.composer_sending
             || self.dictation_active(cx)
             || self.transcript.read(cx).is_hull_history_unresolved()
         {
-            return;
-        }
-        if image_attached && self.project_lead == Some(true) && self.schedule_selected {
-            self.composer_error = Some("Images cannot be attached to scheduled work.".to_owned());
-            cx.notify();
             return;
         }
         if let Some(reason) = self.schedule_block_reason() {
@@ -65,36 +62,46 @@ impl SeatView {
         let submitted_run = run;
         let window_handle = self.window_handle;
         self.message_task = Some(cx.spawn(async move |this, cx| {
-            let result = if schedule {
-                match project_seat {
-                    Some((project, _)) => project
-                        .send_routine_intent_to_lead(
-                            message,
-                            None,
-                            Some(target.seat),
-                            submitted_run,
-                        )
+            let block = match attachment.as_deref() {
+                Some(PendingAttachment {
+                    contents: AttachmentContent::Image { media_type, bytes },
+                    ..
+                }) => data
+                    .write_image_attachment(bytes.clone(), media_type.clone())
+                    .await
+                    .map(|artifact| Some(hull_core::ContentBlock::Image { artifact })),
+                Some(PendingAttachment {
+                    display_name,
+                    contents: AttachmentContent::File(bytes),
+                }) => data
+                    .write_file_attachment(bytes.clone())
+                    .await
+                    .map(|artifact| {
+                        Some(hull_core::ContentBlock::File {
+                            artifact,
+                            name: display_name.clone(),
+                        })
+                    }),
+                _ => Ok(None),
+            };
+            let result = match (block, schedule, project_seat) {
+                (Err(error), _, _) => Err(error),
+                (Ok(block), true, Some((project, _))) => project
+                    .send_routine_intent_to_lead(
+                        message,
+                        None,
+                        Some(target.seat),
+                        submitted_run,
+                        block,
+                    )
+                    .await
+                    .map(|(_, result)| result),
+                (Ok(_), true, None) => Err(
+                    "The project lead is unavailable. Keep this draft and try again.".to_owned(),
+                ),
+                (Ok(block), false, project_seat) => {
+                    data.send_seat_message(target, project_seat, message, submitted_run, block)
                         .await
-                        .map(|(_, result)| result),
-                    None => Err(
-                        "The project lead is unavailable. Keep this draft and try again."
-                            .to_owned(),
-                    ),
-                }
-            } else {
-                let image = match attachment.as_deref().map(|attachment| &attachment.contents) {
-                    Some(AttachmentContent::Image { media_type, bytes }) => data
-                        .write_image_attachment(bytes.clone(), media_type.clone())
-                        .await
-                        .map(Some),
-                    _ => Ok(None),
-                };
-                match image {
-                    Ok(image) => {
-                        data.send_seat_message(target, project_seat, message, submitted_run, image)
-                            .await
-                    }
-                    Err(error) => Err(error),
                 }
             };
             if result.is_ok()
