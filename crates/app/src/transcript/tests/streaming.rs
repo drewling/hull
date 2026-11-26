@@ -22,6 +22,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
     )
     .unwrap();
     let (release, wait) = std::sync::mpsc::channel();
+    let (begin, wait_for_attach) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         socket
@@ -50,6 +51,9 @@ async fn streamed_response_stays_visible_until_durable_completion(
                 }
             }
         }
+        wait_for_attach
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
         let delta = "data: {\"choices\":[{\"delta\":{\"content\":\"streamed answer\"}}]}\n\n";
         let finish =
             "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
@@ -70,6 +74,7 @@ async fn streamed_response_stays_visible_until_durable_completion(
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
     let run = RunId::new();
+    let (_, provisional) = data.subscribe_run_streams();
     let result = data
         .send_seat_message(target, None, "hello".to_owned(), run, None)
         .await
@@ -77,7 +82,22 @@ async fn streamed_response_stays_visible_until_durable_completion(
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {
         panic!("run must be admitted");
     };
-    window.update(|_, cx| view.update(cx, |view, cx| view.attach_started_run(started, None, cx)));
+    let admitted = hull_runtime::RunAdmitted {
+        project: started.project,
+        task: started.task,
+        owner: started.owner,
+        run: started.run,
+        attempt: started.attempt,
+    };
+    drop(started);
+    let started = data.observe_admitted_run(admitted, provisional).unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.attach_started_run(started, None, cx);
+            view.recover_after_stream_lag(target, run, cx);
+        })
+    });
+    begin.send(()).unwrap();
     window
         .condition(&view, |view, _| {
             view.provisional_text == "streamed answer" && !view.rows.is_empty()

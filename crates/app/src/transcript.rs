@@ -906,9 +906,6 @@ impl TranscriptView {
         self.remeasure_provisional_row();
         self.provisional_attempt = None;
         self.provisional_sequence = 0;
-        self.active_run_waiting = false;
-        self.tool_activity = None;
-        self.tool_activity_task = None;
         self.refresh_run_content(run, cx);
     }
 
