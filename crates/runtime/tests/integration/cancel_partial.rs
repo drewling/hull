@@ -111,14 +111,107 @@ async fn lagged_observer_reads_live_text_until_it_is_durable() {
     ));
     let text = "chunk".repeat(200);
     assert_eq!(runtime.live_response(run).unwrap().text, text);
+    let first = runtime.observe_live_response(run).unwrap();
+    assert!(matches!(
+        runtime.observe_live_response(run),
+        Err(hull_runtime::RuntimeError::RunOutputAlreadyObserved)
+    ));
+    drop(first);
+    let mut reattached = runtime.observe_live_response(run).unwrap();
+    assert_eq!(runtime.live_response(run).unwrap().text, text);
     release.notify_one();
     completion.await.unwrap().unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), reattached.recv())
+            .await
+            .unwrap(),
+        Some(())
+    );
     assert!(runtime.live_response(run).is_none());
     let transcript = runtime
         .transcript_content_page(None, run, None, 100, 65536)
         .await
         .unwrap();
     assert!(transcript.blocks.iter().any(|block| block.message.role() == Role::Assistant && block.message.content().iter().any(|content| matches!(content, ContentBlock::Text { text: found } if found == &text))));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn coalesced_wake_retains_commit_before_next_response() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let mut first =
+        hull_runtime::testing::tool_turn("call", "skill", serde_json::json!({"name":"missing"}));
+    first.insert(
+        0,
+        Ok(hull_providers::ProviderEvent::TextDelta(
+            "first answer".into(),
+        )),
+    );
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![first, text_turn("second answer")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![Route::new(
+            RouteId::from("primary"),
+            ProviderId::from("primary"),
+            "https://example.invalid",
+            "scripted",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("primary"),
+            name: "primary".into(),
+            adapter: provider,
+        }],
+        vec![hull_runtime::ToolRegistration::skill(root.path())],
+        None,
+    )
+    .unwrap();
+    let run = RunId::new();
+    let delivery = runtime
+        .send_to_seat_with_cancellation(
+            message(runtime.hull_seat_id(), run),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let hull_runtime::RunHandle {
+        admitted,
+        completion,
+        deltas,
+    } = delivery;
+    admitted.await.unwrap().unwrap();
+    drop(deltas);
+    tokio::time::timeout(Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    let mut wake = runtime.observe_live_response(run).unwrap();
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(10), started.notified())
+        .await
+        .unwrap();
+    assert_eq!(runtime.live_response(run).unwrap().text, "second answer");
+    assert_eq!(wake.try_recv(), Ok(()));
+    assert!(runtime.take_response_commit(run));
+    assert!(!runtime.take_response_commit(run));
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|block| {
+        block
+            .message
+            .content()
+            .iter()
+            .any(|content| matches!(content, ContentBlock::Text { text } if text == "first answer"))
+    }));
+    release.notify_one();
+    completion.await.unwrap().unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 

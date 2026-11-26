@@ -585,7 +585,6 @@ impl SeatView {
     pub(crate) fn refresh_run_state(&mut self, cx: &mut Context<Self>) {
         let target = self.target;
         let data = self.data.clone();
-        let (_, provisional) = data.subscribe_run_streams();
         self.run_state_task = Some(cx.spawn(async move |this, cx| {
             let state = data.seat_run_state(target).await;
             // The view may have been released while the run was read.
@@ -599,10 +598,11 @@ impl SeatView {
                                 .iter()
                                 .any(|pending| pending.run == admitted.run)
                         {
-                            match data.observe_admitted_run(admitted, provisional) {
+                            match data.observe_admitted_run(admitted) {
                                 Ok(started) => this.attach_started_run(started, None, cx),
                                 Err(error) => {
-                                    tracing::warn!(%error, "could not observe active seat run")
+                                    tracing::warn!(%error, "could not observe active seat run");
+                                    this.refresh_transcript_for(target, cx);
                                 }
                             }
                         }
@@ -638,7 +638,7 @@ impl SeatView {
 
     fn observe_admissions(&mut self, cx: &mut Context<Self>) {
         let data = self.data.clone();
-        let (mut admitted, mut provisional) = data.subscribe_run_streams();
+        let mut admitted = data.subscribe_run_admissions();
         self.admission_task = Some(cx.spawn(async move |this, cx| loop {
             match admitted.recv().await {
                 Ok(event) => {
@@ -647,9 +647,7 @@ impl SeatView {
                             || view.stream_run == Some(event.run)
                             || view.pending_sent_drafts.iter().any(|pending| pending.run == event.run)
                         { return; }
-                        let (_, next) = data.subscribe_run_streams();
-                        let stream = std::mem::replace(&mut provisional, next);
-                        match data.observe_admitted_run(event, stream) {
+                        match data.observe_admitted_run(event) {
                             Ok(started) => view.attach_started_run(started, None, cx),
                             Err(error) => {
                                 tracing::warn!(%error, "could not attach admitted seat stream");

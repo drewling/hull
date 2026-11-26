@@ -34,7 +34,6 @@ use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
-use tokio::sync::broadcast;
 
 pub(crate) use self::navigator::navigator_bindings;
 pub(crate) use self::presentation::code_scroll_bindings;
@@ -42,7 +41,7 @@ use self::presentation::transcript_truncation_notice;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
     runtime_data::{
-        ProjectLoadError, RunProvisionalReceiver, RuntimeHostData, StartedRun,
+        ProjectLoadError, RunProvisionalEvent, RunProvisionalReceiver, RuntimeHostData, StartedRun,
         TranscriptFragmentAssembly,
     },
     seat_view::SeatViewTarget,
@@ -750,7 +749,7 @@ impl TranscriptView {
                         break;
                     }
                     event = provisional.recv(), if !provisional_closed => match event {
-                        Ok(event) => Self::apply_stream_event(
+                        Some(RunProvisionalEvent::Delta(event)) => Self::apply_stream_event(
                             &this,
                             cx,
                             provisional_activity.as_ref(),
@@ -758,20 +757,14 @@ impl TranscriptView {
                             run,
                             &event,
                         ),
-                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                        Some(RunProvisionalEvent::Snapshot) => {
                             this.update(cx, |this, cx| {
-                                this.recover_after_stream_lag(target, run, cx);
+                                this.refresh_live_response(target, run, cx);
                             }).ok();
                         }
-                        Err(broadcast::error::RecvError::Closed) if per_run_stream => {
+                        None => {
                             // ActiveRun teardown closes this stream before completion is delivered.
                             provisional_closed = true;
-                        }
-                        Err(broadcast::error::RecvError::Closed) => {
-                            this.update(cx, |this, cx| {
-                                this.close_run_stream(target, run, cx);
-                            }).ok();
-                            break;
                         },
                     },
                 }
@@ -791,24 +784,19 @@ impl TranscriptView {
     ) {
         loop {
             match provisional.try_recv() {
-                Ok(event) => {
+                Ok(RunProvisionalEvent::Delta(event)) => {
                     Self::apply_stream_event(this, cx, provisional_activity, target, run, &event)
                 }
-                Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                Ok(RunProvisionalEvent::Snapshot) => {
                     this.update(cx, |this, cx| {
-                        this.recover_after_stream_lag(target, run, cx);
+                        this.refresh_live_response(target, run, cx);
                     })
                     .ok();
                 }
-                Err(broadcast::error::TryRecvError::Empty) => break,
-                Err(broadcast::error::TryRecvError::Closed) if provisional.is_per_run() => break,
-                Err(broadcast::error::TryRecvError::Closed) => {
-                    this.update(cx, |this, cx| {
-                        this.close_run_stream(target, run, cx);
-                    })
-                    .ok();
-                    break;
-                }
+                Err(
+                    tokio::sync::mpsc::error::TryRecvError::Empty
+                    | tokio::sync::mpsc::error::TryRecvError::Disconnected,
+                ) => break,
             }
         }
     }
@@ -890,15 +878,8 @@ impl TranscriptView {
         if self.target != target || self.run != Some(run) {
             return;
         }
-        if let Some(snapshot) = self.data.runtime.live_response(run) {
-            self.provisional_attempt = Some(snapshot.attempt);
-            self.provisional_sequence = snapshot.sequence;
-            self.active_run_waiting = snapshot.text.is_empty();
-            self.provisional_text = snapshot.text;
-            self.set_context_usage(snapshot.context_usage.unwrap_or_default(), cx);
-            self.remeasure_provisional_row();
+        if self.update_live_response(target, run, cx) {
             self.refresh_run_content(run, cx);
-            cx.notify();
             return;
         }
         self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
@@ -909,16 +890,60 @@ impl TranscriptView {
         self.refresh_run_content(run, cx);
     }
 
-    fn close_run_stream(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
-        if self.target == target && self.run == Some(run) {
-            self.set_context_usage(hull_runtime::ContextUsageState::Unknown, cx);
-            self.active_run_waiting = false;
-            self.provisional_attempt = None;
-            self.tool_activity = None;
-            self.tool_activity_task = None;
-            self.remeasure_provisional_row();
-            cx.notify();
+    fn refresh_live_response(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target || self.run != Some(run) {
+            return;
         }
+        let committed = self.data.runtime.take_response_commit(run);
+        if !self.update_live_response(target, run, cx) {
+            self.refresh_committed_response(target, run, cx);
+        } else if committed {
+            self.refresh_run_content(run, cx);
+        }
+    }
+
+    fn refresh_committed_response(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target != target || self.run != Some(run) {
+            return;
+        }
+        self.provisional_text.clear();
+        self.provisional_attempt = None;
+        self.provisional_sequence = 0;
+        self.remeasure_provisional_row();
+        self.refresh_run_content(run, cx);
+        cx.notify();
+    }
+
+    fn update_live_response(
+        &mut self,
+        target: SeatViewTarget,
+        run: RunId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.target != target || self.run != Some(run) {
+            return false;
+        }
+        let Some(snapshot) = self.data.runtime.live_response(run) else {
+            return false;
+        };
+        self.provisional_attempt = Some(snapshot.attempt);
+        self.provisional_sequence = snapshot.sequence;
+        self.active_run_waiting = snapshot.text.is_empty();
+        self.provisional_text = snapshot.text;
+        self.set_context_usage(snapshot.context_usage.unwrap_or_default(), cx);
+        self.remeasure_provisional_row();
+        cx.notify();
+        true
     }
 
     fn finish_run_stream(&mut self, target: SeatViewTarget, run: RunId, cx: &mut Context<Self>) {
