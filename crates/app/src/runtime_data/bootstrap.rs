@@ -51,7 +51,7 @@ use std::{
 use tokio::{
     runtime::Handle,
     sync::{Notify, oneshot},
-    task::{JoinError, JoinSet},
+    task::JoinError,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -223,24 +223,17 @@ impl RuntimeHostData {
         T: Send + 'static,
         F: Future<Output = Result<T, ProjectLoadError>> + Send + 'static,
     {
-        let mut tasks = JoinSet::new();
         let guard = self
             .tracker
             .begin_operation()
             .ok_or(ProjectLoadError::ExecutorStopped)?;
-        tasks.spawn_on(
-            async move {
-                let _guard = guard;
-                future.await
-            },
-            &self.executor,
-        );
-        tasks
-            .join_next()
+        let task = self.executor.spawn(async move {
+            let _guard = guard;
+            future.await
+        });
+        tokio_util::task::AbortOnDropHandle::new(task)
             .await
-            .transpose()
             .map_err(map_join_error)?
-            .ok_or(ProjectLoadError::ExecutorStopped)?
     }
 }
 
