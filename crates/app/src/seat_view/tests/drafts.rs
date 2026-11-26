@@ -227,16 +227,12 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite")).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
     let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .unwrap();
+    let runtime = tokio_runtime
+        .block_on(Runtime::open_local(directory.path()))
         .unwrap();
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
@@ -353,16 +349,12 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite")).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
     let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .unwrap();
+    let runtime = tokio_runtime
+        .block_on(Runtime::open_local(directory.path()))
         .unwrap();
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
@@ -445,23 +437,15 @@ fn seat_composer_drafts_do_not_cross_data_directories(test_cx: &mut gpui::TestAp
     let second_data_dir = root.path().join("scratch-two");
     std::fs::create_dir_all(&first_data_dir).unwrap();
     std::fs::create_dir_all(&second_data_dir).unwrap();
-    let first_runtime = Runtime::new(
-        Store::open(first_data_dir.join("hull.sqlite")).unwrap(),
-        first_data_dir.join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
-    let second_runtime = Runtime::new(
-        Store::open(second_data_dir.join("hull.sqlite")).unwrap(),
-        second_data_dir.join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
     let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .unwrap();
+    let first_runtime = tokio_runtime
+        .block_on(Runtime::open_local(&first_data_dir))
+        .unwrap();
+    let second_runtime = tokio_runtime
+        .block_on(Runtime::open_local(&second_data_dir))
         .unwrap();
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
@@ -559,16 +543,12 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite")).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(Runtime::open_local(directory.path()))
         .unwrap();
     let seat = seat_view_with_route(Ok(None));
     let target = SeatViewTarget {
@@ -726,16 +706,12 @@ async fn hull_draft_survives_remount_without_a_project(test_cx: &mut gpui::TestA
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite")).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(Runtime::open_local(directory.path()))
         .unwrap();
     let project = hull_core::ProjectId::new();
     let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
