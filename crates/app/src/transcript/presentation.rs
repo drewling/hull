@@ -430,14 +430,10 @@ impl TranscriptView {
                                     };
                                     let display_message = display_message.as_ref();
                                     let rendered = match &row.kind {
-                                        TranscriptRowKind::Prompt { task, index, .. } => {
+                                        TranscriptRowKind::Prompt { index, .. } => {
                                             render_message_row(
                                                 display_message,
-                                                TranscriptMessageKey::Prompt {
-                                                    run: row.run,
-                                                    task: *task,
-                                                    index: *index,
-                                                },
+                                                row.key(),
                                                 (*index + 1) as u64,
                                                 None,
                                                 CompactionDivider::First,
@@ -447,10 +443,7 @@ impl TranscriptView {
                                         }
                                         TranscriptRowKind::Block(block) => render_message_row(
                                             display_message,
-                                            TranscriptMessageKey::Block {
-                                                run: row.run,
-                                                sequence: block.sequence,
-                                            },
+                                            row.key(),
                                             block.sequence,
                                             block.committed_at,
                                             compaction_divider(&rows, index),
