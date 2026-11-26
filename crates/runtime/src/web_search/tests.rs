@@ -58,7 +58,7 @@ async fn native_refusal_stops_search_before_fallback() {
             key: None,
         }],
         configuration_error: false,
-        cooldowns: Arc::new(Mutex::new(HashMap::new())),
+        cooldowns: Mutex::new(HashMap::new()),
     };
     let route = Route::new(
         "test".into(),
@@ -126,7 +126,7 @@ async fn cooldown_keeps_the_latest_deadline_and_unrepresentable_deadlines_stay_b
         client: reqwest::Client::builder().build(),
         providers: Vec::new(),
         configuration_error: false,
-        cooldowns: Arc::new(Mutex::new(HashMap::new())),
+        cooldowns: Mutex::new(HashMap::new()),
     };
     tool.set_cooldown("exa", Duration::from_secs(7200)).await;
     let original = tool.cooldowns.lock().await["exa"].unwrap();
