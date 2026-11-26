@@ -71,6 +71,7 @@ pub(crate) struct RoutinesView {
     seat_names: HashMap<SeatId, String>,
     load_task: Option<Task<()>>,
     instruction_load_task: Option<Task<()>>,
+    instruction_loaded: bool,
     declared_result: Option<DeclaredResultDetail>,
     declared_result_task: Option<Task<()>>,
     pending_command: Option<PendingCommand>,
@@ -285,7 +286,7 @@ impl RoutinesView {
 
     fn editor_save_blocked(&self) -> bool {
         self.mutation_busy
-            || self.instruction_load_task.is_some()
+            || !self.instruction_loaded
             || self.pending_command.as_ref().is_some_and(|command| {
                 !matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
             })
@@ -323,7 +324,6 @@ impl RoutinesView {
         let instruction_subscription =
             cx.subscribe_in(&instruction_input, window, |view, _, event, window, cx| {
                 if matches!(event, InputEvent::Change) {
-                    view.instruction_load_task = None;
                     view.discard_failed_save(window, cx);
                     cx.notify();
                 }
@@ -344,6 +344,7 @@ impl RoutinesView {
             seat_names,
             load_task: None,
             instruction_load_task: None,
+            instruction_loaded: true,
             declared_result: None,
             declared_result_task: None,
             pending_command: None,

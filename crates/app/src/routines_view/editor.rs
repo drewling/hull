@@ -8,6 +8,7 @@ impl RoutinesView {
         cx: &mut Context<Self>,
     ) {
         self.instruction_load_task = None;
+        self.instruction_loaded = routine.is_none();
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
@@ -70,6 +71,7 @@ impl RoutinesView {
                     this.instruction_load_task = None;
                     match result {
                         Ok((revision, instruction)) if revision == routine.revision => {
+                            this.instruction_loaded = true;
                             this.instruction_input.update(cx, |input, cx| {
                                 input.set_value(instruction, window, cx);
                             });
