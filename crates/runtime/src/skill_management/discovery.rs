@@ -5,7 +5,8 @@ use super::{
 };
 use crate::skills::{
     SkillDefinitionIdentity, SkillDiagnostic, SkillMetadata, SkillRegistry, SkillScope,
-    SkillSourceId, management::SkillSourceRoot,
+    SkillSourceId,
+    management::{self, SkillSourceRoot},
 };
 use hull_core::ProjectId;
 use std::{fs, path::Path};
@@ -211,7 +212,7 @@ pub(super) fn snapshot(
     configuration: &SkillConfiguration,
 ) -> SkillManagementSnapshot {
     let roots = source_roots(project, project_root, user_root, configuration);
-    let registry = SkillRegistry::discover_managed(&roots, &configuration.disabled, 512);
+    let registry = management::discover(&roots, &configuration.disabled, 512);
     let discovery_complete = !registry.diagnostics().iter().any(|diagnostic| {
         diagnostic.kind == crate::skills::SkillDiagnosticKind::IncompleteDiscovery
     });
@@ -243,7 +244,7 @@ pub(super) fn discover_registry(
     user_root: Option<&Path>,
     configuration: &SkillConfiguration,
 ) -> SkillRegistry {
-    SkillRegistry::discover_managed(
+    management::discover(
         &source_roots(project, project_root, user_root, configuration),
         &configuration.disabled,
         512,

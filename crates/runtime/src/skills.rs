@@ -227,14 +227,6 @@ impl SkillRegistry {
         &self.definitions
     }
 
-    pub(crate) fn discover_managed(
-        roots: &[management::SkillSourceRoot],
-        disabled: &[SkillDefinitionIdentity],
-        directory_limit: usize,
-    ) -> Self {
-        management::discover(roots, disabled, directory_limit)
-    }
-
     fn from_candidates(
         candidates: Vec<Candidate>,
         disabled: &[SkillDefinitionIdentity],
