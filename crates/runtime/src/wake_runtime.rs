@@ -853,18 +853,4 @@ impl Runtime {
         persistence?;
         Ok(decision)
     }
-
-    /// Returns bounded durable wake history, including delivered and stopped wake intents.
-    ///
-    /// # Errors
-    ///
-    /// Returns a Store or blocking-worker error if history cannot be loaded within the limit.
-    pub async fn wake_history(
-        &self,
-        project: ProjectId,
-        limit: usize,
-    ) -> Result<Vec<WakeIntent>, RuntimeError> {
-        self.store_call(move |store| store.wake_history(project, limit))
-            .await
-    }
 }
