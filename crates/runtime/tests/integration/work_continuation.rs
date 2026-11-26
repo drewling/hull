@@ -540,7 +540,15 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
 #[test]
 fn runtime_store_error_kind_distinguishes_cursor_and_revision_failures() {
     let invalid = RuntimeError::Store(StoreError::InvalidCursor);
+    let wrapped = RuntimeError::Store(StoreError::caused(
+        StoreError::InvalidCursor,
+        std::io::Error::other("cursor context"),
+    ));
     let revision = RuntimeError::Store(StoreError::RevisionConflict);
+    assert_eq!(
+        wrapped.store_error_kind(),
+        Some(RuntimeStoreErrorKind::InvalidContinuationCursor)
+    );
     assert_eq!(
         invalid.store_error_kind(),
         Some(RuntimeStoreErrorKind::InvalidContinuationCursor)

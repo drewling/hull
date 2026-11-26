@@ -180,13 +180,13 @@ pub enum RuntimeError {
 
 impl RuntimeError {
     /// Classifies Store failures for App control flow and safe diagnostics without matching Store variants.
-    /// Wake-control, cursor, and revision kinds stay direct-only; diagnostics inspect causes.
+    /// Wake-control and revision kinds stay direct-only; cursor and diagnostics inspect causes.
     #[must_use]
     pub fn store_error_kind(&self) -> Option<RuntimeStoreErrorKind> {
         let Self::Store(error) = self else {
             return None;
         };
-        if matches!(error, StoreError::InvalidCursor) {
+        if error.is_kind(&StoreError::InvalidCursor) {
             return Some(RuntimeStoreErrorKind::InvalidContinuationCursor);
         }
         if matches!(error, StoreError::RevisionConflict) {

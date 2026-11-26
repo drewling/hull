@@ -147,10 +147,8 @@ enum TranscriptPageError {
 }
 
 fn classify_transcript_page_error(error: &hull_runtime::RuntimeError) -> TranscriptPageError {
-    match error {
-        hull_runtime::RuntimeError::Store(error)
-            if error.is_kind(&hull_runtime::StoreError::InvalidCursor) =>
-        {
+    match error.store_error_kind() {
+        Some(hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor) => {
             TranscriptPageError::InvalidCursor
         }
         _ => TranscriptPageError::Unavailable,
