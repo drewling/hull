@@ -38,12 +38,9 @@ pub(super) fn append_work_activity(
         Actor::User | Actor::System => None,
     };
     let summary = serde_json::json!({ "reason": reason, "truncated": truncated }).to_string();
-    let changed = transaction.execute(
+    transaction.execute(
         "INSERT INTO activity(at,project_id,seat_id,kind,ref_id,summary_json) SELECT ?2,project_id,?3,?4,id,?5 FROM tasks WHERE id=?1",
         params![task.to_string(), crate::timestamp_text(Timestamp::now()), seat, kind, summary],
     )?;
-    if changed != 1 {
-        return Err(StoreError::TaskNotFound);
-    }
     Ok(())
 }
