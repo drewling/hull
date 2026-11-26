@@ -16,7 +16,9 @@ use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 use crate::{
     runtime_data::{RuntimeHostData, RuntimeProjectData},
     seat_view::SeatViewTarget,
-    theme::{BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing},
+    theme::{
+        BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, spacing,
+    },
 };
 use paging::{TodoPlanLoadState, TodoPlanPages};
 
@@ -314,7 +316,7 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
                 .text_color(theme.text_muted)
                 .into_any_element(),
             TodoStatus::InProgress => div()
-                .size(px(INLINE_ICON_SIZE))
+                .size(px(ICON_SIZE_SM))
                 .rounded_full()
                 .bg(theme.status_running)
                 .into_any_element(),
