@@ -400,7 +400,6 @@ mod tests {
             routine: current.definition.id,
             occurrence: hull_core::OccurrenceId::new(),
             task: hull_core::TaskId::new(),
-            run: hull_core::RunId::new(),
             state: hull_core::RoutineLastRunState::Ok,
             at: hull_core::Timestamp::now(),
         };

@@ -34,7 +34,7 @@ async fn wait_for_routine_rows(
 
 #[test]
 fn accepted_run_stays_queued_until_its_occurrence_is_projected() {
-    use hull_core::{CommandId, OccurrenceId, ProjectId, RoutineId, RunId, TaskId, Timestamp};
+    use hull_core::{CommandId, OccurrenceId, ProjectId, RoutineId, TaskId, Timestamp};
     use hull_core::{RoutineLastRun, RoutineLastRunState};
 
     let project = ProjectId::new();
@@ -51,7 +51,6 @@ fn accepted_run_stays_queued_until_its_occurrence_is_projected() {
         routine,
         occurrence: OccurrenceId::new(),
         task: TaskId::new(),
-        run: RunId::new(),
         state: RoutineLastRunState::Ok,
         at: Timestamp::now(),
     };
@@ -660,13 +659,11 @@ fn declared_result_pages_require_matching_bindings_and_preserve_exact_text() {
     let routine = hull_core::RoutineId::new();
     let occurrence = hull_core::OccurrenceId::new();
     let task = hull_core::TaskId::new();
-    let run = hull_core::RunId::new();
     let last_run = hull_core::RoutineLastRun {
         project,
         routine,
         occurrence,
         task,
-        run,
         state: hull_core::RoutineLastRunState::Failed,
         at: Timestamp::now(),
     };
