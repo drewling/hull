@@ -67,7 +67,7 @@ pub(super) fn routine_row_content(content: RoutineRowContent, cx: &gpui::App) ->
             h_flex()
                 .w_full()
                 .items_start()
-                .gap(px(spacing::SM))
+                .gap(px(spacing::MD))
                 .pt(px(spacing::SM))
                 .child(metadata_column(
                     "Schedule",
@@ -106,6 +106,7 @@ fn metadata_column(
         .child(
             h_flex()
                 .items_center()
+                .max_w(px(crate::theme::ROUTINE_METADATA_CONTENT_MAX_WIDTH))
                 .gap(px(spacing::XXS))
                 .text_size(px(crate::theme::LABEL_SIZE))
                 .line_height(px(crate::theme::ROUTINE_LABEL_LINE_HEIGHT))
@@ -118,7 +119,12 @@ fn metadata_column(
                 )
                 .child(label),
         )
-        .child(value)
+        .child(
+            div()
+                .min_w_0()
+                .max_w(px(crate::theme::ROUTINE_METADATA_CONTENT_MAX_WIDTH))
+                .child(value),
+        )
 }
 
 pub(super) fn render_seat(

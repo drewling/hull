@@ -50,7 +50,7 @@ impl RoutinesView {
         let seat = self.seat_names.get(&routine.target);
         let title = div()
             .min_w_0()
-            .text_size(px(BODY_SIZE))
+            .text_size(px(crate::theme::ROUTINE_CARD_TITLE_SIZE))
             .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .when(!routine.enabled, |title| title.text_color(theme.text_muted))
@@ -210,8 +210,10 @@ impl RoutinesView {
                 Button::new(format!("routine-run-{}", routine.id))
                     .label("Run now")
                     .small()
+                    .w(px(crate::theme::ROUTINE_RUN_BUTTON_WIDTH))
                     .h(px(crate::theme::CONTROL_HEIGHT))
                     .outline()
+                    .bg(cx.hull_theme().bg)
                     .disabled(run_now_blocked_reason.is_some())
                     .when_some(run_now_blocked_reason, |button, reason| {
                         button.tooltip(reason)
@@ -224,7 +226,7 @@ impl RoutinesView {
                 Button::new(format!("routine-actions-{}", routine.id))
                     .icon(IconName::Ellipsis)
                     .small()
-                    .h(px(crate::theme::CONTROL_HEIGHT))
+                    .h(px(crate::theme::CONTROL_HEIGHT_SM))
                     .ghost()
                     .disabled(command_busy)
                     .tooltip("Routine actions")
@@ -466,6 +468,7 @@ impl RoutinesView {
                     .child(
                         Button::new("routines-new")
                             .label("New routine")
+                            .w(px(crate::theme::ROUTINE_NEW_BUTTON_WIDTH))
                             .primary()
                             .bg(theme.accent)
                             .text_color(theme.on_accent)
@@ -526,7 +529,7 @@ impl Render for RoutinesView {
                         .pb(px(spacing::XL))
                         .flex()
                         .flex_col()
-                        .gap(px(spacing::LG))
+                        .gap(px(spacing::LG + spacing::XXS))
                         .child(header)
                         .child(content),
                 ),
