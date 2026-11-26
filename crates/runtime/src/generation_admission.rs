@@ -226,7 +226,7 @@ async fn prepare_first_admission(
     };
     let initial_user_turn = initial_user_turn_message.clone();
     let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
-    let run = hull_store::NewRun {
+    let run = hull_core::NewRun {
         id: input.run,
         route_id: routes.route.id.as_str().to_owned(),
         model: routes.route.model.clone(),

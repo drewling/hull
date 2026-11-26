@@ -1,6 +1,16 @@
 use crate::{ProjectId, RunId, SeatId, TaskId};
 use serde::{Deserialize, Serialize};
 
+/// A run to admit. It starts at attempt 1 on the given route and model.
+#[derive(Clone, Debug)]
+pub struct NewRun {
+    pub id: RunId,
+    pub target: RunTarget,
+    pub seat: SeatId,
+    pub route_id: String,
+    pub model: String,
+}
+
 /// What a run works on. Host is the project-free Hull lead: no project and no task.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

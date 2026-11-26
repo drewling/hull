@@ -62,6 +62,7 @@ pub use decision::{
 pub use generation_admission::{
     GenerateAdmissionOptions, WakeAdmissionTarget, WakeGenerateAdmission,
 };
+pub use hull_core::NewRun;
 pub use hull_core::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, ReplaceSeatTodoPlanInput,
 };
@@ -81,7 +82,6 @@ pub use project_definition::{
 pub use project_lead::ProjectLeadProvision;
 pub use project_paths::validate_project_root;
 use project_work::MAX_PROJECT_ROSTER_LIMIT;
-pub use runs::NewRun;
 pub(crate) use runs::{
     RUN_COLUMNS, load_run, load_run_context, parse_run, raw_run, validate_run_attempt_owner,
     validate_run_owner,
