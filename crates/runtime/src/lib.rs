@@ -143,7 +143,7 @@ pub use seat_model::{
     SeatModelUnavailableReason, catalog_models,
 };
 pub use seat_view::{
-    DeliverSeatMessageInput, EnsureNativeSeatForStart, RunDeltas, RunHandle, SeatMessageExecution,
+    DeliverSeatMessageInput, EnsureNativeSeatForStart, RunHandle, SeatMessageExecution,
     SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock,
 };
 pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
