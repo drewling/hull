@@ -292,7 +292,7 @@ impl RoutinesView {
     fn can_submit_command(&self, command: &PendingCommand) -> bool {
         command_submission_allowed(
             self.mutation_busy,
-            self.pending_author.is_some(),
+            self.pending_author.is_some() && !matches!(command, PendingCommand::Create(_)),
             self.pending_command
                 .as_ref()
                 .is_none_or(|pending| pending == command),
@@ -310,21 +310,27 @@ impl RoutinesView {
         let instruction_input =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work to run"));
         let time_input = cx.new(|cx| InputState::new(window, cx).placeholder("09:00"));
-        let outcome_subscription = cx.subscribe(&outcome_input, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        let instruction_subscription = cx.subscribe(&instruction_input, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        let time_subscription = cx.subscribe(&time_input, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let outcome_subscription =
+            cx.subscribe_in(&outcome_input, window, |view, _, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.discard_failed_save(window, cx);
+                    cx.notify();
+                }
+            });
+        let instruction_subscription =
+            cx.subscribe_in(&instruction_input, window, |view, _, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.discard_failed_save(window, cx);
+                    cx.notify();
+                }
+            });
+        let time_subscription =
+            cx.subscribe_in(&time_input, window, |view, _, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.discard_failed_save(window, cx);
+                    cx.notify();
+                }
+            });
         let selection = ProjectSelection::new(data.project(), CommandId::new());
         let view = Self {
             data,

@@ -5,38 +5,56 @@ use gpui_component::WindowExt as _;
 fn show_save_error(
     view: gpui::WeakEntity<RoutinesView>,
     selection: ProjectSelection,
+    retry: bool,
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    window.push_notification(
-        gpui_component::notification::Notification::new()
-            .id::<RoutinesView>()
-            .message("Couldn’t save routine.")
-            .autohide(false)
-            .h(px(crate::theme::ERROR_TOAST_HEIGHT))
-            .bg(cx.hull_theme().bg)
-            .action(move |_, _, cx| {
-                let view = view.clone();
-                let notification = cx.weak_entity();
-                Button::new("retry-routine-save")
-                    .label("Retry")
-                    .on_click(move |_, window, cx| {
-                        notification
-                            .update(cx, |notice, cx| notice.dismiss(window, cx))
-                            .ok();
-                        view.update(cx, |view, cx| {
-                            if view.selection == selection {
-                                view.retry_command(cx);
-                            }
-                        })
+    let notification = gpui_component::notification::Notification::new()
+        .id::<RoutinesView>()
+        .message("Couldn’t save routine.")
+        .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+        .bg(cx.hull_theme().bg);
+    let notification = if retry {
+        notification.action(move |_, _, cx| {
+            let view = view.clone();
+            let notification = cx.weak_entity();
+            Button::new("retry-routine-save")
+                .label("Retry")
+                .on_click(move |_, window, cx| {
+                    notification
+                        .update(cx, |notice, cx| notice.dismiss(window, cx))
                         .ok();
+                    view.update(cx, |view, cx| {
+                        if view.selection == selection {
+                            view.retry_command(cx);
+                        }
                     })
-            }),
-        cx,
-    );
+                    .ok();
+                })
+        })
+    } else {
+        notification
+    };
+    window.push_notification(notification, cx);
 }
 
 impl RoutinesView {
+    fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
+        self.outcome_input.read(cx).value().trim() == author.title
+            && self.instruction_input.read(cx).value() == author.instruction
+            && parse_clock(&self.time_input.read(cx).value()) == Some((author.hour, author.minute))
+            && self.selected_target == Some(author.target)
+            && self.weekly.unwrap_or(false) == author.weekly
+    }
+
+    fn matches_edit_draft(&self, input: &EditRoutineInput, cx: &Context<Self>) -> bool {
+        self.outcome_input.read(cx).value().trim() == input.definition.work.outcome
+            && self.selected_target == Some(input.definition.target)
+            && parse_clock(&self.time_input.read(cx).value())
+                == parse_clock(&recurrence_time(&input.definition.recurrence))
+            && self.weekly == frequency_for_recurrence(&input.definition.recurrence)
+    }
+
     pub(super) fn pause_or_resume(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
         let input = SetRoutinePausedInput {
             routine: routine.id,
@@ -213,28 +231,32 @@ impl RoutinesView {
             let show_error = this
                 .update(cx, |view, cx| {
                     if view.selection != selection {
-                        return false;
+                        return None;
                     }
                     if artifact.selection != selection || artifact.request != author.request {
-                        return false;
+                        return None;
                     }
                     let Ok(pins) = artifact.result else {
                         view.mutation_busy = false;
+                        let retry = view.editor_open && view.matches_author_draft(&author, cx);
+                        if !retry {
+                            view.pending_author = None;
+                        }
                         cx.notify();
-                        return true;
+                        return Some(retry);
                     };
                     let Ok(recurrence) = make_recurrence(author.weekly, author.hour, author.minute)
                     else {
                         view.mutation_busy = false;
                         view.mutation_error = Some("Routine time zone is unavailable.");
                         cx.notify();
-                        return false;
+                        return None;
                     };
                     let Ok(scope) = Scope::new(project, None, None) else {
                         view.mutation_busy = false;
                         view.mutation_error = Some("Couldn't prepare the routine. Try again.");
                         cx.notify();
-                        return false;
+                        return None;
                     };
                     let definition = RoutineDefinition {
                         id: RoutineId::new(),
@@ -256,15 +278,15 @@ impl RoutinesView {
                         scheduled_at: Timestamp::now(),
                         definition,
                     };
-                    view.pending_author = None;
                     view.mutation_busy = false;
                     view.submit_command(PendingCommand::Create(input), cx);
-                    false
+                    None
                 })
-                .unwrap_or(false);
-            if show_error {
+                .ok()
+                .flatten();
+            if let Some(retry) = show_error {
                 cx.update_window(window_handle, |_, window, cx| {
-                    show_save_error(this, selection, window, cx);
+                    show_save_error(this, selection, retry, window, cx);
                 })
                 .ok();
             }
@@ -341,14 +363,29 @@ impl RoutinesView {
             let show_error = this.update(cx, move |view, cx| {
                 let matches_pending = view.pending_command.as_ref() == Some(&submitted);
                 if view.selection != outcome_selection || !matches_pending {
-                    return false;
+                    return None;
                 }
+                let draft_changed = match &submitted {
+                    PendingCommand::Create(_) => view.pending_author.as_ref()
+                        .is_some_and(|author| !view.matches_author_draft(author, cx)),
+                    PendingCommand::Edit(input) => !view.matches_edit_draft(input, cx),
+                    _ => false,
+                };
                 view.mutation_busy = false;
                 match result {
                     Ok(()) => {
                         view.pending_command = None;
                         if is_save {
-                            view.editor_open = false;
+                            view.pending_author = None;
+                            if view.editor_open && draft_changed {
+                                match &submitted {
+                                    PendingCommand::Create(input) => view.editing = Some(input.definition.clone()),
+                                    PendingCommand::Edit(input) => view.editing = Some(input.definition.clone()),
+                                    _ => {}
+                                }
+                            } else {
+                                view.editor_open = false;
+                            }
                         }
                         if let Some(accepted_run) = accepted_run {
                             view.accepted_runs
@@ -365,19 +402,24 @@ impl RoutinesView {
                     }
                     Err(_) => {
                         if is_save {
+                            let retry = view.editor_open && !draft_changed;
+                            if !retry {
+                                view.pending_command = None;
+                                view.pending_author = None;
+                            }
                             cx.notify();
-                            return true;
+                            return Some(retry);
                         }
                         view.mutation_error =
                             Some("Routine change failed. Retry the same command.");
                         cx.notify();
                     }
                 }
-                false
-            }).unwrap_or(false);
-            if show_error {
+                None
+            }).ok().flatten();
+            if let Some(retry) = show_error {
                 cx.update_window(window_handle, |_, window, cx| {
-                    show_save_error(this, selection, window, cx);
+                    show_save_error(this, selection, retry, window, cx);
                 }).ok();
             }
         })
