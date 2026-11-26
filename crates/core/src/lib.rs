@@ -99,13 +99,14 @@ pub use work::{
     WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
-    AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
-    DecisionError, DecisionHopState, DecisionOption, DecisionOrigin, DecisionQuestionKind,
-    DecisionRequest, DecisionResponseKind, DecisionResponsePayload, DecisionRevision,
-    DecisionRouteHop, DecisionScope, DecisionSource, DecisionState, DecisionUrgency, DecisionValue,
-    HoldReason, MissedRunPolicy, NextDue, NominalRange, NominalScheduledOccurrenceKey, Occurrence,
-    OccurrenceDisposition, OccurrenceError, OccurrenceFailureReason, OccurrenceKey,
-    OccurrenceResolution, OccurrenceResolutionError, OccurrenceTiming, PausedRange, PinnedProposal,
-    PinnedRoutineWork, Recurrence, ReviewLink, RoutineDefinition, RoutineError, RoutineRevision,
-    SkipReason, ValidatedZone, WorkExecutionInputPin, WorkExecutionInputV1,
+    AnswerDecisionInput, AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer,
+    DecisionConstraint, DecisionError, DecisionHopState, DecisionOption, DecisionOrigin,
+    DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionResponsePayload,
+    DecisionRevision, DecisionRouteHop, DecisionScope, DecisionSource, DecisionState,
+    DecisionUrgency, DecisionValue, HoldReason, MissedRunPolicy, NextDue, NominalRange,
+    NominalScheduledOccurrenceKey, Occurrence, OccurrenceDisposition, OccurrenceError,
+    OccurrenceFailureReason, OccurrenceKey, OccurrenceResolution, OccurrenceResolutionError,
+    OccurrenceTiming, PausedRange, PinnedProposal, PinnedRoutineWork, Recurrence, ReviewLink,
+    RoutineDefinition, RoutineError, RoutineRevision, SkipReason, ValidatedZone,
+    WorkExecutionInputPin, WorkExecutionInputV1,
 };
