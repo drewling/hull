@@ -281,43 +281,43 @@ impl CompletedResults {
             .flex_col()
             .gap(px(crate::theme::spacing::SM))
             .child(row);
-        if let Some(state) = state {
-            if let Some(text) = &state.text {
-                let visible: String = text.chars().take(state.visible_chars).collect();
+        if let Some(state) = state
+            && let Some(text) = &state.text
+        {
+            let visible: String = text.chars().take(state.visible_chars).collect();
+            content = content.child(
+                div()
+                    .id("completed-result-evidence-content")
+                    .role(gpui::Role::Label)
+                    .aria_label(visible.clone())
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .child(visible)
+                    .test_support(),
+            );
+            if text.chars().count() > state.visible_chars {
+                let weak = shell.clone();
                 content = content.child(
-                    div()
-                        .id("completed-result-evidence-content")
-                        .role(gpui::Role::Label)
-                        .aria_label(visible.clone())
-                        .text_size(px(crate::theme::BODY_SIZE))
-                        .child(visible)
-                        .test_support(),
+                    Button::new(format!("evidence-more-{}-{index}", item.task))
+                        .label("Show more text")
+                        .w(px(crate::theme::RESULT_EVIDENCE_MORE_WIDTH))
+                        .h(px(crate::theme::CONTROL_HEIGHT))
+                        .small()
+                        .outline()
+                        .on_click(move |_, _, cx| {
+                            weak.update(cx, |results, cx| {
+                                if let Some(state) = results
+                                    .evidence_artifact
+                                    .as_mut()
+                                    .filter(|state| state.selection == Some(selection))
+                                {
+                                    state.visible_chars =
+                                        state.visible_chars.saturating_add(EVIDENCE_PAGE_CHARS);
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        }),
                 );
-                if text.chars().count() > state.visible_chars {
-                    let weak = shell.clone();
-                    content = content.child(
-                        Button::new(format!("evidence-more-{}-{index}", item.task))
-                            .label("Show more text")
-                            .w(px(crate::theme::RESULT_EVIDENCE_MORE_WIDTH))
-                            .h(px(crate::theme::CONTROL_HEIGHT))
-                            .small()
-                            .outline()
-                            .on_click(move |_, _, cx| {
-                                weak.update(cx, |results, cx| {
-                                    if let Some(state) = results
-                                        .evidence_artifact
-                                        .as_mut()
-                                        .filter(|state| state.selection == Some(selection))
-                                    {
-                                        state.visible_chars =
-                                            state.visible_chars.saturating_add(EVIDENCE_PAGE_CHARS);
-                                        cx.notify();
-                                    }
-                                })
-                                .ok();
-                            }),
-                    );
-                }
             }
         }
         content.into_any_element()
