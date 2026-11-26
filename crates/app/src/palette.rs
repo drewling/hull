@@ -306,7 +306,7 @@ impl Render for CommandPalette {
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.bg)
+            .bg(theme.raised)
             .shadow(vec![crate::theme::menu_shadow()])
             .key_context("List")
             .on_action(cx.listener(|palette, action: &SelectUp, window, cx| {
