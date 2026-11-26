@@ -85,6 +85,9 @@ fn away_briefing_bounds_run_activity_to_the_interval_after_reopen() {
     assert_eq!(failures.len(), 1);
     assert_ne!(failures[0].run, Some(before.id));
     assert_ne!(failures[0].run, Some(after.id));
+    let source = failures[0].seat.as_ref().expect("recorded run owner");
+    assert_eq!(source.id, owner);
+    assert!(!source.assigned);
     drop(store);
     let reopened = Store::open(&path).unwrap();
     assert_eq!(reopened.away_briefing(input).unwrap(), first);

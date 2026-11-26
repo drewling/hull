@@ -18,7 +18,16 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
 
     let owner = SeatId::new();
     store
-        .create_seat(project, owner, "Briefing seat", "Worker")
+        .create_seat_configured(hull_core::CreateSeatInput {
+            project,
+            seat: owner,
+            name: "Briefing seat".into(),
+            role: "Worker".into(),
+            icon: Some("telescope".into()),
+            role_prompt: None,
+            actor: Actor::User,
+            initial_model: None,
+        })
         .unwrap();
     let completed_task = create_work(&store, project, owner);
     let newer_completed_task = create_work(&store, project, owner);
@@ -56,6 +65,13 @@ fn large_unrelated_task_does_not_truncate_later_briefing_activity() {
     assert_eq!(briefing.items.len(), 2);
     assert_eq!(briefing.items[0].task, Some(newer_completed_task));
     assert_eq!(briefing.items[1].task, Some(completed_task));
+    for item in &briefing.items {
+        let seat = item.seat.as_ref().expect("recorded work actor");
+        assert_eq!(seat.id, owner);
+        assert_eq!(seat.name, "Briefing seat");
+        assert_eq!(seat.icon.as_deref(), Some("telescope"));
+        assert!(!seat.assigned);
+    }
     assert!(
         (briefing.items[0].occurred_at, &briefing.items[0].id)
             > (briefing.items[1].occurred_at, &briefing.items[1].id)
@@ -419,6 +435,10 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     assert_eq!(carried.id, format!("blocked/{interval}/{task}"));
     assert_eq!(carried.summary.as_deref(), Some("briefing task"));
     assert_eq!(carried.reason.as_deref(), Some("waiting again"));
+    let assigned = carried.seat.as_ref().expect("current task assignee");
+    assert_eq!(assigned.id, owner);
+    assert_eq!(assigned.name, "owner");
+    assert!(assigned.assigned);
     let carried_id = carried.id.clone();
     let carried_at = carried.occurred_at;
 
@@ -447,6 +467,7 @@ fn reopened_briefing_keeps_interval_start_blockers_and_excludes_later_ones() {
     assert_eq!(reopened.items[0].id, carried_id);
     assert_eq!(reopened.items[0].occurred_at, carried_at);
     assert_eq!(reopened.items[0].reason.as_deref(), Some("waiting again"));
+    assert!(reopened.items[0].seat.is_none());
 }
 
 fn set_interval_presence(
