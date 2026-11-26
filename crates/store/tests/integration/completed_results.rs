@@ -599,6 +599,20 @@ fn completed_result_and_task_title_are_explicitly_paged() {
     assert_eq!(second.evidence, large_evidence[8..]);
 
     let connection = rusqlite::Connection::open(&database).unwrap();
+    connection.execute(
+        "UPDATE tasks SET outcome_evidence_json=json_set(outcome_evidence_json,'$[8]',json('{}')) WHERE id=?1",
+        [task.to_string()],
+    ).unwrap();
+    drop(connection);
+    let error = store
+        .get_work_outcome_page_for_user(&[project], project, task, None)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        hull_store::StoreError::MalformedRecord.to_string()
+    );
+
+    let connection = rusqlite::Connection::open(&database).unwrap();
     connection
         .execute(
             "UPDATE tasks SET revision=revision+1,outcome_revision=outcome_revision+1 WHERE id=?1",
