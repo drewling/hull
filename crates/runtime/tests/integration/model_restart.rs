@@ -507,11 +507,21 @@ async fn saved_explicit_sentinel_route_survives_restart_without_host_settings() 
         .create_task(project, task, "Work".into(), seat)
         .await
         .unwrap();
-    let saved = runtime
+    let revision = runtime
         .seat_model_selection(project, seat)
         .await
         .unwrap()
-        .selection;
+        .selection
+        .revision;
+    let saved = runtime
+        .request_seat_model_change(
+            project,
+            seat,
+            revision,
+            SeatModelRoute::new("seat-model-selection").unwrap(),
+        )
+        .await
+        .unwrap();
     assert_sentinel_selection(&runtime, project, seat).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
@@ -559,6 +569,21 @@ async fn unavailable_provider_settings_block_saved_explicit_sentinel_route() {
     let task = TaskId::new();
     runtime
         .create_task(project, task, "Work".into(), seat)
+        .await
+        .unwrap();
+    let revision = runtime
+        .seat_model_selection(project, seat)
+        .await
+        .unwrap()
+        .selection
+        .revision;
+    runtime
+        .request_seat_model_change(
+            project,
+            seat,
+            revision,
+            SeatModelRoute::new("seat-model-selection").unwrap(),
+        )
         .await
         .unwrap();
     assert_sentinel_selection(&runtime, project, seat).await;
@@ -809,8 +834,15 @@ async fn active_turn_keeps_catalog_change_pending() {
         .await
         .unwrap();
     let settings = runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let mut request = catalog_request(project, seat, settings);
+    request.expected_revision = runtime
+        .seat_model_selection(project, seat)
+        .await
+        .unwrap()
+        .selection
+        .revision;
     let saved = runtime
-        .request_catalog_model_change(root.path(), catalog_request(project, seat, settings))
+        .request_catalog_model_change(root.path(), request)
         .await
         .unwrap();
     assert_eq!(saved.current, Some(SeatModelRoute::new("route-a").unwrap()));
