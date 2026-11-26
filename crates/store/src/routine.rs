@@ -237,10 +237,9 @@ impl Store {
             )?;
             let now = Timestamp::now();
             transaction.execute(
-                "UPDATE routines SET revision=?3,definition_json=?4,updated_at=?5
-                 WHERE project_id=?1 AND routine_id=?2 AND deleted_at IS NULL",
+                "UPDATE routines SET revision=?2,definition_json=?3,updated_at=?4
+                 WHERE routine_id=?1",
                 params![
-                    input.definition.scope.project().to_string(),
                     input.routine.to_string(),
                     i64::try_from(input.definition.revision.get())
                         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
@@ -306,10 +305,9 @@ impl Store {
             }
             validate_routine_definition(&record.definition)?;
             transaction.execute(
-                "UPDATE routines SET definition_json=?3,updated_at=?4
-                 WHERE project_id=?1 AND routine_id=?2 AND deleted_at IS NULL",
+                "UPDATE routines SET definition_json=?2,updated_at=?3
+                 WHERE routine_id=?1",
                 params![
-                    project.to_string(),
                     input.routine.to_string(),
                     serde_json::to_string(&record.definition)?,
                     timestamp_text(input.paused_at),
@@ -342,13 +340,9 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             transaction.execute(
-                "UPDATE routines SET deleted_at=?3,updated_at=?3
-                 WHERE project_id=?1 AND routine_id=?2 AND deleted_at IS NULL",
-                params![
-                    project.to_string(),
-                    input.routine.to_string(),
-                    timestamp_text(input.deleted_at),
-                ],
+                "UPDATE routines SET deleted_at=?2,updated_at=?2
+                 WHERE routine_id=?1",
+                params![input.routine.to_string(), timestamp_text(input.deleted_at)],
             )?;
             transaction.commit()?;
             Ok(())
@@ -384,13 +378,9 @@ impl Store {
             }
             let deleted_at = Timestamp::now();
             transaction.execute(
-                "UPDATE routines SET deleted_at=?3,updated_at=?3
-                 WHERE project_id=?1 AND routine_id=?2 AND deleted_at IS NULL",
-                params![
-                    input.project.to_string(),
-                    input.routine.to_string(),
-                    timestamp_text(deleted_at),
-                ],
+                "UPDATE routines SET deleted_at=?2,updated_at=?2
+                 WHERE routine_id=?1",
+                params![input.routine.to_string(), timestamp_text(deleted_at)],
             )?;
             transaction.commit()?;
             Ok(())
