@@ -191,7 +191,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-70 Interrupted runs:** Verify the remaining project-chat wake interruption path. Synthetic subprocess tests cover admitted routine and host-chat wakes, a mid-tool kill, explicit continuation and answer Retry after reopen; their no-replay observations are bounded, not long-term proof. Preserve explicit answer Retry with the same `CommandId`; add no recovery machinery.
 
-**P2-71 Missions, slices and pods:** Simplify definitions and remove extra state, admission and revision machinery while keeping the team-file UX; 3 separate mission, slice and pod tables remain.
+**P2-71 Missions, slices and pods:** Simplify team definitions and work admission where redundant. Team-file import still synchronizes current and pending seat models using revisions and active-work checks; preserve next-turn behavior, stable IDs, project ownership, collision checks and the team-file UX.
 
 **P2-72 Inbox, Away, Learned and Routines**: preserve the kept features and FigCraft while completing P2-09, P2-11 and P2-13; the remaining ledger and cursor machinery needs reduction.
 
