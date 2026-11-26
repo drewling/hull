@@ -379,6 +379,16 @@ fn seat_creation_requires_a_live_project_member_run() {
     );
     let live = lead_run_authority(&store, project, worker);
     let work = first_work(project, new_seat, live.run, worker);
+    let mut invalid_artifact = work.clone();
+    invalid_artifact.execution_input.media_type = Some("text/plain".into());
+    assert!(matches!(
+        store.create_seat_for_run(input.clone(), None, &invalid_artifact),
+        Err(StoreError::InvalidWorkExecutionInput)
+    ));
+    assert!(matches!(
+        store.seat_role_prompt(Some(project), new_seat),
+        Err(StoreError::SeatNotFound)
+    ));
     let mut wrong_target = work.clone();
     wrong_target.work.owner = worker;
     assert!(matches!(
