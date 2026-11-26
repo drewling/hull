@@ -372,7 +372,7 @@ async fn builtin_hull_skill_shortcut_appears_in_suggestions(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-async fn enter_completes_the_name_then_sends_with_arguments(cx: &mut gpui::TestAppContext) {
+async fn entering_arguments_does_not_reopen_a_completed_suggestion(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let host = ScriptedHost::new();
@@ -395,20 +395,19 @@ async fn enter_completes_the_name_then_sends_with_arguments(cx: &mut gpui::TestA
     ));
 
     window.simulate_input("review the plan");
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         assert_eq!(
             view.read(cx).editor.read(cx).value(),
             "/hull-team review the plan"
         );
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Manage skills")),
+            "completion must stay closed while typing arguments"
+        );
     });
-    window.simulate_keystrokes("enter");
-    window
-        .condition(&view, |view, cx| view.editor.read(cx).value().is_empty())
-        .await;
-    assert!(
-        admitted.try_recv().is_ok(),
-        "Enter sends the completed draft"
-    );
     host.shutdown();
 }
 
