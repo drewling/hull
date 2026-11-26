@@ -16,7 +16,6 @@ fn scratch_launch(root: &Path) -> crate::launch::AppLaunch {
             ("HOME".into(), root.as_os_str().to_owned()),
             ("PATH".into(), "/usr/bin:/bin".into()),
         ],
-        fixture: None,
     }
 }
 
