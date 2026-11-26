@@ -191,15 +191,13 @@ impl Runtime {
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
-        target: &SeatModelRoute,
-    ) -> Result<bool, RuntimeError> {
-        let target = target.clone();
+    ) -> Result<(), RuntimeError> {
         let project = project.into();
         self.store_change(project, None, move |store| {
-            store.fail_pending_seat_model_change(project, seat, expected_revision, &target)
+            store.fail_pending_seat_model_change(project, seat, expected_revision)
         })
         .await
-        .map(|selection| selection.is_some())
+        .map(|_| ())
     }
 
     /// Reads durable seat route intent and resolves it against one current host-registry snapshot.

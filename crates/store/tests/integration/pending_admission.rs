@@ -41,7 +41,7 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
         .finish_run(first.id, RunState::Completed, seat, None)
         .unwrap();
     let failed = store
-        .fail_pending_seat_model_change(None, seat, pending.revision, &next)
+        .fail_pending_seat_model_change(None, seat, pending.revision)
         .unwrap()
         .unwrap();
     let rejected = NewRun {
@@ -192,7 +192,7 @@ fn failed_pending_route_does_not_block_pinning_an_unselected_seat() {
         .finish_run(active.id, RunState::Completed, seat, None)
         .unwrap();
     let failed = store
-        .fail_pending_seat_model_change(None, seat, pending.revision, &pending_route)
+        .fail_pending_seat_model_change(None, seat, pending.revision)
         .unwrap()
         .unwrap();
     let next = NewRun {
