@@ -15,25 +15,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let result = {
-                let mut statement = transaction.prepare(
-                    "SELECT snapshot_json FROM decisions ORDER BY created_at,decision_id",
-                )?;
-                let mut rows = statement.query([])?;
-                let mut selected = None;
-                while let Some(row) = rows.next()? {
-                    let snapshot: DecisionSnapshot =
-                        serde_json::from_str(&row.get::<_, String>(0)?)?;
-                    if let Some(AwayTriage::Claimed { message, .. }) = snapshot.away_triage
-                        && let Some(pending) = read_hull_pending(&transaction, hull, message)?
-                        && pending_matches_triage_claim(&transaction, &pending)?
-                    {
-                        selected = Some(pending);
-                        break;
-                    }
-                }
-                selected
-            };
+            let result = pending_away_triage(&transaction, hull)?;
             transaction.commit()?;
             Ok(result)
         })
@@ -50,7 +32,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let (policy, _) = crate::away::load_presence(&transaction, None)?;
-            if policy.mode != PresenceMode::Away || automatic_outstanding(&transaction, hull)? {
+            if policy.mode != PresenceMode::Away || pending_away_triage(&transaction, hull)?.is_some() {
                 transaction.commit()?;
                 return Ok(None);
             }
@@ -79,11 +61,12 @@ impl Store {
     }
 }
 
-pub(super) fn automatic_outstanding(
+pub(super) fn pending_away_triage(
     transaction: &Transaction<'_>,
     hull: SeatId,
-) -> Result<bool, StoreError> {
-    let mut statement = transaction.prepare("SELECT snapshot_json FROM decisions")?;
+) -> Result<Option<crate::PendingMessage>, StoreError> {
+    let mut statement = transaction
+        .prepare("SELECT snapshot_json FROM decisions ORDER BY created_at,decision_id")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let snapshot: DecisionSnapshot = serde_json::from_str(&row.get::<_, String>(0)?)?;
@@ -91,8 +74,8 @@ pub(super) fn automatic_outstanding(
             && let Some(pending) = read_hull_pending(transaction, hull, message)?
             && pending_matches_triage_claim(transaction, &pending)?
         {
-            return Ok(true);
+            return Ok(Some(pending));
         }
     }
-    Ok(false)
+    Ok(None)
 }
