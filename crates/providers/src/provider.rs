@@ -164,6 +164,17 @@ impl ProviderRequest {
         Ok((media_type, bytes))
     }
 
+    pub(crate) fn file(&self, artifact: &hull_core::ArtifactRef) -> Result<&[u8], ProviderError> {
+        if artifact.media_type.as_deref() != Some("application/octet-stream") {
+            return Err(ProviderError::InvalidRequest);
+        }
+        self.images
+            .iter()
+            .find(|(candidate, _)| candidate == artifact)
+            .map(|(_, bytes)| bytes.as_slice())
+            .ok_or(ProviderError::InvalidRequest)
+    }
+
     #[must_use]
     pub const fn route(&self) -> &Route {
         &self.route

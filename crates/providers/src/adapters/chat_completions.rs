@@ -237,6 +237,7 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
                     content.push(json!({"type":"image_url", "image_url":{"url":format!("data:{media_type};base64,{data}")}}));
                     has_image = true;
                 }
+                ContentBlock::File { .. } => return Err(ProviderError::UnsupportedCapability),
                 ContentBlock::ToolCall(call) => {
                     if message.role() != Role::Assistant {
                         return Err(ProviderError::InvalidRequest);

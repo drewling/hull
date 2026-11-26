@@ -469,7 +469,9 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
             for block in message.content() {
                 match block {
                     ContentBlock::Text { text } => system.push(json!({"type":"text", "text":text})),
-                    ContentBlock::Image { .. } => return Err(ProviderError::UnsupportedCapability),
+                    ContentBlock::Image { .. } | ContentBlock::File { .. } => {
+                        return Err(ProviderError::UnsupportedCapability);
+                    }
                     ContentBlock::ToolCall(_) | ContentBlock::ToolResult(_) => {
                         return Err(ProviderError::InvalidRequest);
                     }
@@ -489,6 +491,19 @@ pub(super) fn request_body(request: &ProviderRequest) -> Result<Value, ProviderE
                     let (media_type, bytes) = request.image(artifact)?;
                     content.push(json!({"type":"image", "source": {
                         "type":"base64", "media_type":media_type,
+                        "data":base64::engine::general_purpose::STANDARD.encode(bytes)
+                    }}));
+                }
+                ContentBlock::File { artifact, name } => {
+                    if message.role() != Role::User {
+                        return Err(ProviderError::UnsupportedCapability);
+                    }
+                    let bytes = request.file(artifact)?;
+                    if !bytes.starts_with(b"%PDF-") {
+                        return Err(ProviderError::UnsupportedCapability);
+                    }
+                    content.push(json!({"type":"document", "title":name, "source": {
+                        "type":"base64", "media_type":"application/pdf",
                         "data":base64::engine::general_purpose::STANDARD.encode(bytes)
                     }}));
                 }

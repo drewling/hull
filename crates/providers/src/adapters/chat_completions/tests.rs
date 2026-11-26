@@ -53,6 +53,38 @@ fn user_image_is_sent_in_multimodal_content() {
     );
 }
 
+#[test]
+fn unsupported_file_is_rejected_before_request() {
+    let bytes = b"file bytes".to_vec();
+    let artifact = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new("attachments/file").unwrap(),
+        content_hash: ContentHash::sha256(&bytes),
+        media_type: Some("application/octet-stream".into()),
+        integrity_commitment: None,
+    };
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::File {
+            artifact: artifact.clone(),
+            name: "file.bin".into(),
+        }],
+    );
+    let route = Route::new(
+        RouteId::from("test"),
+        ProviderId::from("compatible"),
+        "https://example.com",
+        "model",
+        None,
+    );
+    let request = ProviderRequest::new(route, vec![message], vec![], None)
+        .with_images(vec![(artifact, bytes)]);
+    assert!(matches!(
+        super::request_body(&request),
+        Err(crate::ProviderError::UnsupportedCapability)
+    ));
+}
+
 struct FixtureCredentials;
 impl CredentialSource for FixtureCredentials {
     fn resolve(&self, _reference: &crate::CredentialRef) -> Result<Secret, AuthError> {

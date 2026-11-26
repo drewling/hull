@@ -107,23 +107,38 @@ fn model_budget_uses_published_limits_and_explicit_unknown_fallback() {
 }
 
 #[test]
-fn summary_request_includes_user_images() {
+fn summary_request_includes_user_attachments() {
     let artifact = hull_core::ArtifactRef {
         path: hull_core::ProjectRelativePath::new("attachments/image").unwrap(),
         content_hash: hull_core::ContentHash::sha256(b"image"),
         media_type: Some("image/png".into()),
         integrity_commitment: None,
     };
+    let file = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new("attachments/file").unwrap(),
+        content_hash: hull_core::ContentHash::sha256(b"file"),
+        media_type: Some("application/octet-stream".into()),
+        integrity_commitment: None,
+    };
     let history = vec![Message::new(
         MessageId::new(),
         Role::User,
-        vec![ContentBlock::Image {
-            artifact: artifact.clone(),
-        }],
+        vec![
+            ContentBlock::Image {
+                artifact: artifact.clone(),
+            },
+            ContentBlock::File {
+                artifact: file.clone(),
+                name: "file.bin".into(),
+            },
+        ],
     )];
     let request = super::build_summary_request(&history, None).unwrap();
     assert!(request.iter().flat_map(Message::content).any(
         |block| matches!(block, ContentBlock::Image { artifact: found } if found == &artifact)
+    ));
+    assert!(request.iter().flat_map(Message::content).any(
+        |block| matches!(block, ContentBlock::File { artifact: found, name } if found == &file && name == "file.bin")
     ));
 }
 
