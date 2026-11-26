@@ -307,22 +307,34 @@ fn upsert_missions(
     definition: &ProjectTeamDefinition,
 ) -> Result<(), StoreError> {
     let project = definition.project.to_string();
+    let mut write_mission = transaction.prepare(
+        "INSERT INTO missions(id,project_id,name,goal,done_condition) VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name,goal=excluded.goal,done_condition=excluded.done_condition
+         WHERE missions.project_id=excluded.project_id",
+    )?;
+    let mut write_slice = transaction.prepare(
+        "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE slices.project_id=excluded.project_id AND slices.mission_id=excluded.mission_id",
+    )?;
     for mission in &definition.missions {
-        let changed = transaction.execute(
-            "INSERT INTO missions(id,project_id,name,goal,done_condition) VALUES(?1,?2,?3,?4,?5)
-             ON CONFLICT(id) DO UPDATE SET name=excluded.name,goal=excluded.goal,done_condition=excluded.done_condition
-             WHERE missions.project_id=excluded.project_id",
-            params![mission.id.to_string(), project, mission.name, mission.goal, mission.done_condition],
-        )?;
+        let mission_id = mission.id.to_string();
+        let changed = write_mission.execute(params![
+            mission_id,
+            project,
+            mission.name,
+            mission.goal,
+            mission.done_condition
+        ])?;
         if changed == 0 {
             return Err(StoreError::ProjectDefinitionConflict);
         }
         for slice in &mission.slices {
-            let changed = transaction.execute(
-                "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)
-                 ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE slices.project_id=excluded.project_id AND slices.mission_id=excluded.mission_id",
-                params![slice.id.to_string(), project, mission.id.to_string(), slice.name],
-            )?;
+            let changed = write_slice.execute(params![
+                slice.id.to_string(),
+                project,
+                mission_id,
+                slice.name
+            ])?;
             if changed == 0 {
                 return Err(StoreError::ProjectDefinitionConflict);
             }
