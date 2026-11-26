@@ -138,7 +138,7 @@ fn load_single_project_inbox_candidates(
 }
 
 impl Store {
-    /// Reads an authorized decision snapshot and its creation/update cursors.
+    /// Reads an authorized decision snapshot, answer and override reasons.
     ///
     /// # Errors
     ///
@@ -265,25 +265,26 @@ impl Store {
                 });
             }
             let before = before_id.map(i64::try_from).transpose().map_err(|_| StoreError::InvalidCursor)?;
-            if let Some(before) = before {
-                let exists: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM activity WHERE id=?1 AND project_id IS ?2 AND ref_id=?3 AND kind LIKE 'decision_%')",
-                    params![before, project.map(|id| id.to_string()), decision.to_string()],
-                    |row| row.get(0),
-                )?;
-                if !exists {
-                    return Err(StoreError::InvalidCursor);
-                }
-            }
-            let query_limit = i64::try_from(limit + 1)
+            let query_limit = i64::try_from(limit + 1 + usize::from(before.is_some()))
                 .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
             let mut statement = transaction.prepare(include_str!("history_page.sql"))?;
-            let rows = statement.query_map(params![project.map(|id| id.to_string()), decision.to_string(), before, query_limit], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?))
-            })?;
+            let mut rows = statement.query(params![
+                project.map(|id| id.to_string()),
+                decision.to_string(),
+                before,
+                query_limit
+            ])?;
+            // An inclusive seek finds the cursor in scope before reading older entries.
+            if let Some(before) = before
+                && !matches!(rows.next()?.map(|row| row.get::<_, i64>(0)).transpose()?, Some(id) if id == before)
+            {
+                return Err(StoreError::InvalidCursor);
+            }
             let mut items = Vec::new();
-            for row in rows {
-                let (id, at, kind, answer_label, reason) = row?;
+            while let Some(row) = rows.next()? {
+                let id = row.get::<_, i64>(0)?;
+                let at = row.get::<_, String>(1)?;
+                let kind = row.get::<_, String>(2)?;
                 let kind = match kind.as_str() {
                     "decision_opened" => DecisionActivityKind::Opened,
                     "decision_routed" => DecisionActivityKind::Routed,
@@ -295,14 +296,15 @@ impl Store {
                     id: u64::try_from(id).map_err(|_| StoreError::MalformedRecord)?,
                     at: crate::parse_timestamp(&at)?,
                     kind,
-                    answer_label,
-                    reason,
+                    answer_label: row.get(3)?,
+                    reason: row.get(4)?,
                 });
             }
             let has_more = items.len() > limit;
             items.truncate(limit);
             let next_before_id = has_more.then(|| items.last().map(|item| item.id)).flatten();
             items.reverse();
+            drop(rows);
             drop(statement);
             transaction.commit()?;
             Ok(DecisionHistoryPage { items, next_before_id })
