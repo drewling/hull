@@ -465,6 +465,49 @@ fn auth_metadata_io_retains_cause_without_changing_message() {
     );
 }
 
+#[test]
+fn concurrent_metadata_saves_and_remove_preserve_other_profiles() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let original = CredentialRef::from("initial-ref");
+    set_credential(root, AuthProvider::OpenAi, "keep", &original).unwrap();
+    set_credential(root, AuthProvider::OpenAi, "remove", &original).unwrap();
+    let barrier = std::sync::Barrier::new(3);
+    std::thread::scope(|scope| {
+        for (provider, profile, reference) in [
+            (AuthProvider::OpenAi, "one", "first-ref"),
+            (AuthProvider::Anthropic, "two", "second-ref"),
+        ] {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                barrier.wait();
+                set_credential(root, provider, profile, &CredentialRef::from(reference)).unwrap();
+            });
+        }
+        scope.spawn(|| {
+            barrier.wait();
+            remove_credential(root, "remove").unwrap();
+        });
+    });
+    assert_eq!(
+        route_credential_reference(root, AuthProvider::OpenAi, "keep").unwrap(),
+        Some(original)
+    );
+    assert_eq!(
+        route_credential_reference(root, AuthProvider::OpenAi, "one").unwrap(),
+        Some(CredentialRef::from("first-ref"))
+    );
+    assert_eq!(
+        route_credential_reference(root, AuthProvider::Anthropic, "two").unwrap(),
+        Some(CredentialRef::from("second-ref"))
+    );
+    assert!(
+        route_credential_reference(root, AuthProvider::OpenAi, "remove")
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[tokio::test]
 async fn async_auth_metadata_round_trips_local_opaque_reference() {
     let directory = tempfile::tempdir().unwrap();

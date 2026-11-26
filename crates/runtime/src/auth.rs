@@ -17,7 +17,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 use thiserror::Error;
 
@@ -26,6 +26,7 @@ pub const NO_CLAUDE_CODE_LOGIN_MESSAGE: &str =
     "No Claude Code login found on this Mac. Sign in with the claude command first.";
 const AUTH_FILE: &str = "provider-auth.json";
 const AUTH_FILE_VERSION: u32 = 1;
+static METADATA_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -251,6 +252,9 @@ fn set_credential(
     credential_ref: &CredentialRef,
 ) -> Result<(), AuthError> {
     let key = profile_key(route_profile)?.to_owned();
+    let _guard = METADATA_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let mut metadata = read_metadata(data_dir)?;
     metadata.profiles.insert(
         key,
@@ -264,6 +268,9 @@ fn set_credential(
 
 fn remove_credential(data_dir: &Path, route_profile: &str) -> Result<(), AuthError> {
     let key = profile_key(route_profile)?;
+    let _guard = METADATA_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let mut metadata = read_metadata(data_dir)?;
     metadata.profiles.remove(key);
     write_metadata(data_dir, &metadata)
