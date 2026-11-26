@@ -172,7 +172,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2c. Tests
 
-**P2-39 Test cleanup**: delete tests with the machinery they pin and move inline test modules over 150 lines; 13 test names in `src` match unknown, replay, reconcile or admission and need individual review, not a keyword purge.
+**P2-39 Test cleanup**: delete tests with the machinery they pin and move inline test modules over 150 lines.
 
 #### 2d. App architecture
 
