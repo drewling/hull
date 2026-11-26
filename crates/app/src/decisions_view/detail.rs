@@ -971,14 +971,10 @@ pub(super) fn answer_choices(
         .flat_map(|option| {
             option_payloads(option, draft)
                 .into_iter()
-                .map(|payload| {
-                    (
-                        option.id,
-                        payload.clone(),
-                        super::presentation::option_button_label(&option.label, &payload),
-                    )
+                .map(move |payload| {
+                    let label = super::presentation::option_button_label(&option.label, &payload);
+                    (option.id, payload, label)
                 })
-                .collect::<Vec<_>>()
         })
         .collect()
 }
