@@ -282,6 +282,13 @@ impl RoutinesView {
         self.mutation_busy || self.pending_command.is_some() || self.pending_author.is_some()
     }
 
+    fn editor_save_blocked(&self) -> bool {
+        self.mutation_busy
+            || self.pending_command.as_ref().is_some_and(|command| {
+                !matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
+            })
+    }
+
     fn can_submit_command(&self, command: &PendingCommand) -> bool {
         command_submission_allowed(
             self.mutation_busy,
