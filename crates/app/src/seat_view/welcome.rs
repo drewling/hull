@@ -3,7 +3,7 @@
 use super::SeatView;
 use super::command_suggestions::CommandSuggestionKeyAction;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
-use crate::theme::{ActiveHullTheme as _, META_SIZE, PAGE_TITLE_SIZE, WELCOME_TITLE_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, WELCOME_TITLE_SIZE, spacing};
 use gpui::{Context, Focusable, Render, Window, div, prelude::*, px, svg};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Enter, Escape, MoveDown, MoveUp};
@@ -14,7 +14,6 @@ use gpui_kit::assets::IconName;
 const WELCOME_TITLE: &str = "What do you want to achieve today?";
 const WELCOME_MARK_SIZE: f32 = 64.0;
 const EXAMPLE_MIN_WIDTH: f32 = 200.0;
-const EXAMPLE_HEIGHT: f32 = 60.0;
 const EXAMPLES: [(&str, &str, IconName); 3] = [
     (
         "Review priorities",
@@ -47,89 +46,95 @@ impl SeatView {
         };
         let show_examples = self.loaded_project_count.is_some_and(|count| count > 0)
             && self.editor.read(cx).value().is_empty();
-        div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
+        let content = div()
+            .w(px(CHAT_COLUMN_MAX_WIDTH))
+            .max_w_full()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .px(px(spacing::MD))
+            .child(
+                svg()
+                    .data(include_bytes!(
+                        "../../../../assets/icon/Hull.icon/Assets/icon.svg"
+                    ))
+                    .size(px(WELCOME_MARK_SIZE))
+                    .when(first_run, |mark| {
+                        mark.mb(px(crate::theme::WELCOME_MARK_GAP))
+                    })
+                    .when(!first_run, |mark| {
+                        mark.mb(px(crate::theme::WELCOME_HERO_GAP))
+                    })
+                    .text_color(theme.text),
+            )
             .child(
                 div()
-                    .w(px(CHAT_COLUMN_MAX_WIDTH))
-                    .max_w_full()
+                    .id("hull-welcome-title")
+                    .role(gpui::Role::Heading)
+                    .aria_label(title)
+                    .text_size(px(WELCOME_TITLE_SIZE))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_center()
+                    .when(first_run, |title| {
+                        title.mb(px(crate::theme::WELCOME_SUBTITLE_GAP))
+                    })
+                    .when(!first_run, |title| {
+                        title
+                            .line_height(px(crate::theme::WELCOME_TITLE_LINE_HEIGHT))
+                            .mb(px(crate::theme::WELCOME_TITLE_COMPOSER_GAP))
+                    })
+                    .child(title)
+                    .test_support(),
+            )
+            .when(first_run, |column| {
+                column.child(
+                    div()
+                        .id("hull-first-run-subtitle")
+                        .role(gpui::Role::Label)
+                        .aria_label("Your AI team starts here.")
+                        .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
+                        .text_color(theme.text_muted)
+                        .text_center()
+                        .mb(px(crate::theme::WELCOME_COMPOSER_GAP))
+                        .child("Your AI team starts here.")
+                        .test_support(),
+                )
+            })
+            .when(self.away, |column| {
+                column.child(crate::away::status_badge(cx))
+            })
+            .child(Self::with_command_suggestion_actions(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .when_some(
+                        self.render_command_suggestions(window, cx),
+                        gpui::ParentElement::child,
+                    )
+                    .child(self.composer.clone()),
+                cx,
+            ))
+            .when(show_examples, |column| {
+                column.child(self.render_welcome_examples(cx))
+            });
+        div()
+            .id("hull-welcome-scroll")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .min_h_full()
+                    .w_full()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .when(!first_run, |column| column.gap(px(spacing::XL)))
-                    .child(
-                        svg()
-                            .data(include_bytes!(
-                                "../../../../assets/icon/Hull.icon/Assets/icon.svg"
-                            ))
-                            .size(px(WELCOME_MARK_SIZE))
-                            .when(first_run, |mark| {
-                                mark.mb(px(crate::theme::WELCOME_MARK_GAP))
-                            })
-                            .text_color(theme.text),
-                    )
-                    .child(
-                        div()
-                            .id("hull-welcome-title")
-                            .role(gpui::Role::Heading)
-                            .aria_label(title)
-                            .text_size(px(if first_run {
-                                WELCOME_TITLE_SIZE
-                            } else {
-                                PAGE_TITLE_SIZE
-                            }))
-                            .font_weight(if first_run {
-                                gpui::FontWeight::BOLD
-                            } else {
-                                gpui::FontWeight::SEMIBOLD
-                            })
-                            .text_center()
-                            .when(first_run, |title| {
-                                title.mb(px(crate::theme::WELCOME_SUBTITLE_GAP))
-                            })
-                            .child(title)
-                            .test_support(),
-                    )
-                    .when(first_run, |column| {
-                        column.child(
-                            div()
-                                .id("hull-first-run-subtitle")
-                                .role(gpui::Role::Label)
-                                .aria_label("Your AI team starts here.")
-                                .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
-                                .text_color(theme.text_muted)
-                                .text_center()
-                                .mb(px(crate::theme::WELCOME_COMPOSER_GAP))
-                                .child("Your AI team starts here.")
-                                .test_support(),
-                        )
-                    })
-                    .when(self.away, |column| {
-                        column.child(crate::away::status_badge(cx))
-                    })
-                    .child(Self::with_command_suggestion_actions(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap(px(spacing::XS))
-                            .when_some(
-                                self.render_command_suggestions(window, cx),
-                                gpui::ParentElement::child,
-                            )
-                            .child(self.composer.clone()),
-                        cx,
-                    ))
-                    .when(show_examples, |column| {
-                        column.child(self.render_welcome_examples(cx))
-                    }),
+                    .justify_center()
+                    .px(px(spacing::MD))
+                    .py(px(spacing::MD))
+                    .child(content),
             )
     }
 
@@ -137,14 +142,16 @@ impl SeatView {
         let theme = cx.hull_theme();
         div()
             .w_full()
+            .mt(px(spacing::LG))
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
+            .gap(px(crate::theme::WELCOME_CARD_GAP))
             .child(
                 div()
                     .id("hull-welcome-examples-label")
                     .role(gpui::Role::Label)
                     .aria_label("Try asking")
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child("Try asking")
                     .test_support(),
@@ -154,7 +161,7 @@ impl SeatView {
                     .w_full()
                     .flex()
                     .flex_wrap()
-                    .gap(px(spacing::XS))
+                    .gap(px(crate::theme::WELCOME_CARD_GAP))
                     .children(
                         EXAMPLES.into_iter().enumerate().map(|(index, example)| {
                             self.render_welcome_example(index, example, cx)
@@ -170,8 +177,13 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> Button {
         let theme = cx.hull_theme();
-        let icon = Icon::new(icon).small().text_color(theme.text_muted);
-        let title_line = div().font_weight(gpui::FontWeight::SEMIBOLD).child(title);
+        let icon = Icon::new(icon)
+            .with_size(px(crate::theme::ICON_SIZE))
+            .text_color(theme.text_muted);
+        let title_line = div()
+            .line_height(px(spacing::MD))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(title);
         let prompt_line = div()
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
@@ -180,8 +192,11 @@ impl SeatView {
             .debug_selector(move || format!("hull-welcome-example-{index}"))
             .ghost()
             .min_w(px(EXAMPLE_MIN_WIDTH))
-            .h(px(EXAMPLE_HEIGHT))
+            .h(px(crate::theme::WELCOME_CARD_HEIGHT))
             .flex_1()
+            .px(px(crate::theme::WELCOME_CARD_PADDING))
+            .rounded(px(crate::theme::SURFACE_RADIUS))
+            .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
             .border_1()
             .border_color(theme.border)
             .accessibility_label(format!("{title}: {prompt}"))
@@ -190,13 +205,14 @@ impl SeatView {
                     .w_full()
                     .flex()
                     .items_start()
-                    .gap(px(spacing::XS))
+                    .gap(px(crate::theme::WELCOME_CARD_ICON_GAP))
                     .child(icon.flex_shrink_0())
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .items_start()
+                            .gap(px(spacing::ICON_GAP))
                             .child(title_line)
                             .child(prompt_line),
                     ),
