@@ -189,7 +189,7 @@ impl RuntimeProjectData {
             let project = self.project;
             self.executor
                 .spawn(async move {
-                    ensure_routine_project(&runtime, project, input.routine).await?;
+                    ensure_routine_project(&runtime, project, input.occurrence.routine).await?;
                     runtime
                         .run_routine_now(input)
                         .await

@@ -5,7 +5,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     let fixture = fixture();
     let due = fixture
         .store
-        .routine_with_project(fixture.input.routine)
+        .routine_with_project(fixture.input.occurrence.routine)
         .unwrap()
         .unwrap()
         .1
@@ -16,7 +16,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     let occurrence = Occurrence {
         id: OccurrenceId::new(),
         key: OccurrenceKey::Scheduled(due.nominal.clone()),
-        routine: fixture.input.routine,
+        routine: fixture.input.occurrence.routine,
         routine_revision: RoutineRevision::FIRST,
         timing: OccurrenceTiming::Scheduled {
             resolution: hull_core::OccurrenceResolution::Resolved {
@@ -35,7 +35,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
         result: None,
     };
     let input = AdmitScheduledOccurrenceInput {
-        routine: fixture.input.routine,
+        routine: fixture.input.occurrence.routine,
         expected_revision: RoutineRevision::FIRST,
         expected_due: due,
         following_due: None,
@@ -88,7 +88,7 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
     let active = fixture.run_now(fixture.input.clone()).unwrap();
     let due = fixture
         .store
-        .routine_with_project(fixture.input.routine)
+        .routine_with_project(fixture.input.occurrence.routine)
         .unwrap()
         .unwrap()
         .1
@@ -97,7 +97,7 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
         .unwrap();
     let scheduled_at = Timestamp::now();
     let input = AdmitScheduledOccurrenceInput {
-        routine: fixture.input.routine,
+        routine: fixture.input.occurrence.routine,
         expected_revision: RoutineRevision::FIRST,
         expected_due: due.clone(),
         following_due: None,
@@ -105,7 +105,7 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
         occurrence: Occurrence {
             id: OccurrenceId::new(),
             key: OccurrenceKey::Scheduled(due.nominal),
-            routine: fixture.input.routine,
+            routine: fixture.input.occurrence.routine,
             routine_revision: RoutineRevision::FIRST,
             timing: OccurrenceTiming::Scheduled {
                 resolution: hull_core::OccurrenceResolution::Resolved {
@@ -149,7 +149,7 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
             &fixture.store,
             "routine_occurrences",
             "routine_id",
-            &fixture.input.routine.to_string(),
+            &fixture.input.occurrence.routine.to_string(),
         ),
         2
     );
@@ -161,7 +161,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
     let (run_now, run, seat) = start_routine_run(&fixture);
     let routine = fixture
         .store
-        .routine_with_project(fixture.input.routine)
+        .routine_with_project(fixture.input.occurrence.routine)
         .unwrap()
         .unwrap()
         .1;
@@ -208,7 +208,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
             &reopened,
             "routine_occurrences",
             "routine_id",
-            &fixture.input.routine.to_string(),
+            &fixture.input.occurrence.routine.to_string(),
         ),
         2
     );
@@ -223,7 +223,7 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         let fixture = fixture();
         let project = fixture
             .store
-            .routine_with_project(fixture.input.routine)
+            .routine_with_project(fixture.input.occurrence.routine)
             .unwrap()
             .unwrap()
             .0;
@@ -240,7 +240,7 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
             listed.routines[0].last_run,
             Some(RoutineLastRun {
                 project,
-                routine: fixture.input.routine,
+                routine: fixture.input.occurrence.routine,
                 occurrence: stored_run_now.id,
                 task: stored_run_now.task.unwrap(),
                 run,

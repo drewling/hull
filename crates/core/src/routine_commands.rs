@@ -84,7 +84,6 @@ pub struct RoutineSchedulerPage {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunRoutineNowInput {
-    pub routine: RoutineId,
     pub expected_revision: RoutineRevision,
     pub occurrence: Occurrence,
     pub title: String,
