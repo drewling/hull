@@ -76,6 +76,66 @@ async fn work_list_continues_beyond_one_run_lookup_batch() {
 }
 
 #[tokio::test]
+async fn failed_work_reports_the_actual_error_without_replay_advice() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = hull_runtime::Runtime::open_local(directory.path())
+        .await
+        .unwrap();
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    let task = hull_core::TaskId::new();
+    let scope = hull_core::Scope::of_project(project);
+    runtime
+        .create_project(project, "Test".into(), directory.path().to_path_buf())
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, seat, "Worker".into(), "worker".into())
+        .await
+        .unwrap();
+    runtime
+        .create_work(hull_core::CreateWorkInput {
+            task,
+            scope,
+            title: "Test".into(),
+            outcome: "Done".into(),
+            done_condition: "Done".into(),
+            owner: seat,
+        })
+        .await
+        .unwrap();
+    let error = super::start_created_work(
+        &runtime,
+        super::CreatedWorkContext {
+            project,
+            task,
+            seat,
+            scope,
+        },
+        "Test",
+        super::CliWorkRoute {
+            route: hull_runtime::RouteId::from("missing"),
+            effort: None,
+            max_output_tokens: None,
+        },
+        false,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains(&format!("Work {task} did not complete (run ")),
+        "{error}"
+    );
+    assert!(
+        error.contains("requested provider route is not configured"),
+        "{error}"
+    );
+    assert!(!error.contains("before trying again"), "{error}");
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn missing_host_route_produces_no_route() {
     let directory = tempfile::tempdir().expect("temporary CLI data directory");
     let route = super::configured_work_route(directory.path(), None)

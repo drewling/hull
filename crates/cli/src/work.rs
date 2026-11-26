@@ -335,18 +335,14 @@ async fn start_created_work(
     };
     progress.abort();
     generation
-        .map_err(|error| {
-            CliError(format!(
-                "Could not confirm whether work {task} started (run {run}). Check `hull work status {task}` before trying again: {error}"
-            ))
-        })?;
+        .map_err(|error| CliError(format!("Work {task} did not complete (run {run}): {error}")))?;
     let run_record = runtime.run_record(Some(project), run).await?;
     let Some(run_record) = run_record else {
         return Ok((run, "unknown", "queued"));
     };
     if run_record.context.task() != Some(task) {
         return Err(CliError(format!(
-            "work {task} was created, but Runtime did not confirm its provider run"
+            "work {task} did not match provider run {run}"
         )));
     }
     let state = run_state_name(run_record.state);
@@ -368,7 +364,7 @@ async fn complete_created_work(
     let snapshot = runtime.work_snapshot(project, task, 500).await?;
     if snapshot.task != task || snapshot.scope.project() != project {
         return Err(CliError(format!(
-            "run {run} completed, but work {task} could not be verified; check `hull work status {task}`"
+            "work {task} did not match the result of run {run}"
         )));
     }
     if snapshot.state == TaskState::Completed {
@@ -391,16 +387,11 @@ async fn complete_created_work(
         .write_work_evidence_artifact(project, run, &message)
         .await?;
     runtime
-        .complete_work_with_evidence(
-            project,
-            task,
-            seat,
-            vec![evidence],
-        )
+        .complete_work_with_evidence(project, task, seat, vec![evidence])
         .await
         .map_err(|error| {
             CliError(format!(
-                "run {run} completed, but work {task} completion could not be confirmed; check `hull work status {task}`: {error}"
+                "Could not complete work {task} (run {run}): {error}"
             ))
         })?;
 
