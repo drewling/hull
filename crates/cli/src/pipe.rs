@@ -272,10 +272,10 @@ async fn dispatch_due_foreground_wakes(
         {
             if error.is_revision_conflict()
                 || matches!(
-                    &error,
-                    hull_runtime::RuntimeError::Store(
-                        hull_runtime::StoreError::WakeNotEligible
-                            | hull_runtime::StoreError::OwnerBusy
+                    error.store_error_kind(),
+                    Some(
+                        hull_runtime::RuntimeStoreErrorKind::WakeNotEligible
+                            | hull_runtime::RuntimeStoreErrorKind::OwnerBusy
                     )
                 )
             {
