@@ -59,29 +59,6 @@ pub(super) fn validate_tool_backend(
                 Err(RuntimeError::InvalidToolArguments)
             }
         }
-        ToolBackend::ProjectEdit { project, .. } => {
-            if !scoped(*project)
-                || call
-                    .arguments()
-                    .get("path")
-                    .and_then(serde_json::Value::as_str)
-                    .is_none()
-            {
-                return Err(RuntimeError::InvalidToolArguments);
-            }
-            if call.arguments()["old_string"]
-                .as_str()
-                .is_none_or(str::is_empty)
-                || call.arguments()["new_string"].as_str().is_none()
-                || call
-                    .arguments()
-                    .get("replace_all")
-                    .is_some_and(|value| !value.is_boolean())
-            {
-                return Err(RuntimeError::InvalidToolArguments);
-            }
-            Ok(())
-        }
     }
 }
 
@@ -90,7 +67,6 @@ mod validation_tests {
     use super::*;
     use hull_core::{ProjectId, RunId, SeatId, TaskId, ToolCallId};
     use serde_json::json;
-    use std::path::PathBuf;
 
     fn validate_tool_backend(
         backend: &ToolBackend,
@@ -122,10 +98,7 @@ mod validation_tests {
             }),
         )
         .expect("valid edit tool call");
-        let backend = ToolBackend::ProjectEdit {
-            project,
-            root: PathBuf::from("project"),
-        };
+        let backend = crate::tools::ToolRegistration::project_edit(project, "project").backend;
 
         assert!(validate_tool_backend(&backend, &context, &call).is_ok());
     }

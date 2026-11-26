@@ -7,7 +7,7 @@ use super::{
     NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext, ToolFailure,
     tool_outcome_class,
 };
-use crate::{project_edit, project_mutation, skill_tool, tool_schema, tools::ToolBackend};
+use crate::{project_mutation, skill_tool, tool_schema, tools::ToolBackend};
 use hull_core::{ContentHash, ProjectId, ToolCall, ToolOutcome};
 use hull_core::{McpCall, Timestamp};
 use hull_mcp::{McpError, McpSession};
@@ -169,8 +169,10 @@ impl Runtime {
         };
         let stored_root = if root_independent_file_tool
             && (targeted_project.is_some()
-                || matches!(call.name(), "project.read_file" | "project.write_file"))
-        {
+                || matches!(
+                    call.name(),
+                    "project.read_file" | "project.write_file" | "project.edit"
+                )) {
             Some(self.project_roster_internal(project, 1).await?.project.root)
         } else {
             None
@@ -275,10 +277,12 @@ impl Runtime {
         let project_root = match bound_project_root.as_ref() {
             Some(root) => root.path().to_path_buf(),
             None => match &registration.backend {
-                ToolBackend::ProjectEdit { root, .. }
-                | ToolBackend::ProjectApplyPatch { root, .. } => root.clone(),
+                ToolBackend::ProjectApplyPatch { root, .. } => root.clone(),
                 ToolBackend::Host(_)
-                    if matches!(call.name(), "project.read_file" | "project.write_file") =>
+                    if matches!(
+                        call.name(),
+                        "project.read_file" | "project.write_file" | "project.edit"
+                    ) =>
                 {
                     stored_root
                         .clone()
@@ -289,8 +293,7 @@ impl Runtime {
         };
         if bound_project_root.is_some() {
             match &mut registration.backend {
-                ToolBackend::ProjectEdit { root, .. }
-                | ToolBackend::ProjectApplyPatch { root, .. } => root.clone_from(&project_root),
+                ToolBackend::ProjectApplyPatch { root, .. } => root.clone_from(&project_root),
                 ToolBackend::Skill {
                     project_root: root, ..
                 } => *root = Some((project, project_root.clone())),
@@ -358,13 +361,14 @@ impl Runtime {
         }
         if (targetable_tool && call.arguments().get("project_id") != target_argument.as_ref())
             || (targeted_project.is_some()
-                && !(matches!(&registration.backend, ToolBackend::ProjectEdit { project: registered, .. } | ToolBackend::ProjectApplyPatch { project: registered, .. } if *registered == project)
+                && !(matches!(&registration.backend, ToolBackend::ProjectApplyPatch { project: registered, .. } if *registered == project)
                     || (matches!(
                         call.name(),
                         "project.glob"
                             | "project.grep"
                             | "project.read_file"
                             | "project.write_file"
+                            | "project.edit"
                     ) && matches!(&registration.backend, ToolBackend::Host(tool) if tool.project_scope() == Some(project)))
                     || matches!(&registration.backend, ToolBackend::ProjectShell)))
         {
@@ -421,7 +425,11 @@ impl Runtime {
         } else {
             let description = if !matches!(
                 call.name(),
-                "project.glob" | "project.grep" | "project.read_file" | "project.write_file"
+                "project.glob"
+                    | "project.grep"
+                    | "project.read_file"
+                    | "project.write_file"
+                    | "project.edit"
             ) && matches!(
                 &registration.backend,
                 ToolBackend::Host(_)
@@ -443,17 +451,6 @@ impl Runtime {
         tool_execution_context.project_root = Some(project_root.clone());
         let outcome = if cancellation.is_cancelled() && !is_mcp {
             ToolOutcome::Cancelled
-        } else if let ToolBackend::ProjectEdit { project, root } = &registration.backend {
-            project_edit::edit(
-                self,
-                (*project, targeted_project.is_some()),
-                root.clone(),
-                context,
-                tool_round,
-                &call,
-                cancellation,
-            )
-            .await
         } else if let ToolBackend::ProjectApplyPatch { project, root } = &registration.backend {
             self.apply_project_patch(
                 (*project, targeted_project.is_some()),

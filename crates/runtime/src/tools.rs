@@ -670,6 +670,61 @@ impl RuntimeTool for FileReadTool {
     }
 }
 
+struct FileEditTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for FileEditTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let args = call.arguments();
+        let target = args
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        (context.project() == Some(self.project) || target == Some(self.project))
+            && args
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+            && args["old_string"]
+                .as_str()
+                .is_some_and(|old| !old.is_empty())
+            && args["new_string"].as_str().is_some()
+            && args
+                .get("replace_all")
+                .is_none_or(serde_json::Value::is_boolean)
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            Ok(crate::project_edit::edit(
+                &context.runtime,
+                (self.project, call.arguments().get("project_id").is_some()),
+                root,
+                &context.run,
+                context.tool_round,
+                &call,
+                cancellation,
+            )
+            .await)
+        })
+    }
+}
+
 struct FileWriteTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -1019,10 +1074,6 @@ pub(crate) enum ToolBackend {
     BuiltinWeb(Arc<dyn RuntimeTool>),
     GitHubSkillInstall,
     ProjectShell,
-    ProjectEdit {
-        project: ProjectId,
-        root: PathBuf,
-    },
     ProjectApplyPatch {
         project: ProjectId,
         root: PathBuf,
@@ -1081,8 +1132,7 @@ impl ToolRegistration {
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
             }
-            ToolBackend::ProjectEdit { project, .. }
-            | ToolBackend::ProjectApplyPatch { project, .. }
+            ToolBackend::ProjectApplyPatch { project, .. }
             | ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenameSeat { project }
             | ToolBackend::ProjectCreateMission { project }
