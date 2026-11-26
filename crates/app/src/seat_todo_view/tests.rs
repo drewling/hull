@@ -135,6 +135,21 @@ async fn missing_seat_plan_does_not_claim_the_saved_plan_is_too_large(
             matches!(view.state, TodoPlanLoadState::Failed)
         })
         .await;
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry loading the work plan"))
+            .expect("retry is available")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|_, cx| assert!(matches!(view.read(cx).state, TodoPlanLoadState::Loading)));
+    window
+        .condition(&view, |view, _| {
+            matches!(view.state, TodoPlanLoadState::Failed)
+        })
+        .await;
 }
 
 #[gpui::test]

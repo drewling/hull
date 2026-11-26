@@ -175,13 +175,14 @@ impl SeatTodoView {
 
     fn render_plan_error(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let message = "Couldn’t load the work plan.";
+        let theme = cx.hull_theme();
         div()
             .w_full()
             .h(px(WORK_PLAN_ERROR_HEIGHT))
             .flex()
             .flex_col()
             .items_start()
-            .gap(px(spacing::SM))
+            .gap(px(spacing::XS))
             .px(px(spacing::MD))
             .pt(px(spacing::SM))
             .child(
@@ -200,6 +201,8 @@ impl SeatTodoView {
                     .h(px(WORK_PLAN_RETRY_HEIGHT))
                     .rounded(px(CONTROL_RADIUS))
                     .primary()
+                    .bg(theme.accent)
+                    .text_color(theme.on_accent)
                     .accessibility_label("Retry loading the work plan")
                     .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
             )
