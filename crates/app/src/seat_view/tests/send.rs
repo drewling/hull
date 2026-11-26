@@ -856,8 +856,8 @@ fn seat_send_waits_for_initial_model_selection(test_cx: &mut gpui::TestAppContex
                 .as_ref()
                 .unwrap()
                 .update(cx, |picker, cx| {
-                    picker.set_target(data.clone(), None, cx);
-                    picker.set_target(data, Some(seat), cx);
+                    picker.set_target(data.clone(), None, window, cx);
+                    picker.set_target(data, Some(seat), window, cx);
                 });
             view.editor.update(cx, |editor, editor_cx| {
                 editor.set_value("keep this draft", window, editor_cx);
