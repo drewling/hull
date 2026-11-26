@@ -304,8 +304,8 @@ async fn completion_drains_buffered_usage_and_response_boundary_reset(
         &[
             (1, ContextUsageState::Unknown),
             (2, ContextUsageState::Reported(context_usage_snapshot(20))),
-            (1, ContextUsageState::Unknown),
-            (2, latest),
+            (3, ContextUsageState::Unknown),
+            (4, latest),
         ],
         prior,
         latest,
@@ -316,7 +316,7 @@ async fn completion_drains_buffered_usage_and_response_boundary_reset(
         data.clone(),
         &[
             (1, ContextUsageState::Reported(context_usage_snapshot(20))),
-            (1, ContextUsageState::Unknown),
+            (2, ContextUsageState::Unknown),
         ],
         latest,
         ContextUsageState::Unknown,
