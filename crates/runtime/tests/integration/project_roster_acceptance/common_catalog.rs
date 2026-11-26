@@ -150,7 +150,6 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
         vec![
             ToolRegistration::project_list_seats(source),
             ToolRegistration::project_list_active_work(source),
-            ToolRegistration::project_create_mission(source),
             ToolRegistration::project_create_seat(source),
             ToolRegistration::project_file_read(source, source_root.clone()),
             ToolRegistration::project_file_write(source, source_root.clone()),

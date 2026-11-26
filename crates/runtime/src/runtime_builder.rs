@@ -254,15 +254,10 @@ impl Runtime {
                         | "project.create_pod"
                         | "project.rename_seat"
                         | "project.create_slice"
+                        | "project.create_mission"
                 )
-                || (matches!(
-                    name.as_str(),
-                    "project.create_seat" | "project.create_mission"
-                ) && !matches!(
-                    &tool.backend,
-                    ToolBackend::ProjectCreateSeat { .. }
-                        | ToolBackend::ProjectCreateMission { .. }
-                ))
+                || (name == "project.create_seat"
+                    && !matches!(&tool.backend, ToolBackend::ProjectCreateSeat { .. }))
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()

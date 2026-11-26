@@ -95,6 +95,23 @@ pub(super) fn create_slice_schema() -> hull_core::ToolSchema {
     )
 }
 
+pub(super) fn create_mission_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.create_mission",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "name": {"type": "string", "minLength": 1},
+                "goal": {"type": "string", "minLength": 1},
+                "done_condition": {"type": "string", "minLength": 1}
+            },
+            "required": ["name"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 impl ToolRegistration {
     /// Registers a read-only file tool bound to one project root.
     #[must_use]
@@ -510,28 +527,5 @@ impl ToolRegistration {
                 ),
             },
         ))
-    }
-
-    /// Registers project-scoped mission creation.
-    #[must_use]
-    pub fn project_create_mission(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.create_mission",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "name": {"type": "string", "minLength": 1},
-                    "goal": {"type": "string", "minLength": 1},
-                    "done_condition": {"type": "string", "minLength": 1}
-                },
-                "required": ["name"],
-                "additionalProperties": false
-            }),
-        );
-        Self {
-            backend: ToolBackend::ProjectCreateMission { project },
-            schema,
-        }
     }
 }
