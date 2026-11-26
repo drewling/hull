@@ -18,10 +18,6 @@ struct ProjectEntry {
     lead: Option<SeatId>,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep the complete built-in host tool catalog together for scope review."
-)]
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     vec![
         schema(
@@ -59,9 +55,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::ToolRegistration::project_create_seat(ProjectId::new())
             .schema()
             .clone(),
-        super::ToolRegistration::project_create_mission(ProjectId::new())
-            .schema()
-            .clone(),
+        super::project::create_mission_schema(),
         super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
         schema(
