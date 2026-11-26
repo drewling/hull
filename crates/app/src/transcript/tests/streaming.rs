@@ -174,17 +174,16 @@ fn project_seat_stream_falls_back_when_name_has_no_visible_text(
 ) {
     use crate::runtime_data::RuntimeProjectData;
     use hull_core::{ProjectId, SeatId};
-    use hull_runtime::{Runtime, Store};
+    use hull_runtime::Runtime;
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("seat.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project = ProjectId::new();
     let target = SeatViewTarget {
         project: Some(project),
