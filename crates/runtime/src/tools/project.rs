@@ -112,7 +112,7 @@ impl ToolRegistration {
 
     /// Registers a read-before-edit project tool bound to one root.
     #[must_use]
-    pub fn project_edit(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+    pub fn project_edit(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
         let schema = schema(
             "project.edit",
             serde_json::json!({
@@ -131,13 +131,7 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectEdit {
-                project,
-                root: root.into(),
-            },
-            schema,
-        }
+        Self::new(std::sync::Arc::new(super::FileEditTool { project, schema }))
     }
 
     /// Registers ripgrep-backed project content search.
