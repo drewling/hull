@@ -6,12 +6,12 @@ use super::{
 };
 use crate::{
     settings_view::SettingsView,
-    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing},
+    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
 };
 
-/// Row geometry from the approved Providers frame: 20px inset, 94px tall, provider name 14px semibold.
-const ROW_PAD_X: f32 = 20.0;
-const ROW_MIN_HEIGHT: f32 = 94.0;
+/// Provider-card geometry from the live Providers frame.
+const ROW_PAD_X: f32 = 16.0;
+const ROW_MIN_HEIGHT: f32 = 56.0;
 const NAME_SIZE: f32 = 14.0;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -27,77 +27,10 @@ use hull_runtime::auth::{
 };
 use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSummary};
 
-/// One rounded group, OpenAI then Anthropic; every connection is its own row, so a provider with several
-/// profiles keeps one row each. The note under it says when access is actually checked.
-pub(super) fn render_connection_list(
-    profiles: &[ProviderProfileRow],
-    routes: &[ProviderRouteSummary],
-    cx: &mut Context<SettingsView>,
-) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
-    let rows = [AuthProvider::OpenAi, AuthProvider::Anthropic]
-        .into_iter()
-        .flat_map(|provider| {
-            profiles
-                .iter()
-                .enumerate()
-                .filter(move |(_, row)| row.option.provider == provider)
-        })
-        .enumerate()
-        .map(|(position, (index, row))| {
-            div()
-                .w_full()
-                .when(position > 0, |wrapper| {
-                    wrapper.border_t_1().border_color(theme.border)
-                })
-                .child(render_profile_row(index, row, cx))
-        })
-        .collect::<Vec<_>>();
-    let rows = rows
-        .into_iter()
-        .chain(
-            routes
-                .iter()
-                .filter(|route| route.credential_mode != ProviderRouteCredentialMode::Subscription)
-                .enumerate()
-                .map(|(index, route)| {
-                    div()
-                        .w_full()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .child(render_saved_route_row(index, route, cx))
-                }),
-        )
-        .collect::<Vec<_>>();
-    div()
-        .w_full()
-        .mt(px(spacing::XL))
-        .flex()
-        .flex_col()
-        .gap(px(spacing::XL))
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .rounded(px(SURFACE_RADIUS))
-                .border_1()
-                .border_color(theme.border)
-                .overflow_hidden()
-                .children(rows),
-        )
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("A saved connection is checked when a request runs."),
-        )
-        .into_any_element()
-}
-
 pub(super) fn render_profile_row(
     index: usize,
     row: &ProviderProfileRow,
+    expanded: bool,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
@@ -182,13 +115,18 @@ pub(super) fn render_profile_row(
             let route = row.option.route_id.clone();
             content.child(
                 Button::new(format!("{row_id}-models"))
-                    .icon(gpui_component::IconName::ChevronRight)
+                    .icon(if expanded {
+                        gpui_component::IconName::ChevronDown
+                    } else {
+                        gpui_component::IconName::ChevronRight
+                    })
                     .ghost()
                     .small()
                     .accessibility_label(format!(
                         "Manage {} models",
                         provider_label(row.option.provider)
                     ))
+                    .tooltip("Manage models")
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.provider_profiles
                             .open_models(route.clone(), window, cx)
@@ -199,9 +137,10 @@ pub(super) fn render_profile_row(
     theme.list_row(content.id(row_id), false).into_any_element()
 }
 
-fn render_saved_route_row(
+pub(super) fn render_saved_route_row(
     index: usize,
     route: &ProviderRouteSummary,
+    expanded: bool,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
@@ -235,14 +174,6 @@ fn render_saved_route_row(
                         .child(route.display_name.clone()),
                 )
                 .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(crate::model_display::name(&route.model_id)),
-                )
-                .child(
                     h_flex()
                         .gap(px(spacing::XS))
                         .text_size(px(META_SIZE))
@@ -256,10 +187,15 @@ fn render_saved_route_row(
         .child({
             let route_id = route.route_id.clone();
             Button::new(format!("{row_id}-models"))
-                .icon(gpui_component::IconName::ChevronRight)
+                .icon(if expanded {
+                    gpui_component::IconName::ChevronDown
+                } else {
+                    gpui_component::IconName::ChevronRight
+                })
                 .ghost()
                 .small()
                 .accessibility_label(format!("Manage {} models", route.display_name))
+                .tooltip("Manage models")
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.provider_profiles
                         .open_models(route_id.clone(), window, cx)
