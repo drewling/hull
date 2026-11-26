@@ -2,7 +2,7 @@ use crate::{ProjectId, Store, StoreError, TaskId, validate_project_exists};
 use hull_core::{ProjectTaskTitleCursor, ProjectTaskTitlePage, WORK_OUTCOME_TEXT_PAGE_BYTES};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
-type ProjectTitleRow = (String, Option<i64>, Option<i64>, Option<Vec<u8>>);
+type ProjectTitleRow = (String, Option<i64>, Option<i64>, i64);
 
 impl Store {
     /// Reads one bounded page of a project task's title for an authorized user.
@@ -40,27 +40,22 @@ fn load_title_page(
         return Err(StoreError::InvalidCursor);
     }
     let offset = cursor.map_or(0, |cursor| cursor.byte_offset);
-    let row = load_title_row(transaction, task, offset)?;
-    build_title_page(project, task, cursor, offset, row)
+    i64::try_from(offset)
+        .ok()
+        .and_then(|value| value.checked_add(1))
+        .ok_or(StoreError::InvalidCursor)?;
+    let row = load_title_row(transaction, task)?;
+    build_title_page(transaction, project, task, cursor, row)
 }
 
 fn load_title_row(
     transaction: &rusqlite::Transaction<'_>,
     task: TaskId,
-    offset: u64,
 ) -> Result<ProjectTitleRow, StoreError> {
-    let start = i64::try_from(offset)
-        .ok()
-        .and_then(|value| value.checked_add(1))
-        .ok_or(StoreError::InvalidCursor)?;
-    let limit = i64::try_from(WORK_OUTCOME_TEXT_PAGE_BYTES)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     transaction
         .query_row(
-            "SELECT project_id,revision,length(CAST(title AS BLOB)),
-                    substr(CAST(title AS BLOB),?2,?3)
-             FROM tasks WHERE id=?1",
-            params![task.to_string(), start, limit],
+            "SELECT project_id,revision,octet_length(title),rowid FROM tasks WHERE id=?1",
+            params![task.to_string()],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?
@@ -68,13 +63,14 @@ fn load_title_row(
 }
 
 fn build_title_page(
+    transaction: &rusqlite::Transaction<'_>,
     project: ProjectId,
     task: TaskId,
     cursor: Option<&ProjectTaskTitleCursor>,
-    offset: u64,
     row: ProjectTitleRow,
 ) -> Result<ProjectTaskTitlePage, StoreError> {
-    let (stored_project, revision, total_bytes, bytes) = row;
+    let offset = cursor.map_or(0, |cursor| cursor.byte_offset);
+    let (stored_project, revision, total_bytes, row_id) = row;
     if crate::parse_id::<ProjectId>(&stored_project)? != project {
         return Err(StoreError::ProjectNotFound);
     }
@@ -86,7 +82,15 @@ fn build_title_page(
         .and_then(|value| u64::try_from(value).ok())
         .ok_or(StoreError::MalformedRecord)?;
     validate_title_cursor(cursor, task_revision, offset, total_title_bytes)?;
-    let bytes = bytes.ok_or(StoreError::MalformedRecord)?;
+    let start = usize::try_from(offset).map_err(|_| StoreError::InvalidCursor)?;
+    let remaining = total_title_bytes
+        .checked_sub(offset)
+        .ok_or(StoreError::InvalidCursor)?;
+    let length = usize::try_from(remaining.min(WORK_OUTCOME_TEXT_PAGE_BYTES as u64))
+        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let blob = transaction.blob_open(rusqlite::MAIN_DB, "tasks", "title", row_id, true)?;
+    let mut bytes = vec![0; length];
+    blob.read_at_exact(&mut bytes, start)?;
     if offset < total_title_bytes && bytes.is_empty() {
         return Err(StoreError::MalformedRecord);
     }
