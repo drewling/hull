@@ -255,8 +255,9 @@ impl SeatView {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .overflow_y_scroll()
-                            .p(px(spacing::LG))
+                            .when(!matches!(viewer.content, FileContent::Source(_)), |body| {
+                                body.overflow_y_scroll().p(px(spacing::LG))
+                            })
                             .child(self.render_file_content(viewer, cx)),
                     ),
             )
@@ -373,6 +374,7 @@ impl SeatView {
                 .appearance(false)
                 .bordered(false)
                 .text_size(px(META_SIZE))
+                .line_height(px(crate::theme::FILE_VIEWER_SOURCE_LINE_HEIGHT))
                 .size_full()
                 .into_any_element(),
             FileContent::Markdown(text) => {
@@ -418,7 +420,12 @@ fn file_content(
         | "py" | "sh" | "css" | "html" | "c" | "h" | "cpp" | "hpp" | "go" | "java" | "swift"
         | "sql" | "xml" | "csv" | "log" => {
             String::from_utf8(bytes).map_or(FileContent::Unsupported, |text| {
-                FileContent::Source(cx.new(|cx| EditorState::new(window, cx).default_value(text)))
+                FileContent::Source(cx.new(|cx| {
+                    EditorState::new(window, cx)
+                        .soft_wrap(false)
+                        .folding(false)
+                        .default_value(text)
+                }))
             })
         }
         _ => FileContent::Unsupported,
