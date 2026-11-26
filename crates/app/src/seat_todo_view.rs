@@ -298,7 +298,6 @@ fn plan_summary(plan: &TodoPlanPages) -> String {
 
 fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let recovery_wait = is_seat_recovery_wait(item, needs_restart);
     let (title, reason) = plan_item_copy(item, needs_restart);
     let status_icon = if item.blocked_reason.is_some() {
         Icon::new(IconName::TriangleAlert)
@@ -336,13 +335,6 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
             TodoStatus::Cancelled => "Cancelled",
         }
     };
-    let title_color = if recovery_wait {
-        theme.status_waiting
-    } else if item.status == TodoStatus::Completed {
-        theme.text_muted
-    } else {
-        theme.text
-    };
     let mut details = div()
         .flex_1()
         .min_w_0()
@@ -355,11 +347,9 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
                 .w_full()
                 .min_h(px(TODO_PLAN_ITEM_ROW_HEIGHT))
                 .pb(px(WORK_PLAN_TITLE_BOTTOM))
-                .flex()
-                .items_start()
                 .text_size(px(BODY_SIZE))
                 .line_height(px(WORK_PLAN_TITLE_LINE_HEIGHT))
-                .text_color(title_color)
+                .text_color(theme.text)
                 .whitespace_normal()
                 .child(title.to_owned())
                 .test_support(),
@@ -372,8 +362,6 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
             .line_height(px(WORK_PLAN_STATUS_LINE_HEIGHT))
             .text_color(if item.blocked_reason.is_some() {
                 theme.status_waiting
-            } else if item.status == TodoStatus::InProgress {
-                theme.status_running
             } else {
                 theme.text_muted
             })
