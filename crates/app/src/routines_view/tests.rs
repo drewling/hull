@@ -30,7 +30,7 @@ async fn editing_metadata_preserves_complex_routine_input(test_cx: &mut gpui::Te
         ProjectId, Role, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId,
         ValidatedZone,
     };
-    use hull_runtime::{Runtime, Store};
+    use hull_runtime::Runtime;
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
     test_cx.executor().allow_parking();
@@ -41,17 +41,13 @@ async fn editing_metadata_preserves_complex_routine_input(test_cx: &mut gpui::Te
     let seat = SeatId::new();
     let routine = RoutineId::new();
     let artifact_root = root.path().join("artifacts");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("routines.sqlite")).expect("store"),
-        artifact_root.clone(),
-        vec![],
-        vec![],
-    )
-    .expect("runtime");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("executor");
+    let runtime = executor
+        .block_on(Runtime::open_local(root.path()))
+        .expect("runtime");
     executor
         .block_on(runtime.create_project(project, "Scratch".into(), root.path().to_owned()))
         .expect("project");
@@ -360,7 +356,7 @@ async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::Tes
         MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
         RoutineRevision, Scope, SeatId, Timestamp, ValidatedZone,
     };
-    use hull_runtime::{Runtime, Store};
+    use hull_runtime::Runtime;
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -369,17 +365,13 @@ async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::Tes
     let root = tempfile::tempdir().expect("test data directory");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("routines-pagination.sqlite")).expect("fresh test store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("test runtime");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("test executor");
+    let runtime = executor
+        .block_on(Runtime::open_local(root.path()))
+        .expect("test runtime");
     executor
         .block_on(runtime.create_project(
             project,
@@ -464,7 +456,7 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
     use std::collections::HashMap;
 
     use hull_core::{ProjectId, SeatId};
-    use hull_runtime::{Runtime, Store};
+    use hull_runtime::Runtime;
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -473,17 +465,13 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
     let root = tempfile::tempdir().expect("test data directory");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("routines-fresh.sqlite")).expect("fresh test store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("test runtime");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("test executor");
+    let runtime = executor
+        .block_on(Runtime::open_local(root.path()))
+        .expect("test runtime");
     executor
         .block_on(runtime.create_project(
             project,
@@ -549,7 +537,7 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
     test_cx: &mut gpui::TestAppContext,
 ) {
     use hull_core::{ProjectId, SeatId};
-    use hull_runtime::{Runtime, Store};
+    use hull_runtime::Runtime;
     use std::collections::HashMap;
 
     test_cx.executor().allow_parking();
@@ -559,17 +547,13 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
     let project = ProjectId::new();
     let seat = SeatId::new();
     let artifact_root = root.path().join("artifacts");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("routines.sqlite")).expect("store"),
-        artifact_root.clone(),
-        vec![],
-        vec![],
-    )
-    .expect("runtime");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("executor");
+    let runtime = executor
+        .block_on(Runtime::open_local(root.path()))
+        .expect("runtime");
     executor
         .block_on(runtime.create_project(project, "Scratch".to_owned(), root.path().to_owned()))
         .expect("project");
@@ -657,7 +641,7 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
         CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence,
         RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, ValidatedZone,
     };
-    use hull_runtime::{Runtime, Store};
+    use hull_runtime::Runtime;
     use std::collections::HashMap;
     use std::{cell::RefCell, rc::Rc};
 
@@ -669,17 +653,13 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
     let seat = SeatId::new();
     let routine = RoutineId::new();
     let artifact_root = root.path().join("artifacts");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("routines.sqlite")).expect("store"),
-        artifact_root.clone(),
-        vec![],
-        vec![],
-    )
-    .expect("runtime");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("executor");
+    let runtime = executor
+        .block_on(Runtime::open_local(root.path()))
+        .expect("runtime");
     executor
         .block_on(runtime.create_project(project, "Scratch".into(), root.path().to_owned()))
         .expect("project");
@@ -849,7 +829,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
         MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition, RoutineId,
         RoutineRevision, Scope, SeatId, ValidatedZone,
     };
-    use hull_runtime::{Runtime, Store};
+    use hull_runtime::Runtime;
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
@@ -858,17 +838,13 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
     let root = tempfile::tempdir().expect("test data directory");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("routines-conflict.sqlite")).expect("test store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("test runtime");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("test executor");
+    let runtime = executor
+        .block_on(Runtime::open_local(root.path()))
+        .expect("test runtime");
     executor
         .block_on(runtime.create_project(
             project,
