@@ -9,6 +9,7 @@ pub use results::{PaletteCommandId, PaletteResult, PaletteResultId, app_palette_
 pub(crate) use results::{apply_keymap_shortcuts, label_match_ranges};
 use rows::PaletteResults;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Render, ScrollStrategy, Styled, Subscription, Task, Window, WindowAppearance,
@@ -252,6 +253,9 @@ impl Render for CommandPalette {
         };
         let list = self.list.read(cx);
         let delegate = list.delegate();
+        let has_results = delegate.result_at(IndexPath::new(0)).is_some();
+        let compact = delegate.query.trim().is_empty() && has_results;
+        let no_results = !delegate.query.trim().is_empty() && !has_results;
         let selected = list
             .selected_index()
             .and_then(|path| delegate.result_at(path));
@@ -274,6 +278,9 @@ impl Render for CommandPalette {
                 List::new(&self.list)
                     .search_placeholder("Search seats and actions")
                     .scrollbar_visible(false)
+                    .when(compact, |list| {
+                        list.pt(px(crate::theme::spacing::LG + crate::theme::spacing::XXXS))
+                    })
                     .text_color(theme.text)
                     .max_h(px((max_height - notice_height - 112.0).max(0.0))),
             )
@@ -292,7 +299,7 @@ impl Render for CommandPalette {
                     .as_deref()
                     .map(|notice| rows::notice(notice, cx)),
             )
-            .child(rows::footer(cx));
+            .child(rows::footer(compact, no_results, cx));
         if matches!(
             effective_appearance(window.appearance(), cx),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
