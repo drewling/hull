@@ -173,7 +173,6 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
             accepted.expect("the MCP fixture must reach the request gate").unwrap().0
         }
     };
-    let registration_gate = runtime.project_context_registration_gate(project).await;
 
     let second_runtime = runtime.clone();
     let second_data_dir = data_dir.clone();
@@ -195,10 +194,6 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
         .await
         .expect("the second registration must be polled")
         .unwrap_or(false);
-    let second_reached_gate = second_was_pending
-        && registration_gate
-            .contention_observed
-            .load(std::sync::atomic::Ordering::Acquire);
     let starts_while_first_request_is_held = fs::read_to_string(&start_marker)
         .unwrap_or_default()
         .lines()
@@ -219,8 +214,8 @@ async fn concurrent_project_context_registration_starts_one_mcp_child() {
     let starts = fs::read_to_string(&start_marker).unwrap_or_default();
 
     assert!(
-        second_reached_gate,
-        "second registration should queue on the held project gate"
+        second_was_pending,
+        "second registration must wait while the first MCP request is held"
     );
     assert_eq!(
         starts_while_first_request_is_held, 1,

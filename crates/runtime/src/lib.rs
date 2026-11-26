@@ -350,9 +350,8 @@ struct RuntimeInner {
     tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
     project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
     mcp_failures: RwLock<HashMap<ProjectId, Vec<McpServerFailure>>>,
-    project_context_registration_gates: AsyncMutex<
-        HashMap<ProjectId, std::sync::Weak<host_config::ProjectContextRegistrationGate>>,
-    >,
+    project_context_registration_gates:
+        AsyncMutex<HashMap<ProjectId, std::sync::Weak<tokio::sync::Semaphore>>>,
     project_mutation_lock: Arc<Mutex<()>>,
     project_roots: Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
     project_team_definition_issues: Mutex<HashMap<ProjectId, ProjectTeamDefinitionIssueKind>>,
