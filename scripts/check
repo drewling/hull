@@ -38,6 +38,7 @@ fi
 scripts/check-deps || fail=1
 scripts/check-links || fail=1
 python3 scripts/tests/smoke.py || fail=1
+python3 scripts/tests/native_smoke.py || fail=1
 python3 scripts/tests/sign_dev_run.py || fail=1
 python3 scripts/tests/ui_capture.py || fail=1
 python3 scripts/tests/main_download.py || fail=1
