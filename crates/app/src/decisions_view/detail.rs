@@ -245,6 +245,7 @@ impl DecisionsView {
         };
         let project_id = request.scope.project();
         let requester_id = request.origin.requester;
+        let answered = request.state == hull_core::DecisionState::Answered;
         let requester_available = project_id.map_or_else(
             || requester_id == self.data.hull_seat_id(),
             |project| self.state.seat_names.contains_key(&(project, requester_id)),
@@ -263,7 +264,7 @@ impl DecisionsView {
                     cx,
                 ))
                 .child(format!("{requester} · {project}"));
-            content = if requester_available {
+            content = if requester_available && !answered {
                 content.child(
                     div().flex().child(
                         inbox_button_tooltip(
@@ -349,6 +350,54 @@ impl DecisionsView {
             );
         }
         let mut content = self.render_answers(content, snapshot, window, cx);
+        if !self.inline && answered {
+            if let Some(text) = self
+                .recorded_answer
+                .as_ref()
+                .filter(|(decision, answer)| {
+                    *decision == request.id && matches!(answer.origin, AnswerOrigin::Manual)
+                })
+                .and_then(|(_, answer)| correction::answer_text(request, answer))
+            {
+                content = content.child(
+                    div()
+                        .mt(px(spacing::MD))
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XS))
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Your answer"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(BODY_SIZE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(text),
+                        ),
+                );
+            }
+            if requester_available {
+                content = content.child(
+                    div().mt(px(spacing::MD)).flex().child(
+                        Button::new("open-requesting-seat")
+                            .label("Open seat")
+                            .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                            .small()
+                            .outline()
+                            .accessibility_label(format!("Open {requester}"))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(OpenRequestingSeat {
+                                    project: project_id,
+                                    seat: requester_id,
+                                })
+                            })),
+                    ),
+                );
+            }
+        }
         let dictation = self.dictation.read(cx);
         let status = self.state.answer_status.clone().or_else(|| {
             dictation
@@ -729,13 +778,22 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
-        for event in &self.history {
+        if !self.history.is_empty() {
             content = content.child(
                 div()
                     .w_full()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(event.clone()),
+                    .mt(px(spacing::XS))
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS - spacing::XXXS))
+                    .children(self.history.iter().map(|event| {
+                        div()
+                            .w_full()
+                            .text_size(px(META_SIZE))
+                            .line_height(px(crate::theme::INBOX_HISTORY_LINE_HEIGHT))
+                            .text_color(theme.text_muted)
+                            .child(event.clone())
+                    })),
             );
         }
         if let Some(error) = self.notices.error.as_ref() {
