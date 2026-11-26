@@ -161,7 +161,7 @@ pub(super) fn seat_avatar(
     cx: &gpui::App,
 ) -> impl IntoElement + 'static {
     let theme = cx.hull_theme();
-    let (path, tone) = crate::seat_symbol::seat_symbol(seat.seat);
+    let (path, tone) = crate::seat_symbol::seat_icon(seat.seat, seat.icon.as_deref());
     let status = app_seat_status_for_view(seat);
 
     let symbol = div()

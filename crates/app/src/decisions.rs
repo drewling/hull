@@ -78,7 +78,7 @@ pub(crate) struct InboxState {
     pub answer_in_flight: bool,
     pub inbox_count: InboxCountState,
     pub project_names: HashMap<ProjectId, String>,
-    pub seat_names: HashMap<(ProjectId, SeatId), String>,
+    pub seat_names: HashMap<(ProjectId, SeatId), (String, Option<String>)>,
     pub authorized_projects: Vec<ProjectId>,
     selection_after_removal: Option<usize>,
     drafts: HashMap<DecisionId, String>,
@@ -325,7 +325,7 @@ impl InboxState {
         request: CommandId,
         project_names: Option<HashMap<ProjectId, String>>,
         authorized_projects: Option<Vec<ProjectId>>,
-        seat_names: HashMap<(ProjectId, SeatId), String>,
+        seat_names: HashMap<(ProjectId, SeatId), (String, Option<String>)>,
         inbox_count: Option<InboxCountState>,
         append: bool,
     ) -> bool {

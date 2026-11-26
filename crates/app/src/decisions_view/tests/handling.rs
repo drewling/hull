@@ -256,7 +256,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
             state
                 .seat_names
                 .get(&(later_project, later_seat))
-                .map(String::as_str),
+                .map(|(name, _)| name.as_str()),
             Some("Later worker")
         );
     });
