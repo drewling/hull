@@ -5,8 +5,7 @@ use gpui::{
 use gpui_kit::TestSupportExt;
 
 use super::{
-    ContentBlock, Role, TranscriptMessageKey, TranscriptRow, TranscriptRowKind, TranscriptView,
-    presentation,
+    ContentBlock, Role, TranscriptMessageKey, TranscriptRow, TranscriptView, presentation,
 };
 use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
 
@@ -50,20 +49,6 @@ struct Turn {
     reply: Option<String>,
 }
 
-fn row_key(row: &TranscriptRow) -> TranscriptMessageKey {
-    match &row.kind {
-        TranscriptRowKind::Prompt { task, index, .. } => TranscriptMessageKey::Prompt {
-            run: row.run,
-            task: *task,
-            index: *index,
-        },
-        TranscriptRowKind::Block(block) => TranscriptMessageKey::Block {
-            run: row.run,
-            sequence: block.sequence,
-        },
-    }
-}
-
 fn turns(rows: &[TranscriptRow]) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     for (index, row) in rows.iter().enumerate() {
@@ -85,7 +70,7 @@ fn turns(rows: &[TranscriptRow]) -> Vec<Turn> {
         }
         match row.message().role() {
             Role::User => turns.push(Turn {
-                key: row_key(row),
+                key: row.key(),
                 row: index,
                 prompt: text.chars().take(120).collect(),
                 reply: None,
@@ -146,7 +131,7 @@ impl TranscriptView {
         if let Some(index) = self
             .rows
             .iter()
-            .position(|row| row_key(row) == key && row.message().role() == Role::User)
+            .position(|row| row.key() == key && row.message().role() == Role::User)
         {
             let scroll_motion = self.scroll_motion.clone();
             scroll_motion.reveal_item(self, index, cx);
