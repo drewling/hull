@@ -124,6 +124,10 @@ struct TeamSeatFile {
     name: String,
     role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role_prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     model_route: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pod_id: Option<PodId>,
@@ -171,6 +175,8 @@ impl TeamDefinitionFile {
                     id: seat.id,
                     name: seat.name.clone(),
                     role: seat.role.clone(),
+                    icon: seat.icon.clone(),
+                    role_prompt: seat.role_prompt.clone(),
                     model_route: seat.model.as_ref().map(|route| route.route_id.clone()),
                     pod_id: seat.pod,
                 })
@@ -221,6 +227,8 @@ impl TeamDefinitionFile {
                     id: seat.id,
                     name: seat.name,
                     role: seat.role,
+                    icon: seat.icon,
+                    role_prompt: seat.role_prompt,
                     model,
                     pod: seat.pod_id,
                 })

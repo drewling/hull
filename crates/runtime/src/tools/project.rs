@@ -120,6 +120,8 @@ pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
             "properties": {
                 "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                 "name": {"type": "string"},
+                "icon": {"type": "string", "enum": hull_core::SEAT_ICON_NAMES.as_slice(), "description": "Choose a relevant icon for the seat's role."},
+                "role_prompt": {"type": "string", "description": "A persistent system prompt addendum for the seat's team role, separate from the initial instructions."},
                 "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
                 "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's first delegated message. Provide this or instructions, but not both."},
                 "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."}

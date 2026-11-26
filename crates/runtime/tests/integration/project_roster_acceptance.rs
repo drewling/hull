@@ -246,7 +246,7 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
     clippy::too_many_lines,
     reason = "The regression must exercise the failed write, tool result, and later reconciliation on one Runtime."
 )]
-async fn seat_creation_does_not_acknowledge_a_pod_assignment_that_cannot_sync() {
+async fn seat_creation_survives_a_failed_team_file_projection() {
     use std::os::unix::fs::PermissionsExt;
 
     let root = TempDir::new().unwrap();
@@ -255,7 +255,7 @@ async fn seat_creation_does_not_acknowledge_a_pod_assignment_that_cannot_sync() 
         tool_turn(
             "create-seat",
             "project.create_seat",
-            serde_json::json!({"name":"Helper", "instructions":"Inspect the issue", "pod":pod}),
+            serde_json::json!({"name":"Helper", "instructions":"Inspect the issue", "pod":pod, "icon":"terminal", "role_prompt":"Build carefully."}),
         ),
         text_turn("Finished"),
     ]));
@@ -305,24 +305,32 @@ async fn seat_creation_does_not_acknowledge_a_pod_assignment_that_cannot_sync() 
 
     assert_eq!(std::fs::read(&team_file).unwrap(), original);
     provider.requests(|requests| {
-        assert!(requests[1].messages.iter().flat_map(Message::content).any(
-            |block| matches!(block, ContentBlock::ToolResult(result)
-            if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, message }
-                if code == "project_team_definition_sync_failed" && message.contains("unassigned")))
-        ))
+        assert!(
+            requests[1]
+                .messages
+                .iter()
+                .flat_map(Message::content)
+                .any(|block| matches!(block, ContentBlock::ToolResult(result)
+            if matches!(result.outcome(), hull_core::ToolOutcome::Success { .. })))
+        );
     });
     let roster = runtime.project_roster(project, 100).await.unwrap();
-    assert!(
-        roster
-            .seats
-            .iter()
-            .any(|seat| seat.name == "Helper" && seat.pod.is_none())
-    );
-    assert!(
-        std::fs::read_to_string(team_file)
-            .unwrap()
-            .contains("name = \"Helper\"")
-    );
+    let helper = roster
+        .seats
+        .iter()
+        .find(|seat| seat.name == "Helper")
+        .unwrap();
+    assert_eq!(helper.pod, Some(pod));
+    let wakes = runtime
+        .pending_wakes_due(project, hull_core::Timestamp::now(), 10)
+        .await
+        .unwrap();
+    assert!(wakes.iter().any(|wake| matches!(wake.target,
+        hull_core::WakeTarget::Project { seat, .. } if seat == helper.id)));
+    let projected = std::fs::read_to_string(team_file).unwrap();
+    assert!(projected.contains("name = \"Helper\""));
+    assert!(projected.contains("icon = \"terminal\""));
+    assert!(projected.contains("role_prompt = \"Build carefully.\""));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -1184,7 +1192,7 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
         tool_turn(
             "create-seat",
             "project.create_seat",
-            serde_json::json!({"name":"Helper", "instructions":"Investigate the blue garden gate"}),
+            serde_json::json!({"name":"Helper", "instructions":"Investigate the blue garden gate", "icon":"telescope", "role_prompt":"You are the careful garden researcher."}),
         ),
         text_turn("Seat created"),
         text_turn("I have read the brief"),
@@ -1259,6 +1267,20 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
 
     // This checks ordinary history after reopening, not cleared or compacted context.
     let runtime = make_runtime();
+    let seats = runtime
+        .seat_view_snapshot(project, 100)
+        .await
+        .unwrap()
+        .seats;
+    assert_eq!(
+        seats
+            .iter()
+            .find(|seat| seat.seat == helper)
+            .unwrap()
+            .icon
+            .as_deref(),
+        Some("telescope")
+    );
     let follow_up = TaskId::new();
     runtime
         .create_task(project, follow_up, "Follow up".into(), helper)
@@ -1295,6 +1317,13 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
         assert!(format!("{:?}", requests[2].messages).contains("Investigate the blue garden gate"));
         assert!(format!("{:?}", requests[3].messages).contains("Investigate the blue garden gate"));
         assert!(format!("{:?}", requests[3].messages).contains("Continue"));
+        for request in [&requests[2], &requests[3]] {
+            assert!(request.messages.iter().any(|message| {
+                message.role() == Role::System && message.content().iter().any(|block| {
+                    matches!(block, ContentBlock::Text { text } if text.contains("You are the careful garden researcher."))
+                })
+            }));
+        }
     });
 }
 

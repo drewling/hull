@@ -13,9 +13,9 @@ pub(crate) fn validate_seat_identity(
     if icon
         .as_ref()
         .is_some_and(|icon| !hull_core::SEAT_ICON_NAMES.contains(&icon.as_str()))
-        || role_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.trim().is_empty() || prompt.len() > 1_048_576)
+        || role_prompt.as_ref().is_some_and(|prompt| {
+            prompt.trim().is_empty() || prompt.len() > hull_core::MAX_SEAT_ROLE_PROMPT_BYTES
+        })
     {
         return Err(StoreError::InvalidSeatIdentity);
     }
