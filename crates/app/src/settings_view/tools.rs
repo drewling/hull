@@ -1,11 +1,11 @@
-use gpui::{Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
+use gpui::{Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, px};
 
 use super::SettingsView;
 use crate::components::settings_section;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 impl SettingsView {
-    pub(super) fn render_tools(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn render_tools(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let files_order = [
             "project.read_file",
@@ -18,6 +18,8 @@ impl SettingsView {
             "shell",
             "skill",
             "github_skill_install",
+            "add_mcp_server",
+            "remove_mcp_server",
             "web_search",
             "web_fetch",
             "todo",
@@ -59,18 +61,23 @@ impl SettingsView {
                 .position(|item| *item == name.as_str())
                 .unwrap_or(usize::MAX)
         });
-        let column = |title: &'static str, names: Vec<&String>| {
+        let column = |title: &'static str, width: f32, names: Vec<&String>| {
             div()
-                .w(px(crate::theme::tools_settings::COLUMN_WIDTH))
+                .w(px(width))
                 .flex_shrink_0()
                 .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(spacing::XS))
+                .p(px(spacing::MD))
+                .rounded(px(crate::theme::SURFACE_RADIUS))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.raised)
                 .child(
                     div()
                         .text_size(px(BODY_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child(title),
                 )
                 .child(
@@ -81,7 +88,8 @@ impl SettingsView {
                             div()
                                 .text_size(px(META_SIZE))
                                 .line_height(px(crate::theme::tools_settings::LINE_HEIGHT))
-                                .text_color(theme.text_muted)
+                                .whitespace_nowrap()
+                                .text_color(theme.text)
                                 .child(name.clone())
                         })),
                 )
@@ -91,7 +99,7 @@ impl SettingsView {
             .top(px(crate::theme::tools_settings::CONTENT_SHIFT_Y))
             .flex()
             .flex_col()
-            .gap(px(spacing::MD))
+            .gap(px(spacing::XS - spacing::XXXS))
             .child(
                 div()
                     .text_size(px(crate::theme::tools_settings::HEADING_SIZE))
@@ -102,19 +110,27 @@ impl SettingsView {
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Tools available to Hull and seats. Availability can vary."),
+                    .child("Tools available to Hull and seats. MCP tools add or remove project servers."),
             )
             .child(
                 div()
                     .w_full()
+                    .max_w(px(crate::theme::tools_settings::CONTENT_WIDTH))
                     .flex()
-                    .child(column("Files, shell and web", files))
-                    .child(column("Hull and projects", team)),
+                    .items_start()
+                    .gap(px(spacing::XS))
+                    .child(column("Files, shell and web", crate::theme::tools_settings::FILES_COLUMN_WIDTH, files))
+                    .child(column("Hull and projects", crate::theme::tools_settings::COLUMN_WIDTH, team)),
             );
         settings_section("Tools", "Explore Hull’s built-in tools.", None, content, cx)
             .relative()
-            .left(px(crate::theme::tools_settings::PAGE_SHIFT_X))
-            .top(px(crate::theme::tools_settings::PAGE_SHIFT_Y))
+            .left(px(
+                if window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT) {
+                    spacing::XS
+                } else {
+                    crate::theme::tools_settings::PAGE_SHIFT_X
+                },
+            ))
             .into_any_element()
     }
 }
