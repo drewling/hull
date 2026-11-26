@@ -112,7 +112,7 @@ pub(super) fn read_configuration<T: DeserializeOwned + Default>(
 ) -> Result<T, RuntimeError> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
-        Err(error) => Err(RuntimeError::SkillConfigurationIo(error)),
+        Err(error) => Err(RuntimeError::ConfigurationIo(error)),
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
             Err(RuntimeError::SkillConfigurationInvalid)
         }
@@ -121,14 +121,14 @@ pub(super) fn read_configuration<T: DeserializeOwned + Default>(
                 .read(true)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
                 .open(path)
-                .map_err(RuntimeError::SkillConfigurationIo)?;
+                .map_err(RuntimeError::ConfigurationIo)?;
             if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
                 return Err(RuntimeError::SkillConfigurationInvalid);
             }
             let mut bytes = Vec::new();
             file.take(CONFIGURATION_BYTE_LIMIT + 1)
                 .read_to_end(&mut bytes)
-                .map_err(RuntimeError::SkillConfigurationIo)?;
+                .map_err(RuntimeError::ConfigurationIo)?;
             if bytes.len() as u64 > CONFIGURATION_BYTE_LIMIT {
                 return Err(RuntimeError::SkillConfigurationInvalid);
             }
@@ -144,7 +144,7 @@ pub(super) fn write_configuration<T: Serialize>(
     let parent = path
         .parent()
         .ok_or(RuntimeError::SkillConfigurationInvalid)?;
-    fs::create_dir_all(parent).map_err(RuntimeError::SkillConfigurationIo)?;
+    fs::create_dir_all(parent).map_err(RuntimeError::ConfigurationIo)?;
     let bytes = serde_json::to_vec_pretty(configuration)
         .map_err(|_| RuntimeError::SkillConfigurationInvalid)?;
     if bytes.len() as u64 > CONFIGURATION_BYTE_LIMIT {
@@ -157,17 +157,16 @@ pub(super) fn write_configuration<T: Serialize>(
             .create_new(true)
             .mode(0o600)
             .open(&temporary)
-            .map_err(RuntimeError::SkillConfigurationIo)?;
+            .map_err(RuntimeError::ConfigurationIo)?;
         file.write_all(&bytes)
-            .map_err(RuntimeError::SkillConfigurationIo)?;
-        file.sync_all()
-            .map_err(RuntimeError::SkillConfigurationIo)?;
+            .map_err(RuntimeError::ConfigurationIo)?;
+        file.sync_all().map_err(RuntimeError::ConfigurationIo)?;
         if fs::symlink_metadata(path)
             .is_ok_and(|metadata| metadata.file_type().is_symlink() || !metadata.is_file())
         {
             return Err(RuntimeError::SkillConfigurationInvalid);
         }
-        fs::rename(&temporary, path).map_err(RuntimeError::SkillConfigurationIo)?;
+        fs::rename(&temporary, path).map_err(RuntimeError::ConfigurationIo)?;
         Ok(())
     })();
     if result.is_err()

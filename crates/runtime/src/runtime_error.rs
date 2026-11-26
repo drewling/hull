@@ -161,8 +161,8 @@ pub enum RuntimeError {
     InvalidUserModelRewriteOutput,
     #[error("seat message must be a non-empty user text message")]
     InvalidSeatMessage,
-    #[error("Skills management configuration could not be read or written")]
-    SkillConfigurationIo(#[source] std::io::Error),
+    #[error("Configuration could not be read or written")]
+    ConfigurationIo(#[source] std::io::Error),
     #[error("Skills management configuration is invalid or unsafe")]
     SkillConfigurationInvalid,
     #[error("Skills management configuration exceeded 1 MiB; no changes were made")]

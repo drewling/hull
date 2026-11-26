@@ -96,6 +96,46 @@ pub(crate) fn host_tool_registrations_with_user_root(
 }
 
 impl crate::Runtime {
+    /// Reads the default-off project-folder limit for agent file tools.
+    pub async fn project_file_tool_limit_enabled(&self) -> Result<bool, crate::RuntimeError> {
+        let root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            let path = root
+                .parent()
+                .unwrap_or(&root)
+                .join("project-file-tools.json");
+            match std::fs::read(path) {
+                Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+                    crate::RuntimeError::ConfigurationIo(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        error,
+                    ))
+                }),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(crate::RuntimeError::ConfigurationIo(error)),
+            }
+        })
+        .await
+    }
+
+    /// Saves the project-folder limit for agent file tools.
+    pub async fn set_project_file_tool_limit_enabled(
+        &self,
+        enabled: bool,
+    ) -> Result<(), crate::RuntimeError> {
+        let root = self.inner.artifact_root.clone();
+        self.blocking_call(move || {
+            let path = root
+                .parent()
+                .unwrap_or(&root)
+                .join("project-file-tools.json");
+            let bytes: &[u8] = if enabled { b"true\n" } else { b"false\n" };
+            crate::host_config::write_atomically(&path, bytes)
+                .map_err(crate::RuntimeError::ConfigurationIo)
+        })
+        .await
+    }
+
     /// Built-in tool names across host and project scopes. Some require a project or settings.
     pub async fn builtin_tool_names(&self) -> Result<Vec<String>, crate::RuntimeError> {
         let skill_install_enabled = match self.github_skill_agent_install_enabled().await {

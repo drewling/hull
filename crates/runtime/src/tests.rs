@@ -492,6 +492,27 @@ async fn malformed_optional_skill_setting_does_not_hide_other_builtin_tools() {
     assert!(!names.iter().any(|name| name == "github_skill_install"));
 }
 
+#[tokio::test]
+async fn project_file_tool_limit_is_default_off_and_persists() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = test_runtime(root.path());
+    assert!(!runtime.project_file_tool_limit_enabled().await.unwrap());
+    runtime
+        .set_project_file_tool_limit_enabled(true)
+        .await
+        .unwrap();
+    drop(runtime);
+    let runtime = test_runtime(root.path());
+    assert!(runtime.project_file_tool_limit_enabled().await.unwrap());
+    std::fs::write(root.path().join("project-file-tools.json"), b"invalid").unwrap();
+    assert!(runtime.project_file_tool_limit_enabled().await.is_err());
+    runtime
+        .set_project_file_tool_limit_enabled(false)
+        .await
+        .unwrap();
+    assert!(!runtime.project_file_tool_limit_enabled().await.unwrap());
+}
+
 pub(crate) fn test_runtime(root: &Path) -> Runtime {
     test_runtime_with(
         root,
