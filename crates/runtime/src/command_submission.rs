@@ -16,8 +16,7 @@ impl Runtime {
         self.store_change(None, Some(decision), move |store| {
             store.answer_decision(input)
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Records an explicit human correction to an already-automatic answer.
@@ -66,8 +65,7 @@ impl Runtime {
         self.store_change(Some(project), None, move |store| {
             store.create_task(project, task, &title, owner)
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Atomically creates a task and pins its validated execution input.
@@ -98,8 +96,7 @@ impl Runtime {
                 input,
             })
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Pins a validated execution input to a work item.
@@ -123,8 +120,7 @@ impl Runtime {
         self.store_change(Some(project), None, move |store| {
             store.set_work_execution_input(project, task, expected_revision, &input)
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Creates a project rooted at an existing directory.
@@ -194,8 +190,7 @@ impl Runtime {
             ProjectTeamDefinitionWritePolicy::RollbackOnFailure,
             move |store| store.rename_project(project, &name),
         )
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Changes a project's archived state.
@@ -211,8 +206,7 @@ impl Runtime {
         self.store_change(None, None, move |store| {
             store.set_project_archived(project, archived)
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Adds a seat to a project.
@@ -245,7 +239,6 @@ impl Runtime {
                 })
             },
         )
-        .await?;
-        Ok(())
+        .await
     }
 }
