@@ -278,7 +278,6 @@ fn scheduled_input(
     AdmitScheduledOccurrenceInput {
         expected_due: due.clone(),
         following_due: None,
-        scheduled_at,
         occurrence: Occurrence {
             id: OccurrenceId::new(),
             key: OccurrenceKey::Scheduled(due.nominal),

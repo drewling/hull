@@ -136,7 +136,7 @@ pub(super) fn validate_scheduled_occurrence_input(
                 resolution: hull_core::OccurrenceResolution::Resolved { scheduled_for, .. },
             },
             OccurrenceDisposition::Pending,
-        ) if *scheduled_for <= input.scheduled_at
+        ) if *scheduled_for <= occurrence.created_at
             && (key != &input.expected_due.nominal
                 || input.expected_due.resolved_at == Some(*scheduled_for))
             && occurrence.task.is_some()
@@ -148,7 +148,7 @@ pub(super) fn validate_scheduled_occurrence_input(
             OccurrenceDisposition::Held {
                 reason: hull_core::HoldReason::ActiveOccurrence,
             },
-        ) if *scheduled_for <= input.scheduled_at
+        ) if *scheduled_for <= occurrence.created_at
             && (key != &input.expected_due.nominal
                 || input.expected_due.resolved_at == Some(*scheduled_for))
             && occurrence.task.is_none()
@@ -172,7 +172,7 @@ pub(super) fn validate_scheduled_occurrence_input(
                 reason:
                     hull_core::SkipReason::SupersededByCatchUp | hull_core::SkipReason::RoutinePaused,
             },
-        ) if *scheduled_for <= input.scheduled_at
+        ) if *scheduled_for <= occurrence.created_at
             && occurrence.task.is_none()
             && occurrence.wake.is_none() => {}
         (

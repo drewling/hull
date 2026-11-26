@@ -218,7 +218,7 @@ impl Store {
                     project.to_string(),
                     routine.to_string(),
                     serde_json::to_string(&advanced)?,
-                    timestamp_text(input.scheduled_at),
+                    timestamp_text(input.occurrence.created_at),
                 ],
             )?;
             if updated != 1 {
@@ -231,7 +231,7 @@ impl Store {
                 params![project.to_string(), occurrence.id.to_string(), routine.to_string(),
                     i64::try_from(expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     key_json, occurrence_disposition_label(&occurrence.disposition),
-                    serde_json::to_string(&occurrence)?, timestamp_text(input.scheduled_at)],
+                    serde_json::to_string(&occurrence)?, timestamp_text(input.occurrence.created_at)],
             )?;
 
             for historical in &input.history {
@@ -247,7 +247,7 @@ impl Store {
                         serde_json::to_string(&historical.key)?,
                         occurrence_disposition_label(&historical.disposition),
                         serde_json::to_string(historical)?,
-                        timestamp_text(input.scheduled_at),
+                        timestamp_text(input.occurrence.created_at),
                     ],
                 )?;
             }

@@ -37,7 +37,6 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     let input = AdmitScheduledOccurrenceInput {
         expected_due: due,
         following_due: None,
-        scheduled_at,
         occurrence,
         history: Vec::new(),
     };
@@ -112,7 +111,6 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
     let input = AdmitScheduledOccurrenceInput {
         expected_due: due.clone(),
         following_due: None,
-        scheduled_at,
         occurrence: Occurrence {
             id: OccurrenceId::new(),
             key: OccurrenceKey::Scheduled(due.nominal),
