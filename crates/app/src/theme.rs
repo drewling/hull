@@ -401,6 +401,7 @@ pub const SHORTCUT_FIELD_LINE_HEIGHT: f32 = 16.0;
 pub const SHORTCUT_KEY_MIN_WIDTH: f32 = 34.0;
 pub const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
+pub(crate) const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
 pub(crate) const COMMAND_MENU_WIDTH: f32 = 360.0;
 pub(crate) const COMMAND_MENU_MAX_HEIGHT: f32 = 398.0;
 pub(crate) const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
