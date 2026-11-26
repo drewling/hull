@@ -257,7 +257,7 @@ impl AppShell {
             let width = if layout.narrow {
                 crate::theme::learned_layout::NARROW_SETTINGS_SIDEBAR_WIDTH
             } else {
-                self.sidebar_width
+                self.sidebar.read(cx).width()
             };
             body = body.child(
                 div()
