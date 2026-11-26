@@ -1,10 +1,13 @@
 use crate::theme::ActiveHullTheme as _;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Context, FocusHandle, IntoElement, ParentElement, Styled, Task, div, px};
+use gpui::{
+    AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Task, Window, div, px,
+};
 use gpui_component::button::Button;
 use gpui_component::{
-    Disableable, Sizable, h_flex,
+    Disableable, Sizable, WindowExt as _, h_flex,
     menu::{DropdownMenu, PopupMenuItem},
 };
 
@@ -27,6 +30,8 @@ use hull_runtime::{
     ProviderConnectionOption,
     auth::{OAuthCredentialObservationState, OAuthProfileCredentialObservation},
 };
+
+struct DefaultModelToast;
 
 #[derive(Default)]
 pub(super) struct ProviderProfiles {
@@ -301,9 +306,9 @@ impl ProviderProfiles {
                     let weak = weak.clone();
                     let checked = selected_menu.as_ref() == Some(&id);
                     menu = menu.item(PopupMenuItem::new(model).checked(checked).on_click(
-                        move |_, _, cx| {
+                        move |_, window, cx| {
                             weak.update(cx, |view, cx| {
-                                view.provider_profiles.save_default(id.clone(), cx)
+                                view.provider_profiles.save_default(id.clone(), window, cx)
                             })
                             .ok();
                         },
@@ -324,32 +329,7 @@ impl ProviderProfiles {
                 )
                 .child(select),
         );
-        if self.default_retry.is_some() {
-            content = content.child(
-                h_flex()
-                    .justify_end()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .text_size(px(crate::theme::META_SIZE))
-                            .text_color(theme.status_error)
-                            .child("Couldn’t change the default model."),
-                    )
-                    .child(
-                        Button::new("settings-default-model-retry")
-                            .label("Retry")
-                            .small()
-                            .outline()
-                            .w(px(crate::theme::SETTINGS_DEFAULT_RETRY_WIDTH))
-                            .h(px(crate::theme::CONTROL_HEIGHT))
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                if let Some(route) = view.provider_profiles.default_retry.clone() {
-                                    view.provider_profiles.save_default(route, cx);
-                                }
-                            })),
-                    ),
-            );
-        } else if selected_route.is_some() && !available {
+        if selected_route.is_some() && !available {
             content = content.child(
                 div()
                     .text_size(px(crate::theme::META_SIZE))
@@ -360,27 +340,82 @@ impl ProviderProfiles {
         content
     }
 
-    fn save_default(&mut self, route: hull_runtime::RouteId, cx: &mut Context<SettingsView>) {
+    fn save_default(
+        &mut self,
+        route: hull_runtime::RouteId,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
         let Some(data) = self.data.clone() else {
             return;
         };
+        window.remove_notification::<DefaultModelToast>(cx);
+        let window_handle = window.window_handle();
         self.default_saving = true;
         self.default_retry = None;
         self.default_task = Some(cx.spawn(async move |this, cx| {
             let result = data.set_default_provider_route(route.clone()).await;
-            this.update(cx, |view, cx| {
-                let profiles = &mut view.provider_profiles;
-                profiles.default_saving = false;
-                if result.is_err() {
-                    profiles.default_retry = Some(route);
-                } else {
-                    cx.emit(SettingsEvent::ProviderChanged);
-                }
-                cx.notify();
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |view, cx| {
+                    let profiles = &mut view.provider_profiles;
+                    profiles.default_saving = false;
+                    if result.is_err() {
+                        profiles.default_retry = Some(route.clone());
+                        Self::show_default_error(route, window, cx);
+                    } else {
+                        cx.emit(SettingsEvent::ProviderChanged);
+                    }
+                    cx.notify();
+                })
+                .ok();
             })
             .ok();
         }));
         cx.notify();
+    }
+
+    fn show_default_error(
+        route: hull_runtime::RouteId,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        let weak = cx.weak_entity();
+        window.push_notification(
+            gpui_component::notification::Notification::new()
+                .id::<DefaultModelToast>()
+                .placement(gpui::Anchor::BottomRight)
+                .w(px(crate::theme::ERROR_TOAST_WIDTH))
+                .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+                .bg(cx.hull_theme().bg)
+                .content(|_, _, _| {
+                    use gpui_kit::TestSupportExt as _;
+                    div()
+                        .id("default-model-error")
+                        .role(gpui::Role::Status)
+                        .aria_label("Couldn’t change the default model.")
+                        .text_size(px(BODY_SIZE))
+                        .child("Couldn’t change the default model.")
+                        .test_support()
+                        .into_any_element()
+                })
+                .action(move |_, _, _| {
+                    let weak = weak.clone();
+                    let route = route.clone();
+                    Button::new("settings-default-model-retry")
+                        .label("Retry")
+                        .w(px(crate::theme::ERROR_TOAST_RETRY_WIDTH))
+                        .h(px(crate::theme::CONTROL_HEIGHT_SM))
+                        .outline()
+                        .on_click(move |_, window, cx| {
+                            weak.update(cx, |view, cx| {
+                                view.provider_profiles
+                                    .save_default(route.clone(), window, cx);
+                            })
+                            .ok();
+                        })
+                }),
+            cx,
+        );
     }
 
     pub(super) fn render(
