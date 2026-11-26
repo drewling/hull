@@ -4,6 +4,12 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+/// Maximum number of due wake intents returned by one bounded query.
+pub const MAX_DUE_WAKE_PAGE_SIZE: usize = 500;
+
+/// Number of completed results displayed per Project Home page.
+pub const PROJECT_COMPLETED_WORK_PAGE_SIZE: usize = 5;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CreateWorkInput {
     pub task: TaskId,

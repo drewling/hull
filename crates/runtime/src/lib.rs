@@ -153,14 +153,12 @@ mod tools;
 mod wake_runtime;
 
 pub use hull_core::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DueWakePage, NewRun,
-    ReplaceSeatTodoPlanInput, WakeFailure, WakeIntent,
+    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DueWakePage,
+    MAX_DUE_WAKE_PAGE_SIZE, NewRun, PROJECT_COMPLETED_WORK_PAGE_SIZE, ReplaceSeatTodoPlanInput,
+    WakeFailure, WakeIntent,
 };
 pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
-pub use hull_store::{
-    MAX_DUE_WAKE_PAGE_SIZE, PROJECT_COMPLETED_WORK_PAGE_SIZE, Store, StoreError,
-    validate_project_root,
-};
+pub use hull_store::{Store, StoreError, validate_project_root};
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
     McpServerFailure, McpServerRegistration, McpTransportConfig, NativeSearchContext,
