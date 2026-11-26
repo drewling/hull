@@ -144,6 +144,71 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
             .is_some_and(|page| !page.loading)
     })
     .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model B");
+    wait_for_route_management_state(&mut window, &settings, "new default saves", |view| {
+        !view.provider_profiles.default_saving
+            && view
+                .provider_profiles
+                .data
+                .as_ref()
+                .and_then(|data| data.current_route_settings().ok())
+                .and_then(|settings| settings.default_route)
+                .is_some_and(|route| route.as_str() == "b")
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Model A");
+    click_label(&mut window, "Save");
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "old default can be deselected",
+        |view| {
+            view.provider_profiles
+                .data
+                .as_ref()
+                .and_then(|data| data.current_route_settings().ok())
+                .is_some_and(|settings| {
+                    settings
+                        .route_summaries
+                        .iter()
+                        .any(|route| route.id.as_str() == "a" && !route.enabled)
+                })
+        },
+    )
+    .await;
+    click_label(&mut window, "Model A");
+    click_label(&mut window, "Save");
+    wait_for_route_management_state(&mut window, &settings, "old default is reenabled", |view| {
+        view.provider_profiles
+            .data
+            .as_ref()
+            .and_then(|data| data.current_route_settings().ok())
+            .is_some_and(|settings| {
+                settings
+                    .route_summaries
+                    .iter()
+                    .any(|route| route.id.as_str() == "a" && route.enabled)
+            })
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Model B");
+    click_label(&mut window, "Model A");
+    wait_for_route_management_state(&mut window, &settings, "original default saves", |view| {
+        !view.provider_profiles.default_saving
+            && view
+                .provider_profiles
+                .data
+                .as_ref()
+                .and_then(|data| data.current_route_settings().ok())
+                .and_then(|settings| settings.default_route)
+                .is_some_and(|route| route.as_str() == "a")
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Model B");
     click_label(&mut window, "Save");
     wait_for_route_management_state(&mut window, &settings, "model selection saves", |view| {

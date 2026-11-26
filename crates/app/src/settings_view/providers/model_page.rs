@@ -151,10 +151,10 @@ fn render_provider_card(
 pub(super) struct ModelPage {
     route: RouteId,
     pub(super) name: String,
-    models: Vec<String>,
-    selected: HashSet<String>,
+    pub(super) models: Vec<String>,
+    pub(super) selected: HashSet<String>,
     pub(super) save_error: bool,
-    default_model: Option<String>,
+    pub(super) default_model: Option<String>,
     search: Entity<InputState>,
     pub(super) loading: bool,
     load_error: bool,
@@ -176,6 +176,7 @@ impl ProviderProfiles {
         else {
             return;
         };
+        self.sync_model_defaults(&settings);
         let Some(route) = settings
             .route_summaries
             .iter()
