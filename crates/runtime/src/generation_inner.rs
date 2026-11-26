@@ -483,7 +483,6 @@ impl Runtime {
                                 turn,
                                 call_kind,
                                 completed_work_landing_turn,
-                                scope_project: scope.as_ref().map(hull_core::Scope::project),
                                 attempt,
                                 context: &context,
                                 cancellation: &cancellation,
