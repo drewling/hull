@@ -57,9 +57,20 @@ impl Runtime {
         &self,
         project: ProjectId,
         tasks: Vec<TaskId>,
-    ) -> Result<Vec<hull_store::RunRecord>, RuntimeError> {
-        self.store_call(move |store| store.latest_runs_for_tasks(project, &tasks))
-            .await
+    ) -> Result<Vec<(TaskId, RunId, hull_core::RunState)>, RuntimeError> {
+        self.store_call(move |store| {
+            Ok(store
+                .latest_runs_for_tasks(project, &tasks)?
+                .into_iter()
+                .filter_map(|record| {
+                    record
+                        .context
+                        .task()
+                        .map(|task| (task, record.context.run, record.state))
+                })
+                .collect())
+        })
+        .await
     }
 
     /// Reads the latest run for one task without loading project history.
@@ -70,9 +81,13 @@ impl Runtime {
         &self,
         project: ProjectId,
         task: TaskId,
-    ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
-        self.store_call(move |store| store.latest_run_for_task(project, task))
-            .await
+    ) -> Result<Option<(RunId, hull_core::RunState)>, RuntimeError> {
+        self.store_call(move |store| {
+            Ok(store
+                .latest_run_for_task(project, task)?
+                .map(|record| (record.context.run, record.state)))
+        })
+        .await
     }
 
     /// Returns the most recently inserted run for a seat in a project.

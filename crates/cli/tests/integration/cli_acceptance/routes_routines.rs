@@ -256,6 +256,20 @@ async fn work_create_uses_the_saved_route_and_does_not_fall_back_if_it_disappear
     let created: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(created["status"], "completed");
     assert_eq!(created["run_status"], "completed");
+    let task = created["task"].as_str().unwrap();
+    let status = cli_command(
+        &data,
+        &home,
+        &["work", "status", task, "--project", &project_id, "--json"],
+    );
+    assert!(
+        status.status.success(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["run"], created["run"]);
+    assert_eq!(status["run_status"], "completed");
     let request = tokio::time::timeout(std::time::Duration::from_secs(5), provider.requests.recv())
         .await
         .unwrap()
