@@ -10,8 +10,8 @@ use crate::{
 };
 
 /// Provider-card geometry from the live Providers frame.
-const ROW_PAD_X: f32 = 16.0;
-const ROW_MIN_HEIGHT: f32 = 56.0;
+const ROW_PAD_X: f32 = 20.0;
+const ROW_MIN_HEIGHT: f32 = 84.0;
 const NAME_SIZE: f32 = 14.0;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -26,6 +26,53 @@ use hull_runtime::auth::{
     OAuthCredentialObservationState,
 };
 use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSummary};
+
+fn provider_tile(provider: &str, cx: &Context<SettingsView>) -> gpui::AnyElement {
+    let theme = cx.hull_theme();
+    let mark = match provider {
+        "OpenAI" => Some((
+            if theme.dark {
+                "provider/openai-dark.svg"
+            } else {
+                "provider/openai-light.svg"
+            },
+            theme.text,
+        )),
+        "Anthropic" => Some((
+            "provider/anthropic.svg",
+            gpui::rgb(crate::theme::ANTHROPIC_MARK),
+        )),
+        "OpenRouter" => Some((
+            "provider/openrouter.svg",
+            gpui::rgb(if theme.dark {
+                crate::theme::OPENROUTER_DARK
+            } else {
+                crate::theme::OPENROUTER_LIGHT
+            }),
+        )),
+        _ => None,
+    };
+    div()
+        .size(px(spacing::LG + spacing::MD))
+        .flex_shrink_0()
+        .rounded(px(spacing::XS))
+        .bg(theme.surface)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(match mark {
+            Some((path, color)) => gpui::svg()
+                .path(path)
+                .size(px(crate::theme::ICON_SIZE))
+                .text_color(color)
+                .into_any_element(),
+            None => gpui_component::Icon::new(gpui_kit::assets::IconName::Server)
+                .size(px(crate::theme::ICON_SIZE))
+                .text_color(theme.text_muted)
+                .into_any_element(),
+        })
+        .into_any_element()
+}
 
 pub(super) fn render_profile_row(
     index: usize,
@@ -71,6 +118,13 @@ pub(super) fn render_profile_row(
         .flex()
         .items_center()
         .gap(px(spacing::MD))
+        .child(provider_tile(
+            match row.option.provider {
+                AuthProvider::OpenAi => "OpenAI",
+                AuthProvider::Anthropic => "Anthropic",
+            },
+            cx,
+        ))
         .child(
             div()
                 .min_w_0()
@@ -158,6 +212,7 @@ pub(super) fn render_saved_route_row(
         .flex()
         .items_center()
         .gap(px(spacing::MD))
+        .child(provider_tile(route.provider_name, cx))
         .child(
             div()
                 .min_w_0()

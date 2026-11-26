@@ -435,6 +435,9 @@ pub(crate) fn follow_latest_shadow() -> gpui::BoxShadow {
 }
 pub const ICON_SIZE: f32 = 16.0;
 pub const INLINE_ICON_SIZE: f32 = 14.0;
+pub(crate) const OPENROUTER_LIGHT: u32 = 0x7624f4;
+pub(crate) const OPENROUTER_DARK: u32 = 0xa27cff;
+pub(crate) const ANTHROPIC_MARK: u32 = 0xd97757;
 pub const ROUTINE_CARD_TITLE_SIZE: f32 = 14.0;
 pub const ROUTINE_METADATA_CONTENT_MAX_WIDTH: f32 = 190.0;
 pub const ROUTINE_NEW_BUTTON_WIDTH: f32 = 112.0;
