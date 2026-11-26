@@ -6,14 +6,13 @@ use hull_core::{
 use rusqlite::{Transaction, TransactionBehavior, params};
 
 type CompletedWorkRow = (
-    String,
     i64,
     String,
+    i64,
     i64,
     Option<String>,
     Option<i64>,
-    Option<String>,
-    i64,
+    Option<i64>,
     Option<String>,
 );
 
@@ -35,14 +34,11 @@ impl Store {
         }
         let limit = i64::try_from(limit).map_err(|_| StoreError::LimitExceeded)?;
         let offset = i64::try_from(offset).map_err(|_| StoreError::LimitExceeded)?;
-        let preview_limit = i64::try_from(PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT)
-            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_exists(&transaction, project)?;
-            let items =
-                load_completed_work_page(&transaction, project, limit, offset, preview_limit)?;
+            let items = load_completed_work_page(&transaction, project, limit, offset)?;
             transaction.commit()?;
             Ok(items)
         })
@@ -54,53 +50,47 @@ fn load_completed_work_page(
     project: ProjectId,
     limit: i64,
     offset: i64,
-    preview_limit: i64,
 ) -> Result<Vec<ProjectCompletedWorkItem>, StoreError> {
     let rows = {
         let mut statement = transaction.prepare(
-            "SELECT id,revision,substr(title,1,?4),
-                    CASE WHEN length(CAST(title AS BLOB))>length(CAST(substr(title,1,?4) AS BLOB)) THEN 1 ELSE 0 END,
-                    accepted_at,outcome_revision,
-                    CASE WHEN outcome_revision IS NOT NULL THEN substr(outcome_result,1,?4) END,
-                    CASE WHEN outcome_revision IS NOT NULL AND length(CAST(outcome_result AS BLOB))>length(CAST(substr(outcome_result,1,?4) AS BLOB)) THEN 1 ELSE 0 END,
+            "SELECT rowid,id,revision,octet_length(title),accepted_at,outcome_revision,
+                    CASE WHEN outcome_revision IS NOT NULL THEN octet_length(outcome_result) END,
                     outcome_source_task_id
              FROM tasks WHERE project_id=?1 AND state='completed'
              ORDER BY accepted_at IS NOT NULL,outcome_declared_at DESC,id DESC LIMIT ?2 OFFSET ?3",
         )?;
         statement
-            .query_map(
-                params![project.to_string(), limit, offset, preview_limit],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                        row.get(7)?,
-                        row.get(8)?,
-                    ))
-                },
-            )?
+            .query_map(params![project.to_string(), limit, offset], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                ))
+            })?
             .collect::<Result<Vec<CompletedWorkRow>, _>>()?
     };
     rows.into_iter()
-        .map(parse_completed_work_row)
+        .map(|row| parse_completed_work_row(transaction, row))
         .collect::<Result<Vec<_>, _>>()
 }
 
-fn parse_completed_work_row(row: CompletedWorkRow) -> Result<ProjectCompletedWorkItem, StoreError> {
+fn parse_completed_work_row(
+    transaction: &Transaction<'_>,
+    row: CompletedWorkRow,
+) -> Result<ProjectCompletedWorkItem, StoreError> {
     let (
+        row_id,
         task,
         task_revision,
-        title,
-        title_truncated,
+        title_bytes,
         accepted_at,
         outcome_revision,
-        result_preview,
-        has_more,
+        result_bytes,
         source_task,
     ) = row;
     let task = parse_id::<TaskId>(&task)?;
@@ -108,7 +98,7 @@ fn parse_completed_work_row(row: CompletedWorkRow) -> Result<ProjectCompletedWor
         .ok()
         .filter(|revision| *revision > 0)
         .ok_or(StoreError::MalformedRecord)?;
-    let title_truncated = parse_boolean(title_truncated)?;
+    let (title, title_truncated) = read_preview(transaction, row_id, "title", title_bytes)?;
     let accepted_at = accepted_at
         .map(|value| parse_timestamp(&value))
         .transpose()?;
@@ -126,12 +116,15 @@ fn parse_completed_work_row(row: CompletedWorkRow) -> Result<ProjectCompletedWor
             if source_task != task {
                 return Err(StoreError::MalformedRecord);
             }
-            let preview = result_preview.ok_or(StoreError::MalformedRecord)?;
-            (Some(revision), Some(preview), parse_boolean(has_more)?)
+            let (preview, has_more) = read_preview(
+                transaction,
+                row_id,
+                "outcome_result",
+                result_bytes.ok_or(StoreError::MalformedRecord)?,
+            )?;
+            (Some(revision), Some(preview), has_more)
         }
-        None if source_task.is_none() && result_preview.is_none() && has_more == 0 => {
-            (None, None, false)
-        }
+        None if source_task.is_none() && result_bytes.is_none() => (None, None, false),
         None => return Err(StoreError::MalformedRecord),
     };
     Ok(ProjectCompletedWorkItem {
@@ -146,10 +139,29 @@ fn parse_completed_work_row(row: CompletedWorkRow) -> Result<ProjectCompletedWor
     })
 }
 
-fn parse_boolean(value: i64) -> Result<bool, StoreError> {
-    match value {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err(StoreError::MalformedRecord),
-    }
+fn read_preview(
+    transaction: &Transaction<'_>,
+    row_id: i64,
+    column: &str,
+    total_bytes: i64,
+) -> Result<(String, bool), StoreError> {
+    let total_bytes = u64::try_from(total_bytes).map_err(|_| StoreError::MalformedRecord)?;
+    let length = usize::try_from(
+        total_bytes.min((PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT * 4) as u64),
+    )
+    .map_err(|_| StoreError::LimitExceeded)?;
+    let blob = transaction.blob_open(rusqlite::MAIN_DB, "tasks", column, row_id, true)?;
+    let mut bytes = vec![0; length];
+    blob.read_at_exact(&mut bytes, 0)?;
+    let (text, _) = crate::work_outcome::decode_text_page(&bytes, 0, total_bytes)?;
+    let preview: String = text
+        .split('\0')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT)
+        .collect();
+    let truncated =
+        u64::try_from(preview.len()).map_err(|_| StoreError::LimitExceeded)? < total_bytes;
+    Ok((preview, truncated))
 }

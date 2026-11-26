@@ -467,6 +467,37 @@ fn completed_result_and_task_title_are_explicitly_paged() {
     assert_eq!(summary.result_preview, Some("🧭".repeat(256)));
     assert!(summary.result_preview_has_more);
     assert!(summary.outcome_revision.is_some());
+
+    let title_prefix = format!("{}é", "🧭".repeat(255));
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute(
+            "UPDATE tasks SET title=?2,outcome_result=?3 WHERE id=?1",
+            rusqlite::params![task.to_string(), format!("{title_prefix}tail"), "A\0B"],
+        )
+        .unwrap();
+    let mixed = store.project_completed_work(project, 1, 0).unwrap();
+    assert_eq!(mixed[0].title, title_prefix);
+    assert!(mixed[0].title_truncated);
+    assert_eq!(mixed[0].result_preview.as_deref(), Some("A"));
+    assert!(mixed[0].result_preview_has_more);
+    connection
+        .execute(
+            "UPDATE tasks SET outcome_result=?2 WHERE id=?1",
+            rusqlite::params![task.to_string(), "x".repeat(1_048_577)],
+        )
+        .unwrap();
+    let large = store.project_completed_work(project, 1, 0).unwrap();
+    assert_eq!(large[0].result_preview, Some("x".repeat(256)));
+    assert!(large[0].result_preview_has_more);
+    connection
+        .execute(
+            "UPDATE tasks SET title=?2,outcome_result=?3 WHERE id=?1",
+            rusqlite::params![task.to_string(), title, extended_result],
+        )
+        .unwrap();
+    drop(connection);
+
     assert!(matches!(
         store.get_project_task_title_page_for_user(&[], project, task, None),
         Err(hull_store::StoreError::WorkNotAuthorized)
