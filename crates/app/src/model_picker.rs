@@ -288,7 +288,7 @@ impl ModelPicker {
 
     pub fn has_no_configured_model(&self) -> bool {
         self.data
-            .model_route_settings()
+            .current_route_settings()
             .is_ok_and(|settings| has_no_configured_model(Some(&settings)))
     }
 
@@ -338,7 +338,7 @@ async fn save_model_choice(
             source_route,
             model,
         } => match data
-            .model_route_settings()
+            .current_route_settings()
             .ok()
             .and_then(|settings| settings.route_source)
         {
