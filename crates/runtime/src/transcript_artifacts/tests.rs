@@ -124,11 +124,14 @@ async fn file_attachment_preserves_and_verifies_original_bytes() {
     )
     .unwrap();
     assert!(runtime.load_image_attachments(&[message]).await.is_err());
-    assert!(
-        runtime
-            .write_file_attachment(vec![0; 5 * 1024 * 1024 + 1])
-            .await
-            .is_err()
+    let error = runtime
+        .write_file_attachment(vec![0; 5 * 1024 * 1024 + 1])
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RuntimeError::FileTooLarge));
+    assert_eq!(
+        error.to_string(),
+        "File exceeds 5 MiB. Choose a smaller file."
     );
 }
 
