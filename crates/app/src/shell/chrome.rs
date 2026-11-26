@@ -120,6 +120,26 @@ pub(super) fn render_titlebar(
                     .child(switcher),
             )
         })
+        .when(
+            shell.destination == AppDestination::Seats
+                && shell
+                    .seat_view_target
+                    .is_some_and(|target| target.project.is_some()),
+            |row| {
+                row.child(
+                    Button::new("browse-project-files")
+                        .icon(gpui_kit::assets::IconName::Folder)
+                        .ghost()
+                        .xsmall()
+                        .tooltip("Browse project files")
+                        .on_click(cx.listener(|shell, _, window, cx| {
+                            if let Some(view) = &shell.seat_view {
+                                view.update(cx, |view, cx| view.open_project_files(window, cx));
+                            }
+                        })),
+                )
+            },
+        )
         .into_any_element()
 }
 

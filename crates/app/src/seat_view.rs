@@ -2,6 +2,7 @@
 
 mod attachment;
 mod command_suggestions;
+mod file_tree;
 mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;
 mod header;
@@ -126,6 +127,8 @@ pub(crate) struct SeatView {
     transcript: Entity<crate::transcript::TranscriptView>,
     file_viewer: Option<file_viewer::FileViewer>,
     file_viewer_task: Option<Task<()>>,
+    file_tree: Option<file_tree::FileTree>,
+    file_tree_task: Option<Task<()>>,
     file_request_task: Option<Task<()>>,
     file_viewer_focus: Option<FocusHandle>,
     file_panel_focus: FocusHandle,
@@ -423,6 +426,8 @@ impl SeatView {
             transcript,
             file_viewer: None,
             file_viewer_task: None,
+            file_tree: None,
+            file_tree_task: None,
             file_request_task: None,
             file_viewer_focus: None,
             file_panel_focus: cx.focus_handle().tab_stop(true),
@@ -512,6 +517,8 @@ impl SeatView {
             use gpui_component::WindowExt as _;
             self.file_request_task = None;
             self.file_viewer_task = None;
+            self.file_tree_task = None;
+            self.file_tree = None;
             self.file_viewer = None;
             self.file_viewer_focus = None;
             window.remove_notification1::<Self>("attachment", cx);

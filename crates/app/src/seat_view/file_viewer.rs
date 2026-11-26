@@ -13,12 +13,16 @@ use gpui_component::{
 use gpui_kit::assets::IconName;
 
 use super::SeatView;
+
+#[cfg(test)]
+mod tests;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, FILE_VIEWER_HEADER_HEIGHT, FILE_VIEWER_WIDTH, ICON_SIZE,
     META_SIZE, spacing,
 };
 
-enum FileContent {
+pub(super) enum FileContent {
+    Browse,
     Loading,
     Markdown(String),
     Source(Entity<EditorState>),
@@ -29,8 +33,8 @@ enum FileContent {
 }
 
 pub(super) struct FileViewer {
-    path: PathBuf,
-    content: FileContent,
+    pub(super) path: PathBuf,
+    pub(super) content: FileContent,
 }
 
 impl SeatView {
@@ -112,6 +116,8 @@ impl SeatView {
     pub(super) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         drop(self.file_viewer_task.take());
         drop(self.file_request_task.take());
+        drop(self.file_tree_task.take());
+        self.file_tree = None;
         self.file_viewer = None;
         if let Some(focus) = self.file_viewer_focus.take() {
             let target = self.target;
@@ -138,6 +144,17 @@ impl SeatView {
         let path = viewer.path.clone();
         let label = crate::transcript::without_control_and_bidi(&path.to_string_lossy());
         let tooltip = label.clone();
+        let title = path.file_name().map_or_else(
+            || label.clone(),
+            |name| crate::transcript::without_control_and_bidi(&name.to_string_lossy()),
+        );
+        let subtitle = if matches!(viewer.content, FileContent::Browse) {
+            "Project files".to_owned()
+        } else {
+            path.parent().map_or_else(String::new, |parent| {
+                crate::transcript::without_control_and_bidi(&parent.to_string_lossy())
+            })
+        };
         div()
             .id("file-viewer")
             .track_focus(&self.file_panel_focus)
@@ -178,9 +195,42 @@ impl SeatView {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_size(px(BODY_SIZE))
-                            .child(label),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(px(BODY_SIZE))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(crate::theme::LABEL_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(subtitle),
+                            ),
+                    )
+                    .when(
+                        !matches!(viewer.content, FileContent::Browse)
+                            && self.target.project.is_some(),
+                        |header| {
+                            header.child(
+                                Button::new("toggle-project-file-tree")
+                                    .icon(IconName::Folder)
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip("Browse project files")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        if let Some(tree) = &mut this.file_tree {
+                                            tree.visible = !tree.visible;
+                                            cx.notify();
+                                        } else {
+                                            this.open_project_files(window, cx);
+                                        }
+                                    })),
+                            )
+                        },
                     )
                     .child(
                         Button::new("close-file-viewer")
@@ -195,18 +245,30 @@ impl SeatView {
             )
             .child(
                 div()
-                    .id("file-viewer-content")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .p(px(spacing::LG))
-                    .child(self.render_file_content(viewer, cx)),
+                    .flex()
+                    .when(
+                        self.file_tree.as_ref().is_some_and(|tree| tree.visible),
+                        |body| body.child(self.render_file_tree(cx)),
+                    )
+                    .child(
+                        div()
+                            .id("file-viewer-content")
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .p(px(spacing::LG))
+                            .child(self.render_file_content(viewer, cx)),
+                    ),
             )
             .into_any_element()
     }
 
     fn render_file_content(&self, viewer: &FileViewer, cx: &mut Context<Self>) -> gpui::AnyElement {
         match &viewer.content {
+            FileContent::Browse => div().into_any_element(),
             FileContent::Loading => div()
                 .flex()
                 .items_center()
