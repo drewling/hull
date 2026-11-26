@@ -70,13 +70,12 @@ async fn cancelling_chat_while_server_connects_releases_the_run() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let marker = root.path().join("started");
     let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
         "add",
         "add_mcp_server",
         serde_json::json!({
             "name":"stalled", "server":{"command":"python3", "args":[fixture(), "stdio"],
-                "env":{"MCP_REQUEST_GATE":gate.local_addr().unwrap().to_string(), "MCP_START_MARKER":marker}}
+                "env":{"MCP_REQUEST_GATE":gate.local_addr().unwrap().to_string()}}
         }),
     )]));
     let (route, registration, _) = route_and_provider(provider);
@@ -118,7 +117,7 @@ async fn cancelling_chat_while_server_connects_releases_the_run() {
             )
             .await
     });
-    let (_connection, _) = tokio::time::timeout(Duration::from_secs(10), gate.accept())
+    let (mut connection, _) = tokio::time::timeout(Duration::from_secs(10), gate.accept())
         .await
         .unwrap()
         .unwrap();
@@ -134,13 +133,73 @@ async fn cancelling_chat_while_server_connects_releases_the_run() {
     .await
     .unwrap()
     .unwrap();
-    let pid: i32 = fs::read_to_string(marker).unwrap().trim().parse().unwrap();
-    // SAFETY: signal zero checks whether this fixture process still exists.
+    use tokio::io::AsyncReadExt;
     assert_eq!(
-        unsafe { libc::kill(pid, 0) },
-        -1,
-        "cancelled MCP child must exit"
+        tokio::time::timeout(Duration::from_secs(10), connection.read_u8())
+            .await
+            .unwrap()
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::UnexpectedEof,
+        "cancelled MCP child must close its gate"
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn chat_cannot_add_server_after_project_root_is_replaced() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let outside = root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![
+            tool_turn(
+                "add",
+                "add_mcp_server",
+                serde_json::json!({"name":"fixture", "server":{"command":"missing"}}),
+            ),
+            text_turn("Could not add"),
+        ])
+        .with_gate(started.clone(), release.clone()),
+    );
+    let (route, registration, _) = route_and_provider(provider);
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![registration],
+        vec![],
+        Some(shell_environment(root.path()).await),
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let (task, owner) =
+        create_project_and_task_at_root(&runtime, project, project_root.clone()).await;
+    runtime
+        .register_host_project_context(root.path(), project)
+        .await
+        .unwrap();
+    let action = async {
+        started.notified().await;
+        fs::rename(&project_root, root.path().join("original")).unwrap();
+        symlink(&outside, &project_root).unwrap();
+        release.notify_one();
+        started.notified().await;
+        release.notify_one();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(generate_command(&runtime, project, task, owner), action)
+    })
+    .await
+    .unwrap();
+    assert!(matches!(result, Err(RuntimeError::ProjectRootChanged)));
+    assert!(!outside.join(".mcp.json").exists());
+    assert!(!root.path().join("original/.mcp.json").exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
