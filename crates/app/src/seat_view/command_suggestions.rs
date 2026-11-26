@@ -35,14 +35,13 @@ fn command_query(text: &str) -> Option<String> {
     )
 }
 
-const COMMAND_SOURCES: [&str; 7] = [
-    "Hull",
-    "Hull skill",
-    "Project command",
-    "User command",
-    "Project skill",
-    "User skill",
-    "Command",
+const COMMAND_SOURCES: [&str; 6] = [
+    "Project commands",
+    "User commands",
+    "Project skills",
+    "User skills",
+    "Hull skills",
+    "Built in",
 ];
 
 impl SeatView {
@@ -427,13 +426,12 @@ fn command_suggestion_scroll_index(
 
 fn command_source(entry: &CommandEntry) -> &'static str {
     match (entry.kind, entry.scope) {
-        (CommandKind::BuiltIn, _) => "Hull",
-        (CommandKind::Custom, Some(CommandScope::Project)) => "Project command",
-        (CommandKind::Custom, Some(CommandScope::User)) => "User command",
-        (CommandKind::Skill, Some(CommandScope::Project)) => "Project skill",
-        (CommandKind::Skill, Some(CommandScope::User)) => "User skill",
-        (CommandKind::Skill, None) => "Hull skill",
-        _ => "Command",
+        (CommandKind::BuiltIn, _) => "Built in",
+        (CommandKind::Custom, Some(CommandScope::Project)) => "Project commands",
+        (CommandKind::Custom, _) => "User commands",
+        (CommandKind::Skill, Some(CommandScope::Project)) => "Project skills",
+        (CommandKind::Skill, Some(CommandScope::User)) => "User skills",
+        (CommandKind::Skill, None) => "Hull skills",
     }
 }
 

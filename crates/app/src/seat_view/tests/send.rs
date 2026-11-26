@@ -332,7 +332,7 @@ async fn choosing_a_discovered_command_inserts_it_without_starting_a_run(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        for heading in ["Project command", "Project skill"] {
+        for heading in ["Project commands", "Project skills"] {
             assert!(
                 snapshots
                     .iter()
