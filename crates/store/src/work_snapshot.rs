@@ -130,7 +130,7 @@ pub(super) fn load_evidence(
     let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let evidence_json: Option<String> = transaction.query_row(
-        "SELECT CASE WHEN length(CAST(evidence_json AS BLOB))<=?2 THEN evidence_json END
+        "SELECT CASE WHEN octet_length(evidence_json)<=?2 THEN evidence_json END
          FROM tasks WHERE id=?1",
         params![task.to_string(), evidence_byte_limit],
         |row| row.get(0),
