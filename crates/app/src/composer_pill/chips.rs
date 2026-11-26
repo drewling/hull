@@ -91,7 +91,7 @@ impl Composer {
             .status
             .recovery_notice
             .as_ref()
-            .filter(|notice| notice.inline)
+            .filter(|notice| notice.inline && !self.status.show_open_folder)
             .and_then(|notice| self.recovery_action(notice, cx));
         let mut actions = div()
             .flex()
