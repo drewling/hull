@@ -64,7 +64,12 @@ struct ProfileFeedback {
     is_error: bool,
     retry_sign_in: bool,
     retry_route_refresh: bool,
-    retry_metadata: Option<(AuthProvider, hull_runtime::CredentialRef)>,
+    retry_default: Option<hull_runtime::RouteId>,
+    retry_metadata: Option<(
+        AuthProvider,
+        hull_runtime::CredentialRef,
+        Option<hull_runtime::RouteId>,
+    )>,
 }
 
 #[derive(Clone)]
@@ -167,7 +172,7 @@ impl ProviderProfiles {
             let feedback = previous
                 .filter(|row| row.option.provider == option.provider)
                 .and_then(|row| row.feedback.as_ref())
-                .filter(|feedback| feedback.retry_metadata.is_some())
+                .filter(|feedback| feedback.retry_route_refresh)
                 .cloned();
             self.rows.push(ProviderProfileRow {
                 option,
@@ -591,11 +596,17 @@ impl ProviderProfiles {
             .feedback
             .as_ref()
             .and_then(|feedback| feedback.retry_metadata.clone());
+        let retry_default = row
+            .feedback
+            .as_ref()
+            .and_then(|feedback| feedback.retry_default.clone());
         row.feedback = None;
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let outcome = complete_profile_action(&data, &route_id, action, retry_metadata).await;
+            let outcome =
+                complete_profile_action(&data, &route_id, action, retry_metadata, retry_default)
+                    .await;
             let return_to_context = outcome.return_to_context;
             let observe_status = outcome.observe_status;
             let updated = this.update(cx, |view, cx| {
@@ -652,7 +663,12 @@ async fn complete_profile_action(
     data: &RuntimeHostData,
     route_id: &hull_runtime::RouteId,
     action: ProfileAction,
-    retry_metadata: Option<(AuthProvider, hull_runtime::CredentialRef)>,
+    retry_metadata: Option<(
+        AuthProvider,
+        hull_runtime::CredentialRef,
+        Option<hull_runtime::RouteId>,
+    )>,
+    retry_default: Option<hull_runtime::RouteId>,
 ) -> ActionCompletion {
     match (action, retry_metadata) {
         (action @ (ProfileAction::SignIn | ProfileAction::ImportClaudeCode), _) => match data
@@ -672,6 +688,7 @@ async fn complete_profile_action(
                     is_error: false,
                     retry_sign_in: false,
                     retry_route_refresh: false,
+                    retry_default: None,
                     retry_metadata: None,
                 },
                 Err(_) => ProfileFeedback {
@@ -679,15 +696,16 @@ async fn complete_profile_action(
                     is_error: true,
                     retry_sign_in: false,
                     retry_route_refresh: false,
+                    retry_default: None,
                     retry_metadata: None,
                 },
             }),
             return_to_context: false,
             observe_status: true,
         },
-        (ProfileAction::RetryRoutes, Some((provider, credential))) => {
+        (ProfileAction::RetryRoutes, Some(retry)) => {
             match data
-                .retry_provider_metadata(route_id.clone(), provider, credential.clone())
+                .retry_provider_metadata(route_id.clone(), retry.clone())
                 .await
             {
                 Ok(outcome) => reconnect_completion(&outcome),
@@ -697,7 +715,8 @@ async fn complete_profile_action(
                         is_error: true,
                         retry_sign_in: false,
                         retry_route_refresh: true,
-                        retry_metadata: Some((provider, credential)),
+                        retry_default: None,
+                        retry_metadata: Some(retry),
                     }),
                     return_to_context: false,
                     observe_status: true,
@@ -705,13 +724,17 @@ async fn complete_profile_action(
             }
         }
         (ProfileAction::RetryRoutes, None) => {
-            match data.retry_provider_routes(route_id.clone()).await {
+            match data
+                .retry_provider_routes(route_id.clone(), retry_default.clone())
+                .await
+            {
                 Ok(_) => ActionCompletion {
                     feedback: Some(ProfileFeedback {
                         message: "Provider models refreshed.",
                         is_error: false,
                         retry_sign_in: false,
                         retry_route_refresh: false,
+                        retry_default: None,
                         retry_metadata: None,
                     }),
                     return_to_context: true,
@@ -723,6 +746,7 @@ async fn complete_profile_action(
                         is_error: true,
                         retry_sign_in: false,
                         retry_route_refresh: true,
+                        retry_default,
                         retry_metadata: None,
                     }),
                     return_to_context: false,

@@ -59,7 +59,9 @@ async fn route_retry_selects_saved_profile_when_clean_install_default_is_unusabl
     )
     .unwrap();
 
-    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
+    let settings = runtime
+        .retry_provider_routes(&data_dir, &route_id, None)
+        .unwrap();
     assert_eq!(settings.default_route, Some(route_id));
 
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
@@ -94,7 +96,13 @@ async fn route_retry_replaces_a_default_route_that_was_removed() {
     )
     .unwrap();
 
-    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
+    let settings = runtime
+        .retry_provider_routes(
+            &data_dir,
+            &route_id,
+            Some(crate::RouteId::from("removed-route")),
+        )
+        .unwrap();
     assert_eq!(settings.default_route, Some(route_id));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
@@ -130,7 +138,13 @@ async fn route_retry_preserves_a_configured_existing_default() {
     )
     .unwrap();
 
-    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
+    let settings = runtime
+        .retry_provider_routes(
+            &data_dir,
+            &route_id,
+            Some(crate::RouteId::from("openai_siwc")),
+        )
+        .unwrap();
     assert_eq!(
         settings.default_route,
         Some(crate::RouteId::from("openai_siwc"))

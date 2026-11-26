@@ -58,11 +58,11 @@ async fn route_retry_keeps_unrelated_provider_config_edits() {
 
     let anthropic = RouteId::from("anthropic_subscription_oauth");
     let settings = runtime
-        .retry_provider_routes(&data_dir, &anthropic)
+        .retry_provider_routes(&data_dir, &anthropic, Some(RouteId::from("openai_siwc")))
         .unwrap();
 
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(settings.default_route, Some(RouteId::from("openai_siwc")));
+    assert_eq!(settings.default_route, Some(anthropic));
     assert_eq!(saved["routes"][0]["model"], "edited-model");
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
@@ -79,14 +79,30 @@ async fn metadata_retry_saves_the_same_reference_without_sign_in() {
     fs::write(&path, b"invalid metadata").unwrap();
     assert!(
         runtime
-            .retry_provider_metadata(data_dir, &route, AuthProvider::Anthropic, &credential)
+            .retry_provider_metadata(
+                data_dir,
+                &route,
+                (
+                    AuthProvider::Anthropic,
+                    credential.clone(),
+                    Some(RouteId::from("openai_siwc"))
+                )
+            )
             .await
             .is_err()
     );
     assert_eq!(fs::read(&path).unwrap(), b"invalid metadata");
     fs::remove_file(&path).unwrap();
     let outcome = runtime
-        .retry_provider_metadata(data_dir, &route, AuthProvider::Anthropic, &credential)
+        .retry_provider_metadata(
+            data_dir,
+            &route,
+            (
+                AuthProvider::Anthropic,
+                credential.clone(),
+                Some(RouteId::from("openai_siwc")),
+            ),
+        )
         .await
         .unwrap();
     assert!(matches!(
@@ -99,8 +115,38 @@ async fn metadata_retry_saves_the_same_reference_without_sign_in() {
             .unwrap()
             .unwrap()
             .default_route,
-        Some(RouteId::from("openai_siwc"))
+        Some(route.clone())
     );
+    assert_eq!(
+        auth::route_credential_reference(data_dir, AuthProvider::Anthropic, route.as_str())
+            .unwrap(),
+        Some(credential.clone())
+    );
+    let newer = hull_providers::CredentialRef::from("newer-synthetic-reference");
+    runtime
+        .retry_provider_metadata(
+            data_dir,
+            &route,
+            (
+                AuthProvider::Anthropic,
+                newer,
+                Some(RouteId::from("openai_siwc")),
+            ),
+        )
+        .await
+        .unwrap();
+    runtime
+        .retry_provider_metadata(
+            data_dir,
+            &route,
+            (
+                AuthProvider::Anthropic,
+                credential.clone(),
+                Some(RouteId::from("openai_siwc")),
+            ),
+        )
+        .await
+        .unwrap();
     assert_eq!(
         auth::route_credential_reference(data_dir, AuthProvider::Anthropic, route.as_str())
             .unwrap(),
@@ -109,7 +155,15 @@ async fn metadata_retry_saves_the_same_reference_without_sign_in() {
     let saved = fs::read(&path).unwrap();
     assert!(
         runtime
-            .retry_provider_metadata(data_dir, &route, AuthProvider::OpenAi, &credential)
+            .retry_provider_metadata(
+                data_dir,
+                &route,
+                (
+                    AuthProvider::OpenAi,
+                    credential.clone(),
+                    Some(RouteId::from("openai_siwc"))
+                )
+            )
             .await
             .is_err()
     );
@@ -168,8 +222,40 @@ async fn concurrent_fixture(
     (runtime, data_dir, settings, project, seat)
 }
 
+#[tokio::test]
+async fn completed_save_does_not_replace_a_newer_unavailable_default() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, data_dir, _, _, _) = concurrent_fixture(directory.path()).await;
+    let outcome = runtime.finish_provider_connection(
+        &data_dir,
+        RouteId::from("anthropic"),
+        Some(RouteId::from("base")),
+    );
+    assert!(matches!(
+        outcome,
+        ProviderReconnectOutcome::SignInCompleted { .. }
+    ));
+    assert_eq!(
+        runtime
+            .active_host_provider_route_settings()
+            .unwrap()
+            .unwrap()
+            .default_route,
+        Some(RouteId::from("unusable"))
+    );
+    let refreshed = runtime
+        .retry_provider_routes(
+            &data_dir,
+            &RouteId::from("anthropic"),
+            Some(RouteId::from("base")),
+        )
+        .unwrap();
+    assert_eq!(refreshed.default_route, Some(RouteId::from("unusable")));
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test(flavor = "current_thread")]
-async fn concurrent_catalog_and_route_refresh_preserve_the_current_default() {
+async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, data_dir, settings, project, seat) = concurrent_fixture(directory.path()).await;
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
@@ -208,7 +294,11 @@ async fn concurrent_catalog_and_route_refresh_preserve_the_current_default() {
     let default_runtime = runtime.clone();
     let default_dir = data_dir.clone();
     let change_default = tokio::task::spawn_blocking(move || {
-        default_runtime.retry_provider_routes(&default_dir, &RouteId::from("anthropic"))
+        default_runtime.retry_provider_routes(
+            &default_dir,
+            &RouteId::from("anthropic"),
+            Some(RouteId::from("unusable")),
+        )
     });
     release_tx.send(()).unwrap();
     guard_thread.join().unwrap();
@@ -218,7 +308,7 @@ async fn concurrent_catalog_and_route_refresh_preserve_the_current_default() {
         .active_host_provider_route_settings()
         .unwrap()
         .unwrap();
-    assert_eq!(settings.default_route, Some(RouteId::from("unusable")));
+    assert_eq!(settings.default_route, Some(RouteId::from("anthropic")));
     assert_eq!(settings.route_summaries.len(), 4);
     let selection = runtime.seat_model_selection(project, seat).await.unwrap();
     assert!(

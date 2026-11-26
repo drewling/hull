@@ -32,7 +32,7 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             ProviderConnectionError::Authentication(AuthError::Provider) => {
                 "Provider connection couldn't be completed. Check your provider account and try again."
             }
-            ProviderConnectionError::Authentication(AuthError::MetadataSave { .. }) => {
+            ProviderConnectionError::MetadataSave { .. } => {
                 "Hull couldn't update provider connection details."
             }
             ProviderConnectionError::Authentication(
@@ -63,11 +63,12 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             }
         };
         let retry_metadata = match error {
-            ProviderConnectionError::Authentication(AuthError::MetadataSave {
+            ProviderConnectionError::MetadataSave {
                 provider,
                 credential,
+                initial_default,
                 ..
-            }) => Some((*provider, credential.clone())),
+            } => Some((*provider, credential.clone(), initial_default.clone())),
             _ => None,
         };
         ActionCompletion {
@@ -76,6 +77,7 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
                 is_error: true,
                 retry_sign_in: retry_metadata.is_none(),
                 retry_route_refresh: retry_metadata.is_some(),
+                retry_default: None,
                 retry_metadata,
             }),
             return_to_context: false,
@@ -89,12 +91,19 @@ pub(super) fn reconnect_completion(outcome: &ProviderReconnectOutcome) -> Action
         outcome,
         ProviderReconnectOutcome::SignInCompletedButRefreshFailed { .. }
     );
+    let retry_default = match outcome {
+        ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
+            initial_default, ..
+        } => initial_default.clone(),
+        ProviderReconnectOutcome::SignInCompleted { .. } => None,
+    };
     ActionCompletion {
         feedback: Some(ProfileFeedback {
             message: reconnect_message(outcome),
             is_error: refresh_failed,
             retry_sign_in: false,
             retry_route_refresh: refresh_failed,
+            retry_default,
             retry_metadata: None,
         }),
         return_to_context: matches!(outcome, ProviderReconnectOutcome::SignInCompleted { .. }),
@@ -108,11 +117,12 @@ mod tests {
 
     #[test]
     fn sign_in_metadata_failure_offers_save_retry() {
-        let error = ProviderConnectionError::Authentication(AuthError::MetadataSave {
+        let error = ProviderConnectionError::MetadataSave {
             provider: hull_runtime::auth::AuthProvider::OpenAi,
             credential: hull_runtime::CredentialRef::from("synthetic-reference"),
+            initial_default: None,
             source: Box::new(AuthError::MetadataIo),
-        });
+        };
         let completion = sign_in_error_completion(&error);
         let Some(feedback) = completion.feedback else {
             panic!("metadata binding failure should show feedback");

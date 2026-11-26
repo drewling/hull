@@ -76,8 +76,11 @@ impl RuntimeHostData {
     pub(crate) async fn retry_provider_metadata(
         &self,
         route_id: RouteId,
-        provider: hull_runtime::auth::AuthProvider,
-        credential: hull_runtime::CredentialRef,
+        retry: (
+            hull_runtime::auth::AuthProvider,
+            hull_runtime::CredentialRef,
+            Option<RouteId>,
+        ),
     ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
         let data_dir = self.provider_data_dir()?;
         let guard = self
@@ -89,7 +92,7 @@ impl RuntimeHostData {
             .spawn(async move {
                 let _guard = guard;
                 runtime
-                    .retry_provider_metadata(&data_dir, &route_id, provider, &credential)
+                    .retry_provider_metadata(&data_dir, &route_id, retry)
                     .await
             })
             .await
@@ -140,6 +143,7 @@ impl RuntimeHostData {
     pub(crate) async fn retry_provider_routes(
         &self,
         route_id: RouteId,
+        initial_default: Option<RouteId>,
     ) -> Result<hull_runtime::HostProviderRouteSettings, ProviderConnectionError> {
         let data_dir = self.provider_data_dir()?;
         let guard = self
@@ -150,7 +154,7 @@ impl RuntimeHostData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                runtime.retry_provider_routes(&data_dir, &route_id)
+                runtime.retry_provider_routes(&data_dir, &route_id, initial_default)
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
