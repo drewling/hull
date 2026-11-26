@@ -273,9 +273,9 @@ fn sync_seat_model(
     project: ProjectId,
     seat: &ProjectTeamSeat,
 ) -> Result<(), StoreError> {
-    if seat.model.is_none() {
+    let Some(target) = seat.model.as_ref() else {
         return Ok(());
-    }
+    };
     let row: Option<(Option<String>, Option<String>, i64)> = transaction
         .query_row(
             "SELECT model_route_current_json,model_route_pending_json,model_route_revision
@@ -293,30 +293,26 @@ fn sync_seat_model(
     let pending = pending_json
         .map(|json| serde_json::from_str::<SeatModelRoute>(&json))
         .transpose()?;
-    if pending.as_ref().or(current.as_ref()) == seat.model.as_ref() {
+    if pending.as_ref().or(current.as_ref()) == Some(target) {
         return Ok(());
     }
-    let next_revision = revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
-    let model_json = seat.model.as_ref().map(serde_json::to_string).transpose()?;
-    if super::seat_model::seat_has_active_work(transaction, Some(project), seat.id)? {
-        transaction.execute(
-            "UPDATE seats SET model_route_pending_json=?3,model_route_revision=?4,model_route_outcome='pending'
-             WHERE project_id=?1 AND id=?2",
-            params![project.to_string(), seat.id.to_string(), model_json, next_revision],
-        )?;
-    } else {
-        transaction.execute(
-            "UPDATE seats SET model_route_current_json=?3,model_route_pending_json=NULL,
-             model_route_revision=?4,model_route_outcome='applied' WHERE project_id=?1 AND id=?2",
-            params![
-                project.to_string(),
-                seat.id.to_string(),
-                model_json,
-                next_revision
-            ],
-        )?;
-    }
-    Ok(())
+    let revision = u64::try_from(revision.checked_add(1).ok_or(StoreError::MalformedRecord)?)
+        .map_err(|_| StoreError::MalformedRecord)?;
+    let (current, pending) =
+        if super::seat_model::seat_has_active_work(transaction, Some(project), seat.id)? {
+            (current.as_ref(), Some(target))
+        } else {
+            (Some(target), None)
+        };
+    super::seat_model::persist_selection(
+        transaction,
+        Some(project),
+        seat.id,
+        revision,
+        current,
+        pending,
+        false,
+    )
 }
 
 fn upsert_missions(
