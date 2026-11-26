@@ -648,7 +648,7 @@ async fn verified_artifact_pages_reassemble_over_one_mebibyte() {
             .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, cursor)
             .await
             .unwrap();
-        let page = match response {
+        let page = match response.0 {
             WorkEvidenceArtifactRead::Page(page) => page,
             WorkEvidenceArtifactRead::Unavailable(reason) => {
                 panic!("unexpected unavailable evidence: {reason:?}");
@@ -744,7 +744,7 @@ async fn artifact_pages_reject_forged_and_unauthorized_reads() {
         .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, None)
         .await
         .unwrap();
-    let cursor = match first {
+    let cursor = match first.0 {
         WorkEvidenceArtifactRead::Page(page) => page.next_cursor.expect("second page"),
         WorkEvidenceArtifactRead::Unavailable(reason) => {
             panic!("unexpected unavailable evidence: {reason:?}");
@@ -806,7 +806,7 @@ async fn artifact_pages_reject_missing_references_and_stale_revisions() {
         .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, None)
         .await
         .unwrap();
-    let cursor = match first {
+    let cursor = match first.0 {
         WorkEvidenceArtifactRead::Page(page) => page.next_cursor.expect("second page"),
         WorkEvidenceArtifactRead::Unavailable(reason) => {
             panic!("unexpected unavailable evidence: {reason:?}");
@@ -939,8 +939,11 @@ async fn evidence_without_commitment_stays_visible_but_is_unavailable() {
         runtime
             .work_evidence_artifact_page_for_user(&context, selection, None)
             .await,
-        Ok(WorkEvidenceArtifactRead::Unavailable(
-            WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment
+        Ok((
+            WorkEvidenceArtifactRead::Unavailable(
+                WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment
+            ),
+            None
         ))
     ));
     let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
@@ -1042,8 +1045,11 @@ async fn unsupported_commitment_versions_are_unavailable_without_file_access() {
             .runtime
             .work_evidence_artifact_page_for_user(&fixture.context, fixture.selection, None)
             .await,
-        Ok(WorkEvidenceArtifactRead::Unavailable(
-            WorkEvidenceArtifactUnavailableReason::UnsupportedCommitmentVersion
+        Ok((
+            WorkEvidenceArtifactRead::Unavailable(
+                WorkEvidenceArtifactUnavailableReason::UnsupportedCommitmentVersion
+            ),
+            None
         ))
     ));
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
