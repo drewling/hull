@@ -391,6 +391,49 @@ impl Runtime {
         active.live_response.lock().ok()?.clone()
     }
 
+    /// Subscribes one observer to changes in an active run's live response.
+    /// Read `live_response` after subscribing and on each wake; wakes can be coalesced.
+    ///
+    /// # Errors
+    /// Returns an error if the run is no longer active or already has a response observer.
+    pub fn observe_live_response(
+        &self,
+        run: RunId,
+    ) -> Result<tokio::sync::mpsc::Receiver<()>, RuntimeError> {
+        let active = self
+            .inner
+            .active
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .get(&run)
+            .cloned()
+            .ok_or(RuntimeError::RunNotActive)?;
+        let mut observer = active
+            .response_wakeup
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        if observer.as_ref().is_some_and(|sender| !sender.is_closed()) {
+            return Err(RuntimeError::RunOutputAlreadyObserved);
+        }
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        *observer = Some(sender);
+        Ok(receiver)
+    }
+
+    /// Takes the coalesced durable-response notification for the active run.
+    pub fn take_response_commit(&self, run: RunId) -> bool {
+        self.inner
+            .active
+            .lock()
+            .ok()
+            .and_then(|active| active.get(&run).cloned())
+            .is_some_and(|active| {
+                active
+                    .response_committed
+                    .swap(false, std::sync::atomic::Ordering::AcqRel)
+            })
+    }
+
     /// Prepares an authoritative, redacted activity watch before a generation is submitted.
     ///
     /// The subscription begins Pending. It reports Active only while an authorized tool

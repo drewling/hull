@@ -182,6 +182,8 @@ impl Runtime {
             done: done.clone(),
             hook_diagnostics: std::sync::Mutex::new(Vec::new()),
             provisional_events: input.provisional_events.clone(),
+            response_wakeup: std::sync::Mutex::new(None),
+            response_committed: std::sync::atomic::AtomicBool::new(false),
             live_response: std::sync::Arc::new(std::sync::Mutex::new(None)),
             output_sequence: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         });

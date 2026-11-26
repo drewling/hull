@@ -196,7 +196,7 @@ async fn first_run_local_chat(test_cx: &mut gpui::TestAppContext, preset: &str, 
     let transcript = window.update(|_, cx| crate::seat_view::tests::transcript(chat.read(cx)));
     let seat = host.hull_seat_id();
     let mut changes = host.subscribe_changes();
-    let (mut admitted, _) = host.subscribe_run_streams();
+    let mut admitted = host.subscribe_run_admissions();
     let send_event_observer = (preset == "ollama")
         .then(|| window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx)));
     type_message(window, &chat, FIRST_PROMPT);
