@@ -422,7 +422,25 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
             .is_some_and(|flow| flow.selected_model_id.as_deref() == Some("model-a"))
     })
     .await;
+    let original_routes = std::fs::read(&route_path).unwrap();
+    std::fs::remove_file(&route_path).unwrap();
     click_label(&mut window, "Add selected provider route");
+    wait_for_route_management_state(&mut window, &settings, "provider save fails", |view| {
+        let management = &view.provider_profiles.route_management;
+        management.operation == super::RouteOperation::Idle
+            && management
+                .notice
+                .as_ref()
+                .is_some_and(|notice| notice.is_error)
+    })
+    .await;
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Retry")
+    );
+    std::fs::write(&route_path, original_routes).unwrap();
+    click_label(&mut window, "Retry");
 
     wait_for_route_management_state(
         &mut window,
