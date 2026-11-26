@@ -101,13 +101,8 @@ pub(super) async fn prepare_tool_schemas(
                 schemas.push(tool.schema().clone());
             }
         }
-        if github_skill_install_enabled
-            && let Some(tool) = runtime
-                .inner
-                .tools
-                .get(&(None, "github_skill_install".to_owned()))
-        {
-            schemas.push(tool.schema().clone());
+        if github_skill_install_enabled {
+            schemas.push(crate::tools::skill_install::schema());
         }
         return Ok(schemas);
     };
@@ -130,8 +125,6 @@ pub(super) async fn prepare_tool_schemas(
         .filter(|((tool_project, _), _)| tool_project.is_none() || *tool_project == Some(project))
         .filter(|(_, registration)| {
             !(project_has_skill && matches!(registration.backend, crate::ToolBackend::Skill { .. }))
-                && (github_skill_install_enabled
-                    || !matches!(registration.backend, crate::ToolBackend::GitHubSkillInstall))
         })
         .map(|(_, registration)| registration)
         .map(|registration| registration.schema().clone())
@@ -164,6 +157,9 @@ pub(super) async fn prepare_tool_schemas(
         {
             tool_schemas.push(schema);
         }
+    }
+    if github_skill_install_enabled {
+        tool_schemas.push(crate::tools::skill_install::schema());
     }
     if dispatch_ready
         && !tool_schemas.iter().any(|schema| schema.name == "skill")

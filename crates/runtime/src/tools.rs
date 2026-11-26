@@ -125,12 +125,12 @@ impl crate::Runtime {
             self.inner
                 .tools
                 .values()
-                .filter(|tool| {
-                    matches!(tool.schema().name.as_str(), "project.ask_user" | "todo")
-                        || (skill_install_enabled && tool.schema().name == "github_skill_install")
-                })
+                .filter(|tool| matches!(tool.schema().name.as_str(), "project.ask_user" | "todo"))
                 .map(|tool| tool.schema().name.clone()),
         );
+        if skill_install_enabled {
+            names.push(skill_install::schema().name);
+        }
         names.sort();
         names.dedup();
         names
@@ -1270,7 +1270,6 @@ pub struct ToolRegistration {
 pub(crate) enum ToolBackend {
     Host(Arc<dyn RuntimeTool>),
     BuiltinWeb(Arc<dyn RuntimeTool>),
-    GitHubSkillInstall,
     Mcp {
         project: ProjectId,
         session: Arc<McpSession>,
@@ -1300,7 +1299,6 @@ impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
             ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => tool.project_scope(),
-            ToolBackend::GitHubSkillInstall => None,
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
             }
@@ -1323,10 +1321,6 @@ impl ToolRegistration {
             backend: ToolBackend::BuiltinWeb(tool),
             schema,
         }
-    }
-
-    pub(crate) fn github_skill_install() -> Self {
-        skill_install::registration()
     }
 
     pub(crate) fn mcp(
