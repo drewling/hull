@@ -74,8 +74,8 @@ pub use seat_view::{
 };
 pub use seat_working_directory::SeatWorkingDirectory;
 pub use todo::{
-    MAX_TODO_PLAN_SERIALIZED_BYTES, ReplaceSeatTodoPlanInput, TODO_PLAN_PAGE_SIZE, TodoItem,
-    TodoPlan, TodoPlanContent, TodoPlanCursor, TodoPlanError, TodoPlanPage, TodoStatus,
+    ReplaceSeatTodoPlanInput, TODO_PLAN_PAGE_SIZE, TodoItem, TodoPlan, TodoPlanContent,
+    TodoPlanCursor, TodoPlanError, TodoPlanPage, TodoStatus,
 };
 pub use usage::{
     CacheWriteDetails, CostAmount, CurrencyCode, InvalidCurrencyCode, ResponseUsage, TokenUsage,

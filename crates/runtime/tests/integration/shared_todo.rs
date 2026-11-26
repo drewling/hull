@@ -13,12 +13,15 @@ use hull_runtime::{
 use hull_store::Store;
 
 #[tokio::test]
-async fn oversized_plan_tool_failure_discloses_limit_without_advancing_revision() {
+async fn large_plan_tool_saves_and_reads_the_complete_plan() {
     let scratch = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let items = oversized_plan_items();
-    assert!(serde_json::to_vec(&items).unwrap().len() > hull_core::MAX_TODO_PLAN_SERIALIZED_BYTES);
+    assert!(serde_json::to_vec(&items).unwrap().len() > 1_000_000);
+    let expected_first = items[0].clone();
+    let expected_last = items.last().unwrap().clone();
+    let expected_count = items.len();
     let arguments = serde_json::json!({
         "action": "replace",
         "expected_revision": 0,
@@ -26,7 +29,7 @@ async fn oversized_plan_tool_failure_discloses_limit_without_advancing_revision(
     });
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_calls_turn(&[("oversized", "todo", arguments)]),
-        text_turn("The plan was not saved."),
+        text_turn("The plan was saved."),
     ]));
     let (runtime, route, task) =
         prepared_todo_runtime(&scratch, project, seat, provider.clone()).await;
@@ -56,13 +59,25 @@ async fn oversized_plan_tool_failure_discloses_limit_without_advancing_revision(
         )
         .await
         .unwrap();
-    assert_todo_plan_too_large_error(&provider);
+    provider.requests(|requests| {
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block|
+            matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { .. }))));
+    });
     let after = runtime
         .seat_todo_plan_page_for_user(&context, Some(project), seat, None)
         .await
         .unwrap();
-    assert_eq!(after.revision, before.revision);
-    assert_eq!(after.items, before.items);
+    assert_eq!(after.revision, before.revision + 1);
+    assert_eq!(after.total_items as usize, expected_count);
+    assert_eq!(after.items.first(), Some(&expected_first));
+    let mut cursor = after.next_cursor.unwrap();
+    cursor.offset = (expected_count - hull_core::TODO_PLAN_PAGE_SIZE) as u64;
+    let last = runtime
+        .seat_todo_plan_page_for_user(&context, Some(project), seat, Some(cursor))
+        .await
+        .unwrap();
+    assert_eq!(last.items.last(), Some(&expected_last));
+    assert!(last.next_cursor.is_none());
     runtime
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await
@@ -82,16 +97,6 @@ fn oversized_plan_items() -> Vec<TodoItem> {
             blocked_reason: None,
         })
         .collect()
-}
-
-fn assert_todo_plan_too_large_error(provider: &ScriptedProvider) {
-    provider.requests(|requests| {
-        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block|
-            matches!(block, ContentBlock::ToolResult(result)
-                if matches!(result.outcome(), ToolOutcome::Error { code, message }
-                    if code == "todo_plan_too_large"
-                        && message.contains(&hull_core::MAX_TODO_PLAN_SERIALIZED_BYTES.to_string())))));
-    });
 }
 
 async fn prepared_todo_runtime(

@@ -64,7 +64,7 @@ fn save_hull_step(store: &Store, seat: hull_core::SeatId, revision: u64, title: 
 }
 
 #[gpui::test]
-async fn oversized_saved_plan_explains_why_it_cannot_be_shown_without_changing_it(
+async fn large_saved_plan_shows_its_first_page_without_changing_it(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -85,7 +85,7 @@ async fn oversized_saved_plan_explains_why_it_cannot_be_shown_without_changing_i
         })
         .collect::<Vec<_>>();
     let json = serde_json::to_string(&items).unwrap();
-    assert!(json.len() > hull_core::MAX_TODO_PLAN_SERIALIZED_BYTES);
+    assert!(json.len() > 1_000_000);
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection
         .execute(
@@ -102,7 +102,7 @@ async fn oversized_saved_plan_explains_why_it_cannot_be_shown_without_changing_i
     });
     window
         .condition(&view, |view, _| {
-            matches!(view.state, TodoPlanLoadState::Failed)
+            matches!(&view.state, TodoPlanLoadState::Ready(plan) if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE && plan.next_cursor.is_some())
         })
         .await;
     let unchanged: String = connection
