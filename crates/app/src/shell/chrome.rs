@@ -150,11 +150,12 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar_width = clamped_sidebar_width(
+        let width = clamped_sidebar_width(
             f32::from(event.event.position.x),
             f32::from(window.bounds().size.width),
         );
-        cx.notify();
+        self.sidebar
+            .update(cx, |sidebar, cx| sidebar.set_width(width, cx));
     }
 
     pub(super) fn close_sidebar_overlay_after_resize(
@@ -187,8 +188,9 @@ pub(super) fn sidebar_resize_handle(cx: &mut Context<AppShell>) -> impl IntoElem
     .on_drag(SidebarResize, |drag, _, _, cx| cx.new(|_| drag.clone()))
     .on_click(cx.listener(|shell, event: &gpui::ClickEvent, _, cx| {
         if event.click_count() == 2 {
-            shell.sidebar_width = SIDEBAR_WIDTH;
-            cx.notify();
+            shell
+                .sidebar
+                .update(cx, |sidebar, cx| sidebar.set_width(SIDEBAR_WIDTH, cx));
         }
     }))
 }

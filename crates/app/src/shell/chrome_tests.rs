@@ -1370,22 +1370,35 @@ fn sidebar_drag_clamps_and_double_click_resets_width(cx: &mut gpui::TestAppConte
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
+    let edge_x = |window: &mut gpui::VisualTestContext| {
+        window.debug_bounds("sidebar-resize").unwrap().center().x
+    };
+    let default_edge = edge_x(window);
     drag_sidebar(window, 280., 500.);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let wide_edge = default_edge + px(crate::sidebar::SIDEBAR_MAX_WIDTH - SIDEBAR_WIDTH);
+    assert_eq!(edge_x(window), wide_edge);
+
     window.update(|window, cx| {
-        assert_eq!(
-            shell.read(cx).sidebar_width,
-            crate::sidebar::SIDEBAR_MAX_WIDTH
-        );
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
         window.draw(cx).clear(cx);
     });
+    assert_eq!(
+        window.debug_bounds("settings-sidebar").unwrap().size.width,
+        px(crate::sidebar::SIDEBAR_MAX_WIDTH)
+    );
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.return_from_settings(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(edge_x(window), wide_edge);
+
     drag_sidebar(window, 330., 120.);
-    window.update(|window, cx| {
-        assert_eq!(
-            shell.read(cx).sidebar_width,
-            crate::sidebar::SIDEBAR_MIN_WIDTH
-        );
-        window.draw(cx).clear(cx);
-    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        edge_x(window),
+        default_edge + px(crate::sidebar::SIDEBAR_MIN_WIDTH - SIDEBAR_WIDTH)
+    );
     let edge = window.debug_bounds("sidebar-resize").unwrap().center();
     window.simulate_event(MouseDownEvent {
         position: edge,
@@ -1400,5 +1413,6 @@ fn sidebar_drag_clamps_and_double_click_resets_width(cx: &mut gpui::TestAppConte
         button: MouseButton::Left,
         click_count: 2,
     });
-    window.update(|_, cx| assert_eq!(shell.read(cx).sidebar_width, SIDEBAR_WIDTH));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(edge_x(window), default_edge);
 }
