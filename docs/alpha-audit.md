@@ -156,7 +156,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-09 Decisions:** Simplify remaining decision cursor machinery while preserving answers, full override reasons, Away, drafts and transactional continuation.
 
-**P2-10 Seat state:** Simplify remaining model and directory revisions without changing next-turn model behavior or edit races; 3 seat revision columns remain.
+**P2-10 Seat state:** Simplify remaining model and todo revisions without changing next-turn model behavior, draft safety or edit races; `model_route_revision` and `todo_revision` remain in the seats table.
 
 **P2-11 Routines:** Replace occurrence/wake ledger and multiple consumers with one Runtime scheduler and atomic due advancement, preserving catch-up and DST skips; 120 `wake_intents|occurrence_` references remain across crates.
 
