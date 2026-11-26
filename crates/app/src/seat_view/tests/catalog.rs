@@ -303,6 +303,66 @@ async fn hull_chat_picker_saves_explicit_model(test_cx: &mut gpui::TestAppContex
         .unwrap();
 }
 
+#[gpui::test]
+async fn model_choice_finishes_after_picker_switches_seats(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat_view, _) =
+        scripted_model_fixture(root.path(), &executor, provider);
+    let mut changes = runtime.subscribe_changes();
+    let (view, window) = mount_catalog_view(test_cx, data.clone(), target, seat_view);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| {
+            !picker.is_loading() && picker.selected_route_ready()
+        })
+        .await;
+    let host_data = crate::runtime_data::RuntimeModelData::new(data.host_data(), None);
+    window.update(|_, cx| {
+        picker.update(cx, |picker, cx| {
+            picker.select(
+                crate::composer_pill::ModelChoiceTarget::Configured(
+                    hull_core::SeatModelRoute::new("alternate-route").unwrap(),
+                ),
+                cx,
+            );
+            picker.set_target(host_data, Some(hull_core::SeatId::HULL_LEAD), cx);
+        })
+    });
+    let observed_runtime = runtime.clone();
+    executor
+        .spawn(async move {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let saved = observed_runtime
+                        .seat_model_selection(target.project, target.seat)
+                        .await
+                        .unwrap();
+                    if saved.selection.current
+                        == Some(hull_core::SeatModelRoute::new("alternate-route").unwrap())
+                    {
+                        break;
+                    }
+                    changes.recv().await.unwrap();
+                }
+            })
+            .await
+            .unwrap();
+        })
+        .await
+        .unwrap();
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    assert!(!window.update(|_, cx| picker.read(cx).label().contains("Alternate Model")));
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 pub(super) fn mount_catalog_view(
     test_cx: &mut gpui::TestAppContext,
     data: RuntimeProjectData,
