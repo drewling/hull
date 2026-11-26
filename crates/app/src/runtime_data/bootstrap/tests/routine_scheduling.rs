@@ -2,13 +2,13 @@ use super::super::{RuntimeHostData, RuntimeProjectData, SeatMessageResult};
 use hull_core::{
     Actor, AwayIntervalId, BriefingKind, ContentHash, PresenceMode, ProjectId, ProjectRelativePath,
     Recurrence, RoutineId, RoutineLastRunState, RunId, RunState, SeatId, SetPresenceInput,
-    SourceRevision, Timestamp,
+    SourceRevision, Timestamp, WakeIntent,
 };
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, CredentialRef, DecisionReadContext, HostProviderRouteSettings,
     ProviderId, ProviderRegistration, Route, RouteId, RunAdmitted, Runtime, RuntimeChange,
-    ShutdownMode, Store, ToolRegistration, WakeDispatchInput, WakeDispatchOutcome, WakeIntent,
+    ShutdownMode, Store, ToolRegistration, WakeDispatchInput, WakeDispatchOutcome,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 

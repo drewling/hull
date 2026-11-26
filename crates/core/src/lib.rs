@@ -87,15 +87,16 @@ pub use user_profile::{
 };
 pub use voice::{InvalidTranscriptText, TranscriptText};
 pub use work::{
-    CreateProjectLeadWorkInput, CreateWorkInput, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
-    PendingWorkObligations, ProjectActiveWorkCandidate, ProjectActiveWorkListItem,
-    ProjectActiveWorkListPage, ProjectActiveWorkPage, ProjectCompletedWorkItem,
-    ProjectTaskTitleCursor, ProjectTaskTitlePage, ProjectWorkItem, ProjectWorkPage, TaskState,
-    WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
-    WORK_OUTCOME_TEXT_PAGE_BYTES, WakeFailure, WakeStopReason, WakeTarget, WorkCancellationRecord,
-    WorkEvidenceArtifactCursor, WorkEvidenceArtifactPage, WorkEvidenceArtifactRead,
-    WorkEvidenceArtifactSelection, WorkEvidenceArtifactUnavailableReason, WorkEvidenceRecord,
-    WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
+    CreateProjectLeadWorkInput, CreateWorkInput, DueWakePage,
+    PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT, PendingWorkObligations,
+    ProjectActiveWorkCandidate, ProjectActiveWorkListItem, ProjectActiveWorkListPage,
+    ProjectActiveWorkPage, ProjectCompletedWorkItem, ProjectTaskTitleCursor, ProjectTaskTitlePage,
+    ProjectWorkItem, ProjectWorkPage, TaskState, WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES,
+    WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES, WakeFailure, WakeIntent,
+    WakeState, WakeStopReason, WakeTarget, WorkCancellationRecord, WorkEvidenceArtifactCursor,
+    WorkEvidenceArtifactPage, WorkEvidenceArtifactRead, WorkEvidenceArtifactSelection,
+    WorkEvidenceArtifactUnavailableReason, WorkEvidenceRecord, WorkOutcomeCursor, WorkOutcomeKind,
+    WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
 };
 pub use workflows::{
     AnswerOrigin, BlockedWorkContext, BlockedWorkItem, DecisionAnswer, DecisionConstraint,
