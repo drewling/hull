@@ -166,20 +166,21 @@ fn parse_project_id(value: &str) -> Result<ProjectId, CliError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_runtime::{ShutdownMode, Store};
+    use hull_runtime::ShutdownMode;
 
     #[tokio::test]
     async fn existing_root_reuses_the_persisted_project_identity() {
         let data = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
         let existing = ProjectId::new();
-        let store = Store::open(data.path().join("hull.sqlite")).unwrap();
+        let runtime = Runtime::open_local(data.path()).await.unwrap();
         assert_eq!(
-            store.create_project(existing, "Existing", &root).unwrap(),
+            runtime
+                .create_project(existing, "Existing".into(), root.clone())
+                .await
+                .unwrap(),
             hull_core::ProjectCreationOutcome::Created(existing)
         );
-        let runtime =
-            Runtime::new(store, data.path().join("artifacts"), Vec::new(), Vec::new()).unwrap();
 
         let selected = ensure_project_for_root(&runtime, ProjectId::new(), "Requested", root)
             .await
