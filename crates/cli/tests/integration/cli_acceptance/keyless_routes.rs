@@ -260,6 +260,15 @@ async fn killed_pipe_run_reopens_interrupted_and_accepts_a_new_prompt() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn completed_tool_effect_survives_process_kill_and_reopen() {
+    tool_effect_survives_process_kill(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupted_tool_effect_survives_process_kill_and_reopen() {
+    tool_effect_survives_process_kill(true).await;
+}
+
+async fn tool_effect_survives_process_kill(interrupt_tool: bool) {
     let (root, _, _, _, _) = fixture().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -302,7 +311,12 @@ async fn completed_tool_effect_survives_process_kill_and_reopen() {
         .unwrap();
     let mut body = vec![0; size];
     first.read_exact(&mut body).await.unwrap();
-    let arguments = serde_json::json!({"action":"run", "command":format!("printf x >> '{}'", marker.display())}).to_string();
+    let command = if interrupt_tool {
+        format!("printf x >> '{}'; exec /bin/sleep 4", marker.display())
+    } else {
+        format!("printf x >> '{}'", marker.display())
+    };
+    let arguments = serde_json::json!({"action":"run", "command":command}).to_string();
     let event = serde_json::json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_once","type":"function","function":{"name":"shell","arguments":arguments}}]},"finish_reason":null}]});
     let payload = format!(
         "data: {event}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"tool_calls\"}}]}}\n\ndata: [DONE]\n\n"
@@ -313,16 +327,57 @@ async fn completed_tool_effect_survives_process_kill_and_reopen() {
     );
     first.write_all(response.as_bytes()).await.unwrap();
     drop(first);
-    let (mut second, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
+    let second = if interrupt_tool {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !marker.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
         .await
-        .expect("provider request after tool result")
-        .unwrap();
-    second.read_exact(&mut byte).await.unwrap();
+        .expect("tool must start and append before the kill");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), listener.accept())
+                .await
+                .is_err(),
+            "tool must remain in flight"
+        );
+        None
+    } else {
+        let (mut second, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
+            .await
+            .expect("provider request after tool result")
+            .unwrap();
+        second.read_exact(&mut byte).await.unwrap();
+        Some(second)
+    };
     assert_eq!(fs::read_to_string(&marker).unwrap(), "x");
+    let connection = rusqlite::Connection::open(root.path().join("data/hull.sqlite")).unwrap();
+    let (run, project): (String, Option<String>) = connection
+        .query_row(
+            "SELECT id, project_id FROM runs WHERE state='running'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    drop(connection);
     child.kill().await.unwrap();
     child.wait().await.unwrap();
     drop(second);
+    if interrupt_tool {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+    }
     let (runtime, _) = cli::open_runtime(&root.path().join("data")).await.unwrap();
+    let run = hull_core::RunId::from_uuid(uuid::Uuid::parse_str(&run).unwrap());
+    let project = project.map(|id| ProjectId::from_uuid(uuid::Uuid::parse_str(&id).unwrap()));
+    assert_eq!(
+        runtime
+            .run_record(project, run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        hull_core::RunState::Interrupted
+    );
     assert!(
         tokio::time::timeout(Duration::from_secs(2), listener.accept())
             .await
