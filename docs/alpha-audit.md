@@ -154,7 +154,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2a. Store hot paths and store replacement
 
-**P2-09 Decisions:** Replace remaining decision snapshot and cursor machinery while preserving answers, full override reasons, Away, drafts and transactional continuation; 11 `snapshot_json` references remain in Store decision source.
+**P2-09 Decisions:** Simplify remaining decision cursor machinery while preserving answers, full override reasons, Away, drafts and transactional continuation.
 
 **P2-10 Seat state:** Simplify remaining model and directory revisions without changing next-turn model behavior or edit races; 3 seat revision columns remain.
 
@@ -198,7 +198,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-71 Missions, slices and pods:** Simplify definitions and remove extra state, admission and revision machinery while keeping the team-file UX; 3 separate mission, slice and pod tables remain.
 
-**P2-72 Inbox, Away, Learned and Routines**: preserve the kept features and FigCraft while completing P2-09, P2-11 and P2-13; on main `0f4e2018d`, `wake_intents|occurrence_` has 120 occurrences and decision storage has 12 `snapshot_json` occurrences (including tests), so the ledger and snapshot reduction remain.
+**P2-72 Inbox, Away, Learned and Routines**: preserve the kept features and FigCraft while completing P2-09, P2-11 and P2-13; the remaining ledger and cursor machinery needs reduction.
 
 **P2-73 Seats, chat, providers, composer and tools**: preserve kept features and FigCraft while completing one tool system and run lifecycle; preserve edit-and-restore draft ordering, shutdown drain and MCP-child safety while simplifying the machinery.
 
