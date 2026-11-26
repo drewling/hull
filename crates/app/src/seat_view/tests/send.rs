@@ -1730,9 +1730,20 @@ async fn seat_composer_text_file_reaches_the_project_seat_run(test_cx: &mut gpui
                 cx,
             )
         });
-        SeatViewFocusHarness { view }
+        let harness = cx.new(|_| SeatViewFocusHarness { view });
+        gpui_kit::base::Root::new(harness, window, cx)
     });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    let view = window.update(|_, cx| {
+        harness
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<SeatViewFocusHarness>()
+            .unwrap()
+            .read(cx)
+            .view
+            .clone()
+    });
     window
         .condition(&view, |view, cx| {
             matches!(view.current_run, Ok(None))
