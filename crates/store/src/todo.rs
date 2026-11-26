@@ -1,8 +1,7 @@
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, AttemptId, MAX_TODO_PLAN_SERIALIZED_BYTES, ProjectId, ReplaceSeatTodoPlanInput, RunId,
-    SeatId, TODO_PLAN_PAGE_SIZE, TodoItem, TodoPlan, TodoPlanContent, TodoPlanCursor,
-    TodoPlanError, TodoPlanPage,
+    Actor, AttemptId, ProjectId, ReplaceSeatTodoPlanInput, RunId, SeatId, TODO_PLAN_PAGE_SIZE,
+    TodoItem, TodoPlan, TodoPlanContent, TodoPlanCursor, TodoPlanPage,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -106,10 +105,10 @@ impl Store {
         &self,
         input: ReplaceSeatTodoPlanInput,
     ) -> Result<TodoPlan, StoreError> {
-        input.content.validate().map_err(|source| match source {
-            TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
-            source => StoreError::caused(StoreError::InvalidTodoPlan, source),
-        })?;
+        input
+            .content
+            .validate()
+            .map_err(|source| StoreError::caused(StoreError::InvalidTodoPlan, source))?;
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -250,9 +249,6 @@ fn load_plan(
     let (revision, items_json) = row.ok_or(StoreError::SeatNotFound)?;
     let revision = u64::try_from(revision)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    if items_json.len() > MAX_TODO_PLAN_SERIALIZED_BYTES {
-        return Err(StoreError::TodoPlanTooLarge);
-    }
     let items = serde_json::from_str::<Vec<TodoItem>>(&items_json)?;
     let plan = TodoPlan {
         project,
@@ -264,9 +260,6 @@ fn load_plan(
         items: plan.items.clone(),
     }
     .validate()
-    .map_err(|source| match source {
-        TodoPlanError::SerializedPlanTooLarge => StoreError::TodoPlanTooLarge,
-        source => StoreError::caused(StoreError::MalformedRecord, source),
-    })?;
+    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     Ok(plan)
 }

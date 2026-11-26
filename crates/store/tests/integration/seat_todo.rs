@@ -93,12 +93,6 @@ fn seat_todo_plan_survives_reopen() {
         replace(saved.revision, vec![item(TodoStatus::Pending)]),
         Err(error) if error.is_kind(&StoreError::InvalidTodoPlan)
     ));
-    let mut oversized = vec![item(TodoStatus::InProgress)];
-    oversized.extend((0..20_000).map(|_| item(TodoStatus::Pending)));
-    assert!(matches!(
-        replace(saved.revision, oversized),
-        Err(StoreError::TodoPlanTooLarge)
-    ));
     assert!(matches!(
         replace(0, vec![item(TodoStatus::InProgress)]),
         Err(StoreError::RevisionConflict)
@@ -109,6 +103,10 @@ fn seat_todo_plan_survives_reopen() {
             .unwrap(),
         saved
     );
+    let mut large = vec![item(TodoStatus::InProgress)];
+    large.extend((0..20_000).map(|_| item(TodoStatus::Pending)));
+    assert!(serde_json::to_vec(&large).unwrap().len() > 1_000_000);
+    let saved = replace(saved.revision, large).unwrap();
     drop(store);
     let reopened = Store::open(&database).unwrap();
     let restored = reopened
