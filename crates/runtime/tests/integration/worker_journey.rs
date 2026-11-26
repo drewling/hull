@@ -3,7 +3,7 @@ use std::{fs, sync::Arc, time::Duration};
 use hull_core::{
     Actor, AnswerOrigin, CommandId, ContentBlock, DecisionAnswer, DecisionResponsePayload,
     DecisionValue, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
-    SeatModelRoute, SeatModelTarget, TaskId, Timestamp, WakeId,
+    SeatModelRoute, TaskId, Timestamp, WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -123,12 +123,7 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
             .selection
             .revision;
         runtime
-            .request_seat_model_change(
-                project,
-                seat,
-                revision,
-                SeatModelTarget::Explicit(SeatModelRoute::new(route).unwrap()),
-            )
+            .request_seat_model_change(project, seat, revision, SeatModelRoute::new(route).unwrap())
             .await
             .unwrap();
     }
