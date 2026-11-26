@@ -471,14 +471,10 @@ mod tests {
         let runtime = crate::tests::test_runtime(root.path());
         crate::tests::create_project_and_task(&runtime, project, seat, task).await;
 
-        let seat_view = runtime
-            .seat_view_snapshot(project, ACTIVE_WORK_SEAT_LIMIT)
-            .await
-            .unwrap();
-        let snapshot = runtime
-            .project_active_work_snapshot_with_seat_view(project, &seat_view)
-            .await
-            .unwrap();
+        let home = runtime
+            .project_home_snapshot(project, ACTIVE_WORK_SEAT_LIMIT)
+            .await;
+        let snapshot = home.active_work.unwrap();
 
         assert_eq!(snapshot.project, project);
         assert_eq!(snapshot.items.len(), 1);
@@ -496,7 +492,7 @@ mod tests {
         assert_eq!(
             snapshot.seat_snapshot,
             Ok(ActiveWorkSeatFreshness {
-                observed_at: seat_view.observed_at,
+                observed_at: home.seat_view.unwrap().observed_at,
             })
         );
         runtime

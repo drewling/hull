@@ -10,7 +10,7 @@ use hull_core::{
 };
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::ProjectActiveWorkSnapshot;
-use hull_runtime::{DecisionReadContext, Runtime};
+use hull_runtime::{DecisionReadContext, ProjectHomeSnapshot, Runtime};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -260,45 +260,17 @@ async fn load_project_home_sources(
     project: ProjectId,
     cached_issue: Option<ProjectRecoveryIssue>,
 ) -> ProjectHomeLoadOutcome {
-    // Read the cursor-bearing snapshot first. Every other section read is started only after this
-    // barrier, so an event page cannot be acknowledged with metadata, decisions, or plans read
-    // from before the page's committed state.
-    let seat_view = runtime
-        .seat_view_snapshot(project, super::PROJECT_SEAT_LIMIT)
-        .await
-        .map_err(Arc::new);
-    let roster = runtime.project_roster(project, super::PROJECT_SEAT_LIMIT);
-    let mission_tree = runtime.project_mission_snapshot(project);
-    let needs_you = async {
-        let context = DecisionReadContext::for_local_user(vec![project])?;
-        runtime.decision_inbox_count(&context).await
-    };
-    let active_work = async {
-        match &seat_view {
-            Ok(snapshot) => {
-                runtime
-                    .project_active_work_snapshot_with_seat_view(project, snapshot)
-                    .await
-            }
-            Err(_) => runtime.project_active_work_snapshot(project).await,
-        }
-    };
-    let completed_work = runtime.project_completed_work(
-        project,
-        hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1,
-        0,
-    );
-    let lead_designation = runtime.project_lead_designation(project);
-    let (roster, mission_tree, active_work, completed_work, lead_designation, needs_you) = tokio::join!(
+    let ProjectHomeSnapshot {
+        seat_view,
         roster,
         mission_tree,
         active_work,
         completed_work,
         lead_designation,
-        needs_you
-    );
-    let roster = roster.map_err(Arc::new);
-    let needs_you = needs_you.map_err(Arc::new);
+        needs_you,
+    } = runtime
+        .project_home_snapshot(project, super::PROJECT_SEAT_LIMIT)
+        .await;
     let (folder_issue, folder_health_confirmed) = match &roster {
         Ok(roster) if roster.project.id == project => observed_project_root_issue(roster).await,
         _ => (None, false),
@@ -311,13 +283,13 @@ async fn load_project_home_sources(
     let recovery_issue = (!archived).then_some(cached_issue).flatten();
     ProjectHomeLoadOutcome {
         selection,
-        roster: roster.map_err(ProjectLoadError::Runtime),
-        seat_view: seat_view.map_err(ProjectLoadError::Runtime),
+        roster: roster.map_err(ProjectLoadError::from),
+        seat_view: seat_view.map_err(ProjectLoadError::from),
         mission_tree: mission_tree.map_err(ProjectLoadError::from),
         active_work: active_work.map_err(ProjectLoadError::from),
         completed_work: completed_work.map_err(ProjectLoadError::from),
         lead_designation: lead_designation.map_err(ProjectLoadError::from),
-        needs_you: needs_you.map_err(ProjectLoadError::Runtime),
+        needs_you: needs_you.map_err(ProjectLoadError::from),
         folder_issue,
         folder_health_confirmed,
         recovery_issue,
