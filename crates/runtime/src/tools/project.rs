@@ -273,6 +273,7 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
+                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                     "seat": {"type": "string"},
                     "pod": {"type": ["string", "null"]}
                 },
@@ -334,6 +335,7 @@ impl ToolRegistration {
             serde_json::json!({
                 "type": "object",
                 "properties": {
+                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
                     "pod": {"type": "string"},
                     "name": {"type": "string"}
                 },
@@ -516,7 +518,7 @@ impl ToolRegistration {
                     "project.list_missions",
                     serde_json::json!({
                         "type": "object",
-                        "properties": {},
+                        "properties": {"project_id": {"type": "string", "description": "Target project ID; omit to use the current project."}},
                         "required": [],
                         "additionalProperties": false
                     }),

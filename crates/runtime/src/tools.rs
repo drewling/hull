@@ -515,8 +515,12 @@ impl RuntimeTool for SetSeatPodTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let target = call
+            .arguments()
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        context.project() == Some(self.project) || target == Some(self.project)
     }
 
     fn invoke(
@@ -554,8 +558,12 @@ impl RuntimeTool for RenamePodTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let target = call
+            .arguments()
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        context.project() == Some(self.project) || target == Some(self.project)
     }
 
     fn invoke(

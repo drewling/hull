@@ -38,6 +38,15 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
         })
         .unwrap();
     let target_seat = SeatId::new();
+    let target_pod = hull_core::PodId::new();
+    store
+        .create_pod(hull_core::CreatePodInput {
+            project: target,
+            pod: target_pod,
+            name: "Existing pod".into(),
+            actor: hull_core::Actor::User,
+        })
+        .unwrap();
     let worker = SeatId::new();
     let provider = Arc::new(ScriptedProvider::new(
         (0..3)
@@ -127,7 +136,15 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
                 "project.list_own_routines", "project.read_work_outcome", "project.rename_pod",
                 "project.set_seat_pod", "project.set_working_directory", "project.update_lead_seat_instructions",
             ].into_iter().enumerate().map(|(index, name)| tool_turn(&format!("missing-project-{index}"), name, serde_json::json!({}))))
-            .chain([text_turn("A project is required.")])
+            .chain([
+                tool_turn("target-missions", "project.list_missions", serde_json::json!({"project_id": target})),
+                tool_turn("unavailable-missions", "project.list_missions", serde_json::json!({"project_id": missing})),
+                tool_turn("target-rename-pod", "project.rename_pod", serde_json::json!({"project_id": target, "pod":target_pod,"name":"Updated pod"})),
+                tool_turn("target-set-pod", "project.set_seat_pod", serde_json::json!({"project_id": target, "seat":target_seat,"pod":target_pod})),
+                tool_turn("unavailable-rename-pod", "project.rename_pod", serde_json::json!({"project_id": missing, "pod":target_pod,"name":"Bad"})),
+                tool_turn("unavailable-set-pod", "project.set_seat_pod", serde_json::json!({"project_id": missing, "seat":target_seat,"pod":target_pod})),
+                text_turn("Done."),
+            ])
             .collect(),
     ));
     let provider_id = ProviderId::from("common-catalog-provider");
@@ -191,9 +208,41 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
             ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "project_required")
         )).count();
         assert_eq!(missing, 12);
+        let blocks = final_request.messages.iter().flat_map(Message::content).collect::<Vec<_>>();
+        let result_for = |provider_id: &str| {
+            let call_id = blocks.iter().find_map(|block| match block {
+                ContentBlock::ToolCall(call) if call.provider_call_id().is_some_and(|id| id.as_str() == provider_id) => Some(call.id()),
+                _ => None,
+            }).unwrap();
+            blocks.iter().find_map(|block| match block {
+                ContentBlock::ToolResult(result) if result.call_id() == call_id => Some(result.outcome()),
+                _ => None,
+            }).unwrap()
+        };
+        assert!(matches!(result_for("missing-project-0"), hull_core::ToolOutcome::Error { code, message } if code == "project_required" && message.contains("active project seat run")));
+        assert!(matches!(result_for("missing-project-5"), hull_core::ToolOutcome::Error { code, message } if code == "project_required" && message.contains("project_id")));
+        assert!(matches!(result_for("target-missions"), hull_core::ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("Existing mission")))));
+        assert!(matches!(result_for("unavailable-missions"), hull_core::ToolOutcome::Error { code, .. } if code == "not_authorized"));
+        assert!(matches!(result_for("target-rename-pod"), hull_core::ToolOutcome::Success { .. }));
+        assert!(matches!(result_for("target-set-pod"), hull_core::ToolOutcome::Success { .. }));
+        for name in ["unavailable-rename-pod", "unavailable-set-pod"] {
+            assert!(matches!(result_for(name), hull_core::ToolOutcome::Error { code, .. } if code == "not_authorized"));
+        }
     });
     assert_catalog_and_results(&provider, target, target_seat, &target_root);
     let roster = runtime.project_roster(target, 100).await.unwrap();
+    assert!(
+        roster
+            .pods
+            .iter()
+            .any(|pod| pod.id == target_pod && pod.name == "Updated pod")
+    );
+    assert!(
+        roster
+            .seats
+            .iter()
+            .any(|seat| seat.id == target_seat && seat.pod == Some(target_pod))
+    );
     assert!(
         roster
             .seats
