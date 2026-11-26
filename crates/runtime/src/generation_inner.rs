@@ -143,10 +143,7 @@ impl Runtime {
             } else {
                 async {
                 conversation.insert(0, default_system_message.clone());
-                let context::CompactionContext {
-                    protected_messages: mut protected_context,
-                    history: mut compaction_history,
-                } = context::prepare_compaction_context(
+                let (mut protected_context, mut compaction_history) = context::prepare_compaction_context(
                     &conversation,
                     &projected_transcript,
                     &prior_chat_history,
