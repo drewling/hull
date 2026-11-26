@@ -155,12 +155,8 @@ struct AuthProfile {
     credential_ref: String,
 }
 
-fn metadata_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(AUTH_FILE)
-}
-
 fn read_metadata(data_dir: &Path) -> Result<AuthMetadata, AuthError> {
-    match fs::read(metadata_path(data_dir)) {
+    match fs::read(data_dir.join(AUTH_FILE)) {
         Ok(bytes) => {
             let metadata: AuthMetadata =
                 serde_json::from_slice(&bytes).map_err(AuthError::InvalidMetadataJson)?;
@@ -272,7 +268,7 @@ fn remove_credential(data_dir: &Path, route_profile: &str) -> Result<(), AuthErr
 
 fn write_metadata(data_dir: &Path, metadata: &AuthMetadata) -> Result<(), AuthError> {
     let bytes = serde_json::to_vec(metadata).map_err(AuthError::SerializeMetadata)?;
-    crate::host_config::write_atomically(&metadata_path(data_dir), &bytes)
+    crate::host_config::write_atomically(&data_dir.join(AUTH_FILE), &bytes)
         .map_err(AuthError::MetadataIoCause)
 }
 
