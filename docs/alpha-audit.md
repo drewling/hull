@@ -265,6 +265,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-36 App-wide polish through a few shared systems**, high, simplify, M-L
 - Remaining: Reproduce any visible expand or scroll jump on the newest main build and compare it with live FigCraft. Retain distinct GPUI scroll calls; do not add a shared layer without a reproduced defect.
 
+**P3-37 Seat identity and role instructions:** Let the creating agent choose a relevant icon from the approved seat catalog and a persistent role-specific system-prompt addendum. Keep first-message instructions separate and retain the existing icon fallback for seats without a selection. Show the seat's icon and tone in Inbox. Verify persistence and use on a later turn. (FigCraft thread 128849018897.)
+
 ## 4. What to keep
 
 **Architecture and runtime**
