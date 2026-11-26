@@ -5,7 +5,7 @@ mod presentation;
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{
-    Context, DismissEvent, EventEmitter, InteractiveElement, Render, ScrollHandle,
+    Context, DismissEvent, EventEmitter, FocusHandle, InteractiveElement, Render, ScrollHandle,
     StatefulInteractiveElement, Task, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
@@ -47,6 +47,7 @@ pub(crate) struct SeatTodoView {
     state: TodoPlanLoadState,
     expanded: bool,
     plan_scroll: ScrollHandle,
+    continuation_focus: FocusHandle,
     load_task: Option<Task<()>>,
     attention: SeatAttention,
 }
@@ -61,12 +62,19 @@ impl SeatTodoView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let continuation_focus = cx.focus_handle();
+        cx.on_focus_in(&continuation_focus, window, |view, _, cx| {
+            view.plan_scroll.scroll_to_bottom();
+            cx.notify();
+        })
+        .detach();
         let mut view = Self {
             data,
             target,
             state: TodoPlanLoadState::Loading,
             expanded: false,
             plan_scroll: ScrollHandle::new(),
+            continuation_focus,
             load_task: None,
             attention,
         };
@@ -126,6 +134,7 @@ impl SeatTodoView {
             .items_start()
             .justify_between()
             .h(px(WORK_PLAN_HEADER_HEIGHT))
+            .flex_shrink_0()
             .px(px(spacing::MD))
             .pt(px(WORK_PLAN_HEADER_TOP))
             .border_b_1()
