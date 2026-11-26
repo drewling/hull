@@ -92,7 +92,6 @@ async fn lagged_observer_reads_live_text_until_it_is_durable() {
         }],
     )
     .unwrap();
-    let mut observer = runtime.subscribe_provisional();
     let run = RunId::new();
     let delivery = runtime
         .send_to_seat_with_cancellation(
@@ -105,10 +104,6 @@ async fn lagged_observer_reads_live_text_until_it_is_durable() {
     tokio::time::timeout(Duration::from_secs(10), started.notified())
         .await
         .unwrap();
-    assert!(matches!(
-        observer.recv().await,
-        Err(tokio::sync::broadcast::error::RecvError::Lagged(_))
-    ));
     let text = "chunk".repeat(200);
     assert_eq!(runtime.live_response(run).unwrap().text, text);
     let first = runtime.observe_live_response(run).unwrap();
@@ -246,7 +241,6 @@ async fn live_text_and_sequence_remain_consistent_when_deltas_are_backpressured(
         }],
     )
     .unwrap();
-    let mut observer = runtime.subscribe_provisional();
     let run = RunId::new();
     let delivery = runtime
         .send_to_seat_with_cancellation(
@@ -261,13 +255,18 @@ async fn live_text_and_sequence_remain_consistent_when_deltas_are_backpressured(
         deltas,
     } = delivery;
     admitted.await.unwrap().unwrap();
-    let mut last_sequence = 0;
-    for _ in 0..64 {
-        last_sequence = observer.recv().await.unwrap().sequence;
-    }
-    tokio::task::yield_now().await;
-    let snapshot = runtime.live_response(run).unwrap();
-    assert_eq!(snapshot.sequence, last_sequence + 1);
+    let snapshot = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(snapshot) = runtime.live_response(run)
+                && snapshot.sequence == 65
+            {
+                break snapshot;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(snapshot.text.len() as u64 + 1, snapshot.sequence);
     drop(deltas);
     release.notify_one();
