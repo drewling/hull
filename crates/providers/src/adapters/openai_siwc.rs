@@ -421,7 +421,6 @@ impl OpenAiSiwcSessionManager {
             require_plan_scopes(&scopes)?;
             profile.scopes = scopes.into_iter().collect();
         }
-        require_plan_scopes(&profile.scopes.iter().cloned().collect())?;
         profile.access_token = response.access_token;
         if let Some(refresh_token) = response.refresh_token {
             validate_token_value(&refresh_token)?;
