@@ -1,22 +1,22 @@
 use super::results::{
     Availability, PaletteDiagnosticDetail, PaletteResult, cap_seat_results, visible_results,
 };
-use super::{CommandPalette, PaletteCommandId, PaletteResultId, label_match_ranges};
+use super::{CommandPalette, PaletteResultId};
 use crate::format::truncate_seat_name;
 use crate::hull_row::HullRow;
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, ICON_SIZE, LABEL_SIZE, LIST_ROW_HEIGHT,
-    META_SIZE, spacing,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, LABEL_SIZE, LIST_ROW_HEIGHT, META_SIZE,
+    spacing,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Context, FontWeight, HighlightStyle, InteractiveElement, IntoElement, Keystroke,
-    ParentElement, RenderOnce, Styled, StyledText, Task, WeakEntity, Window, div, px,
+    App, Context, FontWeight, InteractiveElement, IntoElement, Keystroke, ParentElement,
+    RenderOnce, Styled, Task, WeakEntity, Window, div, px,
 };
 use gpui_component::button::Button;
 use gpui_component::kbd::Kbd;
 use gpui_component::list::{ListDelegate, ListState};
-use gpui_component::{Icon, IconName, IndexPath, Selectable, Sizable};
+use gpui_component::{IndexPath, Selectable, Sizable};
 
 /// The list delegate: it owns the filtered results, grouped into list sections. The list owns the
 /// query input and the selection.
@@ -177,23 +177,22 @@ impl ListDelegate for PaletteResults {
         let group = if compact {
             "Actions".to_owned()
         } else {
-            self.result_at(IndexPath::new(0).section(section))?
-                .group
-                .clone()
+            let group = &self.result_at(IndexPath::new(0).section(section))?.group;
+            if group == "Navigation" {
+                "Actions".to_owned()
+            } else {
+                group.clone()
+            }
         };
         Some(
             div()
                 .h(px(CONTROL_HEIGHT_SM))
-                .px(px(if compact {
-                    spacing::MD + spacing::XXS
-                } else {
-                    spacing::XS
-                }))
+                .px(px(spacing::MD + spacing::XXS))
                 .flex()
-                .when(compact, |row| row.items_start().pt(px(spacing::XXXS)))
-                .when(!compact, |row| row.items_center())
+                .items_start()
+                .pt(px(spacing::XXXS))
                 .text_size(px(LABEL_SIZE))
-                .when(compact, |row| row.font_weight(FontWeight::SEMIBOLD))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(cx.hull_theme().text_muted)
                 .child(group),
         )
@@ -215,9 +214,8 @@ impl ListDelegate for PaletteResults {
     ) -> Option<PaletteRow> {
         let result = self.result_at(path)?;
         Some(PaletteRow {
-            row: result_row(path, result, &self.query, &self.palette, cx),
+            row: result_row(path, result, &self.palette, cx),
             selected: false,
-            compact: self.query.trim().is_empty(),
         })
     }
 
@@ -232,10 +230,10 @@ impl ListDelegate for PaletteResults {
             return div().into_any_element();
         }
         div()
-            .h(px(spacing::XL * 3.0 + spacing::XXS))
+            .h(px(spacing::XL * 2.0 + spacing::LG))
             .w_full()
             .px(px(spacing::MD + spacing::XXS))
-            .pt(px(spacing::XL + spacing::XXS))
+            .pt(px(spacing::LG))
             .flex()
             .flex_col()
             .items_center()
@@ -260,7 +258,6 @@ impl ListDelegate for PaletteResults {
 pub(super) struct PaletteRow {
     row: HullRow,
     selected: bool,
-    compact: bool,
 }
 
 impl Selectable for PaletteRow {
@@ -275,29 +272,16 @@ impl Selectable for PaletteRow {
 }
 
 impl RenderOnce for PaletteRow {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let row = self.row.selected(self.selected);
-        if self.compact {
-            div()
-                .w_full()
-                .px(px(spacing::XS))
-                .py(px(spacing::XXXS))
-                .child(row.rounded(px(crate::theme::CONTROL_RADIUS)))
-                .into_any_element()
-        } else if self.selected {
-            row.child(
-                div()
-                    .absolute()
-                    .left(px(0.0))
-                    .top(px(spacing::XS))
-                    .w(px(spacing::XXXS))
-                    .h(px(ICON_SIZE))
-                    .bg(cx.hull_theme().accent),
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        div()
+            .w_full()
+            .px(px(spacing::XS))
+            .py(px(spacing::XXXS))
+            .child(
+                self.row
+                    .selected(self.selected)
+                    .rounded(px(crate::theme::CONTROL_RADIUS)),
             )
-            .into_any_element()
-        } else {
-            row.into_any_element()
-        }
     }
 }
 
@@ -363,18 +347,16 @@ pub(super) fn overflow_line(message: &str, cx: &App) -> impl IntoElement + use<>
 fn result_row(
     path: IndexPath,
     result: &PaletteResult,
-    query: &str,
     palette: &WeakEntity<CommandPalette>,
     cx: &App,
 ) -> HullRow {
     let theme = cx.hull_theme();
-    let compact = query.trim().is_empty();
     let hover_palette = palette.clone();
     let mut row = HullRow::new(("palette-row", path.section * 1000 + path.row))
         .h(px(LIST_ROW_HEIGHT))
         .w_full()
         .flex_shrink_0()
-        .px(px(if compact { spacing::SM } else { spacing::XS }))
+        .px(px(spacing::SM))
         .relative()
         .flex()
         .flex_row()
@@ -387,35 +369,14 @@ fn result_row(
                 .update(cx, |palette, cx| palette.hover(path, window, cx))
                 .ok();
         });
-    if !compact && result.id == PaletteResultId::Command(PaletteCommandId::OpenProject) {
-        row = row.child(
-            Icon::new(IconName::Folder)
-                .size(px(ICON_SIZE))
-                .text_color(theme.text_muted),
-        );
-    }
-    let label = div()
-        .min_w(px(0.0))
-        .overflow_hidden()
-        .text_ellipsis()
-        .child(result_label(result, query, cx));
-    row = row.child(if compact {
-        label.flex_1()
-    } else {
-        label.w(px(150.0)).flex_shrink_0()
-    });
-    if !compact {
-        row = row.child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .text_ellipsis()
-                .child(result.detail.clone()),
-        );
-    }
+    row = row.child(
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .text_ellipsis()
+            .child(result_label(result, cx)),
+    );
     if matches!(&result.id, PaletteResultId::PromptCommandRetry) {
         let retry_palette = palette.clone();
         row.child(
@@ -431,7 +392,6 @@ fn result_row(
                 }),
         )
     } else if let Availability::Unavailable(reason) = &result.availability
-        && result.detail.as_str() != reason.as_str()
         && !matches!(&result.id, PaletteResultId::PromptCommandDiagnostics)
     {
         row.child(
@@ -448,42 +408,21 @@ fn result_row(
         && let Some(shortcut) = &result.shortcut
         && let Ok(stroke) = Keystroke::parse(shortcut)
     {
-        if compact {
-            row.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(Kbd::format(&stroke)),
-            )
-        } else {
-            row.child(Kbd::new(stroke))
-        }
+        row.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(Kbd::format(&stroke)),
+        )
     } else {
         row
     }
 }
 
-fn result_label(result: &PaletteResult, query: &str, cx: &App) -> impl IntoElement + use<> {
+fn result_label(result: &PaletteResult, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     let available = matches!(&result.availability, Availability::Available);
     let visible_label = truncate_seat_name(&result.label, 30);
-    let highlights = if available {
-        label_match_ranges(&visible_label, query)
-            .into_iter()
-            .map(|range| {
-                (
-                    range,
-                    HighlightStyle {
-                        color: Some(theme.accent.into()),
-                        font_weight: Some(FontWeight::SEMIBOLD),
-                        ..Default::default()
-                    },
-                )
-            })
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
     div()
         .flex_1()
         .min_w(px(0.0))
@@ -495,7 +434,7 @@ fn result_label(result: &PaletteResult, query: &str, cx: &App) -> impl IntoEleme
         } else {
             theme.text_faint
         })
-        .child(StyledText::new(visible_label).with_highlights(highlights))
+        .child(visible_label)
 }
 
 pub(super) fn footer(compact: bool, no_results: bool, cx: &App) -> impl IntoElement + use<> {

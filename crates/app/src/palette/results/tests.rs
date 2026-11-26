@@ -173,6 +173,14 @@ fn palette_shows_remapped_and_unbound_shortcuts() {
         Some("secondary-shift-9")
     );
     assert_eq!(shortcut(PaletteCommandId::OpenSettings), None);
+    keymap
+        .set(ActionId::OpenSettings, Some("secondary-shift-8".to_owned()))
+        .unwrap();
+    apply_keymap_shortcuts(&mut results, &keymap);
+    assert!(results.iter().any(|result| {
+        result.id == PaletteResultId::Command(PaletteCommandId::OpenShortcuts)
+            && result.shortcut.is_none()
+    }));
 }
 
 #[test]
