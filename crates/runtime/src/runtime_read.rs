@@ -32,6 +32,36 @@ impl Runtime {
         }
     }
 
+    /// Lists the immediate entries of a user-selected directory.
+    ///
+    /// # Errors
+    /// Returns the project or filesystem error without an entry limit.
+    pub async fn list_user_directory(
+        &self,
+        project: Option<ProjectId>,
+        path: std::path::PathBuf,
+    ) -> Result<Vec<(std::path::PathBuf, bool)>, RuntimeError> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        self.blocking_call(move || {
+            let entries = std::fs::read_dir(path).and_then(|entries| {
+                entries
+                    .map(|entry| {
+                        let entry = entry?;
+                        let path = entry.path();
+                        let is_directory = match std::fs::metadata(&path) {
+                            Ok(metadata) => metadata.is_dir(),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                            Err(error) => return Err(error),
+                        };
+                        Ok((path, is_directory))
+                    })
+                    .collect()
+            });
+            entries.map_err(RuntimeError::UserFileRead)
+        })
+        .await
+    }
+
     /// Reads a local file after the user has confirmed the resolved path.
     ///
     /// # Errors

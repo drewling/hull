@@ -183,6 +183,26 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) async fn list_user_directory(
+        &self,
+        project: Option<ProjectId>,
+        path: PathBuf,
+    ) -> Result<Vec<(PathBuf, bool)>, String> {
+        let path = self.resolve_user_file_path(project, path).await?;
+        let Some(label) = path.to_str() else {
+            return Err("Invalid file path".to_owned());
+        };
+        if crate::transcript::without_control_and_bidi(label) != label {
+            return Err("Invalid file path".to_owned());
+        }
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.list_user_directory(None, path).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) async fn read_user_confirmed_file(&self, path: PathBuf) -> Result<Vec<u8>, String> {
         let runtime = self.runtime.clone();
         self.executor
