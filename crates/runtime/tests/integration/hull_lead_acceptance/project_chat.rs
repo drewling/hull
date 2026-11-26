@@ -117,9 +117,8 @@ async fn reviewed_turn_limit_stop_waits_for_a_new_user_turn_without_replaying_to
     );
     assert!(
         garden
-            .runtime
+            .store
             .wake_history(garden.project, 10)
-            .await
             .unwrap()
             .is_empty(),
         "acknowledging a stop must not create a future or terminal wake"
