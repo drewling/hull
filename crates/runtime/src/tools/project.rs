@@ -182,7 +182,7 @@ impl ToolRegistration {
 
     /// Registers a patch-application tool bound to one project root.
     #[must_use]
-    pub fn project_apply_patch(project: ProjectId, root: impl Into<PathBuf>) -> Self {
+    pub fn project_apply_patch(project: ProjectId, _root: impl Into<PathBuf>) -> Self {
         let schema = schema(
             "project.apply_patch",
             serde_json::json!({
@@ -193,13 +193,7 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::ProjectApplyPatch {
-                project,
-                root: root.into(),
-            },
-            schema,
-        }
+        Self::new(std::sync::Arc::new(super::PatchTool { project, schema }))
     }
 
     /// Registers seat creation and its first instructions.

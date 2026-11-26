@@ -1,10 +1,6 @@
 use super::{RuntimeError, ToolBackend, ToolCall, validate_project_shell_arguments};
 use hull_core::RunContext;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Backend-specific argument validation is kept in one exhaustive guard before tool dispatch."
-)]
 pub(super) fn validate_tool_backend(
     backend: &ToolBackend,
     context: &RunContext,
@@ -40,20 +36,6 @@ pub(super) fn validate_tool_backend(
         | ToolBackend::ProjectCreateMission { project }
         | ToolBackend::ProjectCreateSlice { project } => {
             if scoped(*project) {
-                Ok(())
-            } else {
-                Err(RuntimeError::InvalidToolArguments)
-            }
-        }
-        ToolBackend::ProjectApplyPatch { project, root } => {
-            if scoped(*project)
-                && root.is_dir()
-                && call
-                    .arguments()
-                    .get("patch")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some()
-            {
                 Ok(())
             } else {
                 Err(RuntimeError::InvalidToolArguments)
