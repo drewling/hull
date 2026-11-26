@@ -13,6 +13,9 @@ use gpui_component::{
 use gpui_kit::assets::IconName;
 
 use super::SeatView;
+
+#[cfg(test)]
+mod tests;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, FILE_VIEWER_HEADER_HEIGHT, FILE_VIEWER_WIDTH, ICON_SIZE,
     META_SIZE, spacing,
