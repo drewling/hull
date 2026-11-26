@@ -174,7 +174,6 @@ pub(in crate::routines_view) fn last_run_display(
 pub(in crate::routines_view) fn render_last_run(
     last_run: Option<hull_core::RoutineLastRun>,
     routine_id: RoutineId,
-    compact: bool,
     queued: bool,
     one_off: bool,
     cx: &gpui::App,
@@ -199,16 +198,34 @@ pub(in crate::routines_view) fn render_last_run(
     };
     let mut element = div()
         .id(format!("routine-last-run-{routine_id}"))
-        .when(compact, gpui::Styled::w_full)
-        .when(!compact, gpui::Styled::w_auto)
-        .flex_shrink_0()
+        .w_full()
+        .min_w_0()
         .flex()
-        .when(compact, |element| {
-            element.items_center().gap(px(spacing::SM))
+        .flex_wrap()
+        .items_center()
+        .gap(px(spacing::XXS + spacing::XXXS));
+    let icon = if queued {
+        None
+    } else {
+        last_run.map(|run| match run.state {
+            hull_core::RoutineLastRunState::Ok => gpui_kit::assets::IconName::CircleCheck,
+            hull_core::RoutineLastRunState::Failed => gpui_kit::assets::IconName::CircleX,
         })
-        .when(!compact, |element| {
-            element.flex_col().gap(px(spacing::XXXS))
-        });
+    };
+    element = element.child(
+        div()
+            .size(px(crate::theme::INLINE_ICON_SIZE))
+            .flex_shrink_0()
+            .children(icon.map(|icon| {
+                gpui_component::Icon::new(icon)
+                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                    .text_color(if failed {
+                        theme.status_error
+                    } else {
+                        theme.text_muted
+                    })
+            })),
+    );
     if let Some(run_label) = run_label {
         element = element.child(
             div()
@@ -217,7 +234,7 @@ pub(in crate::routines_view) fn render_last_run(
                 .child(run_label),
         );
     }
-    if compact && run_label.is_some() {
+    if run_label.is_some() {
         element = element.child(
             div()
                 .text_size(px(META_SIZE))
