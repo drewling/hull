@@ -14,8 +14,8 @@ mod route_management;
 mod rows;
 
 use completion::{reconnect_completion, sign_in_error_completion};
+use model_page::render_connection_list;
 use route_management::RouteManagement;
-use rows::render_connection_list;
 
 use super::{SettingsEvent, SettingsView};
 use crate::{
@@ -38,8 +38,8 @@ pub(super) struct ProviderProfiles {
     default_retry: Option<hull_runtime::RouteId>,
     default_saving: bool,
     default_task: Option<Task<()>>,
-    model_page: Option<model_page::ModelPage>,
-    model_save_retry: Option<(hull_runtime::RouteId, Vec<String>)>,
+    model_page: Option<hull_runtime::RouteId>,
+    model_drafts: HashMap<hull_runtime::RouteId, model_page::ModelPage>,
 }
 
 struct ProviderProfileRow {
@@ -105,6 +105,12 @@ impl ProviderProfiles {
         data: Option<RuntimeHostData>,
         cx: &mut Context<SettingsView>,
     ) {
+        if self.data.as_ref().and_then(|data| data.data_dir())
+            != data.as_ref().and_then(|data| data.data_dir())
+        {
+            self.model_page = None;
+            self.model_drafts.clear();
+        }
         self.data.clone_from(&data);
         self.load_error = false;
         let Some(data) = data else {
@@ -379,22 +385,18 @@ impl ProviderProfiles {
         runtime_starting: bool,
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
-        if let Some(page) = &self.model_page {
-            return div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .children(self.render_model_save_error(cx))
-                .child(page.render(cx))
-                .into_any_element();
-        }
         let theme = cx.hull_theme();
         let add_provider = self.route_management.render_add_dialog(cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
         let has_route = routes.iter().any(|route| {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
         });
-        let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
+        let mut content = div()
+            .w_full()
+            .mt(-px(spacing::MD))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM));
 
         if self.data.is_none() {
             content = content.child(Self::render_runtime_unavailable(runtime_starting, cx));
@@ -424,9 +426,8 @@ impl ProviderProfiles {
                 );
             }
             content = content.child(self.render_default_model(cx));
-            content = content.children(self.render_model_save_error(cx));
             if !self.rows.is_empty() || has_route {
-                content = content.child(render_connection_list(&self.rows, routes, cx));
+                content = content.child(render_connection_list(self, routes, cx));
             } else if self.route_management.is_loaded() {
                 content = content.child(
                     div()
@@ -445,23 +446,6 @@ impl ProviderProfiles {
             cx,
         )
         .into_any_element()
-    }
-
-    fn render_model_save_error(&self, cx: &mut Context<SettingsView>) -> Option<gpui::AnyElement> {
-        self.model_save_retry.as_ref().map(|_| {
-            crate::components::error_state(
-                "provider-model-save-retry",
-                "Couldn’t save model selection.",
-                false,
-                cx.listener(|view, _, _, cx| {
-                    if let Some((route, models)) = view.provider_profiles.model_save_retry.clone() {
-                        view.provider_profiles.submit_model_save(route, models, cx);
-                    }
-                }),
-                cx,
-            )
-            .into_any_element()
-        })
     }
 
     fn observe_row(&mut self, index: usize, cx: &mut Context<SettingsView>) {
