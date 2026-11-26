@@ -128,19 +128,16 @@ struct Candidate {
 
 fn append_skill_diagnostics(skills: &SkillRegistry, diagnostics: &mut Vec<CommandDiagnostic>) {
     for diagnostic in skills.diagnostics() {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: diagnostic.source.clone(),
-                message: format!("skill shortcut: {}", diagnostic.message),
-                kind: match diagnostic.kind {
-                    SkillDiagnosticKind::Definition => CommandDiagnosticKind::Definition,
-                    SkillDiagnosticKind::IncompleteDiscovery => {
-                        CommandDiagnosticKind::IncompleteDiscovery
-                    }
-                },
+        diagnostics.push(CommandDiagnostic {
+            source: diagnostic.source.clone(),
+            message: format!("skill shortcut: {}", diagnostic.message),
+            kind: match diagnostic.kind {
+                SkillDiagnosticKind::Definition => CommandDiagnosticKind::Definition,
+                SkillDiagnosticKind::IncompleteDiscovery => {
+                    CommandDiagnosticKind::IncompleteDiscovery
+                }
             },
-        );
+        });
     }
 }
 
@@ -166,16 +163,13 @@ fn merge_skill_entries(
         if let Some(winner) = chosen.get_mut(&name) {
             if let Some(source) = skill_entry.source {
                 winner.shadowed_sources.push(source.clone());
-                push_diagnostic(
-                    diagnostics,
-                    CommandDiagnostic {
-                        source,
-                        message: format!(
-                            "skill shortcut `/{name}` is shadowed by a higher-priority command"
-                        ),
-                        kind: CommandDiagnosticKind::Definition,
-                    },
-                );
+                diagnostics.push(CommandDiagnostic {
+                    source,
+                    message: format!(
+                        "skill shortcut `/{name}` is shadowed by a higher-priority command"
+                    ),
+                    kind: CommandDiagnosticKind::Definition,
+                });
             }
         } else {
             chosen.insert(name, skill_entry);
@@ -230,29 +224,21 @@ impl CommandRegistry {
                 if winner.kind == CommandKind::BuiltIn {
                     if let Some(source) = candidate.entry.source {
                         winner.shadowed_sources.push(source.clone());
-                        push_diagnostic(
-                            &mut diagnostics,
-                            CommandDiagnostic {
-                                source,
-                                message: format!(
-                                    "custom command `/{name}` is shadowed by a built-in"
-                                ),
-                                kind: CommandDiagnosticKind::Definition,
-                            },
-                        );
+                        diagnostics.push(CommandDiagnostic {
+                            source,
+                            message: format!("custom command `/{name}` is shadowed by a built-in"),
+                            kind: CommandDiagnosticKind::Definition,
+                        });
                     }
                 } else if let Some(source) = candidate.entry.source {
                     winner.shadowed_sources.push(source.clone());
-                    push_diagnostic(
-                        &mut diagnostics,
-                        CommandDiagnostic {
-                            source,
-                            message: format!(
-                                "duplicate command `/{name}` is shadowed by a higher-priority source"
-                            ),
-                            kind: CommandDiagnosticKind::Definition,
-                        },
-                    );
+                    diagnostics.push(CommandDiagnostic {
+                        source,
+                        message: format!(
+                            "duplicate command `/{name}` is shadowed by a higher-priority source"
+                        ),
+                        kind: CommandDiagnosticKind::Definition,
+                    });
                 }
             } else {
                 chosen.insert(name, candidate.entry);
@@ -556,10 +542,6 @@ fn discover_candidates(
     (candidates, truncated)
 }
 
-fn push_diagnostic(diagnostics: &mut Vec<CommandDiagnostic>, diagnostic: CommandDiagnostic) {
-    diagnostics.push(diagnostic);
-}
-
 fn discover_directory(
     directory: &Path,
     source_label: &str,
@@ -572,14 +554,11 @@ fn discover_directory(
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
         Err(error) => {
-            push_diagnostic(
-                diagnostics,
-                CommandDiagnostic {
-                    source: directory.to_path_buf(),
-                    message: format!("{source_label} command directory could not be read"),
-                    kind: CommandDiagnosticKind::IncompleteDiscovery,
-                },
-            );
+            diagnostics.push(CommandDiagnostic {
+                source: directory.to_path_buf(),
+                message: format!("{source_label} command directory could not be read"),
+                kind: CommandDiagnosticKind::IncompleteDiscovery,
+            });
             // A path that is definitively a file cannot contain higher-priority commands, so
             // continue to later directories. Permission and other ambiguous failures must stop
             // lower-priority scanning to avoid letting an unseen command lose precedence.
@@ -597,18 +576,14 @@ fn discover_directory(
     }
     let reached_scan_limit = entries.next().is_some();
     if had_entry_error {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: directory.to_path_buf(),
-                message: format!("one or more entries in {source_label} could not be read"),
-                kind: CommandDiagnosticKind::IncompleteDiscovery,
-            },
-        );
+        diagnostics.push(CommandDiagnostic {
+            source: directory.to_path_buf(),
+            message: format!("one or more entries in {source_label} could not be read"),
+            kind: CommandDiagnosticKind::IncompleteDiscovery,
+        });
     }
     if reached_scan_limit {
-        push_diagnostic(
-            diagnostics,
+        diagnostics.push(
             CommandDiagnostic {
                 source: directory.to_path_buf(),
                 message: format!(
@@ -637,27 +612,20 @@ fn add_command_candidate(
         return;
     }
     let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: path.to_path_buf(),
-                message: "command filename is not valid UTF-8".to_owned(),
-                kind: CommandDiagnosticKind::Definition,
-            },
-        );
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: "command filename is not valid UTF-8".to_owned(),
+            kind: CommandDiagnosticKind::Definition,
+        });
         return;
     };
     if !valid_name(name) {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: path.to_path_buf(),
-                message:
-                    "command filename must use lowercase letters, digits, hyphens or underscores"
-                        .to_owned(),
-                kind: CommandDiagnosticKind::Definition,
-            },
-        );
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: "command filename must use lowercase letters, digits, hyphens or underscores"
+                .to_owned(),
+            kind: CommandDiagnosticKind::Definition,
+        });
         return;
     }
     let description = command_description(path, source_label, diagnostics);
@@ -681,48 +649,36 @@ fn command_description(
 ) -> String {
     let fallback = String::new();
     let Ok(metadata) = fs::symlink_metadata(path) else {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: path.to_path_buf(),
-                message: format!("command metadata in {source_label} could not be read"),
-                kind: CommandDiagnosticKind::IncompleteDiscovery,
-            },
-        );
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: format!("command metadata in {source_label} could not be read"),
+            kind: CommandDiagnosticKind::IncompleteDiscovery,
+        });
         return fallback;
     };
     if !metadata.file_type().is_file() {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: path.to_path_buf(),
-                message: "command must be a regular file".to_owned(),
-                kind: CommandDiagnosticKind::Definition,
-            },
-        );
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: "command must be a regular file".to_owned(),
+            kind: CommandDiagnosticKind::Definition,
+        });
         return fallback;
     }
     let Ok(mut file) = File::open(path) else {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: path.to_path_buf(),
-                message: format!("command metadata in {source_label} could not be read"),
-                kind: CommandDiagnosticKind::IncompleteDiscovery,
-            },
-        );
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: format!("command metadata in {source_label} could not be read"),
+            kind: CommandDiagnosticKind::IncompleteDiscovery,
+        });
         return fallback;
     };
     let mut text = String::new();
     if file.read_to_string(&mut text).is_err() {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: path.to_path_buf(),
-                message: format!("command metadata in {source_label} could not be read"),
-                kind: CommandDiagnosticKind::IncompleteDiscovery,
-            },
-        );
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: format!("command metadata in {source_label} could not be read"),
+            kind: CommandDiagnosticKind::IncompleteDiscovery,
+        });
         return fallback;
     }
     parse_command_description(&text, fallback, path, diagnostics)
@@ -758,15 +714,12 @@ fn parse_command_description(
         return parsed_description.unwrap_or(fallback);
     }
     if has_description_field {
-        push_diagnostic(
-            diagnostics,
-            CommandDiagnostic {
-                source: path.to_path_buf(),
-                message: "command frontmatter has an opening delimiter without a closing delimiter"
-                    .to_owned(),
-                kind: CommandDiagnosticKind::Definition,
-            },
-        );
+        diagnostics.push(CommandDiagnostic {
+            source: path.to_path_buf(),
+            message: "command frontmatter has an opening delimiter without a closing delimiter"
+                .to_owned(),
+            kind: CommandDiagnosticKind::Definition,
+        });
     }
     fallback
 }
