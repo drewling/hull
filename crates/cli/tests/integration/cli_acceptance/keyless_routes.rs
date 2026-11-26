@@ -175,6 +175,61 @@ async fn work_create_runs_with_explicit_keyless_route() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn killed_in_flight_pipe_run_reopens_interrupted_without_replay() {
+    let (root, _, _, _, _) = fixture().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    configured(&root, &endpoint, None);
+    let home = root.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_hull"))
+        .args(["-p", "Hold this request"])
+        .current_dir(root.path().join("project"))
+        .env("HULL_DATA_DIR", root.path().join("data"))
+        .env(
+            "HULL_KEYCHAIN_SERVICE_SUFFIX",
+            root.path().file_name().unwrap(),
+        )
+        .env("HOME", home)
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .env("no_proxy", "127.0.0.1,localhost")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
+        .await
+        .expect("provider request started")
+        .unwrap();
+    let mut byte = [0];
+    socket.read_exact(&mut byte).await.unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("data/hull.sqlite")).unwrap();
+    let (run, project): (String, Option<String>) = connection
+        .query_row(
+            "SELECT id, project_id FROM runs WHERE state='running'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    drop(connection);
+    child.kill().await.unwrap();
+    child.wait().await.unwrap();
+    drop(socket);
+
+    let (runtime, _) = cli::open_runtime(&root.path().join("data")).await.unwrap();
+    let run = hull_core::RunId::from_uuid(uuid::Uuid::parse_str(&run).unwrap());
+    let project = project.map(|id| ProjectId::from_uuid(uuid::Uuid::parse_str(&id).unwrap()));
+    let record = runtime.run_record(project, run).await.unwrap().unwrap();
+    assert_eq!(record.state, hull_core::RunState::Interrupted);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .is_err(),
+        "reopen must not replay the provider request"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn configured_missing_environment_key_never_sends_pipe_request() {
     let (root, _, _, endpoint, mut received) = fixture().await;
     configured(&root, &endpoint, Some("HULL_TEST_MISSING_KEY_FOR_ROUTE"));
