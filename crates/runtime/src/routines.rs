@@ -203,7 +203,6 @@ fn prepare_scheduled_input(
     Some(AdmitScheduledOccurrenceInput {
         expected_due,
         following_due,
-        scheduled_at: now,
         occurrence,
         history,
     })

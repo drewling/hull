@@ -92,7 +92,6 @@ pub struct RunRoutineNowInput {
 pub struct AdmitScheduledOccurrenceInput {
     pub expected_due: NextDue,
     pub following_due: Option<NextDue>,
-    pub scheduled_at: Timestamp,
     pub occurrence: Occurrence,
     /// Bounded missed-key history committed with the admitted or catch-up anchor occurrence.
     pub history: Vec<Occurrence>,
