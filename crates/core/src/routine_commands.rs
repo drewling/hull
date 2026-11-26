@@ -82,12 +82,6 @@ pub struct RoutineSchedulerPage {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RunRoutineNowInput {
-    pub occurrence: Occurrence,
-    pub title: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AdmitScheduledOccurrenceInput {
     pub expected_due: NextDue,
     pub following_due: Option<NextDue>,

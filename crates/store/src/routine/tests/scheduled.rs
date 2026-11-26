@@ -5,7 +5,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     let fixture = fixture();
     let due = fixture
         .store
-        .routine_with_project(fixture.input.occurrence.routine)
+        .routine_with_project(fixture.input.routine)
         .unwrap()
         .unwrap()
         .1
@@ -16,7 +16,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     let occurrence = Occurrence {
         id: OccurrenceId::new(),
         key: OccurrenceKey::Scheduled(due.nominal.clone()),
-        routine: fixture.input.occurrence.routine,
+        routine: fixture.input.routine,
         routine_revision: RoutineRevision::FIRST,
         timing: OccurrenceTiming::Scheduled {
             resolution: hull_core::OccurrenceResolution::Resolved {
@@ -99,7 +99,7 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
     let active = fixture.run_now(fixture.input.clone()).unwrap();
     let due = fixture
         .store
-        .routine_with_project(fixture.input.occurrence.routine)
+        .routine_with_project(fixture.input.routine)
         .unwrap()
         .unwrap()
         .1
@@ -113,7 +113,7 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
         occurrence: Occurrence {
             id: OccurrenceId::new(),
             key: OccurrenceKey::Scheduled(due.nominal),
-            routine: fixture.input.occurrence.routine,
+            routine: fixture.input.routine,
             routine_revision: RoutineRevision::FIRST,
             timing: OccurrenceTiming::Scheduled {
                 resolution: hull_core::OccurrenceResolution::Resolved {
@@ -156,7 +156,7 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
             &fixture.store,
             "routine_occurrences",
             "routine_id",
-            &fixture.input.occurrence.routine.to_string(),
+            &fixture.input.routine.to_string(),
         ),
         2
     );
@@ -168,7 +168,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
     let (run_now, run, seat) = start_routine_run(&fixture);
     let routine = fixture
         .store
-        .routine_with_project(fixture.input.occurrence.routine)
+        .routine_with_project(fixture.input.routine)
         .unwrap()
         .unwrap()
         .1;
@@ -185,7 +185,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
 
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
-    let stored_run_now = persisted_occurrence(&reopened, fixture.input.occurrence.id);
+    let stored_run_now = persisted_occurrence(&reopened, fixture.input.id);
     assert_eq!(stored_run_now.run, Some(run));
     assert_eq!(
         stored_run_now.disposition,
@@ -214,7 +214,7 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
             &reopened,
             "routine_occurrences",
             "routine_id",
-            &fixture.input.occurrence.routine.to_string(),
+            &fixture.input.routine.to_string(),
         ),
         2
     );
@@ -229,7 +229,7 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
         let fixture = fixture();
         let project = fixture
             .store
-            .routine_with_project(fixture.input.occurrence.routine)
+            .routine_with_project(fixture.input.routine)
             .unwrap()
             .unwrap()
             .0;
@@ -238,7 +238,7 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
             .store
             .finish_run(run, run_state, seat, None)
             .unwrap();
-        let stored_run_now = persisted_occurrence(&fixture.store, fixture.input.occurrence.id);
+        let stored_run_now = persisted_occurrence(&fixture.store, fixture.input.id);
         assert_eq!(stored_run_now.run, Some(run));
         assert_eq!(stored_run_now.disposition, expected);
         let listed = fixture.store.list_routines(project, 0, 1).unwrap();
@@ -246,7 +246,7 @@ fn completed_and_cancelled_runs_keep_distinct_occurrence_outcomes() {
             listed.routines[0].last_run,
             Some(RoutineLastRun {
                 project,
-                routine: fixture.input.occurrence.routine,
+                routine: fixture.input.routine,
                 occurrence: stored_run_now.id,
                 task: stored_run_now.task.unwrap(),
                 state: if run_state == RunState::Completed {

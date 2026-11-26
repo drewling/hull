@@ -1,7 +1,7 @@
 use crate::{Runtime, RuntimeError, WorkExecutionInputV1};
 use hull_core::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
-    EditRoutineInput, RoutineListItem, RoutineListPage, RunRoutineNowInput, SetRoutinePausedInput,
+    EditRoutineInput, RoutineListItem, RoutineListPage, SetRoutinePausedInput,
 };
 use hull_core::{
     ArtifactRef, ContentBlock, ContentHash, Message, MessageId, NextDue,
@@ -541,22 +541,20 @@ impl Runtime {
     /// Runtime is shutting down, or Store rejects the command.
     pub async fn run_routine_now(
         &self,
-        input: RunRoutineNowInput,
+        occurrence: Occurrence,
     ) -> Result<Occurrence, RuntimeError> {
         let _operation = self.begin_public_operation()?;
         let (project, item) = self
             .store_call({
-                let routine = input.occurrence.routine;
+                let routine = occurrence.routine;
                 move |store| store.routine_with_project(routine)
             })
             .await?
             .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
-        if item.definition.revision != input.occurrence.routine_revision
-            || item.deleted_at.is_some()
-        {
+        if item.definition.revision != occurrence.routine_revision || item.deleted_at.is_some() {
             let outcome = self
                 .with_routine_admission(project, move |store, project| {
-                    store.run_routine_now(input, project)
+                    store.run_routine_now(occurrence, project)
                 })
                 .await?;
             return Ok(outcome);
@@ -565,7 +563,7 @@ impl Runtime {
             .await?;
         let outcome = self
             .with_routine_admission(project, move |store, project| {
-                store.run_routine_now(input, project)
+                store.run_routine_now(occurrence, project)
             })
             .await?;
         Ok(outcome)
