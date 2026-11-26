@@ -153,6 +153,84 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 }
 
 #[gpui::test]
+async fn failed_model_save_remains_retryable_after_opening_another_provider(
+    test_cx: &mut TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let route_path = hull_runtime::host_provider_routes_path(root.path());
+    let config = r#"{"default_route":"a","routes":[{"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","model":"model-a"},{"id":"a2","provider_id":"local-a2","provider":"chat_completions","preset":"lmstudio","credential_route":"a","model":"model-a2"},{"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","model":"model-b"},{"id":"b2","provider_id":"local-b2","provider":"chat_completions","preset":"lmstudio","credential_route":"b","model":"model-b2"}]}"#;
+    std::fs::write(&route_path, config).unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Model A2");
+    std::fs::remove_file(&route_path).unwrap();
+    click_label(&mut window, "Save");
+    click_label(&mut window, "Back to providers");
+    click_label(&mut window, "Manage OpenAI-compatible 3 models");
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "first provider save fails",
+        |view| view.provider_profiles.model_save_retry.is_some(),
+    )
+    .await;
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Retry")
+    );
+    std::fs::write(&route_path, config).unwrap();
+    click_label(&mut window, "Model B2");
+    click_label(&mut window, "Save");
+    wait_for_route_management_state(&mut window, &settings, "second provider saves", |view| {
+        view.provider_profiles
+            .data
+            .as_ref()
+            .and_then(|data| data.current_route_settings().ok())
+            .is_some_and(|settings| {
+                settings
+                    .route_summaries
+                    .iter()
+                    .any(|route| route.id.as_str() == "b2" && !route.enabled)
+            })
+    })
+    .await;
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Retry")
+    );
+    click_label(&mut window, "Retry");
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "first provider retry succeeds",
+        |view| view.provider_profiles.model_save_retry.is_none(),
+    )
+    .await;
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&route_path).unwrap()).unwrap();
+    let routes = saved["routes"].as_array().unwrap();
+    assert_eq!(
+        routes.iter().find(|route| route["id"] == "a2").unwrap()["enabled"],
+        false
+    );
+    assert_eq!(
+        routes.iter().find(|route| route["id"] == "b2").unwrap()["enabled"],
+        false
+    );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestAppContext) {
     let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
     let before = route_snapshot(&settings, &mut window);

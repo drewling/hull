@@ -26,7 +26,6 @@ pub(super) struct ModelPage {
     search: Entity<InputState>,
     pub(super) loading: bool,
     load_error: bool,
-    pub(super) save_error: bool,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
 }
@@ -84,7 +83,6 @@ impl ProviderProfiles {
             search,
             loading: false,
             load_error: false,
-            save_error: false,
             cancellation: CancellationToken::new(),
             task: None,
         });
@@ -139,7 +137,6 @@ impl ProviderProfiles {
         let Some(page) = self.model_page.as_mut() else {
             return;
         };
-        page.save_error = false;
         let route = page.route.clone();
         let mut models: Vec<_> = page.selected.iter().cloned().collect();
         models.sort();
@@ -155,23 +152,22 @@ impl ProviderProfiles {
         let Some(data) = self.data.clone() else {
             return;
         };
-        self.model_save_retry = None;
         cx.spawn(async move |this, cx| {
             let result = data
                 .save_provider_models(route.clone(), models.clone())
                 .await;
             this.update(cx, |view, cx| {
                 let profiles = &mut view.provider_profiles;
-                if let Some(page) = profiles
-                    .model_page
-                    .as_mut()
-                    .filter(|page| page.route == route)
-                {
-                    page.save_error = result.is_err();
-                } else if result.is_err() {
+                if result.is_err() {
                     profiles.model_save_retry = Some((route, models));
-                }
-                if result.is_ok() {
+                } else {
+                    if profiles.model_save_retry.as_ref().is_some_and(
+                        |(failed_route, failed_models)| {
+                            failed_route == &route && failed_models == &models
+                        },
+                    ) {
+                        profiles.model_save_retry = None;
+                    }
                     cx.emit(SettingsEvent::ProviderChanged);
                 }
                 cx.notify();
@@ -326,15 +322,6 @@ impl ModelPage {
                     .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
                     .on_click(cx.listener(|view, _, _, cx| view.provider_profiles.save_models(cx))),
             );
-        if self.save_error {
-            page = page.child(crate::components::error_state(
-                "provider-model-save-retry",
-                "Couldn’t save model selection.",
-                false,
-                cx.listener(|view, _, _, cx| view.provider_profiles.save_models(cx)),
-                cx,
-            ));
-        }
         page.into_any_element()
     }
 }
