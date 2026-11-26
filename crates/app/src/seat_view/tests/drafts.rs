@@ -5,17 +5,20 @@ fn palette_command_preserves_draft_without_sending(test_cx: &mut gpui::TestAppCo
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite")).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
+    let environment = executor.block_on(crate::runtime_data::test_support::test_shell_environment(
+        directory.path(),
+    ));
+    let runtime = executor
+        .block_on(hull_runtime::open_project_free_host_runtime(
+            directory.path(),
+            environment,
+        ))
+        .unwrap()
+        .runtime;
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
     let target = SeatViewTarget {
