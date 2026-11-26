@@ -449,50 +449,45 @@ impl Runtime {
         };
         let mut tool_execution_context = execution_context.clone();
         tool_execution_context.project_root = Some(project_root.clone());
-        let outcome = if cancellation.is_cancelled() && !is_mcp {
-            ToolOutcome::Cancelled
-        } else if let ToolBackend::Mcp {
-            session,
-            catalog_revision,
-            ..
-        } = &registration.backend
-        {
-            let activity_registry = self.inner.tool_activity.clone();
-            let activity_run = context.run;
-            let activity_call = call.id();
-            let deadline = Timestamp::now()
-                .as_utc()
-                .checked_add(jiff::SignedDuration::from_secs(30))
-                .ok()
-                .and_then(Timestamp::from_utc)
-                .ok_or(RuntimeError::McpCallRejected)?;
-            let request = McpCall::new(
-                context.clone(),
-                call.clone(),
-                catalog_revision.clone(),
-                registration.schema().schema_hash.clone(),
-                deadline,
-            );
-            mcp::invoke_mcp_tool(&request, session, cancellation, move || {
-                activity_registry.begin(activity_run, attempt, activity_call, None)
-            })
-            .await?
-        } else {
-            match &registration.backend {
-                ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => {
-                    invoke_runtime_tool(
-                        tool.as_ref(),
-                        tool_execution_context,
-                        call.clone(),
-                        cancellation,
-                        native_search,
-                    )
-                    .await
-                }
-                _ => ToolOutcome::Error {
-                    code: "tool_backend_unavailable".into(),
-                    message: "registered tool backend could not be invoked".into(),
-                },
+        let outcome = match &registration.backend {
+            ToolBackend::Mcp {
+                session,
+                catalog_revision,
+                ..
+            } => {
+                let activity_registry = self.inner.tool_activity.clone();
+                let activity_run = context.run;
+                let activity_call = call.id();
+                let deadline = Timestamp::now()
+                    .as_utc()
+                    .checked_add(jiff::SignedDuration::from_secs(30))
+                    .ok()
+                    .and_then(Timestamp::from_utc)
+                    .ok_or(RuntimeError::McpCallRejected)?;
+                let request = McpCall::new(
+                    context.clone(),
+                    call.clone(),
+                    catalog_revision.clone(),
+                    registration.schema().schema_hash.clone(),
+                    deadline,
+                );
+                mcp::invoke_mcp_tool(&request, session, cancellation, move || {
+                    activity_registry.begin(activity_run, attempt, activity_call, None)
+                })
+                .await?
+            }
+            ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_) if cancellation.is_cancelled() => {
+                ToolOutcome::Cancelled
+            }
+            ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => {
+                invoke_runtime_tool(
+                    tool.as_ref(),
+                    tool_execution_context,
+                    call.clone(),
+                    cancellation,
+                    native_search,
+                )
+                .await
             }
         };
         drop(activity_guard);
