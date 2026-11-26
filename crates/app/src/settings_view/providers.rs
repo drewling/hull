@@ -386,6 +386,7 @@ impl ProviderProfiles {
                 .placement(gpui::Anchor::BottomRight)
                 .w(px(crate::theme::ERROR_TOAST_WIDTH))
                 .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+                .px(px(spacing::XS))
                 .bg(cx.hull_theme().bg)
                 .content(|_, _, _| {
                     use gpui_kit::TestSupportExt as _;
@@ -394,6 +395,7 @@ impl ProviderProfiles {
                         .role(gpui::Role::Status)
                         .aria_label("Couldn’t change the default model.")
                         .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::NORMAL)
                         .child("Couldn’t change the default model.")
                         .test_support()
                         .into_any_element()
