@@ -30,6 +30,7 @@ impl Render for AwayView {
                         .w_full()
                         .max_w(px(CHAT_COLUMN_MAX_WIDTH))
                         .px(px(spacing::XXS))
+                        .pr(px(spacing::SM))
                         .py(px(spacing::XL + spacing::XS - spacing::XXXS))
                         .child(content),
                 ),
@@ -125,6 +126,7 @@ impl AwayView {
                 div()
                     .flex()
                     .flex_col()
+                    .gap(px(spacing::XS))
                     .child(
                         div()
                             .px(px(spacing::SM))
