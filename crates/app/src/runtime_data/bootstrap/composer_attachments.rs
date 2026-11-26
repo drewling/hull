@@ -14,8 +14,8 @@ pub(crate) struct PendingAttachment {
 
 #[derive(Clone, Eq, PartialEq)]
 pub(crate) enum AttachmentContent {
-    Text(String),
     Image { media_type: String, bytes: Vec<u8> },
+    File(Vec<u8>),
 }
 
 impl fmt::Debug for PendingAttachment {
@@ -25,8 +25,9 @@ impl fmt::Debug for PendingAttachment {
             .field(
                 "content_bytes",
                 &match &self.contents {
-                    AttachmentContent::Text(text) => text.len(),
-                    AttachmentContent::Image { bytes, .. } => bytes.len(),
+                    AttachmentContent::Image { bytes, .. } | AttachmentContent::File(bytes) => {
+                        bytes.len()
+                    }
                 },
             )
             .finish()
@@ -105,15 +106,15 @@ mod tests {
         let other_target = (Some(ProjectId::new()), SeatId::new());
         let first = Arc::new(PendingAttachment {
             display_name: "first.txt".to_owned(),
-            contents: AttachmentContent::Text("first".to_owned()),
+            contents: AttachmentContent::File(b"first".to_vec()),
         });
         let replacement = Arc::new(PendingAttachment {
             display_name: "replacement.txt".to_owned(),
-            contents: AttachmentContent::Text("replacement".to_owned()),
+            contents: AttachmentContent::File(b"replacement".to_vec()),
         });
         let other = Arc::new(PendingAttachment {
             display_name: "other.txt".to_owned(),
-            contents: AttachmentContent::Text("other".to_owned()),
+            contents: AttachmentContent::File(b"other".to_vec()),
         });
 
         drafts.set(first_target.0, first_target.1, first.clone());
