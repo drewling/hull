@@ -329,7 +329,7 @@ impl SettingsView {
                 |skills| skills.clone().into_any_element(),
             ),
             SettingsPage::Mcp => self.mcp.clone().into_any_element(),
-            SettingsPage::Tools => self.render_tools(cx),
+            SettingsPage::Tools => self.render_tools(window, cx),
             SettingsPage::Shortcuts => self.render_shortcuts(window, cx),
             SettingsPage::Voice => div()
                 .w_full()
