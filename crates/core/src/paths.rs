@@ -79,8 +79,14 @@ impl ContentHash {
     /// Computes the canonical lowercase SHA-256 digest for content bytes.
     #[must_use]
     pub fn sha256(bytes: &[u8]) -> Self {
+        Self::from_sha256_digest(Sha256::digest(bytes).into())
+    }
+
+    /// Encodes an already computed SHA-256 digest.
+    #[must_use]
+    pub fn from_sha256_digest(digest: [u8; 32]) -> Self {
         let mut hex = String::with_capacity(64);
-        for byte in Sha256::digest(bytes) {
+        for byte in digest {
             hex.push(char::from(b"0123456789abcdef"[(byte >> 4) as usize]));
             hex.push(char::from(b"0123456789abcdef"[(byte & 0x0f) as usize]));
         }
