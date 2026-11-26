@@ -133,7 +133,6 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 ### Near-term cuts
 
 - **P2-17 · Runtime:** Collapse redundant `generation_admission.rs` admission and project single-flight machinery. Preserve shutdown drain, rejection of late writes and one MCP child.
-- **P2-13 · App + Runtime:** Replace remaining global admission and provisional streams in `runtime_data/bootstrap/seat_stream.rs` with per-run delivery. Use the existing run-scoped wake and authoritative snapshot for external runs; preserve admission, live output, wake and cancellation for background and external runs.
 - **P2-23 · Runtime:** Consolidate duplicate `tool_dispatch.rs` paths without weakening distinct Host, trusted BuiltinWeb or MCP checks. Keep web provenance, MCP project/session/catalog identity, hooks, targets, cancellation, read-before-edit and skill validation.
 - **P2-11 · Store + Runtime:** Remove only demonstrated duplicate scheduled-path work. Keep routine identity, dispatch eligibility/deadline and recorded interruption separate from task state; preserve atomic due advancement, one scheduled task, catch-up, DST skips and no replay. Do not add task state or change Run Now identity or decision wakes. Follow up cross-project save: switching projects discards the form and Retry, even before a RoutineId exists; the earlier save may still have landed.
 - **P2-09 · Store:** Simplify decision cursor state around `decision/commands.rs`; preserve manual answers, full override reasons, Away, drafts and transactional continuation.
@@ -153,7 +152,7 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 - **P2-53:** Address full-array rescans and unbounded single references in outcome evidence paging. Preserve authorization, continuation and explicit resource errors; do not restore the former 64 KiB declaration/finalization cap.
 - **P2-70:** Verify project-chat wake interruption without replay. Existing synthetic subprocess tests cover admitted routine and host-chat wakes, mid-tool kill, explicit continuation and answer Retry after reopen, but observe no replay only for a bounded time. Preserve Retry with the same CommandId; add no recovery machinery.
 - **P2-71:** Simplify team definitions and work admission. Preserve next-turn model behavior, stable IDs, project ownership, collision and active-work checks, and the team-file UX.
-- **P2-72:** Reduce remaining Inbox, Away, Learned and Routines ledger and cursor machinery through P2-09, P2-11 and P2-13; preserve behavior and FigCraft.
+- **P2-72:** Reduce remaining Inbox, Away, Learned and Routines ledger and cursor machinery through P2-09 and P2-11; preserve behavior and FigCraft.
 - **P2-73:** Finish unifying tools and run lifecycle across seats, chat, providers and composer; preserve FigCraft, edit/restore draft ordering, shutdown drain and MCP-child safety.
 
 ### Remaining app and design work

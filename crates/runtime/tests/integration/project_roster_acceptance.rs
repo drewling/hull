@@ -1724,16 +1724,32 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
         )
         .await
         .unwrap();
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     run_team_request(&runtime, source, sender, &route).await;
     let (received, reply) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let mut received = None;
         loop {
             let event = admitted.recv().await.unwrap();
             if event.owner == recipient {
-                received = event.task;
+                received = runtime
+                    .run_record(event.project, event.run)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .context
+                    .task();
             } else if event.owner == sender && received.is_some() {
-                break (received.unwrap(), event.task.unwrap());
+                break (
+                    received.unwrap(),
+                    runtime
+                        .run_record(event.project, event.run)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .context
+                        .task()
+                        .unwrap(),
+                );
             }
         }
     })

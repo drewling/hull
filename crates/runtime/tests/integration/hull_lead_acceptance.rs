@@ -1086,7 +1086,7 @@ async fn noncanonical_hull_identity_chats_and_messages_a_project_lead() {
     let lead = Arc::new(ScriptedProvider::new(vec![text_turn("Ready to help")]));
     let garden = garden_with_providers(root.path(), host, lead.clone()).await;
     assert_eq!(garden.runtime.hull_seat_id(), alternate);
-    let mut admitted = garden.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     ask_hull_to_contact_project(&garden.runtime).await;
     let event = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
@@ -1141,7 +1141,7 @@ async fn hull_message_provisions_an_uninitialized_project_lead() {
             .state,
         ProjectLeadState::Uninitialized
     );
-    let mut admitted = garden.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     ask_hull_to_contact_project(&garden.runtime).await;
     let received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
@@ -1189,7 +1189,7 @@ async fn project_id_alone_delegates_to_the_designated_lead_even_with_duplicate_n
         .create_project(project, "Garden".into(), project_root)
         .await
         .unwrap();
-    let mut admitted = garden.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     ask_hull_to_contact_project(&garden.runtime).await;
     let received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
@@ -1332,7 +1332,7 @@ async fn send_worker_and_wait_for_reply(
     target: ProjectId,
     task: hull_core::TaskId,
 ) -> (SeatId, hull_core::TaskId) {
-    let mut admitted = garden.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     garden
         .runtime
         .generate(
@@ -1358,7 +1358,18 @@ async fn send_worker_and_wait_for_reply(
             if event.owner == worker
                 && let Some(lead) = lead
             {
-                break (lead, event.task.unwrap());
+                break (
+                    lead,
+                    garden
+                        .runtime
+                        .run_record(event.project, event.run)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .context
+                        .task()
+                        .unwrap(),
+                );
             }
         }
     })
@@ -1440,7 +1451,7 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
         store,
         ..
     } = garden_with_providers(root.path(), hull_provider, lead_provider.clone()).await;
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
@@ -1477,7 +1488,16 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
         .await
         .unwrap();
     let task = hull_core::TaskId::new();
-    assert_ne!(Some(task), delegated.task);
+    assert_ne!(
+        Some(task),
+        runtime
+            .run_record(delegated.project, delegated.run)
+            .await
+            .unwrap()
+            .unwrap()
+            .context
+            .task()
+    );
     runtime
         .create_work(hull_core::CreateWorkInput {
             task,
@@ -1597,7 +1617,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         ..
     } = garden_with_providers(root.path(), hull_provider.clone(), lead_provider.clone()).await;
     let mut changes = runtime.subscribe_changes();
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let host_run = RunId::new();
     runtime
         .send_to_seat_with_cancellation(
@@ -1651,7 +1671,14 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     assert_eq!(inbox.decisions.len(), 1);
     let question = &inbox.decisions[0].request;
     assert_eq!(question.origin.requester, lead);
-    assert_eq!(question.origin.task, delegated.task);
+    let delegated_task = runtime
+        .run_record(delegated.project, delegated.run)
+        .await
+        .unwrap()
+        .unwrap()
+        .context
+        .task();
+    assert_eq!(question.origin.task, delegated_task);
     let option = question
         .response_options
         .iter()
@@ -1707,7 +1734,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     .await
     .unwrap();
     let completed = runtime
-        .work_snapshot(project, delegated.task.unwrap(), 100)
+        .work_snapshot(project, delegated_task.unwrap(), 100)
         .await
         .unwrap();
     assert!(
@@ -1962,7 +1989,7 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
         .create_seat(project, worker, "Planter".into(), "worker".into())
         .await
         .unwrap();
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     tell_hull(&runtime, "Get the beds watered").await;
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while admitted.recv().await.unwrap().owner != worker {}
@@ -2257,7 +2284,7 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
         lead_provider,
         ..
     } = garden;
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     tell_hull(&runtime, "Send scoped messages").await;
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while admitted.recv().await.unwrap().owner != worker {}
@@ -2387,7 +2414,7 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
         .unwrap();
     let lead_run = RunId::new();
     let mut changes = runtime.subscribe_changes();
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
@@ -2417,7 +2444,14 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
         loop {
             let event = admitted.recv().await.unwrap();
             if event.owner == worker {
-                break event.task.unwrap();
+                break runtime
+                    .run_record(event.project, event.run)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .context
+                    .task()
+                    .unwrap();
             }
         }
     })
@@ -3071,7 +3105,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
             actor: hull_core::Actor::User,
         })
         .unwrap();
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     runtime
         .open_projects_with_pending_messages(root.path())
         .await
@@ -3286,7 +3320,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         None
     );
 
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let host_delivery = runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
@@ -3317,10 +3351,26 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     while hull_runs < 2 {
         let event = admitted.recv().await.unwrap();
         if event.owner == lead {
-            delegated_task = event.task;
+            delegated_task = runtime
+                .run_record(event.project, event.run)
+                .await
+                .unwrap()
+                .unwrap()
+                .context
+                .task();
         }
         if event.owner == runtime.hull_seat_id() {
-            assert_eq!((event.project, event.task), (None, None));
+            assert_eq!(event.project, None);
+            assert_eq!(
+                runtime
+                    .run_record(event.project, event.run)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .context
+                    .task(),
+                None
+            );
             hull_runs += 1;
         }
     }
@@ -3565,7 +3615,7 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
         },
     };
     let first = RunId::new();
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let handle = runtime
         .send_to_seat_with_cancellation(input(first), tokio_util::sync::CancellationToken::new())
         .await

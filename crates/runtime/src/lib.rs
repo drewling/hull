@@ -111,7 +111,7 @@ pub use hull_core::{
 };
 pub use hull_providers::ModelListCompleteness;
 #[cfg(feature = "test-support")]
-pub use hull_providers::testing;
+pub mod testing;
 pub use hull_providers::{
     CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
     ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteId,
@@ -360,7 +360,6 @@ struct RuntimeInner {
     store_workers: tokio_util::task::TaskTracker,
     active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
     queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
-    admitted: broadcast::Sender<RunAdmitted>,
     changes: broadcast::Sender<RuntimeChange>,
     tool_activity: Arc<tool_activity::ToolActivityRegistry>,
     /// Wakes `shutdown` when a run registers, so a cancelling shutdown can cancel it too.
@@ -482,12 +481,6 @@ impl Runtime {
     #[must_use]
     pub fn hull_seat_id(&self) -> SeatId {
         self.inner.hull_seat
-    }
-
-    /// Receives notifications after Generate admission and durable run start succeed.
-    #[must_use]
-    pub fn subscribe_run_admitted(&self) -> broadcast::Receiver<RunAdmitted> {
-        self.inner.admitted.subscribe()
     }
 
     /// Subscribes to change hints. Subscribe before reading and re-read authority on lag.

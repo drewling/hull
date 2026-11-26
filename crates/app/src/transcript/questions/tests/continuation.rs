@@ -385,7 +385,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
                 ..Default::default()
             },
         );
-        let mut admitted = runtime.subscribe_run_admitted();
+        let mut admitted = hull_runtime::testing::run_starts(&runtime);
         let mut changes = runtime.subscribe_changes();
         let (stop, consumer) =
             crate::runtime_data::test_support::start_wake_consumer(&consumer_data, route.clone());
