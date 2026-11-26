@@ -124,7 +124,6 @@ pub(crate) struct ComposerPillFocusHandles {
     pub send: FocusHandle,
     pub attach_file: FocusHandle,
     pub remove_attachment: FocusHandle,
-    pub attachment_retry: FocusHandle,
     pub routine: FocusHandle,
     pub schedule: FocusHandle,
     pub recovery_actions: Vec<FocusHandle>,
@@ -208,8 +207,6 @@ pub(crate) struct ComposerStatus {
     pub attachment_name: Option<String>,
     pub attachment_disclosure: Option<&'static str>,
     pub attachment_busy: bool,
-    pub attachment_error: Option<String>,
-    pub attachment_error_retry: bool,
     pub routine_selected: bool,
     pub model: String,
     pub model_chip_state: ModelChipState,
@@ -316,7 +313,6 @@ impl Composer {
             send: cx.focus_handle(),
             attach_file: cx.focus_handle(),
             remove_attachment: cx.focus_handle(),
-            attachment_retry: cx.focus_handle(),
             routine: cx.focus_handle(),
             schedule: cx.focus_handle(),
             recovery_actions: Vec::new(),
@@ -358,7 +354,6 @@ impl Composer {
             &focus.send,
             &focus.attach_file,
             &focus.remove_attachment,
-            &focus.attachment_retry,
             &focus.routine,
             &focus.schedule,
         ]
@@ -453,7 +448,6 @@ impl Render for Composer {
         };
         let status_messages = self.status_messages(window, cx);
         let attachment_tray = self.attachment_tray(window, cx);
-        let attachment_error = self.attachment_error_element(window, cx);
         let turn_failure = self
             .status
             .error_action
@@ -484,7 +478,6 @@ impl Render for Composer {
             .flatten();
         let composer = self
             .container(recovery_notice, open_folder, pill)
-            .children(attachment_error)
             .children(turn_failure);
         self.attach_focus_handlers(composer, focus_order, cx)
     }
