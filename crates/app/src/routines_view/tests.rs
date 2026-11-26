@@ -592,11 +592,8 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
         RoutineRevision::FIRST.next().expect("revision")
     );
     let input_path = artifact_root.join(saved.work.payload.path.as_str());
-    assert!(
-        std::fs::read_to_string(&input_path)
-            .expect("saved input")
-            .contains("Updated instruction")
-    );
+    let original = std::fs::read(&input_path).expect("saved input");
+    assert!(String::from_utf8_lossy(&original).contains("Updated instruction"));
 
     std::fs::write(&input_path, "corrupt").expect("damage input to exercise verification");
     window.update(|window, cx| {
@@ -628,6 +625,34 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
         "failed verification must not save a replacement instruction"
     );
     assert_eq!(after.work.payload, saved.work.payload);
+    std::fs::write(&input_path, original).expect("restore input");
+    window.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(900.0)));
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Retry") && item.bounds().center().y < gpui::px(900.0)
+            })
+        },
+    )
+    .await;
+    let retry = snapshots
+        .iter()
+        .find(|item| item.label() == Some("Retry"))
+        .expect("retry")
+        .bounds();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, cx| {
+            view.instruction_loaded
+                && view.instruction_input.read(cx).value() == "Updated instruction"
+        },
+    )
+    .await;
 }
 
 #[gpui::test]
