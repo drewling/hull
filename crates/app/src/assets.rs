@@ -23,6 +23,7 @@ gpui_kit::assets::icon_assets!(
         CircleX,
         LoaderCircle,
         Settings2,
+        Box,
         Server
     ]
 );
@@ -126,6 +127,12 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn no_model_icon_is_available_to_the_application() {
+        let icon = AppAssets.load(&IconName::Box.path()).unwrap().unwrap();
+        assert!(!icon.is_empty());
     }
 
     #[test]

@@ -30,7 +30,11 @@ fn model_trigger(
         .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
         .tooltip("Change model")
-        .icon(IconName::Cpu)
+        .icon(if label == crate::model_picker::NO_MODEL_SELECTED {
+            Icon::new(gpui_kit::assets::IconName::Box)
+        } else {
+            Icon::new(IconName::Cpu)
+        })
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
         .small()
         .ghost()
@@ -43,7 +47,11 @@ fn model_trigger(
         .px(px(spacing::ICON_GAP))
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
-        .text_color(theme.text_muted)
+        .text_color(if label == crate::model_picker::NO_MODEL_SELECTED {
+            theme.text
+        } else {
+            theme.text_muted
+        })
         .border_1()
         .border_color(if quiet {
             theme.border.opacity(0.)

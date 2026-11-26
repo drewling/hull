@@ -67,7 +67,7 @@ impl ModelPicker {
             return "Model unknown".to_owned();
         };
         if selection.selection.current.is_none() && selection.selection.pending.is_none() {
-            return "No model selected".to_owned();
+            return super::NO_MODEL_SELECTED.to_owned();
         }
         if matches!(
             &selection.current_route,
