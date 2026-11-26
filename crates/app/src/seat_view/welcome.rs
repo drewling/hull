@@ -248,6 +248,21 @@ impl Render for SeatView {
                         .update(cx, |transcript, cx| transcript.open_find(window, cx));
                 }),
             )
+            .size_full()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .bg(cx.hull_theme().bg)
+            .when(welcome, |view| view.child(self.render_welcome(window, cx)))
+            .when(!welcome, |view| {
+                view.child(self.render_header(window, cx))
+                    .child(self.transcript.clone())
+                    .child(self.render_composer_area(initial_history_pending, window, cx))
+            });
+        div()
+            .size_full()
+            .flex()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if this.file_viewer.is_some()
                     && event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -255,6 +270,11 @@ impl Render for SeatView {
                 {
                     this.close_file_viewer(window, cx);
                     cx.stop_propagation();
+                    return;
+                }
+                if this.file_viewer.is_some()
+                    && window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW)
+                {
                     return;
                 }
                 if cx
@@ -287,30 +307,6 @@ impl Render for SeatView {
                 {
                     let target = this.target;
                     this.stop_run(target, run, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .size_full()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .bg(cx.hull_theme().bg)
-            .when(welcome, |view| view.child(self.render_welcome(window, cx)))
-            .when(!welcome, |view| {
-                view.child(self.render_header(window, cx))
-                    .child(self.transcript.clone())
-                    .child(self.render_composer_area(initial_history_pending, window, cx))
-            });
-        div()
-            .size_full()
-            .flex()
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if this.file_viewer.is_some()
-                    && event.keystroke.key.eq_ignore_ascii_case("escape")
-                    && event.keystroke.modifiers == gpui::Modifiers::default()
-                {
-                    this.close_file_viewer(window, cx);
                     cx.stop_propagation();
                 }
             }))
