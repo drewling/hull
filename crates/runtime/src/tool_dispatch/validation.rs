@@ -16,7 +16,6 @@ pub(super) fn validate_tool_backend(
                 Err(RuntimeError::InvalidToolArguments)
             }
         }
-        ToolBackend::Skill { .. } => Ok(()),
         ToolBackend::Mcp { project, .. } => {
             if scoped(*project) {
                 Ok(())
