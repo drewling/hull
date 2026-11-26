@@ -4,7 +4,7 @@ use hull_core::{
     Actor, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision, DecisionScope,
     DecisionSnapshot, DecisionSource, DecisionState, RunState, Scope, Timestamp,
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 
 #[derive(Clone, Copy)]
 enum AutomaticAnswerTarget {
@@ -260,7 +260,14 @@ impl Store {
         let answer = &input.answer;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mut snapshot = latest_decision(&transaction, answer.decision)?;
+            let (mut snapshot, stored_answer) = {
+                let mut statement = transaction.prepare("SELECT * FROM decisions WHERE decision_id=?1")?;
+                let mut rows = statement.query([answer.decision.to_string()])?;
+                let row = rows.next()?.ok_or(StoreError::DecisionNotFound)?;
+                let snapshot = super::read_decision_snapshot(row)?;
+                let stored_answer: Option<String> = row.get("answer_command_json")?;
+                (snapshot, stored_answer)
+            };
             let host_automatic = snapshot.request.scope == DecisionScope::Host
                 && matches!(answer.origin, AnswerOrigin::Automatic { .. });
             let project_automatic = matches!(snapshot.request.scope, DecisionScope::Project(_))
@@ -277,7 +284,7 @@ impl Store {
             }
             let verified_run = source_run.is_some();
             if snapshot.request.state != DecisionState::Open {
-                return acknowledge_answer_retry(&transaction, &snapshot, &input);
+                return acknowledge_answer_retry(stored_answer.as_deref(), &input);
             }
             match answer.origin {
                 AnswerOrigin::Automatic { .. } => {
@@ -417,29 +424,11 @@ impl Store {
 }
 
 fn acknowledge_answer_retry(
-    transaction: &Transaction<'_>,
-    snapshot: &DecisionSnapshot,
+    stored_answer: Option<&str>,
     input: &AnswerDecisionInput,
 ) -> Result<(), StoreError> {
-    let stored: Option<String> = transaction
-        .query_row(
-            "SELECT answer_command_json FROM decisions WHERE project_id IS ?1 AND decision_id=?2",
-            params![
-                snapshot
-                    .request
-                    .scope
-                    .project()
-                    .map(|project| project.to_string()),
-                input.answer.decision.to_string()
-            ],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    let Some(stored) = stored else {
-        return Err(StoreError::RevisionConflict);
-    };
-    let accepted: AnswerDecisionInput = serde_json::from_str(&stored)?;
+    let stored_answer = stored_answer.ok_or(StoreError::RevisionConflict)?;
+    let accepted: AnswerDecisionInput = serde_json::from_str(stored_answer)?;
     if accepted.answer.command != input.answer.command {
         return Err(StoreError::RevisionConflict);
     }
