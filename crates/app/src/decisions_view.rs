@@ -40,6 +40,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     input::{InputEvent, Textarea, TextareaState},
 };
+use gpui_kit::TestSupportExt as _;
 use hull_core::{
     Actor, AnswerOrigin, CommandId, DecisionAnswer, DecisionConstraint, DecisionId,
     DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
@@ -56,8 +57,8 @@ use crate::{
         RuntimeProjectData,
     },
     theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE,
-        SURFACE_RADIUS, TITLE_SIZE, spacing,
+        ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LIST_ROW_HEIGHT,
+        META_SIZE, PAGE_TITLE_LINE, SURFACE_RADIUS, TITLE_SIZE, spacing,
     },
 };
 
@@ -102,6 +103,46 @@ fn inbox_button_tooltip(mut button: Button, label: String) -> Button {
     button
 }
 
+fn retry_toast(
+    window: &mut Window,
+    cx: &mut gpui::App,
+    view: gpui::WeakEntity<DecisionsView>,
+    message: &'static str,
+    retry: impl Fn(&mut DecisionsView, &mut Window, &mut Context<DecisionsView>) + 'static,
+) {
+    use gpui_component::WindowExt as _;
+    let retry = Rc::new(retry);
+    window.push_notification(
+        gpui_component::notification::Notification::new()
+            .id1::<DecisionsView>(message)
+            .content(move |_, _, _| {
+                div()
+                    .id("inbox-toast-message")
+                    .role(gpui::Role::Status)
+                    .aria_label(message)
+                    .child(message)
+                    .test_support()
+                    .into_any_element()
+            })
+            .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+            .bg(cx.hull_theme().bg)
+            .action(move |_, _, cx| {
+                let retry = retry.clone();
+                let view = view.clone();
+                let notification = cx.weak_entity();
+                Button::new("retry-inbox-toast")
+                    .label("Retry")
+                    .on_click(move |_, window, cx| {
+                        notification
+                            .update(cx, |notice, cx| notice.dismiss(window, cx))
+                            .ok();
+                        view.update(cx, |view, cx| retry(view, window, cx)).ok();
+                    })
+            }),
+        cx,
+    );
+}
+
 pub(crate) struct InboxCountInvalidated;
 
 pub(crate) struct OpenRequestingSeat {
@@ -127,7 +168,6 @@ pub(crate) struct DecisionsView {
     pending_continuation_reads: HashMap<DecisionId, Option<ProjectId>>,
     continuation_read_task: Option<Task<()>>,
     triage_retry_task: Option<Task<()>>,
-    triage_error: Option<DecisionId>,
     focus_handle: FocusHandle,
     escape_key_down: bool,
     _escape_focus_out: Subscription,
@@ -341,7 +381,6 @@ impl DecisionsView {
             pending_continuation_reads: HashMap::new(),
             continuation_read_task: None,
             triage_retry_task: None,
-            triage_error: None,
             focus_handle,
             escape_key_down: false,
             _escape_focus_out: escape_focus_out,

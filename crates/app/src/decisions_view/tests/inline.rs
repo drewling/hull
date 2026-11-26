@@ -27,6 +27,112 @@ fn definitive_answer_rejection_keeps_draft_and_restores_editing_after_refresh() 
     assert_eq!(state.draft, "Keep this draft for the refreshed question");
 }
 
+#[gpui::test]
+async fn definitive_retry_rejection_removes_the_old_retry_toast(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let input = test_support::create_routed_question(&data, &store);
+    let decision = input.answer.decision;
+    let project = data.project();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            DecisionsView::new(
+                &data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                window,
+                cx,
+            )
+        });
+        *mounted.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().expect("mounted Inbox view");
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window
+        .condition(&view, |view, _| view.state.can_answer())
+        .await;
+    executor.shutdown_background();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state.draft = "Preserve this draft".into();
+            view.begin_submission(input.clone(), cx);
+        })
+    });
+    window
+        .condition(&view, |view, _| view.state.can_retry_answer())
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t send your answer."))
+                && items.iter().any(|item| {
+                    item.label() == Some("Retry")
+                        && item.bounds().top() >= gpui::px(0.)
+                        && item.bounds().bottom() <= gpui::px(900.)
+                })
+        },
+    )
+    .await;
+    let recovered = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        recovered.handle().clone(),
+        project,
+        "Inbox",
+    );
+    let mut other = input;
+    other.answer.command = hull_core::CommandId::new();
+    recovered.block_on(data.answer_decision(other)).unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.data = data.host_data();
+            view.retry(cx);
+        })
+    });
+    window
+        .condition(&view, |view, _| view.state.pending_answer.is_none())
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t send your answer."))
+        },
+    )
+    .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state
+                .change_filter(crate::decisions::InboxTab::Answered);
+            view.reload(false, cx);
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            view.state.rows.iter().any(|row| row.request.id == decision)
+        })
+        .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, _| {
+            assert!(view.state.select(Some(decision)));
+            assert_eq!(view.state.draft, "Preserve this draft");
+        })
+    });
+}
+
 #[test]
 fn leaving_failed_answer_unblocks_other_question_and_keeps_draft() {
     let (snapshot, input) = crate::decisions::test_support::fixture();
@@ -163,23 +269,31 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         .origin
         .requester;
     let inline_data = data.clone();
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let mut view = DecisionsView::new_inline(
-            inline_data.host_data(),
-            (
-                Some(project),
-                seat,
-                hull_core::RunId::new(),
-                hull_core::MessageId::new(),
-                hull_core::ToolCallId::from_uuid(decision.as_uuid()),
-            ),
-            decision,
-            window,
-            cx,
-        );
-        view.inline_source = None;
-        view
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            let mut view = DecisionsView::new_inline(
+                inline_data.host_data(),
+                (
+                    Some(project),
+                    seat,
+                    hull_core::RunId::new(),
+                    hull_core::MessageId::new(),
+                    hull_core::ToolCallId::from_uuid(decision.as_uuid()),
+                ),
+                decision,
+                window,
+                cx,
+            );
+            view.inline_source = None;
+            view
+        });
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
     window
         .condition(&view, |view, _| view.state.can_answer())
         .await;
@@ -269,6 +383,22 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
     window
         .condition(&view, |view, _| view.state.can_retry_answer())
         .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Retry")
+                    && item.bounds().top() >= gpui::px(0.)
+                    && item.bounds().bottom() <= gpui::px(900.)
+            })
+        },
+    )
+    .await;
+    window.update(|window, cx| {
+        use gpui_component::WindowExt as _;
+        assert_eq!(window.notifications(cx).len(), 1);
+    });
     let pending = window.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.state.draft, "Keep this exact draft");
