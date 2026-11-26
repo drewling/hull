@@ -2461,6 +2461,16 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
     })
     .await
     .expect("worker task completes");
+    let worker_input = runtime
+        .task_execution_input(project, worker_task)
+        .await
+        .unwrap();
+    assert_eq!(
+        worker_input.messages.len(),
+        1,
+        "worker receives one delegation"
+    );
+    assert_eq!(worker_input.messages[0].sender_label(), Some("Lead"));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(lead_provider.request_count(), 3);
     worker_provider.requests(|requests| {
@@ -2479,8 +2489,9 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
     lead_provider.requests(|requests| {
         let reports = requests.iter().flat_map(|request| request.messages.iter())
             .filter(|message| message.role() == Role::User && message.content().iter().any(|content| matches!(content, ContentBlock::Text { text } if text.contains("Proposal ready"))))
-            .count();
-        assert_eq!(reports, 1);
+            .collect::<Vec<_>>();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].sender_label(), Some("Worker"));
     });
 }
 
@@ -3324,8 +3335,9 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         let guidance = format!("{:?}", requests[0].messages);
         assert!(guidance.contains("If Hull delegated the work, send the actual result back to hull before calling project.complete_work"));
         let first = user_texts(&requests[0].messages);
-        assert!(first.iter().any(|text| text.contains("Plant tomatoes")));
+        assert_eq!(first.iter().filter(|text| text.contains("Plant tomatoes")).count(), 1);
         assert!(first.iter().any(|text| text.contains("Hull")));
+        assert!(requests[0].messages.iter().any(|message| message.sender_label() == Some("Hull")));
         assert!(
             requests[0]
                 .tools
@@ -3408,11 +3420,14 @@ async fn assert_shared_host_transcript(
         .transcript_content_page(None, runs[0].run, None, 100, 65536)
         .await
         .unwrap();
-    assert!(
+    assert_eq!(
         latest
             .blocks
             .iter()
-            .any(|block| block.message.sender_label() == Some("Lead"))
+            .filter(|block| block.message.sender_label() == Some("Lead"))
+            .count(),
+        1,
+        "Hull receives one attributed lead reply"
     );
     assert!(
         runs.iter()
