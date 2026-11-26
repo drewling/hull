@@ -208,6 +208,79 @@ fn host_model_message(seat: SeatId, run: RunId) -> DeliverSeatMessageInput {
 }
 
 #[tokio::test]
+async fn unselected_seat_pins_the_default_at_first_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
+        ProviderEvent::Completed,
+    )]]));
+    let runtime = open_runtime(root.path(), provider);
+    let (project, seat) = catalog_seat(&runtime, root.path()).await;
+    assert!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .current
+            .is_none()
+    );
+
+    let mut settings = runtime
+        .active_host_provider_route_settings()
+        .unwrap()
+        .unwrap();
+    settings.default_route = Some(RouteId::from("route-b"));
+    runtime
+        .set_initial_host_provider_route_settings(settings.clone())
+        .unwrap();
+    let task = TaskId::new();
+    runtime
+        .create_task(project, task, "Work".into(), seat)
+        .await
+        .unwrap();
+    generate_catalog_turn(&runtime, (project, seat, task), RunId::new(), "hello")
+        .await
+        .unwrap();
+    let selected = Some(SeatModelRoute::new("route-b").unwrap());
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        selected
+    );
+
+    settings.default_route = Some(RouteId::from("route-a"));
+    runtime
+        .set_initial_host_provider_route_settings(settings)
+        .unwrap();
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        selected
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let reopened = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    assert_eq!(
+        reopened
+            .seat_model_selection(project, seat)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        selected
+    );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn new_seat_keeps_its_model_when_the_host_default_changes() {
     let root = tempfile::tempdir().unwrap();
     let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
