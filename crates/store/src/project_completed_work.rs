@@ -1,9 +1,9 @@
 use super::{ProjectId, Store, StoreError, parse_id, parse_timestamp, validate_project_exists};
-use hull_core::{PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT, ProjectCompletedWorkItem, TaskId};
+use hull_core::{
+    PROJECT_COMPLETED_WORK_PAGE_SIZE, PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT,
+    ProjectCompletedWorkItem, TaskId,
+};
 use rusqlite::{Transaction, TransactionBehavior, params};
-
-/// Number of completed results displayed per Project Home page.
-pub const PROJECT_COMPLETED_WORK_PAGE_SIZE: usize = 5;
 
 type CompletedWorkRow = (
     String,
