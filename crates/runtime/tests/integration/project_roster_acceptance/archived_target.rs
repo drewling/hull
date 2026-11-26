@@ -43,10 +43,7 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![
-            ToolRegistration::project_create_seat(source),
-            ToolRegistration::project_create_mission(source),
-        ],
+        vec![ToolRegistration::project_create_seat(source)],
         None,
     )
     .unwrap();
