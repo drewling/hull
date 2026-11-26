@@ -32,4 +32,3 @@
 - FigCraft: copy node IDs from tool output, `get_node` reads `fills` and `node.set` writes `fill`, check the ancestor chain before calling a layer visible, and use Lucide instances from the design system.
 - GPUI tests: scroll with `simulate_event(ScrollWheelEvent)`, measure with `debug_bounds` on a `debug_selector` element, and mutate state through `window.update` while a `VisualTestContext` is live.
 - Runtime: when adding a `ToolBackend` variant, update the exhaustive dispatch validator in the same change; check `supported_host_tool_schema` before adding JSON Schema keywords.
-- Before pushing run `scripts/pre-push` (fmt + cargo check for the crates you changed). Clippy and the full test suite run once on the merge train, not locally.
