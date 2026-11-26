@@ -47,32 +47,10 @@ impl RuntimeHostData {
         &self,
         query: impl Into<InboxQuery>,
     ) -> Result<usize, ProjectLoadError> {
-        let InboxQuery {
-            projects,
-            include_host,
-        } = query.into();
-        if projects.is_empty() && !include_host {
-            return Ok(0);
-        }
-        let guard = self
-            .tracker
-            .begin_when_available()
-            .await
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
-        let runtime = self.runtime.clone();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            let context = if include_host {
-                DecisionReadContext::for_local_user_including_host(projects)
-            } else {
-                DecisionReadContext::for_local_user(projects)?
-            };
-            runtime.decision_inbox_count(&context).await
-        });
-        tokio_util::task::AbortOnDropHandle::new(task)
-            .await
-            .map_err(super::map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from))
+        let (count, _) = self
+            .load_inbox_summary(query.into(), DecisionInboxFilter::WaitingOnYou, 0)
+            .await?;
+        Ok(count)
     }
 
     pub async fn load_handling_inbox(
@@ -80,40 +58,45 @@ impl RuntimeHostData {
         query: impl Into<InboxQuery>,
         previously_loaded: usize,
     ) -> Result<(usize, DecisionInboxPage), ProjectLoadError> {
+        self.load_inbox_summary(
+            query.into(),
+            DecisionInboxFilter::InProgressElsewhere,
+            previously_loaded.max(1),
+        )
+        .await
+    }
+
+    async fn load_inbox_summary(
+        &self,
+        query: InboxQuery,
+        filter: DecisionInboxFilter,
+        retain_limit: usize,
+    ) -> Result<(usize, DecisionInboxPage), ProjectLoadError> {
         let InboxQuery {
             projects,
             include_host,
-        } = query.into();
-        let mut retained = DecisionInboxPage {
-            decisions: Vec::new(),
-            next_after_id: None,
-        };
-        let mut cursor = None;
-        let mut count = 0usize;
-        let retain_limit = previously_loaded.max(100);
-        loop {
-            let page = self
-                .load_inbox(
-                    CommandId::new(),
-                    InboxQuery {
-                        projects: projects.clone(),
-                        include_host,
-                    },
-                    DecisionInboxFilter::InProgressElsewhere,
-                    cursor,
-                )
-                .await
-                .result?;
-            count = count.saturating_add(page.decisions.len());
-            cursor = page.next_after_id;
-            if retained.decisions.len() < retain_limit {
-                retained.next_after_id = cursor;
-                retained.decisions.extend(page.decisions);
-            }
-            if cursor.is_none() {
-                return Ok((count, retained));
-            }
+        } = query;
+        if projects.is_empty() && !include_host {
+            return Ok((
+                0,
+                DecisionInboxPage {
+                    decisions: Vec::new(),
+                    next_after_id: None,
+                },
+            ));
         }
+        let runtime = self.runtime.clone();
+        self.run_tracked_read(async move {
+            let context = if include_host {
+                DecisionReadContext::for_local_user_including_host(projects)
+            } else {
+                DecisionReadContext::for_local_user(projects)?
+            };
+            runtime
+                .decision_inbox_summary(&context, filter, retain_limit)
+                .await
+        })
+        .await
     }
 
     pub async fn load_inbox(
@@ -136,28 +119,19 @@ impl RuntimeHostData {
                 }),
             };
         }
-        let Some(guard) = self.tracker.begin_when_available().await else {
-            return InboxLoadOutcome {
-                request,
-                result: Err(ProjectLoadError::ExecutorStopped),
-            };
-        };
         let runtime = self.runtime.clone();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            let context = if include_host {
-                DecisionReadContext::for_local_user_including_host(projects)
-            } else {
-                DecisionReadContext::for_local_user(projects)?
-            };
-            runtime
-                .decision_inbox_page(&context, filter, after_id, 100)
-                .await
-        });
-        let result = tokio_util::task::AbortOnDropHandle::new(task)
-            .await
-            .map_err(super::map_join_error)
-            .and_then(|r| r.map_err(ProjectLoadError::from));
+        let result = self
+            .run_tracked_read(async move {
+                let context = if include_host {
+                    DecisionReadContext::for_local_user_including_host(projects)
+                } else {
+                    DecisionReadContext::for_local_user(projects)?
+                };
+                runtime
+                    .decision_inbox_page(&context, filter, after_id, 100)
+                    .await
+            })
+            .await;
         InboxLoadOutcome { request, result }
     }
 
