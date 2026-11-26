@@ -29,13 +29,16 @@ fn fixture() -> (
         .enable_all()
         .build()
         .unwrap();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("hull.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let environment = executor.block_on(crate::runtime_data::test_support::test_shell_environment(
+        root.path(),
+    ));
+    let runtime = executor
+        .block_on(hull_runtime::open_project_free_host_runtime(
+            root.path(),
+            environment,
+        ))
+        .unwrap()
+        .runtime;
     let data = RuntimeProjectData::for_test_with_data_dir(
         runtime.clone(),
         executor.handle().clone(),
@@ -85,7 +88,9 @@ async fn hull_composer_waits_for_initial_history_before_connect_can_be_clicked(
                 .any(|item| item.label() == Some("Message Hull"))
         );
         assert!(
-            !items.iter().any(|item| item.label() == Some("Connect")),
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Connect a provider")),
             "loading must not expose a moving Connect action"
         );
     });
@@ -102,12 +107,16 @@ async fn hull_composer_waits_for_initial_history_before_connect_can_be_clicked(
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Connect")),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Connect a provider"))
+        },
     )
     .await;
     let connect = snapshots
         .iter()
-        .find(|item| item.label() == Some("Connect"))
+        .find(|item| item.label() == Some("Connect a provider"))
         .unwrap()
         .bounds();
     window.simulate_input("after loading");
@@ -127,7 +136,7 @@ async fn hull_composer_waits_for_initial_history_before_connect_can_be_clicked(
         let items = gpui_kit::base::test_support::snapshots(window);
         let refreshed = items
             .iter()
-            .find(|item| item.label() == Some("Connect"))
+            .find(|item| item.label() == Some("Connect a provider"))
             .expect("reload keeps Connect");
         assert_eq!(
             refreshed.bounds(),
@@ -241,7 +250,11 @@ async fn failed_initial_history_shows_retry_without_guessing_an_empty_chat(
                 .iter()
                 .any(|item| item.label() == Some("Message Hull"))
         );
-        assert!(!items.iter().any(|item| item.label() == Some("Connect")));
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.label() == Some("Connect a provider"))
+        );
     });
     drop(guards);
     window
