@@ -29,4 +29,4 @@ When changing offscreen-capture Rust code or fixtures, compile with `cargo check
 
 For the Away briefing, set `HULL_AWAY_CAPTURE=rows|long|empty|partial|loading|failed` and use `away-briefing.scn`; it clicks the sidebar Briefing row.
 
-Set `HULL_CAPTURE_CONFIGURED_MODEL=1` with `dev.sh shot` to give the Hull chat composer a model chip and a Message box instead of the Connect prompt. Seat composers still show "Checking providers...".
+Set `HULL_CAPTURE_CONFIGURED_MODEL=1` with `dev.sh shot` to give the Hull chat composer a model chip and a Message box instead of the Connect prompt; use `2` for two synthetic keyless routes when checking provider grouping. Seat composers still show "Checking providers...".
