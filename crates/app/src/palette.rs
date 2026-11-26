@@ -326,8 +326,6 @@ impl Render for CommandPalette {
                 div()
                     .h(px(crate::theme::spacing::XL + crate::theme::spacing::XS))
                     .flex_shrink_0()
-                    .border_b_1()
-                    .border_color(theme.border)
                     .pt(px(crate::theme::spacing::XS - crate::theme::spacing::XXXS))
                     .child(
                         div()
@@ -339,12 +337,18 @@ impl Render for CommandPalette {
                                 Input::new(&self.search)
                                     .aria_label("Search seats and actions")
                                     .small()
-                                    .h(px(crate::theme::CONTROL_HEIGHT_SM
-                                        + crate::theme::spacing::XXS))
+                                    .h(px(crate::theme::CONTROL_HEIGHT))
+                                    .px(px(crate::theme::spacing::XS + crate::theme::spacing::XXXS))
+                                    .gap(
+                                        px(crate::theme::spacing::XS + crate::theme::spacing::XXXS),
+                                    )
+                                    .text_size(px(crate::theme::BODY_SIZE))
                                     .appearance(false)
                                     .cleanable(false)
                                     .prefix(
-                                        Icon::new(IconName::Search).text_color(theme.text_muted),
+                                        Icon::new(IconName::Search)
+                                            .size(px(crate::theme::INLINE_ICON_SIZE))
+                                            .text_color(theme.text_muted),
                                     ),
                             ),
                     ),
