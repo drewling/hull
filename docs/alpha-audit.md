@@ -242,7 +242,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-34 Project results and evidence**: verify multiple named artifacts, conversation text, unsupported content, continuation and stale Retry in the native app against live FigCraft; preserve authorization and stale-response safety.
 
 **P3-36 App-wide polish through a few shared systems**, high, simplify, M-L
-- Remaining: Use shared toasts for failures, errors and notifications; remove redundant error screens without losing explicit Retry, drafts or durable activity. Reproduce any visible expand or scroll jump on the newest main build and compare it with live FigCraft. Retain distinct GPUI scroll calls; do not add a shared layer without a reproduced defect.
+- Remaining: Use shared toasts for failures, errors and notifications; remove redundant error screens without losing explicit Retry, drafts or durable activity. Reproduce any visible expand or scroll jump on the newest main build and compare it with live FigCraft. Retain distinct GPUI scroll calls; do not add a shared layer without a reproduced defect. Revised FigCraft tabs and segmented controls require in-content native refractive glass; Inbox uses GPUI div/Button, while GPUI macOS window blur uses an `NSVisualEffectView` with `UnderWindowBackground` and `BehindWindow`. No in-content material seam exists; keep the current accessible surface without simulated refraction or a new native overlay.
 
 ## 4. What to keep
 
