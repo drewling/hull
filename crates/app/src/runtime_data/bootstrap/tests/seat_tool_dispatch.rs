@@ -238,7 +238,6 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
                     outcome: "Read, update, search, list, run, and finish the plan".into(),
                     done_condition: "The file is updated and both plan items are complete".into(),
                     owner: candidate_seat,
-                    source_revision: None,
                 },
                 explicit_seat: None,
                 authored_message: Message::new(
@@ -505,7 +504,6 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
                 outcome: text.into(),
                 done_condition: "The task completes".into(),
                 owner: seat,
-                source_revision: None,
             },
             explicit_seat: Some(seat),
             authored_message: Message::new(
@@ -706,7 +704,6 @@ fn app_hook_work_plan(project: ProjectId, title: &str, prompt: &str) -> WorkStar
             outcome: "A configured prompt hook controls provider dispatch".into(),
             done_condition: "The applied hook result is visible in the transcript".into(),
             owner: SeatId::new(),
-            source_revision: None,
         },
         explicit_seat: None,
         authored_message: Message::new(

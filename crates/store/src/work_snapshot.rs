@@ -16,7 +16,6 @@ type SnapshotHeaderRow = (
     Option<String>,
     Option<String>,
     Option<String>,
-    Option<String>,
     i64,
     Option<String>,
     String,
@@ -74,9 +73,9 @@ fn load_header(
 ) -> Result<SnapshotHeader, StoreError> {
     let row: Option<SnapshotHeaderRow> = transaction
             .query_row(
-                "SELECT project_id,title,accepted_at,mission_id,slice_id,source_revision_json,outcome,done_condition,revision,owner,state,blocked_reason FROM tasks WHERE id=?1",
+                "SELECT project_id,title,accepted_at,mission_id,slice_id,outcome,done_condition,revision,owner,state,blocked_reason FROM tasks WHERE id=?1",
                 [task.to_string()],
-                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?,row.get(11)?)),
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?,row.get(7)?,row.get(8)?,row.get(9)?,row.get(10)?)),
             )
             .optional()?;
     let Some((
@@ -85,7 +84,6 @@ fn load_header(
         accepted_at,
         mission_text,
         slice_text,
-        _source_revision,
         outcome,
         done_condition,
         revision,

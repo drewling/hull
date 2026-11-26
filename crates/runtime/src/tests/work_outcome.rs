@@ -179,7 +179,6 @@ async fn completion_fixture(
             outcome: "An attributed recorded result".into(),
             done_condition: "Declare the result".into(),
             owner: seat,
-            source_revision: None,
         })
         .await
         .unwrap();
@@ -279,7 +278,6 @@ async fn cancellation_tool_records_work_without_closing_assignment_or_stopping_r
             outcome: "A durable cancellation reason".into(),
             done_condition: "Declare the cancellation".into(),
             owner: seat,
-            source_revision: None,
         })
         .await
         .unwrap();
@@ -431,7 +429,6 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
         outcome: "Complete the delegated task".into(),
         done_condition: "Record its result".into(),
         owner: worker,
-        source_revision: None,
     };
     store
         .create_work_for_run_owner(&hull_core::CreateProjectLeadWorkInput {

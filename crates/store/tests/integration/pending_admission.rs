@@ -225,7 +225,6 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
         outcome: "do work once".into(),
         done_condition: "Done".into(),
         owner,
-        source_revision: None,
     };
     store
         .insert_pending_message(&pending, Some(&work), None)

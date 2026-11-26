@@ -155,7 +155,6 @@ async fn seed_project_work(
             outcome: "Resume after a routine choice".into(),
             done_condition: "The continuation run is recorded".into(),
             owner: seat,
-            source_revision: None,
         })
         .await
         .unwrap();

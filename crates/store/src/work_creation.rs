@@ -21,8 +21,8 @@ pub(super) fn persist_create_work(
     validate_scope_parents(transaction, &input.scope)?;
     validate_seat_membership(transaction, input.scope.project(), input.owner)?;
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,accepted_at,owner,mission_id,slice_id,outcome,done_condition,source_revision_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        "INSERT INTO tasks(id,project_id,title,accepted_at,owner,mission_id,slice_id,outcome,done_condition)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![
             input.task.to_string(),
             input.scope.project().to_string(),
@@ -32,8 +32,7 @@ pub(super) fn persist_create_work(
             input.scope.mission().map(|id| id.to_string()),
             input.scope.slice().map(|id| id.to_string()),
             input.outcome,
-            input.done_condition,
-            serde_json::to_string(&input.source_revision)?
+            input.done_condition
         ],
     )?;
     Ok(())

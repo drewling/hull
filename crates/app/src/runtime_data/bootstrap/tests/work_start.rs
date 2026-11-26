@@ -76,7 +76,6 @@ fn completed_new_work_closes_only_its_project_obligation() {
                 outcome: "Remain pending".into(),
                 done_condition: "Not run".into(),
                 owner: other_owner,
-                source_revision: None,
             })
             .await
             .unwrap();

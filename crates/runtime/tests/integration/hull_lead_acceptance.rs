@@ -1479,7 +1479,6 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
             outcome: "Yes, summarize it.".into(),
             done_condition: "Summarize the work.".into(),
             owner: lead,
-            source_revision: None,
         })
         .await
         .unwrap();
@@ -3047,7 +3046,6 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         outcome: "do work".into(),
         done_condition: "Done".into(),
         owner: lead,
-        source_revision: None,
     };
     store
         .insert_pending_message(&pending, Some(&work), Some(&pin))
@@ -3136,7 +3134,6 @@ async fn concurrent_work_input_writes_preserve_the_existing_pinned_artifact() {
         outcome: "original".into(),
         done_condition: "Done".into(),
         owner: lead,
-        source_revision: None,
     };
     store
         .insert_pending_message(&pending, Some(&work), Some(&pin))

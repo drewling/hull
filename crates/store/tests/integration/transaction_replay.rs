@@ -36,7 +36,6 @@ fn create_run(store: &Store, project: ProjectId, owner: SeatId) -> (TaskId, hull
             outcome: "Complete the replay task".into(),
             done_condition: "The task is complete".into(),
             owner,
-            source_revision: None,
         })
         .unwrap();
     let run = hull_store::NewRun {

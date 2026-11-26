@@ -23,7 +23,6 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
             outcome: "Complete the work".to_owned(),
             done_condition: "The work is no longer needed".to_owned(),
             owner,
-            source_revision: None,
         })
         .unwrap();
     let run = RunId::new();

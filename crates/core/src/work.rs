@@ -1,6 +1,6 @@
 use crate::{
-    Actor, ArtifactRef, AttemptId, ContentHash, ProjectId, RunId, Scope, SeatId, SourceRevision,
-    TaskId, Timestamp, ViewError, WakeId, WorkExecutionInputPin,
+    Actor, ArtifactRef, AttemptId, ContentHash, ProjectId, RunId, Scope, SeatId, TaskId, Timestamp,
+    ViewError, WakeId, WorkExecutionInputPin,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +18,6 @@ pub struct CreateWorkInput {
     pub outcome: String,
     pub done_condition: String,
     pub owner: SeatId,
-    pub source_revision: Option<SourceRevision>,
 }
 
 /// A lead-authored task whose intent and initial wake are committed together.

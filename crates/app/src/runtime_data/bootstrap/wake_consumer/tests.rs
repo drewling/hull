@@ -132,7 +132,6 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
             outcome: "Done".into(),
             done_condition: "Done".into(),
             owner: seat,
-            source_revision: None,
         })
         .await
         .unwrap();
