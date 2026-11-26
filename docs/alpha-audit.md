@@ -211,7 +211,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P3-03 Inline questions**: verify manual inline answering and continuation with a real model on a clean install in both Hull and project-seat chats (2 journeys); the shared view and scripted journeys exist, and Inbox remains the aggregate.
 
 **P3-18 Shell polish pass: rail top inset, seat icons, chat column, one composer status**, medium, fix, S-M
-- Remaining: Capture the running-seat dot and compare the merged 760 overlay edge, rail row sizing and icons against live FigCraft; one shared seat-symbol implementation remains.
+- Remaining: Match the 760 rail row scale and pitch and underlying Hull layout to live FigCraft; verify hover, focus, closed and wide states.
 
 **P3-19 Remove Auto model selection**, high, fix, M
 - Remaining: Retire `HostDefault` compatibility on an independently required schema change and verify explicit seat selections across restart; 11 `HostDefault` matches remain under model-picker sources.
