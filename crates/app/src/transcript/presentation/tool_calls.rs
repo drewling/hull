@@ -95,13 +95,15 @@ fn render_tool_call_card(
         .as_ref()
         .and_then(|details| details.preview.as_deref());
     let display_name = &name;
-    let row = if collapsed_success || message_success {
-        row::render_collapsed_success_tool_row(
-            display_name,
-            collapsed_success_preview(call.name(), preview),
-            expanded,
-            cx,
-        )
+    let count = collapsed_success_preview(call.name(), preview);
+    let expanded_count = expanded
+        && count.is_some()
+        && matches!(
+            result.map(ToolResult::outcome),
+            Some(hull_core::ToolOutcome::Success { .. })
+        );
+    let row = if collapsed_success || message_success || expanded_count {
+        row::render_collapsed_success_tool_row(display_name, count, expanded, cx)
     } else {
         row::render_tool_call_row(&name, file_details.as_ref(), result, expanded, cx)
     };
