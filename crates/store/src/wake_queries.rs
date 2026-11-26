@@ -5,6 +5,11 @@ use super::{
 use hull_core::{DecisionId, MAX_DUE_WAKE_PAGE_SIZE, RunId, SeatId, WakeTarget};
 use rusqlite::{Row, params};
 
+const DUE_WAKE_PAGE_SQL: &str = "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id
+    FROM wake_intents WHERE project_id IS ?1 AND state='pending' AND stop_reason IS NULL
+    AND (next_attempt_at IS NULL OR next_attempt_at<=?2)
+    AND id>COALESCE(?3,'') ORDER BY id LIMIT ?4";
+
 fn read_wake(row: &Row<'_>) -> Result<WakeIntent, StoreError> {
     let project: Option<String> = row.get(1)?;
     let task: Option<String> = row.get(2)?;
@@ -103,20 +108,29 @@ impl Store {
             if let Some(cursor) = after {
                 let exists: bool = connection.query_row(
                     "SELECT EXISTS(SELECT 1 FROM wake_intents WHERE id=?1 AND project_id IS ?2)",
-                    params![cursor.to_string(), project], |row| row.get(0),
+                    params![cursor.to_string(), project],
+                    |row| row.get(0),
                 )?;
-                if !exists { return Err(StoreError::InvalidCursor); }
+                if !exists {
+                    return Err(StoreError::InvalidCursor);
+                }
             }
-            let mut statement = connection.prepare(
-                "SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id
-                 FROM wake_intents WHERE project_id IS ?1 AND state='pending' AND stop_reason IS NULL
-                 AND (next_attempt_at IS NULL OR next_attempt_at<=?2)
-                 AND (?3 IS NULL OR id>?3) ORDER BY id LIMIT ?4",
-            )?;
-            let mut rows = statement.query(params![project, now.to_string(), after.map(|id| id.to_string()), i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?])?;
+            let mut statement = connection.prepare(DUE_WAKE_PAGE_SQL)?;
+            let mut rows = statement.query(params![
+                project,
+                now.to_string(),
+                after.map(|id| id.to_string()),
+                i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?
+            ])?;
             let mut wakes = Vec::new();
-            while let Some(row) = rows.next()? { wakes.push(read_wake(row)?); }
-            let next_cursor = if wakes.len() > limit { wakes.get(limit - 1).map(|wake| wake.id) } else { None };
+            while let Some(row) = rows.next()? {
+                wakes.push(read_wake(row)?);
+            }
+            let next_cursor = if wakes.len() > limit {
+                wakes.get(limit - 1).map(|wake| wake.id)
+            } else {
+                None
+            };
             wakes.truncate(limit);
             Ok(DueWakePage { wakes, next_cursor })
         })
@@ -183,6 +197,22 @@ mod tests {
             Ok(())
         }).unwrap();
         let now = Timestamp::now();
+        store
+            .with_connection(|connection| {
+                let plan: String = connection.query_row(
+                    &format!("EXPLAIN QUERY PLAN {DUE_WAKE_PAGE_SQL}"),
+                    params![
+                        project.to_string(),
+                        now.to_string(),
+                        foreign_cursor.to_string(),
+                        20
+                    ],
+                    |row| row.get(3),
+                )?;
+                assert!(plan.contains("SEARCH") && plan.contains("id>?"), "{plan}");
+                Ok(())
+            })
+            .unwrap();
         let mut cursor = None;
         let mut collected = Vec::new();
         loop {
