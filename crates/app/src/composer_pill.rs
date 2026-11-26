@@ -256,12 +256,12 @@ struct ComposerPillPresentation {
 
 fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> ComposerPillPresentation {
     let lines = ask
-        .lines()
+        .split('\n')
         .map(|line| line.chars().count().max(1).div_ceil(APPROX_CHARS_PER_LINE))
         .sum::<usize>()
         .max(1)
         .clamp(
-            if status.show_open_folder {
+            if status.show_open_folder || status.attachment_name.is_some() {
                 2
             } else {
                 MIN_LINES
@@ -593,6 +593,15 @@ mod tests {
         let state = presentation("Ship the feature", &status, false);
         assert!(state.send_disabled);
         assert_eq!(state.send_accessibility_label, "Sending message");
+    }
+
+    #[test]
+    fn attached_draft_grows_for_a_trailing_empty_line() {
+        let status = ComposerStatus {
+            attachment_name: Some("notes.txt".to_owned()),
+            ..Default::default()
+        };
+        assert_eq!(presentation("one\ntwo\n", &status, false).lines, 3);
     }
 
     #[test]
