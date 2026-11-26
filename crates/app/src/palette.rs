@@ -1,21 +1,24 @@
 mod results;
 mod rows;
 
+pub(crate) use results::apply_keymap_shortcuts;
 use results::{
     Availability, append_prompt_command_diagnostics, append_prompt_command_retry,
     append_prompt_commands,
 };
 pub use results::{PaletteCommandId, PaletteResult, PaletteResultId, app_palette_results};
-pub(crate) use results::{apply_keymap_shortcuts, label_match_ranges};
 use rows::PaletteResults;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, ScrollStrategy, Styled, Subscription, Task, Window, div, px,
+    AppContext as _, Context, Entity, EventEmitter, Focusable, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Render, ScrollStrategy, Styled, Subscription, Task, Window, div,
+    px,
 };
-use gpui_component::IndexPath;
+use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::list::{List, ListEvent, ListState};
+use gpui_component::{Icon, IconName, IndexPath, Sizable};
+use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
 
 use crate::runtime_data::RuntimeProjectData;
 use crate::theme::{ActiveHullTheme as _, SURFACE_RADIUS};
@@ -35,12 +38,14 @@ pub(crate) enum PaletteEvent {
 
 pub(crate) struct CommandPalette {
     list: Entity<ListState<PaletteResults>>,
+    search: Entity<InputState>,
     open: bool,
     notice: Option<String>,
     diagnostics_expanded: bool,
     runtime_data: Option<RuntimeProjectData>,
     discovery: Task<()>,
     _list_subscription: Subscription,
+    _search_subscription: Subscription,
 }
 
 impl EventEmitter<PaletteEvent> for CommandPalette {}
@@ -59,17 +64,30 @@ pub(crate) fn prompt_command_arguments(query: &str, name: &str) -> String {
 impl CommandPalette {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let palette = cx.weak_entity();
-        let list =
-            cx.new(|cx| ListState::new(PaletteResults::new(palette), window, cx).searchable(true));
+        let list = cx.new(|cx| ListState::new(PaletteResults::new(palette), window, cx));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search seats and actions"));
         let _list_subscription = cx.subscribe_in(&list, window, Self::on_list_event);
+        let _search_subscription =
+            cx.subscribe_in(&search, window, |palette, search, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let query = search.read(cx).value().to_string();
+                    palette
+                        .list
+                        .update(cx, |list, cx| list.set_query(&query, window, cx));
+                }
+                cx.notify();
+            });
         Self {
             list,
+            search,
             open: false,
             notice: None,
             diagnostics_expanded: false,
             runtime_data: None,
             discovery: Task::ready(()),
             _list_subscription,
+            _search_subscription,
         }
     }
 
@@ -95,7 +113,10 @@ impl CommandPalette {
             let first = list.delegate().first_available_path();
             list.set_selected_index(first, window, cx);
             list.scroll_to_item(IndexPath::default(), ScrollStrategy::Top, window, cx);
-            list.focus(window, cx);
+        });
+        self.search.update(cx, |search, cx| {
+            search.set_value("", window, cx);
+            search.focus_handle(cx).focus(window, cx);
         });
         self.refresh_commands(window, cx);
         cx.notify();
@@ -125,6 +146,17 @@ impl CommandPalette {
             self.notice = None;
             self.diagnostics_expanded = false;
         }
+    }
+
+    fn forward_list_action(
+        &self,
+        action: &dyn gpui::Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.list
+            .focus_handle(cx)
+            .dispatch_action(action, window, cx);
     }
 
     fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -258,6 +290,8 @@ impl Render for CommandPalette {
         let selected = list
             .selected_index()
             .and_then(|path| delegate.result_at(path));
+        let search_focused =
+            self.search.focus_handle(cx).is_focused(window) && window.last_input_was_keyboard();
         // ponytail: List needs equal row heights, so wrapping diagnostic details and the seat
         // overflow line sit under the list instead of between its rows.
         let panel = div()
@@ -272,14 +306,55 @@ impl Render for CommandPalette {
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.raised)
+            .bg(theme.bg)
             .shadow(vec![crate::theme::menu_shadow()])
+            .key_context("List")
+            .on_action(cx.listener(|palette, action: &SelectUp, window, cx| {
+                palette.forward_list_action(action, window, cx);
+            }))
+            .on_action(cx.listener(|palette, action: &SelectDown, window, cx| {
+                palette.forward_list_action(action, window, cx);
+            }))
+            .on_action(cx.listener(|palette, action: &Confirm, window, cx| {
+                palette.forward_list_action(action, window, cx);
+            }))
+            .on_action(cx.listener(|palette, _: &Cancel, window, cx| {
+                let list = palette.list.clone();
+                palette.on_list_event(&list, &ListEvent::Cancel, window, cx);
+            }))
+            .child(
+                div()
+                    .h(px(crate::theme::spacing::XL + crate::theme::spacing::XS))
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .px(px(crate::theme::spacing::XS))
+                    .pt(px(crate::theme::spacing::XS - crate::theme::spacing::XXXS))
+                    .child(
+                        div()
+                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .when(search_focused, |row| {
+                                row.border_1().border_color(theme.focus)
+                            })
+                            .child(
+                                Input::new(&self.search)
+                                    .aria_label("Search seats and actions")
+                                    .small()
+                                    .h(px(crate::theme::CONTROL_HEIGHT_SM
+                                        + crate::theme::spacing::XXS))
+                                    .appearance(false)
+                                    .cleanable(false)
+                                    .prefix(
+                                        Icon::new(IconName::Search).text_color(theme.text_muted),
+                                    ),
+                            ),
+                    ),
+            )
             .child(
                 List::new(&self.list)
-                    .search_placeholder("Search seats and actions")
                     .scrollbar_visible(false)
                     .when(compact, |list| {
-                        list.pt(px(crate::theme::spacing::MD + crate::theme::spacing::XXXS))
+                        list.pt(px(crate::theme::spacing::XS - crate::theme::spacing::XXXS))
                             .pb(px(crate::theme::spacing::SM))
                     })
                     .text_color(theme.text)
@@ -320,7 +395,35 @@ impl Render for CommandPalette {
 
 #[cfg(test)]
 mod tests {
-    use super::prompt_command_arguments;
+    use super::{CommandPalette, app_palette_results, prompt_command_arguments};
+    use crate::view_model::{CaptureState, fixture_snapshot};
+    use gpui::Focusable;
+
+    #[gpui::test]
+    fn palette_search_keeps_input_focus_and_keyboard_selection(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::theme::init_test_app);
+        let items = app_palette_results(&fixture_snapshot(CaptureState::NoProject), None);
+        let (palette, window) = cx.add_window_view(|window, cx| {
+            let mut palette = CommandPalette::new(window, cx);
+            palette.open(items, &[], None, window, cx);
+            palette
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        window.simulate_input("settings");
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let first = window.update(|_, cx| {
+            let palette = palette.read(cx);
+            assert_eq!(palette.search.read(cx).value(), "settings");
+            palette.list.read(cx).selected_index().unwrap()
+        });
+        window.simulate_keystrokes("down");
+        window.update(|window, cx| {
+            let palette = palette.read(cx);
+            assert_ne!(palette.list.read(cx).selected_index(), Some(first));
+            assert!(palette.search.focus_handle(cx).is_focused(window));
+        });
+    }
 
     #[test]
     fn prompt_command_keeps_arguments_typed_after_palette_selection() {
