@@ -77,6 +77,7 @@ pub(super) async fn run(
     let unrequested_tool_calls = turn.unrequested_tool_calls;
     let tool_round = turn_loop.current_tool_round();
     for call in turn.tool_calls {
+        let call_id = call.id();
         let (code_mode, mut feedback_receiver) = if call.name() == "code_mode" {
             let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
             (
@@ -94,8 +95,8 @@ pub(super) async fn run(
         let completion_landing_already_pending = *completed_work_landing;
         let (effective_call, tool_result) = if completion_landing_already_pending {
             (
-                call.clone(),
-                ToolResult::new(call.id(),
+                call,
+                ToolResult::new(call_id,
                     ToolOutcome::Error {
                         code: "run_completed".to_owned(),
                         message: "This tool call was not dispatched because the work was already completed in this provider turn.".to_owned(),
@@ -104,8 +105,8 @@ pub(super) async fn run(
             )
         } else if *awaiting_user_answer {
             (
-                call.clone(),
-                ToolResult::new(call.id(),
+                call,
+                ToolResult::new(call_id,
                     ToolOutcome::Error {
                         code: "awaiting_user".to_owned(),
                         message: "This tool call was not dispatched because the run is waiting for the user's answer."
@@ -113,7 +114,7 @@ pub(super) async fn run(
                     },
                 ),
             )
-        } else if unrequested_tool_calls.contains(&call.id()) {
+        } else if unrequested_tool_calls.contains(&call_id) {
             let message = if request_tool_names.is_empty() {
                 "This tool name is unavailable for the current request. No tools were available."
                     .to_owned()
@@ -124,9 +125,9 @@ pub(super) async fn run(
                 )
             };
             (
-                call.clone(),
+                call,
                 ToolResult::new(
-                    call.id(),
+                    call_id,
                     ToolOutcome::Error {
                         code: "tool_unavailable".to_owned(),
                         message,
@@ -150,7 +151,7 @@ pub(super) async fn run(
                         attempt,
                         assistant_message: assistant_message_id,
                     },
-                    call.clone(),
+                    call,
                     cancellation.clone(),
                     native_search,
                 )
