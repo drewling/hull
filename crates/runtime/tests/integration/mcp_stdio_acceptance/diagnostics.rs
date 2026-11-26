@@ -51,9 +51,10 @@ async fn direct_registration_rejects_mcp_management_name_collision() {
         working_directory: root.path().to_path_buf(),
         environment: vec![("MCP_TOOL_NAME".into(), "add_mcp_server".into())],
     };
+    let project = ProjectId::new();
     let registration =
-        McpServerRegistration::stdio(ProjectId::new(), "fixture", auth_hash(b"fixture"), server);
-    let result = Runtime::new_with_mcp_servers(
+        McpServerRegistration::stdio(project, "fixture", auth_hash(b"fixture"), server);
+    let runtime = Runtime::new_with_mcp_servers(
         Store::open(root.path().join("store.sqlite")).unwrap(),
         root.path().join("artifacts"),
         vec![],
@@ -62,8 +63,16 @@ async fn direct_registration_rejects_mcp_management_name_collision() {
         vec![registration],
         Some(shell_environment(root.path()).await),
     )
-    .await;
-    assert!(matches!(result, Err(RuntimeError::InvalidToolRegistration)));
+    .await
+    .unwrap();
+    assert!(
+        runtime
+            .project_mcp_failures(project)
+            .unwrap()
+            .iter()
+            .any(|failure| failure.server == "fixture" && failure.reason.contains("conflicts"))
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
