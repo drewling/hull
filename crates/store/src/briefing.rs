@@ -1,6 +1,6 @@
 use hull_core::{
     ArtifactRef, AwayBriefing, AwayBriefingInput, AwayBriefingPageInput, BriefingItem,
-    BriefingKind, DecisionId, ProjectId, TaskId,
+    BriefingKind, DecisionId, DecisionSnapshot, ProjectId, TaskId,
 };
 use rusqlite::{Transaction, params};
 
@@ -27,7 +27,7 @@ pub(super) struct RawDecisionActivity {
     pub(super) at: String,
     pub(super) kind: String,
     pub(super) reference: String,
-    pub(super) snapshot_json: String,
+    pub(super) snapshot: Box<DecisionSnapshot>,
     pub(super) answer: Option<String>,
     pub(super) project: Option<ProjectId>,
     pub(super) start: i64,
@@ -151,7 +151,7 @@ pub(super) fn work_briefing_item(
 pub(super) fn decision_activity_item(
     activity: &RawDecisionActivity,
 ) -> Result<Option<BriefingItem>, StoreError> {
-    let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&activity.snapshot_json)?;
+    let snapshot = &activity.snapshot;
     let decision = parse_id::<DecisionId>(&activity.reference)?;
     if snapshot.request.scope.project() != activity.project || snapshot.request.id != decision {
         return Err(StoreError::MalformedRecord);
@@ -183,7 +183,7 @@ pub(super) fn decision_activity_item(
                 .map(briefing_text);
             (
                 BriefingKind::DecisionAnswered,
-                projection::answer_detail(&snapshot, &answer.answer),
+                projection::answer_detail(snapshot, &answer.answer),
                 reason,
             )
         }
