@@ -1,4 +1,7 @@
-use gpui::{Context, EventEmitter, Task};
+use gpui::{
+    Context, EventEmitter, IntoElement, ParentElement as _, Styled as _, Task, div, prelude::*, px,
+};
+use gpui_kit::TestSupportExt as _;
 use hull_core::ProjectListItem;
 use hull_core::{
     AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, DecisionId, PresenceMode, ProjectId,
@@ -12,12 +15,37 @@ pub(crate) mod footer;
 mod rendering;
 mod requests;
 
-const BRIEFING_LOAD_ERROR: &str = "Couldn’t load the briefing.";
+pub(crate) fn status_badge(cx: &gpui::App) -> impl IntoElement {
+    use crate::theme::ActiveHullTheme as _;
+    use gpui_component::{Icon, IconName};
+    let theme = cx.hull_theme();
+    div()
+        .id("away-status")
+        .role(gpui::Role::Status)
+        .aria_label("Away is on")
+        .w(px(crate::theme::AWAY_BADGE_WIDTH))
+        .h(px(crate::theme::CONTROL_HEIGHT))
+        .rounded(px(crate::theme::AWAY_BADGE_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.selected.opacity(0.45))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(crate::theme::spacing::XS))
+        .text_size(px(crate::theme::META_SIZE))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(theme.accent)
+        .child(Icon::new(IconName::Moon).size(px(crate::theme::AWAY_BADGE_ICON_SIZE)))
+        .child("Away is on")
+        .test_support()
+}
 
 /// What the shell does for the view: show it, close it, or open what a row points at.
 pub(crate) enum AwayEvent {
     ShowBriefing,
     Dismissed,
+    BriefingFailed,
     OpenDecision {
         project: Option<ProjectId>,
         decision: DecisionId,
@@ -94,9 +122,13 @@ impl AwayView {
     /// The briefing was asked for: focus Done and read it again if nothing usable is loaded.
     pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
         self.focus_done_pending = true;
+        if self.briefing_failed {
+            cx.emit(AwayEvent::BriefingFailed);
+        }
         let needs_load = self.work == Work::Idle
             && self.returned != Returned::Loading
-            && (self.briefing_failed || self.interval.is_none() || self.context.is_none());
+            && !self.briefing_failed
+            && (self.interval.is_none() || self.context.is_none());
         if needs_load {
             self.retry(cx);
         }
@@ -127,9 +159,7 @@ impl AwayView {
                 None => AwayFooterStatus::Unavailable,
             }
         };
-        let briefing = if self.briefing_failed {
-            AwayBriefingState::Failed
-        } else if self.interval.is_some() {
+        let briefing = if self.briefing_failed || self.interval.is_some() {
             AwayBriefingState::Available
         } else {
             AwayBriefingState::Hidden
