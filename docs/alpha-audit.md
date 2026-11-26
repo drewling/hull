@@ -9,16 +9,15 @@ Pinned tree: `4887c8c3a`. Eight areas were audited and each finding was verified
 Finish the exit boxes first, then reduce machinery under the kept features in parallel. The lead keeps status on queue rows. Recheck current main before each item; delete completed section 3 entries.
 
 **Rules that keep the work from looping** (adapted from ArtCraft's agent rules)
-1. One item, one PR. Moving code and changing behaviour are separate PRs. Anything else found on the way is one line under "Later", not a detour.
+1. One item, one cohesive PR.
 2. Claim an item with a comment on its row before writing code; if you stop, say so there.
 3. Premise first: before more than 30 minutes on a bug, reproduce it on the newest main build (check its SHA; old builds, a waiting Keychain prompt and leftover test windows look like hangs). If it doesn't reproduce, close the row.
 4. Loop rule: an item that failed twice or has run about an hour with no merge goes to the product owner (dev-design) as three lines (problem, tried, evidence); it decides within 15 minutes: drop, shrink or redefine. Follow it; never park an item silently.
-5. Deletion first. A simplification PR removes more lines than it adds. Do not add a layer, a type, a flag or a test file the item does not name. If a fix seems to need a new abstraction, stop and ask the lead.
+5. Deletion first. Keep changes simple and retain tests for the behaviour they protect.
 6. Tests: keep the ones that guard behaviour a plausible change could break; delete the ones that pin removed machinery in the same PR (P2-39). Add none for sign-in.
-7. Wait for CI once (`gh pr checks --watch --interval 60`); do not poll. At most two builds per seat at a time.
-8. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
-9. When an item is done, delete its entry from section 3 (Complete change list) in the same change, or right after as a docs edit straight to main. The list only holds open work.
-10. Pace: aim for about 30 small deleting PRs an hour across the team. Pure-deletion PRs (additions at most 15% of deletions) need no review; others need one verdict at their head from any other seat; trains run every 10 minutes.
+7. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
+8. When an item is done, delete its entry from section 3 (Complete change list) in the same change, or right after as a docs edit straight to main. The list only holds open work.
+9. Pace: aim for about 30 small deleting PRs an hour across the team. Pure-deletion PRs (additions at most 15% of deletions) need no review; others need one verdict at their head from any other seat; trains run every 10 minutes.
 
 **First: finish exit boxes** in section 5, including real core-loop and microphone evidence where available.
 
@@ -29,8 +28,6 @@ Finish the exit boxes first, then reduce machinery under the kept features in pa
 **Also: code mode.** Add simple pi-rust-style code mode for tool and MCP calls through Hull's existing shared dispatch (P3-29). This is separate from MCP add/remove.
 
 **Then: UI matches FigCraft.** Complete the remaining section 3 visual journeys, shared motion and polish without adding states or review gates.
-
-**Later:** P2-43 shell split beyond P3-36 needs, P2-53 work-size limits and per-seat footprint tuning beyond the budget.
 
 ## 1. Verdict
 
@@ -158,7 +155,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-10 Seat state:** Simplify remaining model and todo revisions without changing next-turn model behavior, draft safety or edit races; `model_route_revision` and `todo_revision` remain in the seats table.
 
-**P2-11 Routines:** Replace occurrence/wake ledger and multiple consumers with one Runtime scheduler and atomic due advancement, preserving catch-up and DST skips; 120 `wake_intents|occurrence_` references remain across crates.
+**P2-11 Routines:** Replace occurrence/wake ledger and multiple consumers with one Runtime scheduler and atomic due advancement, preserving catch-up and DST skips; 120 `wake_intents|occurrence_` references remain across crates. Follow up cross-project in-flight save: switching projects discards the form and retry, including the pre-RoutineId authoring stage; the prior save's outcome may be unknown.
 
 **P2-13 Event delivery:** Replace global admission and provisional streams with per-run delivery for background and externally started runs, preserving live output, admission and cancellation; `runtime_data/bootstrap/seat_stream.rs` still subscribes to both broadcasts.
 

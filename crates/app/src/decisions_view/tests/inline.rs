@@ -274,7 +274,7 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
         assert_eq!(view.state.draft, "Keep this exact draft");
         assert_eq!(
             view.state.answer_status.as_deref(),
-            Some("Something went wrong.")
+            Some("Couldn’t send your answer.")
         );
         assert!(!view.state.can_answer());
         view.state.pending_answer.clone().unwrap()
