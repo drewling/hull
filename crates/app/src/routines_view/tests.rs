@@ -470,7 +470,8 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
     reason = "Exercises the real mounted Routines edit conflict through refresh and draft review."
 )]
 async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
-    use std::collections::HashMap;
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
     use hull_core::{CreateRoutineInput, EditRoutineInput};
     use hull_core::{
@@ -561,14 +562,21 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
         project,
         "Routine conflict test",
     );
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        super::RoutinesView::new(
-            data,
-            HashMap::from([(seat, "Worker".to_owned())]),
-            window,
-            cx,
-        )
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, "Worker".to_owned())]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().unwrap();
     window.update(|window, cx| window.draw(cx).clear(cx));
     wait_for_routine_view_idle(window, &view).await;
 
