@@ -203,10 +203,7 @@ async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() 
         .await
         .unwrap();
     let selection = runtime.seat_model_selection(project, seat).await.unwrap();
-    assert_eq!(
-        selection.selection.current,
-        Some(hull_core::SeatModelRoute::new("cli-default-route").unwrap())
-    );
+    assert_eq!(selection.selection.current, None);
     let active_runtime = runtime.clone();
     let active_data_dir = data_dir.clone();
     let active = tokio::spawn(async move {
@@ -223,6 +220,11 @@ async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() 
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
+    let selection = runtime.seat_model_selection(project, seat).await.unwrap();
+    assert_eq!(
+        selection.selection.current,
+        Some(hull_core::SeatModelRoute::new("cli-default-route").unwrap())
+    );
     let pending_target = hull_core::SeatModelRoute::new("cli-seat-route").unwrap();
     let pending = runtime
         .request_seat_model_change(
