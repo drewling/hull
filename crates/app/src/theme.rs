@@ -304,9 +304,10 @@ pub(crate) mod tools_settings {
     pub const HEADING_SIZE: f32 = 16.0;
     pub const LINE_HEIGHT: f32 = 20.0;
     pub const COLUMN_WIDTH: f32 = 248.0;
+    pub const FILES_COLUMN_WIDTH: f32 = 240.0;
+    pub const CONTENT_WIDTH: f32 = 496.0;
     pub const PAGE_SHIFT_X: f32 = -14.0;
-    pub const PAGE_SHIFT_Y: f32 = -5.0;
-    pub const CONTENT_SHIFT_Y: f32 = -6.0;
+    pub const CONTENT_SHIFT_Y: f32 = -9.0;
 }
 
 pub const BODY_SIZE: f32 = 13.0;
