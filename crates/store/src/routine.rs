@@ -106,7 +106,7 @@ fn persist_occurrence_transition(
         .validate()
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     let next_label = occurrence_disposition_label(&occurrence.disposition);
-    let changed = transaction.execute(
+    transaction.execute(
         "UPDATE routine_occurrences SET disposition=?2,occurrence_json=?3
          WHERE occurrence_id=?1",
         params![
@@ -115,11 +115,7 @@ fn persist_occurrence_transition(
             serde_json::to_string(occurrence)?,
         ],
     )?;
-    if changed == 1 {
-        Ok(())
-    } else {
-        Err(StoreError::InvalidTransition)
-    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
