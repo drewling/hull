@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId};
-use hull_runtime::{Runtime, SeatTranscriptRun, Store};
+use hull_runtime::{SeatTranscriptRun, Store};
 
 fn seed_loaded_transcript(
     view: &mut TranscriptView,
@@ -68,12 +68,20 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat_id = SeatId::new();
-    let store = Store::open(directory.path().join("scroll.sqlite")).unwrap();
-    let runtime = Runtime::new(store, directory.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
+    let environment = executor.block_on(crate::runtime_data::test_support::test_shell_environment(
+        directory.path(),
+    ));
+    let runtime = executor
+        .block_on(hull_runtime::open_project_free_host_runtime(
+            directory.path(),
+            environment,
+        ))
+        .unwrap()
+        .runtime;
     executor
         .block_on(runtime.create_project(project, "Scroll test".into(), std::env::temp_dir()))
         .unwrap();
