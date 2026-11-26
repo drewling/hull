@@ -84,34 +84,18 @@ fn load_single_project_inbox_group(
 ) -> Result<Vec<hull_core::DecisionSnapshot>, StoreError> {
     let query_limit = i64::try_from(limit)
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let sql = if group.after.is_some() {
-        include_str!("single_project_inbox_after.sql")
-    } else {
-        include_str!("single_project_inbox_page.sql")
-    };
-    let mut statement = transaction.prepare(sql)?;
+    let mut statement = transaction.prepare(include_str!("single_project_inbox_page.sql"))?;
     let project_id = project.to_string();
-    let mut rows = if let Some(cursor) = group.after {
-        statement.query(params![
-            project_id.as_str(),
-            filter.state,
-            group.urgency,
-            cursor.1.as_str(),
-            cursor.2.as_str(),
-            filter.holder_json.as_deref(),
-            filter.holder_equal,
-            query_limit,
-        ])?
-    } else {
-        statement.query(params![
-            project_id.as_str(),
-            filter.state,
-            group.urgency,
-            filter.holder_json.as_deref(),
-            filter.holder_equal,
-            query_limit,
-        ])?
-    };
+    let mut rows = statement.query(params![
+        project_id.as_str(),
+        filter.state,
+        group.urgency,
+        group.after.map(|cursor| cursor.1.as_str()),
+        group.after.map(|cursor| cursor.2.as_str()),
+        filter.holder_json.as_deref(),
+        filter.holder_equal,
+        query_limit,
+    ])?;
     let mut snapshots = Vec::new();
     while let Some(row) = rows.next()? {
         snapshots.push(read_decision_snapshot(row)?);
