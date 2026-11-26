@@ -189,7 +189,7 @@ pub(crate) struct DecisionsView {
     dictation: Entity<Dictation>,
     _editor_key_interceptor: Subscription,
     history: Vec<String>,
-    automatic_answer: Option<(DecisionId, DecisionAnswer)>,
+    recorded_answer: Option<(DecisionId, DecisionAnswer)>,
     correction: Option<correction::CorrectionState>,
     correction_drafts: HashMap<DecisionId, String>,
     history_for: Option<DecisionId>,
@@ -234,7 +234,7 @@ impl DecisionsView {
 
         self.scope_reload_after_answer_pending |= self.state.answer_in_flight;
         self.clear_correction(cx);
-        self.automatic_answer = None;
+        self.recorded_answer = None;
         self.handling_task = None;
         self.project_scope = project_scope;
         self.focus_first_row_pending = true;
@@ -402,7 +402,7 @@ impl DecisionsView {
             editor_decision: None,
             _editor_key_interceptor: editor_key_interceptor,
             history: Vec::new(),
-            automatic_answer: None,
+            recorded_answer: None,
             correction: None,
             correction_drafts: HashMap::new(),
             history_for: None,
