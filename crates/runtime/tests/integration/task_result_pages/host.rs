@@ -140,6 +140,68 @@ async fn host_result_rejects_a_cursor_from_another_attempt() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn host_and_project_reject_each_others_task_result_cursors() {
+    let root = tempfile::tempdir().unwrap();
+    let (target, _worker, lead, lead_task) =
+        setup(root.path(), &"worker-result-".repeat(12_000)).await;
+    let project_cursor = Arc::new(Mutex::new(None));
+    let host_cursor = Arc::new(Mutex::new(None));
+    let project_saved = project_cursor.clone();
+    let host_saved = host_cursor.clone();
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_responder(move |number, messages| {
+        match number {
+            0 => tool_turn("project-start", "project.read_task_result", serde_json::json!({"task_id": target.task})),
+            1 => {
+                *project_saved.lock().unwrap() = latest_cursor(messages);
+                text_turn("Project cursor saved.")
+            }
+            2 => tool_turn("host-start", "project.read_task_result", serde_json::json!({"project_id": target.project, "task_id": target.task})),
+            3 => {
+                *host_saved.lock().unwrap() = latest_cursor(messages);
+                tool_turn("project-cursor-on-host", "project.read_task_result", serde_json::json!({"project_id": target.project, "task_id": target.task, "cursor": project_saved.lock().unwrap().clone().unwrap()}))
+            }
+            4 => text_turn("Project cursor rejected by host."),
+            5 => tool_turn("host-cursor-on-project", "project.read_task_result", serde_json::json!({"task_id": target.task, "cursor": host_saved.lock().unwrap().clone().unwrap()})),
+            _ => text_turn("Host cursor rejected by project."),
+        }
+    }));
+    let runtime = runtime(root.path(), target.project, provider.clone());
+    runtime.pin_project_roots().await.unwrap();
+    send(
+        &runtime,
+        target.project,
+        (lead, lead_task, RunId::new()),
+        "Read result",
+    )
+    .await;
+    assert_eq!(
+        project_cursor.lock().unwrap().as_ref().unwrap()["version"],
+        3
+    );
+    send_host(&runtime, RunId::new(), "Read result").await;
+    assert_eq!(host_cursor.lock().unwrap().as_ref().unwrap()["version"], 4);
+    provider.requests(|requests| assert!(requests.last().unwrap().messages.iter().flat_map(Message::content).any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_cursor" || code == "invalid_tool_arguments")
+    ))));
+    let second_task = TaskId::new();
+    runtime
+        .create_task(target.project, second_task, "Read again".into(), lead)
+        .await
+        .unwrap();
+    send(
+        &runtime,
+        target.project,
+        (lead, second_task, RunId::new()),
+        "Read result",
+    )
+    .await;
+    provider.requests(|requests| assert!(requests.last().unwrap().messages.iter().flat_map(Message::content).any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Error { code, .. } if code == "invalid_cursor" || code == "invalid_tool_arguments")
+    ))));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 async fn send_host(runtime: &Runtime, run: RunId, text: &str) {
     runtime
         .send_to_seat_with_cancellation(

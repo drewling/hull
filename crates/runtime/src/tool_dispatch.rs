@@ -134,7 +134,23 @@ impl Runtime {
         }
         let project = match targeted_project.or_else(|| context.project()) {
             Some(project) => project,
-            None if targetable_tool => {
+            None if targetable_tool
+                || matches!(
+                    call.name(),
+                    "project.cancel_own_routine"
+                        | "project.cancel_work"
+                        | "project.complete_work"
+                        | "project.create_own_routine"
+                        | "project.create_routine"
+                        | "project.list_missions"
+                        | "project.list_own_routines"
+                        | "project.read_work_outcome"
+                        | "project.rename_pod"
+                        | "project.set_seat_pod"
+                        | "project.set_working_directory"
+                        | "project.update_lead_seat_instructions"
+                ) =>
+            {
                 return not_dispatched(
                     &call,
                     crate::tools::tool_error(
