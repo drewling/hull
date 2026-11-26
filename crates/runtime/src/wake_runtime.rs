@@ -613,7 +613,6 @@ impl Runtime {
             hull_store::SeatModelAdmission {
                 expected_revision: selection.revision,
                 route,
-                target,
                 apply_pending,
             },
         )))
