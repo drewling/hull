@@ -6,6 +6,38 @@ use gpui_kit::TestSupportExt;
 use hull_core::USER_PROFILE_MAX_BYTES;
 use hull_core::user_profile::{UserCorrection, UserCorrectionOutcome};
 
+pub(super) fn answer_text(
+    request: &hull_core::DecisionRequest,
+    answer: &DecisionAnswer,
+) -> Option<String> {
+    let option = request
+        .response_options
+        .iter()
+        .find(|option| option.id == answer.selected_option)?;
+    let payload = match &answer.payload {
+        DecisionResponsePayload::Choose {
+            value: DecisionValue::Text(value),
+        } => value.clone(),
+        DecisionResponsePayload::Approve => "Approved".to_owned(),
+        DecisionResponsePayload::Reject { reason } => format!(
+            "Rejected{}",
+            reason
+                .as_ref()
+                .map_or(String::new(), |reason| format!(": {reason}"))
+        ),
+        DecisionResponsePayload::Defer { until } => until.map_or_else(
+            || "Deferred".to_owned(),
+            |time| format!("Deferred until {time}"),
+        ),
+        DecisionResponsePayload::ResolveBlock { answer } => answer.clone(),
+    };
+    Some(if payload == option.label {
+        payload
+    } else {
+        format!("{}: {payload}", option.label)
+    })
+}
+
 pub(super) struct CorrectionState {
     pub(super) decision: DecisionId,
     pub(super) editor: Entity<TextareaState>,
@@ -28,8 +60,9 @@ impl DecisionsView {
 
     pub(super) fn start_correction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(decision) = self
-            .automatic_answer
+            .recorded_answer
             .as_ref()
+            .filter(|(_, answer)| matches!(answer.origin, AnswerOrigin::Automatic { .. }))
             .map(|(decision, _)| *decision)
             .filter(|decision| self.state.selected == Some(*decision) && self.correction.is_none())
         else {
@@ -144,38 +177,14 @@ impl DecisionsView {
     }
 
     pub(super) fn render_correction(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (decision, answer) = self.automatic_answer.as_ref().filter(|_| !self.inline)?;
+        let (decision, answer) = self.recorded_answer.as_ref().filter(|(_, answer)| {
+            !self.inline && matches!(answer.origin, AnswerOrigin::Automatic { .. })
+        })?;
         let snapshot = self
             .state
             .selected()
             .filter(|snapshot| snapshot.request.id == *decision)?;
-        let option = snapshot
-            .request
-            .response_options
-            .iter()
-            .find(|option| option.id == answer.selected_option)?;
-        let payload = match &answer.payload {
-            DecisionResponsePayload::Choose {
-                value: DecisionValue::Text(value),
-            } => value.clone(),
-            DecisionResponsePayload::Approve => "Approved".to_owned(),
-            DecisionResponsePayload::Reject { reason } => format!(
-                "Rejected{}",
-                reason
-                    .as_ref()
-                    .map_or(String::new(), |reason| format!(": {reason}"))
-            ),
-            DecisionResponsePayload::Defer { until } => until.map_or_else(
-                || "Deferred".to_owned(),
-                |time| format!("Deferred until {time}"),
-            ),
-            DecisionResponsePayload::ResolveBlock { answer } => answer.clone(),
-        };
-        let original = if payload == option.label {
-            payload
-        } else {
-            format!("{}: {payload}", option.label)
-        };
+        let original = answer_text(&snapshot.request, answer)?;
         let theme = cx.hull_theme();
         let mut panel = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
             div()

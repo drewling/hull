@@ -56,7 +56,7 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
     window.update(|window, cx| view.update(cx, |view, cx| select_row(view, decision, window, cx)));
     window
         .condition(&view, |view, _| {
-            view.automatic_answer
+            view.recorded_answer
                 .as_ref()
                 .is_some_and(|(id, _)| *id == decision)
         })
