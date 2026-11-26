@@ -41,10 +41,7 @@ pub(super) fn occurrence_started(
         return Err(StoreError::MalformedRecord);
     }
     match &occurrence.disposition {
-        OccurrenceDisposition::Pending
-        | OccurrenceDisposition::Enqueued
-        | OccurrenceDisposition::Delivered
-        | OccurrenceDisposition::Interrupted => {}
+        OccurrenceDisposition::Pending | OccurrenceDisposition::Interrupted => {}
         _ => return Err(StoreError::InvalidTransition),
     }
     if occurrence.run.is_some_and(|previous| previous != run) {
@@ -412,8 +409,6 @@ fn occurrence_disposition_label(disposition: &OccurrenceDisposition) -> &'static
         OccurrenceDisposition::Held { .. } => "held",
         OccurrenceDisposition::Skipped { .. } => "skipped",
         OccurrenceDisposition::Coalesced { .. } => "coalesced",
-        OccurrenceDisposition::Enqueued => "enqueued",
-        OccurrenceDisposition::Delivered => "delivered",
         OccurrenceDisposition::Running => "running",
         OccurrenceDisposition::Interrupted => "interrupted",
         OccurrenceDisposition::Completed => "completed",

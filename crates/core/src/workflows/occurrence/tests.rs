@@ -63,7 +63,7 @@ fn skipped_dst_gap_is_recordable_without_fabricated_work_links() {
             local,
             zone_name: "America/New_York".to_owned(),
         },
-        OccurrenceDisposition::Enqueued,
+        OccurrenceDisposition::Pending,
     );
     invalid.task = Some(crate::TaskId::new());
     assert_eq!(invalid.validate(), Err(OccurrenceError::ResolutionBlocked));
