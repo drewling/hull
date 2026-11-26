@@ -1,7 +1,7 @@
 use hull_core::{
-    Actor, AttemptId, DecisionAnswer, DecisionBlockerPin, DecisionId, DecisionInboxFilter,
+    Actor, AnswerDecisionInput, AttemptId, DecisionBlockerPin, DecisionId, DecisionInboxFilter,
     DecisionInboxPage, DecisionRequest, DecisionRevision, DecisionScope, DecisionSnapshot,
-    DecisionSource, DecisionState, DecisionUrgency, ProjectId, RunId, SeatId, TaskId, WakeId,
+    DecisionSource, DecisionState, DecisionUrgency, ProjectId, RunId, SeatId, TaskId,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -44,13 +44,6 @@ pub struct AdvanceDecisionRouteInput {
     pub actor: Actor,
     pub owner: Option<SeatId>,
     pub user_override_reason: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AnswerDecisionInput {
-    pub answer: DecisionAnswer,
-    pub owner: Option<SeatId>,
-    pub continuation_wake: Option<WakeId>,
 }
 
 /// Authorization and target scope for one decision read.

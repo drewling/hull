@@ -102,7 +102,7 @@ fn build_answer(
     snapshot: &DecisionSnapshot,
     input: Arguments,
     call: &ToolCall,
-) -> Result<hull_store::AnswerDecisionInput, ToolOutcome> {
+) -> Result<hull_core::AnswerDecisionInput, ToolOutcome> {
     if [(&input.answer, 4096), (&input.basis, 2048)]
         .into_iter()
         .any(|(value, limit)| value.trim().is_empty() || value.len() > limit)
@@ -144,7 +144,7 @@ fn build_answer(
             b"away-decision-wake",
         ))
     });
-    Ok(hull_store::AnswerDecisionInput {
+    Ok(hull_core::AnswerDecisionInput {
         answer: DecisionAnswer {
             decision: input.decision_id,
             command: CommandId::from_uuid(call.id().as_uuid()),
