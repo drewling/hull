@@ -50,7 +50,16 @@ pub(super) fn load_page(
     };
     validate_cursor_revision(cursor, kind, revision)?;
     let offset = cursor.map_or(0, |cursor| cursor.evidence_offset);
-    let declaration = declaration_for(transaction, &header, kind, task, offset)?;
+    let declaration = declaration_for(
+        transaction,
+        &header,
+        kind,
+        task,
+        EvidencePage {
+            offset,
+            limit: WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
+        },
+    )?;
     build_page(transaction, project, task, &declaration, cursor).map(Some)
 }
 
@@ -73,7 +82,10 @@ pub(super) fn selected_evidence_artifact(
         &header,
         kind,
         selection.task,
-        selection.evidence_index,
+        EvidencePage {
+            offset: selection.evidence_index,
+            limit: 1,
+        },
     )?;
     declaration
         .evidence
@@ -216,7 +228,7 @@ fn declaration_for(
     header: &OutcomeHeader,
     kind: WorkOutcomeKind,
     task: TaskId,
-    offset: u64,
+    page: EvidencePage,
 ) -> Result<Declaration, StoreError> {
     let (revision, source, text_bytes, complete, column) = match kind {
         WorkOutcomeKind::Completion => (
@@ -251,7 +263,7 @@ fn declaration_for(
     let text_bytes = nonnegative_count(text_bytes)?;
     let blob = transaction.blob_open(rusqlite::MAIN_DB, "tasks", column, header.row_id, true)?;
     let mut deserializer = serde_json::Deserializer::from_reader(BufReader::new(blob));
-    let (evidence, total_evidence) = EvidencePage { offset }
+    let (evidence, total_evidence) = page
         .deserialize(&mut deserializer)
         .and_then(|page| {
             deserializer.end()?;
@@ -270,6 +282,7 @@ fn declaration_for(
 
 struct EvidencePage {
     offset: u64,
+    limit: usize,
 }
 
 impl<'de> DeserializeSeed<'de> for EvidencePage {
@@ -294,7 +307,7 @@ impl<'de> Visitor<'de> for EvidencePage {
         let mut evidence = Vec::new();
         let mut count = 0_u64;
         while let Some(artifact) = sequence.next_element::<ArtifactRef>()? {
-            if count >= self.offset && evidence.len() < WORK_OUTCOME_EVIDENCE_PAGE_SIZE {
+            if count >= self.offset && evidence.len() < self.limit {
                 evidence.push(artifact);
             }
             count = count
