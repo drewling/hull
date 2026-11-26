@@ -222,9 +222,7 @@ async fn command_discovery_retries_after_busy_only_when_query_changes(
     assert_status(window, "Hull is busy. Try searching again.");
     drop(guards);
     assert_discovery_error(window, &view);
-    window.simulate_input(" argument");
-    assert_discovery_error(window, &view);
-    replace_draft(window, &view, "/REV argument");
+    replace_draft(window, &view, "/REV");
     assert_discovery_error(window, &view);
     window.simulate_keystrokes("cmd-a");
     window.simulate_input("/review");
@@ -374,7 +372,7 @@ async fn builtin_hull_skill_shortcut_appears_in_suggestions(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-async fn enter_inserts_the_initial_suggestion_without_sending(cx: &mut gpui::TestAppContext) {
+async fn enter_completes_the_name_then_sends_with_arguments(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let host = ScriptedHost::new();
@@ -395,6 +393,22 @@ async fn enter_inserts_the_initial_suggestion_without_sending(cx: &mut gpui::Tes
         admitted.try_recv(),
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
     ));
+
+    window.simulate_input("review the plan");
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).editor.read(cx).value(),
+            "/hull-team review the plan"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window
+        .condition(&view, |view, cx| view.editor.read(cx).value().is_empty())
+        .await;
+    assert!(
+        admitted.try_recv().is_ok(),
+        "Enter sends the completed draft"
+    );
     host.shutdown();
 }
 

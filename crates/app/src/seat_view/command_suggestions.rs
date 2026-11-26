@@ -42,13 +42,8 @@ pub(super) enum CommandSuggestionKeyAction {
 }
 
 fn command_query(text: &str) -> Option<String> {
-    Some(
-        text.strip_prefix('/')?
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_lowercase(),
-    )
+    let name = text.strip_prefix('/')?;
+    (!name.contains(char::is_whitespace)).then(|| name.to_lowercase())
 }
 
 const COMMAND_SOURCES: [&str; 6] = [
