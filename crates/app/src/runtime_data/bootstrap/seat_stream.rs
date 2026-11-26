@@ -1,6 +1,6 @@
 use super::{ProjectLoadError, RunProvisionalReceiver, RuntimeHostData, StartedRun};
-use hull_core::{RunId, RunState};
-use hull_runtime::{RunAdmitted, RuntimeError, ToolActivityPhase};
+use hull_core::RunId;
+use hull_runtime::{RunAdmitted, RuntimeError};
 use tokio::sync::{broadcast, oneshot};
 
 impl RuntimeHostData {
@@ -27,33 +27,11 @@ impl RuntimeHostData {
     ) -> Result<StartedRun, RuntimeError> {
         let mut activity = self.runtime.prepare_tool_activity(admitted.run)?;
         let provisional = self.runtime.observe_live_response(admitted.run)?;
-        let mut changed = activity.receiver_mut().clone();
+        let changed = activity.receiver_mut().clone();
         let runtime = self.runtime.clone();
         let (sender, completion) = oneshot::channel();
         self.executor.spawn(async move {
-            let result = async {
-                loop {
-                    let record = runtime.run_record(admitted.project, admitted.run).await?;
-                    match record.map(|record| record.state) {
-                        Some(RunState::Running) => {}
-                        Some(state) => return Ok(state),
-                        None => return Err(RuntimeError::StoreWorkerFailed),
-                    }
-                    if changed.borrow_and_update().phase == ToolActivityPhase::Finished {
-                        // The finish guard follows the durable terminal write; reread its outcome.
-                        let record = runtime.run_record(admitted.project, admitted.run).await?;
-                        return match record.map(|record| record.state) {
-                            Some(state) if state != RunState::Running => Ok(state),
-                            _ => Err(RuntimeError::StoreWorkerFailed),
-                        };
-                    }
-                    changed
-                        .changed()
-                        .await
-                        .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                }
-            }
-            .await;
+            let result = runtime.wait_for_observed_run(admitted, changed).await;
             match result {
                 Err(error) => {
                 // A failed observation does not establish the run's outcome.

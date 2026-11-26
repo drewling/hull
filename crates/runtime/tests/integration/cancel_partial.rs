@@ -438,6 +438,7 @@ async fn cancellation_token_stops_an_admitted_seat_message() {
     let release = Arc::new(Notify::new());
     let (runtime, provider) = runtime_with_gate(root.path(), provider_started.clone(), release);
     let run = RunId::new();
+    let mut activity = runtime.prepare_tool_activity(run).unwrap();
     let cancellation = CancellationToken::new();
     let delivery = runtime
         .send_to_seat_with_cancellation(message(runtime.hull_seat_id(), run), cancellation.clone())
@@ -457,12 +458,25 @@ async fn cancellation_token_stops_an_admitted_seat_message() {
     .await
     .unwrap();
 
+    let observer = tokio::spawn({
+        let runtime = runtime.clone();
+        let changed = activity.receiver_mut().clone();
+        async move { runtime.wait_for_observed_run(admitted, changed).await }
+    });
     cancellation.cancel();
     let completion = tokio::time::timeout(std::time::Duration::from_secs(10), completion)
         .await
         .unwrap()
         .unwrap();
     assert!(completion.is_err());
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(10), observer)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+        RunState::Cancelled
+    );
     assert_eq!(
         runtime.run_record(None, run).await.unwrap().unwrap().state,
         RunState::Cancelled
