@@ -283,13 +283,12 @@ impl Runtime {
                 _ => return Err(RuntimeError::ProjectRootChanged),
             },
         };
-        if bound_project_root.is_some() {
-            match &mut registration.backend {
-                ToolBackend::Skill {
-                    project_root: root, ..
-                } => *root = Some((project, project_root.clone())),
-                _ => {}
-            }
+        if bound_project_root.is_some()
+            && let ToolBackend::Skill {
+                project_root: root, ..
+            } = &mut registration.backend
+        {
+            *root = Some((project, project_root.clone()));
         }
         let is_mcp = matches!(&registration.backend, ToolBackend::Mcp { .. });
         if call.provider_call_id().is_none()
