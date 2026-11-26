@@ -173,8 +173,6 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
     click_label(&mut window, "Model A2");
     std::fs::remove_file(&route_path).unwrap();
     click_label(&mut window, "Save");
-    click_label(&mut window, "Back to providers");
-    click_label(&mut window, "Manage OpenAI-compatible 3 models");
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -182,6 +180,13 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
         |view| view.provider_profiles.model_save_retry.is_some(),
     )
     .await;
+    click_label(&mut window, "Back to providers");
+    click_label(&mut window, "Manage OpenAI-compatible 3 models");
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Model B2")
+    );
     assert!(
         rendered_labels(&mut window)
             .iter()
@@ -208,6 +213,7 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
             .iter()
             .any(|label| label == "Retry")
     );
+    click_label(&mut window, "Back to providers");
     click_label(&mut window, "Retry");
     wait_for_route_management_state(
         &mut window,
