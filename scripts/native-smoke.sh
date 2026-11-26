@@ -7,7 +7,8 @@ if [ "$#" -ne 2 ]; then
 fi
 app=$1
 evidence=$2
-mkdir -p "$evidence/data"
+mkdir "$evidence"
+mkdir "$evidence/data"
 child=
 cleanup() {
   if [ -n "$child" ] && kill -0 "$child" 2>/dev/null; then
