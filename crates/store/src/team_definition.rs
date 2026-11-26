@@ -99,7 +99,12 @@ impl Store {
             upsert_pods(&transaction, definition)?;
             upsert_seats(&transaction, definition)?;
             upsert_missions(&transaction, definition)?;
-            sync_project_lead(&transaction, definition)?;
+            if let Some(lead) = definition.project_lead_seat_id {
+                transaction.execute(
+                    "UPDATE projects SET lead_state='designated',lead_seat_id=?2 WHERE id=?1",
+                    params![definition.project.to_string(), lead.to_string()],
+                )?;
+            }
             transaction.commit()?;
             Ok(if created {
                 ProjectTeamDefinitionSyncOutcome::Created
@@ -323,28 +328,6 @@ fn upsert_missions(
             }
         }
     }
-    Ok(())
-}
-
-fn sync_project_lead(
-    transaction: &Transaction<'_>,
-    definition: &ProjectTeamDefinition,
-) -> Result<(), StoreError> {
-    let Some(lead) = definition.project_lead_seat_id else {
-        return Ok(());
-    };
-    let lead_exists: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM seats WHERE project_id=?1 AND id=?2)",
-        params![definition.project.to_string(), lead.to_string()],
-        |row| row.get(0),
-    )?;
-    if !lead_exists {
-        return Err(StoreError::InvalidProjectDefinition);
-    }
-    transaction.execute(
-        "UPDATE projects SET lead_state='designated',lead_seat_id=?2 WHERE id=?1",
-        params![definition.project.to_string(), lead.to_string()],
-    )?;
     Ok(())
 }
 
