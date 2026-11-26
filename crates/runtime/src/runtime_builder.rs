@@ -139,6 +139,7 @@ impl Runtime {
             let project = entry.session.key().project();
             let collision = entry.catalog.tools.iter().any(|schema| {
                 host_schemas.iter().any(|host| host.name == schema.name)
+                    || schema.name == "github_skill_install"
                     || schema.name == "project.ask_user"
                     || schema.name == "todo"
                     || tools.iter().any(|tool| {

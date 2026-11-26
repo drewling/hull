@@ -81,7 +81,8 @@ async fn project_registration_rejects_server_tools_named_like_mcp_management() {
     let project = ProjectId::new();
     let config = serde_json::json!({"mcpServers": {
         "add": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_TOOL_NAME":"add_mcp_server"}},
-        "remove": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_TOOL_NAME":"remove_mcp_server"}}
+        "remove": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_TOOL_NAME":"remove_mcp_server"}},
+        "install": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_TOOL_NAME":"github_skill_install"}}
     }});
     fs::write(
         root.path().join(".mcp.json"),
@@ -106,7 +107,7 @@ async fn project_registration_rejects_server_tools_named_like_mcp_management() {
         .await
         .unwrap();
     let failures = runtime.project_mcp_failures(project).unwrap();
-    for name in ["add", "remove"] {
+    for name in ["add", "remove", "install"] {
         assert!(
             failures
                 .iter()
