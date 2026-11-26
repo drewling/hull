@@ -172,14 +172,14 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Model A2");
     std::fs::remove_file(&route_path).unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&route_path)
+            .status()
+            .unwrap()
+            .success()
+    );
     click_label(&mut window, "Save");
-    wait_for_route_management_state(
-        &mut window,
-        &settings,
-        "first provider save fails",
-        |view| view.provider_profiles.model_save_retry.is_some(),
-    )
-    .await;
     click_label(&mut window, "Back to providers");
     click_label(&mut window, "Manage OpenAI-compatible 3 models");
     assert!(
@@ -187,6 +187,27 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
             .iter()
             .any(|label| label == "Model B2")
     );
+    window.update(|_, cx| {
+        assert!(
+            settings
+                .read(cx)
+                .provider_profiles
+                .model_save_retry
+                .is_none()
+        )
+    });
+    let pipe = route_path.clone();
+    let writer =
+        std::thread::spawn(move || std::fs::write(pipe, b"invalid provider config").unwrap());
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "first provider save fails after opening B",
+        |view| view.provider_profiles.model_save_retry.is_some(),
+    )
+    .await;
+    writer.join().unwrap();
+    std::fs::remove_file(&route_path).unwrap();
     assert!(
         rendered_labels(&mut window)
             .iter()
