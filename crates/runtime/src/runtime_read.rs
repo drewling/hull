@@ -31,6 +31,23 @@ impl Runtime {
             .await
     }
 
+    /// Reads a project's run state and its associated work, if the run exists.
+    ///
+    /// # Errors
+    /// Returns an error when Runtime is shutting down or the run cannot be read.
+    pub async fn work_run_status(
+        &self,
+        project: ProjectId,
+        run: RunId,
+    ) -> Result<Option<(Option<TaskId>, hull_core::RunState)>, RuntimeError> {
+        self.store_call(move |store| {
+            Ok(store
+                .run_record(Some(project), run)?
+                .map(|record| (record.context.task(), record.state)))
+        })
+        .await
+    }
+
     /// Reads the latest run for each requested task from one bounded Store snapshot.
     ///
     /// # Errors
