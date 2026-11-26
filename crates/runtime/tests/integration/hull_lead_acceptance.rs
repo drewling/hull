@@ -4199,8 +4199,7 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
         .retry_away_triage(&context, Some(project), decision, stale)
         .await
         .unwrap_err();
-    assert!(error.triage_retry_needs_refresh());
-    assert!(!hull_runtime::RuntimeError::StoreWorkerFailed.triage_retry_needs_refresh());
+    assert!(error.is_revision_conflict());
     let message = runtime
         .retry_away_triage(&context, Some(project), decision, retry)
         .await

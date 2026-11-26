@@ -4,7 +4,7 @@ mod host_tests;
 #[cfg(test)]
 mod tests;
 use super::{CommandId, Context, DecisionId, DecisionsView};
-use crate::{runtime_data::TriageRetryError, theme::spacing};
+use crate::{runtime_data::ProjectLoadError, theme::spacing};
 use gpui::{div, prelude::*, px};
 use gpui_component::{Disableable, Sizable, button::Button};
 use hull_core::{Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, MessageId};
@@ -107,12 +107,12 @@ impl DecisionsView {
     fn finish_triage_retry(
         &mut self,
         decision: DecisionId,
-        result: Result<MessageId, TriageRetryError>,
+        result: Result<MessageId, ProjectLoadError>,
         cx: &mut Context<Self>,
     ) {
         self.triage_retry_task = None;
         if let Err(error) = result {
-            tracing::warn!(?error, "could not ask Hull again");
+            tracing::warn!(%error, "could not ask Hull again");
         }
         if self.state.selected == Some(decision) {
             self.reload_after_answer(cx);
