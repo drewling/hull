@@ -255,9 +255,8 @@ impl Runtime {
                         | "project.rename_seat"
                         | "project.create_slice"
                         | "project.create_mission"
+                        | "project.create_seat"
                 )
-                || (name == "project.create_seat"
-                    && !matches!(&tool.backend, ToolBackend::ProjectCreateSeat { .. }))
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
                 || !schema.schema.is_object()

@@ -1,4 +1,4 @@
-use super::{PathBuf, ProjectId, ToolBackend, ToolRegistration, schema};
+use super::{PathBuf, ProjectId, ToolRegistration, schema};
 
 mod task_result_cursor_schema;
 mod work_outcome;
@@ -105,6 +105,24 @@ pub(super) fn create_mission_schema() -> hull_core::ToolSchema {
                 "name": {"type": "string", "minLength": 1},
                 "goal": {"type": "string", "minLength": 1},
                 "done_condition": {"type": "string", "minLength": 1}
+            },
+            "required": ["name"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+pub(super) fn create_seat_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.create_seat",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
+                "name": {"type": "string"},
+                "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
+                "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's first delegated message. Provide this or instructions, but not both."},
+                "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."}
             },
             "required": ["name"],
             "additionalProperties": false
@@ -243,30 +261,6 @@ impl ToolRegistration {
             }),
         );
         Self::new(std::sync::Arc::new(super::PatchTool { project, schema }))
-    }
-
-    /// Registers seat creation and its first instructions.
-    #[must_use]
-    pub fn project_create_seat(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.create_seat",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "project_id": {"type": "string", "description": "Target project ID; omit to use the current project."},
-                    "name": {"type": "string"},
-                    "instructions": {"type": "string", "description": "Instructions sent as the new seat's first delegated message. They are not stored as a reusable prompt. Provide this or instructions_path, but not both."},
-                    "instructions_path": {"type": "string", "description": "Project-relative file whose contents are sent as the new seat's first delegated message. Provide this or instructions, but not both."},
-                    "pod": {"type": ["string", "null"], "description": "Optional project pod for the new seat."}
-                },
-                "required": ["name"],
-                "additionalProperties": false
-            }),
-        );
-        Self {
-            backend: ToolBackend::ProjectCreateSeat { project },
-            schema,
-        }
     }
 
     /// Registers the project-scoped team command for assigning, moving, or unassigning a seat.
