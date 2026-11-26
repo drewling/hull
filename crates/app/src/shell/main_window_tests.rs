@@ -1,12 +1,11 @@
-use std::ffi::OsString;
 use std::time::Duration;
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
 use gpui_kit::base::test_support::ElementSnapshot;
 
 use crate::{
-    launch::AppLaunch, notification_test_support::wait_for_rendered_view,
-    quit_warning::QuitWarningState, settings_view::SettingsPage,
+    notification_test_support::wait_for_rendered_view, quit_warning::QuitWarningState,
+    settings_view::SettingsPage,
 };
 
 #[gpui::test]
@@ -14,15 +13,9 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let scratch = tempfile::tempdir().unwrap();
-    // Fixture mode keeps this mounted dialog test independent of Runtime and provider access.
-    let mut launch = AppLaunch::parse([
-        OsString::from("--data-dir"),
-        scratch.path().as_os_str().to_owned(),
-    ])
-    .expect("isolated launch should parse");
-    launch.fixture = Some(crate::view_model::fixture_snapshot(
-        crate::view_model::CaptureState::NoProject,
-    ));
+    let shell_path =
+        super::startup_tests::controlled_shell(scratch.path(), "exec /bin/sh -c \"$3\"");
+    let launch = super::startup_tests::scratch_launch(scratch.path(), &shell_path);
     cx.update(|cx| cx.set_global(QuitWarningState::default()));
     let (window_handle, shell) = cx.update(|cx| {
         crate::open_main_window(launch, size(px(1280.), px(800.)), true, cx)
