@@ -1,6 +1,13 @@
 use std::{fs::File, io::Read, path::Path, sync::Arc};
 
-use gpui::{Context, PathPromptOptions, Window};
+use gpui::{
+    AppContext, Context, InteractiveElement, IntoElement, ParentElement, PathPromptOptions,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
+use gpui_component::{WindowExt as _, button::Button, notification::Notification};
+use gpui_kit::TestSupportExt as _;
+
+use crate::theme::ActiveHullTheme as _;
 
 use crate::runtime_data::{AttachmentContent, PendingAttachment};
 
@@ -118,12 +125,12 @@ fn safe_basename(path: &Path) -> String {
 }
 
 impl SeatView {
-    pub(super) fn select_attachment(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn select_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.attachment_task.is_some() || self.composer_sending {
             return;
         }
-        self.attachment_error = None;
-        self.attachment_error_retry = false;
+        window.remove_notification1::<Self>("attachment", cx);
+        let window_handle = window.window_handle();
         let response = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -138,14 +145,20 @@ impl SeatView {
                 Ok(Ok(None)) => None,
                 Ok(Err(_)) | Err(_) => {
                     // Never display platform error text because it may contain a local path.
-                    this.update(cx, |view, cx| {
-                        if view.target == target {
-                            view.attachment_task = None;
-                            view.attachment_error =
-                                Some("Couldn’t open the file picker.".to_owned());
-                            view.attachment_error_retry = true;
-                            cx.notify();
-                        }
+                    cx.update_window(window_handle, |_, window, cx| {
+                        this.update(cx, |view, cx| {
+                            if view.target == target {
+                                view.attachment_task = None;
+                                view.attachment_error_toast(
+                                    "Couldn’t open the file picker.",
+                                    true,
+                                    window,
+                                    cx,
+                                );
+                                cx.notify();
+                            }
+                        })
+                        .ok();
                     })
                     .ok();
                     return;
@@ -166,11 +179,14 @@ impl SeatView {
                 .spawn(async move { read_attachment(&path) })
                 .await;
             // The view may have been retargeted or released while the file was read.
-            this.update(cx, |view, cx| {
-                if view.target != target {
-                    return;
-                }
-                view.finish_attachment_read(result, cx);
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |view, cx| {
+                    if view.target != target {
+                        return;
+                    }
+                    view.finish_attachment_read(result, window, cx);
+                })
+                .ok();
             })
             .ok();
         }));
@@ -180,6 +196,7 @@ impl SeatView {
     fn finish_attachment_read(
         &mut self,
         result: Result<PendingAttachment, AttachmentError>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.attachment_task = None;
@@ -192,15 +209,60 @@ impl SeatView {
                     attachment.clone(),
                 );
                 self.attachment = Some(attachment);
-                self.attachment_error = None;
-                self.attachment_error_retry = false;
             }
-            Err(error) => {
-                self.attachment_error = Some(error.message().to_owned());
-                self.attachment_error_retry = false;
-            }
+            Err(error) => self.attachment_error_toast(error.message(), false, window, cx),
         }
         cx.notify();
+    }
+
+    pub(super) fn attachment_error_toast(
+        &self,
+        message: &'static str,
+        retry: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let weak = cx.weak_entity();
+        let note = Notification::new()
+            .id1::<Self>("attachment")
+            .placement(gpui::Anchor::TopRight)
+            .autohide(false)
+            .w(px(if retry {
+                crate::theme::ERROR_TOAST_WIDTH
+            } else {
+                crate::theme::ATTACHMENT_ERROR_TOAST_WIDTH
+            }))
+            .ml(px(if retry {
+                0.0
+            } else {
+                crate::theme::ERROR_TOAST_WIDTH - crate::theme::ATTACHMENT_ERROR_TOAST_WIDTH
+            }))
+            .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+            .bg(cx.hull_theme().bg)
+            .content(move |_, _, _| {
+                div()
+                    .id("attachment-error-message")
+                    .role(gpui::Role::Status)
+                    .aria_label(message)
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .child(message)
+                    .test_support()
+                    .into_any_element()
+            });
+        let note = if retry {
+            note.action(move |_, _, _| {
+                let weak = weak.clone();
+                Button::new("attachment-error-retry")
+                    .label("Retry")
+                    .on_click(move |_, window, cx| {
+                        weak.update(cx, |view, cx| view.select_attachment(window, cx))
+                            .ok();
+                    })
+            })
+        } else {
+            note
+        };
+        window.push_notification(note, cx);
     }
 
     pub(super) fn remove_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -211,8 +273,6 @@ impl SeatView {
             .composer_attachments()
             .remove(self.target.project, self.target.seat);
         self.attachment = None;
-        self.attachment_error = None;
-        self.attachment_error_retry = false;
         self.composer.update(cx, |composer, cx| {
             composer.focus_attachment_button(window, cx)
         });

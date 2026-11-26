@@ -115,8 +115,6 @@ pub(crate) struct SeatView {
     message_task: Option<Task<()>>,
     attachment_task: Option<Task<()>>,
     attachment: Option<Arc<PendingAttachment>>,
-    attachment_error: Option<String>,
-    attachment_error_retry: bool,
     command_task: Option<Task<()>>,
     command_registry: Option<
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
@@ -404,8 +402,6 @@ impl SeatView {
             message_task: None,
             attachment_task: None,
             attachment: initial_attachment,
-            attachment_error: None,
-            attachment_error_retry: false,
             command_task: None,
             command_registry: None,
             command_dismissed: None,
@@ -496,6 +492,8 @@ impl SeatView {
         });
         let target_changed = self.target != target;
         if target_changed {
+            use gpui_component::WindowExt as _;
+            window.remove_notification1::<Self>("attachment", cx);
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
             }
@@ -507,8 +505,6 @@ impl SeatView {
             self.message_task = None;
             self.attachment_task = None;
             self.attachment = data.composer_attachments().get(target.project, target.seat);
-            self.attachment_error = None;
-            self.attachment_error_retry = false;
             self.command_task = None;
             self.command_registry = None;
             self.command_dismissed = None;

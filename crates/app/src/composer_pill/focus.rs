@@ -174,9 +174,6 @@ impl Composer {
         if status.show_open_folder {
             order.push(handles.open_folder.clone());
         }
-        if status.attachment_error_retry {
-            order.push(handles.attachment_retry.clone());
-        }
         order
     }
 
