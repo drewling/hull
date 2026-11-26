@@ -114,7 +114,6 @@ pub(crate) struct SeatView {
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     attachment_task: Option<Task<()>>,
-    attachment: Option<Arc<PendingAttachment>>,
     command_task: Option<Task<()>>,
     command_registry: Option<
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
@@ -385,7 +384,6 @@ impl SeatView {
             )
         });
         let composer_subscription = cx.subscribe_in(&composer, window, Self::on_composer_event);
-        let initial_attachment = data.composer_attachments().get(target.project, target.seat);
         let mut view = Self {
             show_open_folder: false,
             loaded_project_count: None,
@@ -401,7 +399,6 @@ impl SeatView {
             overflow_focus,
             message_task: None,
             attachment_task: None,
-            attachment: initial_attachment,
             command_task: None,
             command_registry: None,
             command_dismissed: None,
@@ -504,7 +501,6 @@ impl SeatView {
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
             self.attachment_task = None;
-            self.attachment = data.composer_attachments().get(target.project, target.seat);
             self.command_task = None;
             self.command_registry = None;
             self.command_dismissed = None;
