@@ -251,9 +251,9 @@ impl RuntimeProjectData {
         seat: RuntimeSeatView,
         text: String,
         run: RunId,
-        image: Option<hull_core::ArtifactRef>,
+        attachment: Option<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
-        let instruction = if image.is_none() && text.trim_start().starts_with('/') {
+        let instruction = if attachment.is_none() && text.trim_start().starts_with('/') {
             let registry = self.discover_commands().await?;
             let original = text.clone();
             let (result, invalid_invocation) = self
@@ -292,13 +292,13 @@ impl RuntimeProjectData {
         } else {
             None
         };
-        let mut blocks = if text.trim().is_empty() && image.is_some() {
+        let mut blocks = if text.trim().is_empty() && attachment.is_some() {
             Vec::new()
         } else {
             message_blocks(instruction, text.trim().to_owned())
         };
-        if let Some(artifact) = image {
-            blocks.push(hull_core::ContentBlock::Image { artifact });
+        if let Some(attachment) = attachment {
+            blocks.push(attachment);
         }
         let message = Message::new(MessageId::new(), Role::User, blocks);
         self.send_seat_message_with_instruction_inner(seat, text, message, run)
@@ -311,6 +311,7 @@ impl RuntimeProjectData {
         requested_seat: Option<SeatId>,
         expected_lead: Option<SeatId>,
         run: RunId,
+        attachment: Option<hull_core::ContentBlock>,
     ) -> Result<(SeatId, SeatMessageResult), String> {
         let project = self.project;
         let context = self.project_runtime_context(project).await?;
@@ -408,6 +409,7 @@ impl RuntimeProjectData {
             Some(instruction),
             text.trim().to_owned(),
             Some(display_text),
+            attachment,
         );
         let result = self
             .send_seat_message_with_instruction_inner(seat, text, message, run)
@@ -423,7 +425,7 @@ impl RuntimeProjectData {
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
         let text = if text.is_empty() {
-            "Image attachment".to_owned()
+            "File attachment".to_owned()
         } else {
             text
         };

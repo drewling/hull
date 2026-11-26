@@ -267,6 +267,7 @@ fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() 
                 None,
                 Some(requested_seat),
                 hull_core::RunId::new(),
+                None,
             )
             .await;
         assert!(matches!(mismatch, Err(error) if error.contains("lead changed")));
@@ -280,6 +281,7 @@ fn routine_intent_starts_with_the_project_lead_and_keeps_target_as_preference() 
                 Some(requested_seat),
                 Some(lead),
                 requested_run,
+                None,
             )
             .await
             .unwrap();
