@@ -13,12 +13,12 @@ impl ToolRegistration {
             "project.complete_work",
             serde_json::json!({
                 "type": "object",
-                "description": format!("Declare the outcome of this task and close its final active assignment. If you owe a result to the delegating seat, send it with send_message before calling this tool. After successful completion no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked. The combined JSON result and evidence must not exceed {} bytes.", hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES),
+                "description": "Declare the outcome of this task and close its final active assignment. If you owe a result to the delegating seat, send it with send_message before calling this tool. After successful completion no further tools can run. This is not user acceptance. Do not use when another assignment is pending or blocked.",
                 "properties": {
-                    "result": {"type": "string", "maxLength": hull_store::MAX_WORK_OUTCOME_BYTES, "description": format!("A nonblank account of what this work produced or established, at most {} UTF-8 bytes.", hull_store::MAX_WORK_OUTCOME_BYTES)},
+                    "result": {"type": "string", "description": "A nonblank account of what this work produced or established."},
                     "evidence": {
                         "type": "array",
-                        "description": "Optional internal Hull artifact references explicitly provided to you. The combined JSON result and evidence must fit the disclosed byte limit. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -59,12 +59,12 @@ impl ToolRegistration {
             "project.cancel_work",
             serde_json::json!({
                 "type": "object",
-                "description": format!("Record cancellation of this entire task as its durable work outcome. This does not stop the current run or close an individual assignment. The combined JSON reason and evidence must not exceed {} bytes.", hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES),
+                "description": "Record cancellation of this entire task as its durable work outcome. This does not stop the current run or close an individual assignment.",
                 "properties": {
-                    "reason": {"type": "string", "maxLength": hull_store::MAX_WORK_OUTCOME_BYTES, "description": format!("A nonblank reason the whole task was canceled, at most {} UTF-8 bytes.", hull_store::MAX_WORK_OUTCOME_BYTES)},
+                    "reason": {"type": "string", "description": "A nonblank reason the whole task was canceled."},
                     "evidence": {
                         "type": "array",
-                        "description": "Optional internal Hull artifact references explicitly provided to you. The combined JSON reason and evidence must fit the disclosed byte limit. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
+                        "description": "Optional internal Hull artifact references explicitly provided to you. Preserve any integrity commitment exactly. Ordinary project files are not artifact references. Do not invent paths or hashes; omit this field or use an empty list when no internal artifact reference was supplied.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -351,59 +351,39 @@ fn bounded_arguments(arguments: &serde_json::Value, text_field: &str) -> bool {
     };
     !text.trim().is_empty()
         && !text.contains('\0')
-        && text.len() <= hull_store::MAX_WORK_OUTCOME_BYTES
-        && hull_core::json_size::serialized_json_fits(
-            &(text, evidence),
-            hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES,
-        )
-        .unwrap_or(false)
+        && evidence.iter().all(serde_json::Value::is_object)
 }
 
 fn valid_arguments(arguments: &CompleteWorkArguments) -> bool {
     !arguments.result.trim().is_empty()
         && !arguments.result.contains('\0')
-        && arguments.result.len() <= hull_store::MAX_WORK_OUTCOME_BYTES
-        && valid_evidence(&arguments.result, &arguments.evidence)
+        && valid_evidence(&arguments.evidence)
 }
 
 fn valid_cancellation_arguments(arguments: &CancelWorkArguments) -> bool {
     !arguments.reason.trim().is_empty()
         && !arguments.reason.contains('\0')
-        && arguments.reason.len() <= hull_store::MAX_WORK_OUTCOME_BYTES
-        && valid_evidence(&arguments.reason, &arguments.evidence)
+        && valid_evidence(&arguments.evidence)
 }
 
-fn valid_evidence(result: &str, evidence: &[ArtifactRef]) -> bool {
+fn valid_evidence(evidence: &[ArtifactRef]) -> bool {
     !evidence
         .iter()
         .enumerate()
         .any(|(index, artifact)| evidence[..index].contains(artifact))
-        && hull_core::json_size::serialized_json_fits(
-            &(result, evidence),
-            hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES,
-        )
-        .unwrap_or(false)
 }
 
 fn invalid_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_work_outcome".into(),
-        message: format!(
-            "completion needs a nonblank result of at most {} UTF-8 bytes, distinct attached evidence references, and at most {} bytes for the combined JSON result and evidence; this call recorded no outcome",
-            hull_store::MAX_WORK_OUTCOME_BYTES,
-            hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES
-        ),
+        message: "completion needs a nonblank result and distinct attached evidence references; this call recorded no outcome".into(),
     }
 }
 
 fn invalid_cancellation_arguments() -> ToolOutcome {
     ToolOutcome::Error {
         code: "invalid_work_cancellation".into(),
-        message: format!(
-            "cancellation needs a nonblank reason of at most {} UTF-8 bytes, distinct attached evidence references, and at most {} bytes for the combined JSON reason and evidence; this call recorded no outcome",
-            hull_store::MAX_WORK_OUTCOME_BYTES,
-            hull_store::MAX_WORK_OUTCOME_PAYLOAD_BYTES
-        ),
+        message: "cancellation needs a nonblank reason and distinct attached evidence references; this call recorded no outcome".into(),
     }
 }
 
@@ -432,31 +412,23 @@ mod tests {
     };
 
     #[test]
-    fn completion_result_limit_counts_utf8_bytes_without_serializing_to_a_buffer() {
+    fn completion_accepts_large_utf8_result() {
         assert!(valid_arguments(&CompleteWorkArguments {
-            result: "é".repeat((hull_store::MAX_WORK_OUTCOME_BYTES - 8) / 2),
-            evidence: Vec::new(),
-        }));
-        assert!(!valid_arguments(&CompleteWorkArguments {
-            result: "é".repeat(hull_store::MAX_WORK_OUTCOME_BYTES / 2 + 1),
+            result: "é".repeat(40_000),
             evidence: Vec::new(),
         }));
     }
 
     #[test]
-    fn cancellation_reason_limit_counts_utf8_bytes() {
+    fn cancellation_accepts_large_utf8_reason() {
         assert!(valid_cancellation_arguments(&CancelWorkArguments {
-            reason: "é".repeat((hull_store::MAX_WORK_OUTCOME_BYTES - 8) / 2),
-            evidence: Vec::new(),
-        }));
-        assert!(!valid_cancellation_arguments(&CancelWorkArguments {
-            reason: "é".repeat(hull_store::MAX_WORK_OUTCOME_BYTES / 2 + 1),
+            reason: "é".repeat(40_000),
             evidence: Vec::new(),
         }));
     }
 
     #[test]
-    fn oversized_evidence_is_rejected_before_outcome_verification() {
+    fn large_distinct_evidence_is_accepted_before_outcome_verification() {
         let mut evidence = hull_core::ArtifactRef {
             path: hull_core::ProjectRelativePath::new("output.txt").unwrap(),
             content_hash: hull_core::ContentHash::sha256(b"output"),
@@ -465,11 +437,11 @@ mod tests {
         };
         for media_type in ["x".repeat(64 * 1024), "\\".repeat(32 * 1024)] {
             evidence.media_type = Some(media_type);
-            assert!(!valid_arguments(&CompleteWorkArguments {
+            assert!(valid_arguments(&CompleteWorkArguments {
                 result: "Completed output".into(),
                 evidence: vec![evidence.clone()],
             }));
-            assert!(!valid_cancellation_arguments(&CancelWorkArguments {
+            assert!(valid_cancellation_arguments(&CancelWorkArguments {
                 reason: "Output is no longer needed".into(),
                 evidence: vec![evidence.clone()],
             }));

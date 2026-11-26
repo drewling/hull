@@ -291,10 +291,7 @@ fn assert_oversized_cancellation_rejected(
     connection
         .execute(
             "UPDATE tasks SET cancellation_reason=?1 WHERE id=?2",
-            rusqlite::params![
-                "x".repeat(hull_store::MAX_WORK_OUTCOME_BYTES + 1),
-                task.to_string()
-            ],
+            rusqlite::params!["x".repeat(64 * 1024 + 1), task.to_string()],
         )
         .unwrap();
     assert!(
