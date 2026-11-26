@@ -87,10 +87,9 @@ impl Store {
             if selection.revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            let busy = seat_has_active_work(&transaction, project, seat)?;
             if selection.current == target {
                 selection.pending = None;
-            } else if busy {
+            } else if seat_has_active_work(&transaction, project, seat)? {
                 selection.pending = Some(target);
             } else {
                 selection.current = target;
