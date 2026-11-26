@@ -284,8 +284,15 @@ impl OpenAiSiwcSessionManager {
             }
             (None, _) => return Err(OAuthError::Other),
         };
-        let response = self
-            .exchange_code(&client_id, &code, &attempt.verifier, &attempt.redirect_uri)
+        let response: TokenResponse = self
+            .token_request(&[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client_id),
+                ("code", &code),
+                ("code_verifier", &attempt.verifier),
+                ("redirect_uri", &attempt.redirect_uri),
+                ("resource", RESOURCE),
+            ])
             .await?;
         validate_token_value(&response.access_token)?;
         validate_token_value(&response.refresh_token)?;
@@ -497,24 +504,6 @@ impl OpenAiSiwcSessionManager {
             .await
             .map_err(|error| record_begin_failure(BeginFailureStep::KeychainWrite, error))?;
         Ok(host_id)
-    }
-
-    async fn exchange_code(
-        &self,
-        client_id: &str,
-        code: &str,
-        verifier: &str,
-        redirect_uri: &str,
-    ) -> Result<TokenResponse, OAuthError> {
-        let form = [
-            ("grant_type", "authorization_code"),
-            ("client_id", client_id),
-            ("code", code),
-            ("code_verifier", verifier),
-            ("redirect_uri", redirect_uri),
-            ("resource", RESOURCE),
-        ];
-        self.token_request(&form).await
     }
 
     async fn token_request<T>(&self, form: &[(&str, &str)]) -> Result<T, OAuthError>
