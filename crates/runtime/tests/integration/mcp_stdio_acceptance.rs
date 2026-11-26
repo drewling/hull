@@ -1,5 +1,6 @@
 mod diagnostics;
 mod interrupted;
+mod live_management;
 mod startup_snapshot;
 
 use hull_core::{

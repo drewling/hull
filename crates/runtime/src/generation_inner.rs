@@ -83,7 +83,7 @@ impl Runtime {
         {
             let project = context.project();
             let mut pre_dispatch_error = pre_dispatch_error.take();
-            let tool_schemas = match setup::prepare_tool_schemas(
+            let mut tool_schemas = match setup::prepare_tool_schemas(
                 self,
                 project,
                 pre_dispatch_error.is_none(),
@@ -510,6 +510,9 @@ impl Runtime {
                             response::ProviderResponseAction::Stop => break,
                         }
                     }
+                    let refresh_tools = turn.tool_calls.iter().any(|call| {
+                        matches!(call.name(), "add_mcp_server" | "remove_mcp_server")
+                    });
                     let should_stop_generation = tool_turn::run(
                         self,
                         tool_turn::ToolTurnInput {
@@ -537,6 +540,9 @@ impl Runtime {
                     .await?;
                     if should_stop_generation {
                         break 'generation_turns;
+                    }
+                    if refresh_tools {
+                        tool_schemas = setup::prepare_tool_schemas(self, project, true).await?;
                     }
                 }
                 Ok(())

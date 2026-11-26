@@ -249,5 +249,145 @@ fn expand_mcp_value(value: &str) -> Result<String, HostMcpConfigError> {
     Ok(expanded)
 }
 
+pub(crate) async fn manage(
+    runtime: &crate::Runtime,
+    context: &crate::ToolExecutionContext,
+    call: &hull_core::ToolCall,
+    cancellation: tokio_util::sync::CancellationToken,
+) -> hull_core::ToolOutcome {
+    let target = call
+        .arguments()
+        .get("project_id")
+        .and_then(|value| serde_json::from_value::<ProjectId>(value.clone()).ok())
+        .or_else(|| context.run.project());
+    let Some(project) = target else {
+        return crate::tools::tool_error("project_required", "Select a project.");
+    };
+    let Some(name) = call
+        .arguments()
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return crate::tools::tool_error("invalid_tool_arguments", "A server name is required.");
+    };
+    let server = call.arguments().get("server").cloned();
+    if cancellation.is_cancelled() {
+        return hull_core::ToolOutcome::Cancelled;
+    }
+    match runtime
+        .manage_project_mcp(project, name.to_owned(), server, &cancellation)
+        .await
+    {
+        Ok(()) => crate::tools::tool_success("MCP configuration updated.".into()),
+        Err(message) => crate::tools::tool_error("mcp_config", message),
+    }
+}
+
+pub(crate) fn update_project_mcp_file(
+    bound: &crate::project_root::BoundProjectRoot,
+    project: ProjectId,
+    name: &str,
+    server: Option<serde_json::Value>,
+) -> Result<Option<McpServerRegistration>, &'static str> {
+    use std::{
+        io::{Cursor, Read},
+        os::fd::{AsRawFd, FromRawFd},
+    };
+    if name.trim().is_empty() {
+        return Err("Server name cannot be empty.");
+    }
+    bound
+        .verify_current()
+        .map_err(|_| "Project folder changed or is unavailable.")?;
+    let path = hull_core::ProjectRelativePath::new(PROJECT_MCP_CONFIG.to_owned())
+        .map_err(|_| "MCP configuration path is invalid.")?;
+    let (parent, leaf) = bound
+        .open_parent(&path, false)
+        .map_err(|_| "MCP configuration cannot be opened safely.")?;
+    // SAFETY: parent is an open directory and leaf is a NUL-terminated relative name.
+    let descriptor = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            leaf.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    let (mut config, expected) = if descriptor < 0 {
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::NotFound {
+            return Err("MCP configuration cannot be opened safely.");
+        }
+        (serde_json::json!({}), None)
+    } else {
+        // SAFETY: openat returned a fresh descriptor owned by this File.
+        let file = unsafe { std::fs::File::from_raw_fd(descriptor) };
+        if !file
+            .metadata()
+            .map_err(|_| "MCP configuration cannot be read.")?
+            .is_file()
+        {
+            return Err("MCP configuration is not a regular file.");
+        }
+        let mut bytes = Vec::new();
+        file.take(crate::MAX_PROJECT_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "MCP configuration cannot be read.")?;
+        if bytes.len() > crate::MAX_PROJECT_FILE_BYTES {
+            return Err("MCP configuration is too large.");
+        }
+        let value = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_err(|_| "MCP configuration is invalid JSON; it was not changed.")?;
+        (value, Some(ContentHash::sha256(&bytes)))
+    };
+    let root = config
+        .as_object_mut()
+        .ok_or("MCP configuration must be an object.")?;
+    let servers = root
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or("mcpServers must be an object.")?;
+    if let Some(value) = &server {
+        if servers.contains_key(name) {
+            return Err("An MCP server with that name already exists.");
+        }
+        servers.insert(name.to_owned(), value.clone());
+    } else if servers.remove(name).is_none() {
+        return Err("No MCP server with that name exists.");
+    }
+    let bytes = serde_json::to_vec_pretty(&config)
+        .map_err(|_| "MCP configuration cannot be serialized.")?;
+    if bytes.len() > crate::MAX_PROJECT_FILE_BYTES {
+        return Err("MCP configuration is too large.");
+    }
+    let registration = server
+        .map(|value| {
+            let parsed = serde_json::from_value::<ProjectMcpServer>(value)
+                .map_err(|_| "MCP server configuration is invalid.")?;
+            parse_project_server(
+                project,
+                bound.path(),
+                name,
+                &parsed,
+                &ContentHash::sha256(&bytes),
+            )
+            .map_err(|_| "MCP server configuration is invalid.")
+        })
+        .transpose()?;
+    bound
+        .verify_current()
+        .map_err(|_| "Project folder changed or is unavailable.")?;
+    crate::project_file_write::replace_in_directory(
+        &parent,
+        &leaf,
+        expected.as_ref(),
+        Some(Cursor::new(bytes)),
+    )
+    .map_err(|_| "MCP configuration changed or could not be saved.")?;
+    bound
+        .verify_current()
+        .map_err(|_| "Project folder changed while saving MCP configuration.")?;
+    Ok(registration)
+}
+
 #[cfg(test)]
 mod tests;
