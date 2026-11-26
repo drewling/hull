@@ -201,7 +201,7 @@ impl Store {
                             [project.to_string()], |row| row.get(0),
                         )?
                     } else { true };
-                    let outstanding = super::triage_status::automatic_outstanding(&transaction, hull)?;
+                    let outstanding = super::triage_status::pending_away_triage(&transaction, hull)?.is_some();
                     if outstanding || !active_project || policy.mode != PresenceMode::Away
                         || snapshot.request.revision != expected_revision
                         || snapshot.request.state != DecisionState::Open
