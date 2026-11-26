@@ -164,40 +164,18 @@ async fn compact_row_enter_opens_detail_without_answering(test_cx: &mut gpui::Te
 fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use crate::runtime_data::RuntimeProjectData;
-    use hull_core::{DecisionConstraint, DecisionResponsePayload, DecisionValue, ProjectId};
-    use hull_runtime::{DecisionInboxFilter, Runtime, Store};
+    use hull_core::{DecisionConstraint, DecisionResponsePayload, DecisionValue};
+    use hull_runtime::DecisionInboxFilter;
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
     let root = tempfile::tempdir().expect("test data directory");
-    let project = ProjectId::new();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("inbox-choice.sqlite")).expect("test store"),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("test runtime");
-    let executor = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("test executor");
-    executor
-        .block_on(runtime.create_project(
-            project,
-            "Inbox choice test".into(),
-            root.path().to_owned(),
-        ))
-        .expect("test project");
-    let data = RuntimeProjectData::for_test(
-        runtime,
-        executor.handle().clone(),
-        project,
-        "Inbox choice test",
-    );
+    let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned())
+        .expect("test host");
+    let data = crate::runtime_data::test_support::create_host_project(&host);
+    let project = data.project();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
     });
@@ -404,4 +382,5 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
             );
         });
     });
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
