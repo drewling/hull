@@ -38,8 +38,7 @@ impl Runtime {
         if active_run.cancellation.is_cancelled() {
             return Err(RuntimeError::Provider(ProviderError::Cancelled));
         }
-        let prepared = *super::generation_admission::prepare(self, input).await?;
-        let mut activation = *generation_activation::activate_prepared(self, prepared, active_run);
+        let mut activation = *super::generation_admission::prepare(self, input, active_run).await?;
         let (prompt_messages, prompt_error) = if activation.cancellation.is_cancelled() {
             (
                 Vec::new(),
