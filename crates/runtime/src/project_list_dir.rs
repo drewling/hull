@@ -90,16 +90,25 @@ pub(crate) async fn targeted(
             );
         }
     };
-    let file_limit = match runtime.project_file_tool_limit_enabled().await {
-        Ok(limit) => limit,
+    match runtime.project_file_tool_limit_enabled().await {
+        Ok(false) => {}
+        Ok(true) => {
+            return crate::tools::tool_error(
+                "file_limit_not_supported",
+                "Directory listing is unavailable while the project-folder file limit is on.",
+            );
+        }
         Err(_) => {
             return crate::tools::tool_error(
                 "file_limit_unavailable",
                 "Could not check the file-tool limit. Retry.",
             );
         }
-    };
-    list_dir(roster.project.root, call, file_limit, cancellation).await
+    }
+    if cancellation.is_cancelled() {
+        return ToolOutcome::Cancelled;
+    }
+    list_dir(roster.project.root, call, cancellation).await
 }
 
 #[derive(Default)]
@@ -109,12 +118,7 @@ struct Node {
     children: BTreeMap<String, Node>,
 }
 
-async fn list_dir(
-    root: PathBuf,
-    call: &ToolCall,
-    file_limit: bool,
-    cancellation: CancellationToken,
-) -> ToolOutcome {
+async fn list_dir(root: PathBuf, call: &ToolCall, cancellation: CancellationToken) -> ToolOutcome {
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
     }
@@ -140,14 +144,7 @@ async fn list_dir(
     let limit = bounded_limit(args.get("max_entries"), DEFAULT_ENTRIES).max(1);
     let scan_cancellation = cancellation.clone();
     match tokio::task::spawn_blocking(move || {
-        list_dir_sync(
-            &root,
-            path.as_deref(),
-            depth,
-            limit,
-            file_limit,
-            scan_cancellation,
-        )
+        list_dir_sync(&root, path.as_deref(), depth, limit, scan_cancellation)
     })
     .await
     {
@@ -165,23 +162,13 @@ fn list_dir_sync(
     selected: Option<&str>,
     depth: usize,
     limit: usize,
-    file_limit: bool,
     cancellation: CancellationToken,
 ) -> Result<String, ()> {
     let base = resolve_base(root, selected)?;
-    let canonical_root = fs::canonicalize(root).map_err(|_| ())?;
-    if file_limit && !base.starts_with(&canonical_root) {
-        return Err(());
-    }
     let heading = selected
         .filter(|selected| !selected.is_empty() && *selected != ".")
         .unwrap_or(".");
-    let (entries, incomplete, budget_reached) = scan_directory(
-        &base,
-        depth,
-        file_limit.then_some(&canonical_root),
-        cancellation,
-    )?;
+    let (entries, incomplete, budget_reached) = scan_directory(&base, depth, cancellation)?;
     let end = limit.min(entries.len());
     let truncated = entries.len() - end;
     let mut lines = entries[..end].to_vec();
@@ -231,28 +218,21 @@ fn is_collapsed_name(entry: &DirEntry) -> bool {
 fn scan_directory(
     base: &Path,
     depth: usize,
-    root_limit: Option<&Path>,
     cancellation: CancellationToken,
 ) -> Result<(Vec<String>, bool, bool), ()> {
     let mut tree = Node {
         directory: true,
         ..Node::default()
     };
-    insert_collapsed_children(&mut tree, base, "", root_limit);
+    insert_collapsed_children(&mut tree, base, "");
     let mut builder = WalkBuilder::new(base);
-    let root_limit_owned = root_limit.map(Path::to_path_buf);
     builder
         .hidden(false)
         .follow_links(true)
         .require_git(false)
         .max_depth(Some(depth + 1))
         .add_custom_ignore_filename(".agentignore")
-        .filter_entry(move |entry| {
-            !is_collapsed_name(entry)
-                && root_limit_owned.as_deref().is_none_or(|root| {
-                    crate::project_root::file_tool_path_within_root(root, entry.path())
-                })
-        });
+        .filter_entry(|entry| !is_collapsed_name(entry));
     let mut incomplete = false;
     let mut budget_reached = false;
     let mut budget = ScanBudget::new(cancellation);
@@ -287,7 +267,7 @@ fn scan_directory(
         let is_directory = metadata.is_dir();
         insert(&mut tree, &relative, is_directory, false);
         if is_directory && entry.depth() < depth {
-            insert_collapsed_children(&mut tree, entry.path(), &relative, root_limit);
+            insert_collapsed_children(&mut tree, entry.path(), &relative);
         }
     }
     let mut entries = Vec::new();
@@ -295,19 +275,9 @@ fn scan_directory(
     Ok((entries, incomplete, budget_reached))
 }
 
-fn insert_collapsed_children(
-    tree: &mut Node,
-    parent: &Path,
-    relative_parent: &str,
-    root_limit: Option<&Path>,
-) {
+fn insert_collapsed_children(tree: &mut Node, parent: &Path, relative_parent: &str) {
     for name in COLLAPSED_DIRS {
         let path = parent.join(name);
-        if root_limit
-            .is_some_and(|root| !crate::project_root::file_tool_path_within_root(root, &path))
-        {
-            continue;
-        }
         let Ok(metadata) = fs::metadata(&path) else {
             continue;
         };
@@ -387,35 +357,11 @@ mod tests {
             selected,
             depth,
             limit,
-            false,
             tokio_util::sync::CancellationToken::new(),
         )
     }
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
-
-    #[test]
-    fn limited_listing_skips_escaping_symlinks_but_follows_internal_links() {
-        use std::os::unix::fs::symlink;
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        fs::create_dir(root.path().join("inside")).unwrap();
-        fs::write(root.path().join("inside/visible.txt"), "ok").unwrap();
-        fs::write(outside.path().join("secret.txt"), "secret").unwrap();
-        symlink(root.path().join("inside"), root.path().join("internal")).unwrap();
-        symlink(outside.path(), root.path().join("escape")).unwrap();
-        let text = super::list_dir_sync(
-            &fs::canonicalize(root.path()).unwrap(),
-            None,
-            2,
-            500,
-            true,
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .unwrap();
-        assert!(text.contains("internal/\n  visible.txt"));
-        assert!(!text.contains("escape") && !text.contains("secret"));
-    }
 
     #[test]
     fn directory_listing_stops_when_scan_cancellation_is_requested() {
@@ -430,7 +376,6 @@ mod tests {
                 None,
                 2,
                 500,
-                false,
                 cancellation,
             )
             .is_err()

@@ -34,7 +34,6 @@ pub(super) struct ProjectSearchContext {
     project: ProjectId,
     root: Arc<BoundProjectRoot>,
     authorization: SearchAuthorization,
-    file_limit: bool,
 }
 
 impl ProjectSearchContext {
@@ -44,7 +43,6 @@ impl ProjectSearchContext {
         root: Arc<BoundProjectRoot>,
         run_project: Option<ProjectId>,
         validated_target: Option<ProjectId>,
-        file_limit: bool,
     ) -> Self {
         let authorization = match validated_target {
             Some(target) if target == project => SearchAuthorization::ValidatedTarget,
@@ -55,7 +53,6 @@ impl ProjectSearchContext {
             project,
             root,
             authorization,
-            file_limit,
         }
     }
 
@@ -77,7 +74,6 @@ pub(super) async fn grep(
     if !context.is_authorized() {
         return denied();
     }
-    let file_limit = context.file_limit;
     let root = context.root.path().to_path_buf();
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
@@ -123,7 +119,6 @@ pub(super) async fn grep(
                 context_lines,
                 &mode,
                 limit,
-                file_limit,
                 scan_cancellation,
             )
         },
@@ -141,7 +136,6 @@ pub(super) async fn glob(
     if !context.is_authorized() {
         return denied();
     }
-    let file_limit = context.file_limit;
     let root = context.root.path().to_path_buf();
     if cancellation.is_cancelled() {
         return ToolOutcome::Cancelled;
@@ -165,7 +159,6 @@ pub(super) async fn glob(
                 path_arg.as_deref(),
                 &pattern,
                 limit,
-                file_limit,
                 scan_cancellation,
             )
         },
@@ -206,13 +199,9 @@ fn grep_sync(
     context_lines: usize,
     mode: &str,
     limit: usize,
-    file_limit: bool,
     cancellation: CancellationToken,
 ) -> Result<String, ()> {
     let (canonical_root, base) = resolve_base(root, path)?;
-    if file_limit && !base.starts_with(&canonical_root) {
-        return Err(());
-    }
     let matcher = RegexMatcherBuilder::new()
         .case_insensitive(case_insensitive)
         .build(pattern)
@@ -226,92 +215,87 @@ fn grep_sync(
     let mut omitted = 0usize;
     let mut oversized_file_count = 0usize;
     let mut oversized_paths = Vec::new();
-    let (incomplete, budget_reached) = walk_budgeted(
-        &base,
-        file_limit.then_some(&canonical_root),
-        cancellation,
-        |entry, incomplete| {
-            let metadata = match fs::metadata(entry.path()) {
-                Ok(metadata) => metadata,
-                Err(_) => {
-                    *incomplete = true;
-                    return;
-                }
-            };
-            if !metadata.is_file() {
-                return;
-            }
-            if glob_matcher.as_ref().is_some_and(|matcher| {
-                !matcher.is_match(relative_display(&canonical_root, &base, entry.path()))
-            }) {
-                return;
-            }
-            if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
-                oversized_file_count += 1;
-                if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
-                    oversized_paths.push(relative_display(&canonical_root, &base, entry.path()));
-                }
-                return;
-            }
-            let mut line_numbers = BTreeSet::new();
-            let mut sink = sinks::UTF8(|line_number, _line: &str| {
-                if let Ok(line_number) = usize::try_from(line_number) {
-                    line_numbers.insert(line_number);
-                }
-                Ok(true)
-            });
-            if searcher
-                .search_path(&matcher, entry.path(), &mut sink)
-                .is_err()
-            {
+    let (incomplete, budget_reached) = walk_budgeted(&base, cancellation, |entry, incomplete| {
+        let metadata = match fs::metadata(entry.path()) {
+            Ok(metadata) => metadata,
+            Err(_) => {
                 *incomplete = true;
                 return;
             }
-            if line_numbers.is_empty() {
-                return;
+        };
+        if !metadata.is_file() {
+            return;
+        }
+        if glob_matcher.as_ref().is_some_and(|matcher| {
+            !matcher.is_match(relative_display(&canonical_root, &base, entry.path()))
+        }) {
+            return;
+        }
+        if metadata.len() > crate::MAX_PROJECT_FILE_BYTES as u64 {
+            oversized_file_count += 1;
+            if oversized_paths.len() < MAX_DISCLOSED_OVERSIZED_PATHS {
+                oversized_paths.push(relative_display(&canonical_root, &base, entry.path()));
             }
-            let shown_path = relative_display(&canonical_root, &base, entry.path());
-            match mode {
-                "count" => push_bounded(
-                    &mut output,
-                    format!("{shown_path}:{}", line_numbers.len()),
-                    limit,
-                    &mut omitted,
-                ),
-                "content" => {
-                    let Ok(text) = fs::read_to_string(entry.path()) else {
-                        *incomplete = true;
-                        return;
-                    };
-                    let lines: Vec<_> = text.lines().collect();
-                    let mut selected = BTreeSet::new();
-                    for line in &line_numbers {
-                        let start = line.saturating_sub(context_lines).max(1);
-                        let end = line.saturating_add(context_lines).min(lines.len());
-                        selected.extend(start..=end);
-                    }
-                    for number in selected {
-                        let Some(line) = lines.get(number.saturating_sub(1)) else {
-                            continue;
-                        };
-                        let marker = if line_numbers.contains(&number) {
-                            ':'
-                        } else {
-                            '-'
-                        };
-                        let content = truncate_line(line);
-                        push_bounded(
-                            &mut output,
-                            format!("{shown_path}{marker}{number}{marker}{content}"),
-                            limit,
-                            &mut omitted,
-                        );
-                    }
+            return;
+        }
+        let mut line_numbers = BTreeSet::new();
+        let mut sink = sinks::UTF8(|line_number, _line: &str| {
+            if let Ok(line_number) = usize::try_from(line_number) {
+                line_numbers.insert(line_number);
+            }
+            Ok(true)
+        });
+        if searcher
+            .search_path(&matcher, entry.path(), &mut sink)
+            .is_err()
+        {
+            *incomplete = true;
+            return;
+        }
+        if line_numbers.is_empty() {
+            return;
+        }
+        let shown_path = relative_display(&canonical_root, &base, entry.path());
+        match mode {
+            "count" => push_bounded(
+                &mut output,
+                format!("{shown_path}:{}", line_numbers.len()),
+                limit,
+                &mut omitted,
+            ),
+            "content" => {
+                let Ok(text) = fs::read_to_string(entry.path()) else {
+                    *incomplete = true;
+                    return;
+                };
+                let lines: Vec<_> = text.lines().collect();
+                let mut selected = BTreeSet::new();
+                for line in &line_numbers {
+                    let start = line.saturating_sub(context_lines).max(1);
+                    let end = line.saturating_add(context_lines).min(lines.len());
+                    selected.extend(start..=end);
                 }
-                _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
+                for number in selected {
+                    let Some(line) = lines.get(number.saturating_sub(1)) else {
+                        continue;
+                    };
+                    let marker = if line_numbers.contains(&number) {
+                        ':'
+                    } else {
+                        '-'
+                    };
+                    let content = truncate_line(line);
+                    push_bounded(
+                        &mut output,
+                        format!("{shown_path}{marker}{number}{marker}{content}"),
+                        limit,
+                        &mut omitted,
+                    );
+                }
             }
-        },
-    )?;
+            _ => push_bounded(&mut output, shown_path, limit, &mut omitted),
+        }
+    })?;
     if omitted > 0 {
         if incomplete || oversized_file_count > 0 || budget_reached {
             output.push(format!("[At least {omitted} scanned results omitted]"));
@@ -354,14 +338,8 @@ fn grep_sync(
     })
 }
 
-fn walker(base: &Path, root_limit: Option<&Path>) -> WalkBuilder {
+fn walker(base: &Path) -> WalkBuilder {
     let mut builder = WalkBuilder::new(base);
-    if let Some(root) = root_limit {
-        let root = root.to_path_buf();
-        builder.filter_entry(move |entry| {
-            crate::project_root::file_tool_path_within_root(&root, entry.path())
-        });
-    }
     builder
         .hidden(false)
         .follow_links(true)
@@ -372,14 +350,13 @@ fn walker(base: &Path, root_limit: Option<&Path>) -> WalkBuilder {
 
 fn walk_budgeted(
     base: &Path,
-    root_limit: Option<&Path>,
     cancellation: CancellationToken,
     mut visit: impl FnMut(DirEntry, &mut bool),
 ) -> Result<(bool, bool), ()> {
     let mut incomplete = false;
     let mut budget_reached = false;
     let mut budget = ScanBudget::new(cancellation);
-    for entry in walker(base, root_limit).build() {
+    for entry in walker(base).build() {
         match budget.visit_entry() {
             ScanStep::Continue => {}
             ScanStep::LimitReached => {

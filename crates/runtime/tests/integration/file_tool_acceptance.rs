@@ -1180,6 +1180,7 @@ async fn enabled_file_limit_confines_all_file_tools_and_keeps_internal_symlinks(
     fs::create_dir(&outside).unwrap();
     fs::create_dir(root.join("inside")).unwrap();
     fs::write(root.join("inside/file.txt"), "needle inside").unwrap();
+    fs::write(root.join("inside/patch.txt"), "before\n").unwrap();
     fs::write(outside.join("secret.txt"), "needle secret").unwrap();
     symlink(root.join("inside"), root.join("internal")).unwrap();
     symlink(&outside, root.join("escape")).unwrap();
@@ -1196,9 +1197,19 @@ async fn enabled_file_limit_confines_all_file_tools_and_keeps_internal_symlinks(
             serde_json::json!({"path":"internal/file.txt"}),
         ),
         (
+            "read-patch",
+            "project.read_file",
+            serde_json::json!({"path":"internal/patch.txt"}),
+        ),
+        (
             "edit-inside",
             "project.edit",
             serde_json::json!({"path":"internal/file.txt","old_string":"inside","new_string":"updated"}),
+        ),
+        (
+            "patch-inside",
+            "project.apply_patch",
+            serde_json::json!({"patch":"*** Begin Patch\n*** Update File: internal/patch.txt\n@@\n-before\n+after\n*** End Patch"}),
         ),
         (
             "write-inside",
@@ -1257,8 +1268,8 @@ async fn enabled_file_limit_confines_all_file_tools_and_keeps_internal_symlinks(
         ),
     ];
     let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_calls_turn(&calls[..1]),
-        tool_calls_turn(&calls[1..]),
+        tool_calls_turn(&calls[..2]),
+        tool_calls_turn(&calls[2..]),
         text_turn("done"),
     ]));
     let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
@@ -1312,23 +1323,22 @@ async fn enabled_file_limit_confines_all_file_tools_and_keeps_internal_symlinks(
         })
         .collect::<Vec<_>>();
     assert_eq!(outcomes.len(), calls.len());
-    for outcome in &outcomes[..3] {
+    for outcome in &outcomes[..5] {
         assert!(
             matches!(outcome, hull_core::ToolOutcome::Success { .. }),
             "{outcome:?}"
         );
     }
-    for outcome in &outcomes[3..10] {
+    for outcome in &outcomes[5..12] {
         assert!(
             !matches!(outcome, hull_core::ToolOutcome::Success { .. }),
             "{outcome:?}"
         );
     }
-    for outcome in &outcomes[10..] {
-        let text = format!("{outcome:?}");
+    for outcome in &outcomes[12..] {
         assert!(
-            !text.contains("secret") && !text.contains("escape"),
-            "{text}"
+            matches!(outcome, hull_core::ToolOutcome::Error { code, .. } if code == "file_limit_not_supported"),
+            "{outcome:?}"
         );
     }
     assert_eq!(
@@ -1338,6 +1348,120 @@ async fn enabled_file_limit_confines_all_file_tools_and_keeps_internal_symlinks(
     assert_eq!(
         fs::read_to_string(root.join("inside/new/file.txt")).unwrap(),
         "new"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("inside/patch.txt")).unwrap(),
+        "after\n"
+    );
+    assert!(!outside.join("new").exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn hull_chat_file_limit_applies_to_explicit_project_targets() {
+    use std::os::unix::fs::symlink;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let outside = scratch.path().join("outside");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), "secret").unwrap();
+    symlink(&outside, root.join("escape")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let route = RouteId::from("host-file-limit");
+    let provider_id = ProviderId::from("host-file-limit-provider");
+    let calls = vec![
+        (
+            "read",
+            "project.read_file",
+            serde_json::json!({"project_id":project,"path":"escape/secret.txt"}),
+        ),
+        (
+            "write",
+            "project.write_file",
+            serde_json::json!({"project_id":project,"path":"escape/new/file.txt","content":"bad","expected_hash":null}),
+        ),
+        (
+            "list",
+            "project.list_dir",
+            serde_json::json!({"project_id":project,"path":"."}),
+        ),
+    ];
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&calls),
+        text_turn("done"),
+    ]));
+    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
+    let observer = store.clone();
+    let tools = hull_runtime::host_tool_registrations(project, &root, scratch.path());
+    let runtime = Runtime::new_with_tools(
+        store,
+        scratch.path().join("artifacts"),
+        vec![file_route(&route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "host limit".into(),
+            adapter: provider,
+        }],
+        tools,
+        None,
+    )
+    .unwrap();
+    create_file_project_and_task(&runtime, project, task, owner, root).await;
+    runtime
+        .set_project_file_tool_limit_enabled(true)
+        .await
+        .unwrap();
+    runtime
+        .send_to_seat_with_cancellation(
+            hull_runtime::DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "inspect files".into(),
+                    }],
+                ),
+                execution: hull_runtime::SeatMessageExecution {
+                    run,
+                    work: None,
+                    route,
+                    max_output_tokens: Some(256),
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let transcript = observer.transcripts_for_run(run).unwrap();
+    let outcomes = transcript
+        .iter()
+        .flat_map(|record| record.message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outcomes.len(), calls.len());
+    assert!(
+        matches!(outcomes[0], hull_core::ToolOutcome::Denied { .. }),
+        "{outcomes:?}"
+    );
+    assert!(
+        matches!(outcomes[1], hull_core::ToolOutcome::Error { code, .. } if code == "invalid_path"),
+        "{outcomes:?}"
+    );
+    assert!(
+        matches!(outcomes[2], hull_core::ToolOutcome::Error { code, .. } if code == "file_limit_not_supported"),
+        "{outcomes:?}"
     );
     assert!(!outside.join("new").exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

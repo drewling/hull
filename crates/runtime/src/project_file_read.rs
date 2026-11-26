@@ -86,13 +86,22 @@ impl Runtime {
         } else {
             None
         };
+        if request.is_some() && cancellation.is_cancelled() {
+            return Ok(paging::PageError::Cancelled.outcome());
+        }
         let open_path = resolved_path.clone();
-        let file = tokio::task::spawn_blocking(move || match (limited_root, relative) {
+        let opened = tokio::task::spawn_blocking(move || match (limited_root, relative) {
             (Some(bound), Some(relative)) => open::open_bound(&bound, &relative),
-            _ => open::open_path(&open_path),
+            (None, None) => open::open_path(&open_path),
+            _ => Err(RuntimeError::ProjectRootChanged),
         })
         .await
-        .map_err(RuntimeError::StoreWorkerFailedCause)??;
+        .map_err(RuntimeError::StoreWorkerFailedCause)?;
+        let file = match opened {
+            Ok(file) => file,
+            Err(_) if request.is_some() => return Ok(paging::PageError::Read.outcome()),
+            Err(error) => return Err(error),
+        };
         if let Some(request) = request {
             let page = tokio::task::spawn_blocking(move || {
                 paging::read_file(file, &request, &cancellation)
