@@ -216,13 +216,10 @@ fn block_source_task(
         return Err(StoreError::WorkBlocked);
     }
     let reason = format!("Waiting for an answer to decision {}", request.id);
-    let changed = transaction.execute(
-        "UPDATE tasks SET blocked_reason=?2 WHERE id=?1 AND state='pending' AND blocked_reason IS NULL",
+    transaction.execute(
+        "UPDATE tasks SET blocked_reason=?2 WHERE id=?1",
         rusqlite::params![task.to_string(), reason],
     )?;
-    if changed != 1 {
-        return Err(StoreError::RevisionConflict);
-    }
 
     crate::work_activity::append_work_activity(
         transaction,
