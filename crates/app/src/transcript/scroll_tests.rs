@@ -266,6 +266,16 @@ async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
         follow_latest_bounds(window).is_none(),
         "tail following hides the control"
     );
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.list.pause_following_tail();
+            cx.notify();
+        });
+    });
+    assert!(
+        follow_latest_bounds(window).is_none(),
+        "pausing at the visible end does not offer Follow latest"
+    );
     focus_turn_navigator_by_traversal(window, &view);
     window.simulate_keystrokes("home enter");
     let button = follow_latest_bounds(window).expect("paused transcript exposes Follow latest");
