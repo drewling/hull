@@ -62,6 +62,32 @@ impl SettingsView {
             .find_map(|(id, focus)| focus.is_focused(window).then_some(*id))
     }
 
+    pub(super) fn move_settings_focus(
+        &mut self,
+        backwards: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.recording.take().is_some() {
+            self.notice = None;
+            cx.notify();
+        }
+        let handled = self.learned.as_ref().is_some_and(|view| {
+            view.read(cx).contains_focus(window, cx)
+                && view.update(cx, |view, cx| {
+                    view.move_evidence_focus(backwards, window, cx)
+                })
+        });
+        if !handled {
+            if backwards {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+        }
+        window.prevent_default();
+    }
+
     pub(super) fn key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -77,37 +103,11 @@ impl SettingsView {
             cx.stop_propagation();
             return;
         }
-        let learned_focused = self
+        if self
             .learned
             .as_ref()
-            .is_some_and(|view| view.read(cx).contains_focus(window, cx));
-        if learned_focused {
-            if event.keystroke.key.eq_ignore_ascii_case("tab") {
-                let handled = self.learned.as_ref().is_some_and(|view| {
-                    view.update(cx, |view, cx| {
-                        view.move_evidence_focus(event.keystroke.modifiers.shift, window, cx)
-                    })
-                });
-                if !handled {
-                    if event.keystroke.modifiers.shift {
-                        window.focus_prev(cx);
-                    } else {
-                        window.focus_next(cx);
-                    }
-                }
-                window.prevent_default();
-                cx.stop_propagation();
-            }
-            return;
-        }
-        if event.keystroke.key.eq_ignore_ascii_case("tab") {
-            if event.keystroke.modifiers.shift {
-                window.focus_prev(cx);
-            } else {
-                window.focus_next(cx);
-            }
-            window.prevent_default();
-            cx.stop_propagation();
+            .is_some_and(|view| view.read(cx).contains_focus(window, cx))
+        {
             return;
         }
         if self.page == SettingsPage::Shortcuts {
