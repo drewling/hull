@@ -51,20 +51,9 @@ impl RuntimeHostData {
     }
 
     pub async fn load_user_profile(&self) -> Result<UserProfileSnapshot, ProjectLoadError> {
-        // The page loads this once and shows what it gets, so a full read queue is waited out
-        // rather than shown as an error nobody retries.
-        let Some(guard) = self.tracker.begin_when_available().await else {
-            return Err(ProjectLoadError::ExecutorStopped);
-        };
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.user_profile().await
-            })
+        self.run_tracked_read(async move { runtime.user_profile().await })
             .await
-            .map_err(super::map_join_error)?
-            .map_err(ProjectLoadError::from)
     }
 
     pub async fn change_user_profile(
