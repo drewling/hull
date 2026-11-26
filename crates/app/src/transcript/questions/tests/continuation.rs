@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime_data::RuntimeProjectData;
+use gpui::AppContext as _;
 use hull_core::CreateWorkInput;
 use hull_core::{
     ArtifactRef, ContentHash, DecisionState, MessageId, ProjectId, ProjectRelativePath, Scope,
@@ -488,15 +489,22 @@ async fn interrupted_inbox(
     };
     let (runtime, executor, data, store) = fixture;
     let (root, project, _seat, run, decision) = identity;
-    let (inbox, window) = test_cx.add_window_view(|window, cx| {
-        crate::decisions_view::DecisionsView::new_host(
-            data.host_data(),
-            DecisionInboxFilter::WaitingOnYou,
-            None,
-            window,
-            cx,
-        )
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(|window, cx| {
+        let inbox = cx.new(|cx| {
+            crate::decisions_view::DecisionsView::new_host(
+                data.host_data(),
+                DecisionInboxFilter::WaitingOnYou,
+                None,
+                window,
+                cx,
+            )
+        });
+        *mounted.borrow_mut() = Some(inbox.clone());
+        gpui_kit::base::Root::new(inbox, window, cx)
     });
+    let inbox = slot.borrow().clone().expect("mounted inbox");
     window.update(|window, cx| {
         inbox.update(cx, |inbox, cx| {
             inbox.open_decision(Some(project), decision, window, cx)

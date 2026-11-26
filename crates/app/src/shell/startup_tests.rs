@@ -2,7 +2,7 @@ use super::AppShell;
 use crate::test_wait::RealCondition as _;
 
 mod tests;
-use gpui::Modifiers;
+use gpui::{AppContext as _, Modifiers};
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
 pub(super) fn controlled_shell(root: &Path, body: &str) -> std::path::PathBuf {
@@ -353,7 +353,14 @@ async fn global_inbox_loads_questions_without_selecting_a_project(
     drop(executor);
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
-    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+        *mounted.borrow_mut() = Some(shell.clone());
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let shell = slot.borrow().clone().expect("mounted shell");
     window
         .condition(&shell, |shell, _| {
             shell.destination_restore_finished && shell.hull_conversation.is_some()
