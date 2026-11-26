@@ -15,7 +15,6 @@ use super::SeatView;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AttachmentError {
-    UnsupportedFile,
     ImageTooLarge,
     ReadFailed,
 }
@@ -23,7 +22,6 @@ pub(super) enum AttachmentError {
 impl AttachmentError {
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::UnsupportedFile => "Choose a UTF-8 text file or a PNG or JPEG image.",
             Self::ImageTooLarge => "Image exceeds 5 MiB. Choose a smaller image.",
             Self::ReadFailed => "Couldn't read file. Try again.",
         }
@@ -65,36 +63,13 @@ pub(super) fn read_attachment(path: &Path) -> Result<PendingAttachment, Attachme
     } else {
         file.read_to_end(&mut bytes)
             .map_err(|_| AttachmentError::ReadFailed)?;
-        let text = String::from_utf8(bytes).map_err(|_| AttachmentError::UnsupportedFile)?;
-        AttachmentContent::Text(text)
+        AttachmentContent::File(bytes)
     };
     let display_name = safe_basename(path);
     Ok(PendingAttachment {
         display_name,
         contents,
     })
-}
-
-pub(super) fn message_with_attachment(
-    text: &str,
-    attachment: Option<&PendingAttachment>,
-) -> String {
-    let text = text.trim();
-    let Some(attachment) = attachment else {
-        return text.to_owned();
-    };
-    let AttachmentContent::Text(contents) = &attachment.contents else {
-        return text.to_owned();
-    };
-    let mut message = format!(
-        "Attached text file: {}\n\n{}",
-        attachment.display_name, contents
-    );
-    if !text.is_empty() {
-        message.push_str("\n\nUser message:\n");
-        message.push_str(text);
-    }
-    message
 }
 
 fn safe_basename(path: &Path) -> String {
@@ -135,7 +110,7 @@ impl SeatView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Attach text or PNG/JPEG (images up to 5 MiB)".into()),
+            prompt: Some("Attach file".into()),
         });
         let background = cx.background_executor().clone();
         let target = self.target;

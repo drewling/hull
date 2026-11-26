@@ -312,6 +312,7 @@ fn lead_tool_persists_and_dispatches_one_off_routine_to_requested_project_seat()
                 Some(fixture.target),
                 Some(fixture.lead),
                 submitted_run,
+                None,
             )
             .await
             .expect("routine intent reaches current project lead");
@@ -351,6 +352,7 @@ fn lead_one_off_routine_runs_through_the_app_wake_consumer_once() {
                 Some(fixture.target),
                 Some(fixture.lead),
                 submitted_run,
+                None,
             )
             .await
             .expect("routine intent reaches current project lead");
@@ -444,6 +446,7 @@ async fn create_routine_via_lead(fixture: &RoutineProofFixture) -> RoutineId {
             Some(fixture.target),
             Some(fixture.lead),
             run,
+            None,
         )
         .await
         .unwrap();

@@ -957,12 +957,19 @@ impl HullChatResponseFixture {
     }
 
     fn with_provider_input_tokens(input_tokens: Option<u32>) -> Self {
+        Self::with_turns(
+            input_tokens,
+            vec![text_turn("Hull replied"), text_turn("Hull continued")],
+        )
+    }
+
+    fn with_turns(input_tokens: Option<u32>, turns: Vec<hull_runtime::testing::Turn>) -> Self {
         let root = TempDir::new().unwrap();
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .unwrap();
-        let (runtime, data, provider) = Self::host_runtime(&root, &executor, input_tokens);
+        let (runtime, data, provider) = Self::host_runtime(&root, &executor, input_tokens, turns);
         Self {
             root,
             runtime,
@@ -1013,6 +1020,7 @@ impl HullChatResponseFixture {
         root: &TempDir,
         executor: &tokio::runtime::Runtime,
         input_tokens: Option<u32>,
+        turns: Vec<hull_runtime::testing::Turn>,
     ) -> (
         Runtime,
         crate::runtime_data::RuntimeHostData,
@@ -1036,8 +1044,7 @@ impl HullChatResponseFixture {
             serde_json::to_vec(&routes).unwrap(),
         )
         .unwrap();
-        let provider =
-            ScriptedProvider::new(vec![text_turn("Hull replied"), text_turn("Hull continued")]);
+        let provider = ScriptedProvider::new(turns);
         let provider = match input_tokens {
             Some(tokens) => provider.with_input_tokens(tokens),
             None => provider,
@@ -1095,21 +1102,45 @@ impl HullChatResponseFixture {
 
     fn assert_provider_received_attachment(&self, file_path: &std::path::Path, expected: &str) {
         let source_path = file_path.to_string_lossy().into_owned();
-        let (received, path_exposed) = self.provider.requests(|requests| {
+        let (received, artifact, path_exposed) = self.provider.requests(|requests| {
             let mut received = false;
+            let mut artifact = None;
             let mut path_exposed = false;
             for request in requests {
                 for message in &request.messages {
                     for content in message.content() {
-                        if let hull_core::ContentBlock::Text { text } = content {
-                            received |= text.contains(expected);
-                            path_exposed |= text.contains(&source_path);
+                        match content {
+                            hull_core::ContentBlock::Text { text } => {
+                                received |= text.contains(expected);
+                                path_exposed |= text.contains(&source_path);
+                            }
+                            hull_core::ContentBlock::File {
+                                artifact: found,
+                                name,
+                            } => {
+                                if name == file_path.file_name().unwrap().to_str().unwrap() {
+                                    artifact = Some(found.clone());
+                                }
+                                path_exposed |= name.contains(&source_path);
+                            }
+                            _ => {}
                         }
                     }
                 }
             }
-            (received, path_exposed)
+            (received, artifact, path_exposed)
         });
+        let artifact = artifact.expect("named attachment reaches provider");
+        assert_eq!(
+            std::fs::read(
+                self.root
+                    .path()
+                    .join("artifacts")
+                    .join(artifact.path.as_str())
+            )
+            .unwrap(),
+            std::fs::read(file_path).unwrap()
+        );
         assert!(
             received,
             "the complete attachment and user draft reach a provider request only after Send"
@@ -1356,7 +1387,7 @@ async fn attachment_draft_is_target_scoped_across_seat_view_switches(
                 && view
                     .attachment
                     .as_ref()
-                    .is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::Text(text) if text == "keep this draft"))
+                    .is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == b"keep this draft"))
         })
         .await;
     assert!(
@@ -1434,7 +1465,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         let view = view.read(cx);
         let attachment = view.attachment.as_ref().expect("selected file");
         assert_eq!(attachment.display_name, "notes.rs");
-        assert!(matches!(&attachment.contents, crate::runtime_data::AttachmentContent::Text(text) if text == file_text));
+        assert!(matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
     assert!(
@@ -1505,7 +1536,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
     assert!(
@@ -1517,24 +1548,19 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         "picker Retry must reopen the chooser without resending"
     );
 
-    let invalid_path = fixture.root.path().join("invalid.txt");
-    std::fs::write(&invalid_path, [0xff, 0xfe]).unwrap();
-    select_attachment_path(window, Some(invalid_path));
-    crate::notification_test_support::wait_for_rendered_view(
-        window,
-        std::time::Duration::from_secs(3),
-        |snapshots| {
-            snapshots.iter().any(|snapshot| {
-                snapshot.label() == Some("Choose a UTF-8 text file or a PNG or JPEG image.")
-            })
-        },
-    )
-    .await;
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
-        assert_eq!(view.editor.read(cx).value(), "Review this file");
-    });
+    let binary_path = fixture.root.path().join("uncommon.xyz");
+    std::fs::write(&binary_path, [0xff, 0xfe]).unwrap();
+    select_attachment_path(window, Some(binary_path));
+    window.condition(&view, |view, _| {
+        view.attachment_task.is_none()
+            && view.attachment.as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == &[0xff, 0xfe]))
+    }).await;
+    window.update(|_, cx| assert_eq!(view.read(cx).editor.read(cx).value(), "Review this file"));
+    select_attachment_path(window, Some(file_path.clone()));
+    window.condition(&view, |view, _| {
+        view.attachment_task.is_none()
+            && view.attachment.as_deref().is_some_and(|attachment| matches!(&attachment.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == file_text.as_bytes()))
+    }).await;
 
     let unreadable_path = fixture.root.path().join("directory.txt");
     std::fs::create_dir(&unreadable_path).unwrap();
@@ -1551,7 +1577,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
     .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1561,7 +1587,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
         .await;
     window.update(|_, cx| {
         let view = view.read(cx);
-        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::Text(text)) if text == file_text));
+        assert!(matches!(view.attachment.as_deref().map(|file| &file.contents), Some(crate::runtime_data::AttachmentContent::File(bytes)) if bytes == file_text.as_bytes()));
         assert_eq!(view.editor.read(cx).value(), "Review this file");
     });
 
@@ -1621,9 +1647,7 @@ async fn hull_chat_text_file_stays_draft_until_send_and_reaches_the_run(
             _ => None,
         })
         .collect::<Vec<_>>();
-    let expected_message =
-        format!("Attached text file: notes.rs\n\n{file_text}\n\nUser message:\nReview this file");
-    assert_eq!(user_messages, [expected_message.as_str()]);
+    assert_eq!(user_messages, ["Review this file"]);
     assert!(!user_messages[0].contains(file_path.to_string_lossy().as_ref()));
     fixture.assert_provider_received_attachment(&file_path, user_messages[0]);
     assert_eq!(std::fs::read_to_string(&file_path).unwrap(), file_text);
@@ -1705,6 +1729,138 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
             .unwrap()
             .len(),
         1
+    );
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn binary_file_reaches_provider_with_original_name_and_bytes(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_provider_input_tokens(Some(65_536));
+    let (_, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+    let path = fixture.root.path().join("attachment.weird");
+    let bytes = [0xff, 0x00, 0xfe, 0x01];
+    std::fs::write(&path, bytes).unwrap();
+    select_attachment_path(window, Some(path));
+    window
+        .condition(&view, |view, _| {
+            view.attachment.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    assert!(fixture.provider.requests(|requests| requests.is_empty()));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send = window
+        .debug_bounds("seat-chat.send")
+        .expect("file enables Send");
+    window.simulate_click(send.center(), Modifiers::default());
+    window
+        .condition(&view, |_, _| fixture.provider.request_count() > 0)
+        .await;
+    let artifact = fixture
+        .provider
+        .requests(|requests| {
+            requests
+                .iter()
+                .flat_map(|request| &request.messages)
+                .flat_map(|message| message.content())
+                .find_map(|block| match block {
+                    hull_core::ContentBlock::File { artifact, name }
+                        if name == "attachment.weird" =>
+                    {
+                        Some(artifact.clone())
+                    }
+                    _ => None,
+                })
+        })
+        .expect("provider received named file");
+    assert_eq!(
+        std::fs::read(
+            fixture
+                .root
+                .path()
+                .join("artifacts")
+                .join(artifact.path.as_str())
+        )
+        .unwrap(),
+        bytes
+    );
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn provider_rejection_keeps_the_file_and_message_for_editing(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::with_turns(
+        Some(65_536),
+        vec![vec![Err(
+            hull_runtime::ProviderError::UnsupportedCapability,
+        )]],
+    );
+    let (_, view, window) = fixture.mount(test_cx);
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && !view.transcript.read(cx).is_initial_hull_history_pending()
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+    let path = fixture.root.path().join("data.weird");
+    std::fs::write(&path, [0xff, 0x00]).unwrap();
+    select_attachment_path(window, Some(path));
+    window
+        .condition(&view, |view, _| {
+            view.attachment.is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor
+                .update(cx, |input, cx| input.set_value("Check this", window, cx))
+        })
+    });
+    window.update(|_, cx| {
+        view.read(cx).composer.clone().update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::Send)
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            !view.failed_sent_drafts.is_empty() && !view.composer_sending
+        })
+        .await;
+    window.update(|_, cx| {
+        view.read(cx).composer.clone().update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::Retry)
+        })
+    });
+    window.condition(&view, |view, cx| view.editor.read(cx).value() == "Check this" && view.attachment.as_deref().is_some_and(|file| file.display_name == "data.weird" && matches!(&file.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == &[0xff, 0x00]))).await;
+    assert_eq!(
+        fixture.provider.request_count(),
+        1,
+        "restoring a draft must not resend it"
     );
     fixture
         .executor
@@ -1798,10 +1954,7 @@ async fn seat_composer_text_file_reaches_the_project_seat_run(test_cx: &mut gpui
         .block_on(fixture.data.load_seat_transcript_runs(target))
         .unwrap();
     assert_eq!(runs.len(), 1);
-    let expected_message = format!(
-        "Attached text file: seat-notes.txt\n\n{file_text}\n\nUser message:\nReview the seat file"
-    );
-    fixture.assert_provider_received_attachment(&file_path, &expected_message);
+    fixture.assert_provider_received_attachment(&file_path, "Review the seat file");
     fixture.assert_replies_persisted(target, &["Hull replied"]);
     assert_eq!(std::fs::read_to_string(&file_path).unwrap(), file_text);
     fixture

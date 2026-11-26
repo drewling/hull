@@ -18,21 +18,25 @@ impl RuntimeProjectData {
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
         let text = text.trim().to_owned();
-        let has_image = message
-            .content()
-            .iter()
-            .any(|block| matches!(block, hull_core::ContentBlock::Image { .. }));
-        if (text.is_empty() && !has_image) || seat.project != self.project {
+        let has_attachment = message.content().iter().any(|block| {
+            matches!(
+                block,
+                hull_core::ContentBlock::Image { .. } | hull_core::ContentBlock::File { .. }
+            )
+        });
+        if (text.is_empty() && !has_attachment) || seat.project != self.project {
             return Err("Write a message for the selected seat.".to_owned());
         }
-        if !has_image
+        if !has_attachment
             && hull_runtime::commands::parse_clear_command(&text)
                 .map_err(|error| error.to_string())?
         {
             self.clear_seat_transcript_context(seat).await?;
             return Ok(SeatMessageResult::Cleared);
         }
-        if !has_image && let Some(compact) = hull_runtime::commands::parse_compact_command(&text) {
+        if !has_attachment
+            && let Some(compact) = hull_runtime::commands::parse_compact_command(&text)
+        {
             self.compact_seat_context(seat, compact).await?;
             return Ok(SeatMessageResult::Compacted);
         }
@@ -95,13 +99,25 @@ impl super::RuntimeHostData {
             })
     }
 
+    pub(crate) async fn write_file_attachment(
+        &self,
+        bytes: Vec<u8>,
+    ) -> Result<hull_core::ArtifactRef, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.write_file_attachment(bytes).await })
+            .await
+            .map_err(|_| "Hull stopped before the file could be attached.".to_owned())?
+            .map_err(|_| "The file could not be attached.".to_owned())
+    }
+
     pub(crate) async fn send_seat_message(
         &self,
         target: crate::seat_view::SeatViewTarget,
         project_seat: Option<(RuntimeProjectData, hull_core::SeatView)>,
         text: String,
         run: RunId,
-        image: Option<hull_core::ArtifactRef>,
+        attachment: Option<hull_core::ContentBlock>,
     ) -> Result<SeatMessageResult, String> {
         match (target.project, project_seat) {
             (Some(project), Some((data, seat)))
@@ -110,11 +126,11 @@ impl super::RuntimeHostData {
                     && seat.project == project
                     && seat.seat == target.seat =>
             {
-                data.send_seat_message(seat, text, run, image).await
+                data.send_seat_message(seat, text, run, attachment).await
             }
             (None, None) if target.seat == self.hull_seat_id() => {
                 let text = text.trim().to_owned();
-                if text.is_empty() && image.is_none() {
+                if text.is_empty() && attachment.is_none() {
                     return Err("Write a message for Hull.".to_owned());
                 }
                 let route = super::RuntimeModelData::new(self.clone(), None)
@@ -125,8 +141,8 @@ impl super::RuntimeHostData {
                 } else {
                     message_blocks(None, text)
                 };
-                if let Some(artifact) = image {
-                    blocks.push(hull_core::ContentBlock::Image { artifact });
+                if let Some(attachment) = attachment {
+                    blocks.push(attachment);
                 }
                 self.dispatch_seat_message(DeliverSeatMessageInput {
                     seat: target.seat,
