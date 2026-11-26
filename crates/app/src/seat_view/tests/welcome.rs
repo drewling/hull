@@ -13,16 +13,12 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (root, _store, runtime, executor, initial_data) = test_support::decision_runtime_fixture();
-    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime.clone(),
-        executor.handle().clone(),
-        initial_data.project(),
-        "Test project",
-        root.path().to_path_buf(),
-    );
+    let root = tempfile::tempdir().unwrap();
+    let mut runtime_host = test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = test_support::create_host_project(&runtime_host);
     let host = data.host_data();
     let reopened_host = host.clone();
+    let read_host = host.clone();
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -168,13 +164,12 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
         );
     });
     assert!(
-        executor
-            .block_on(runtime.seat_transcript_runs(None, SeatId::HULL_LEAD))
+        read_host
+            .load_seat_transcript_runs(target)
+            .await
             .unwrap()
             .is_empty(),
         "selecting an example never sends"
     );
-    executor
-        .block_on(runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
+    test_support::shutdown_test_host(&mut runtime_host);
 }
