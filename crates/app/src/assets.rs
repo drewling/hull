@@ -22,7 +22,8 @@ gpui_kit::assets::icon_assets!(
         CircleCheck,
         CircleX,
         LoaderCircle,
-        Settings2
+        Settings2,
+        Server
     ]
 );
 
@@ -38,6 +39,9 @@ impl AssetSource for AppAssets {
             "status/stale.svg" => include_bytes!("../assets/status/stale.svg").as_slice(),
             "status/waiting.svg" => include_bytes!("../assets/status/waiting.svg").as_slice(),
             "status/you.svg" => include_bytes!("../assets/status/you.svg").as_slice(),
+            "provider/openrouter.svg" => {
+                include_bytes!("../assets/provider/openrouter.svg").as_slice()
+            }
             "provider/anthropic.svg" => {
                 include_bytes!("../assets/provider/anthropic.svg").as_slice()
             }
