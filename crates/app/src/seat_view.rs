@@ -108,7 +108,7 @@ pub(crate) struct SeatView {
     project_seat: Option<(RuntimeProjectData, RuntimeSeatView)>,
     current_run: Result<Option<RunId>, ViewError>,
     stream_run: Option<RunId>,
-    admission_task: Option<Task<()>>,
+    run_change_task: Option<Task<()>>,
     run_state_task: Option<Task<()>>,
     refresh_project_home: Option<Listener>,
     target: SeatViewTarget,
@@ -409,7 +409,7 @@ impl SeatView {
             project_seat,
             current_run,
             stream_run: None,
-            admission_task: None,
+            run_change_task: None,
             run_state_task: None,
             refresh_project_home: None,
             target,
@@ -461,7 +461,7 @@ impl SeatView {
             unread: false,
             away: false,
         };
-        view.observe_admissions(cx);
+        view.observe_run_changes(cx);
         view.refresh_run_state(cx);
         view
     }
@@ -659,34 +659,39 @@ impl SeatView {
         }));
     }
 
-    fn observe_admissions(&mut self, cx: &mut Context<Self>) {
-        let data = self.data.clone();
-        let mut admitted = data.subscribe_run_admissions();
-        self.admission_task = Some(cx.spawn(async move |this, cx| loop {
-            match admitted.recv().await {
-                Ok(event) => {
-                    if this.update(cx, |view, cx| {
-                        if event.project != view.target.project || event.owner != view.target.seat
-                            || view.stream_run == Some(event.run)
-                            || view.pending_sent_drafts.iter().any(|pending| pending.run == event.run)
-                        { return; }
-                        match data.observe_admitted_run(event) {
-                            Ok(started) => view.attach_started_run(started, None, cx),
-                            Err(error) => {
-                                tracing::warn!(%error, "could not attach admitted seat stream");
-                                view.refresh_transcript_for(view.target, cx);
-                                view.refresh_run_state(cx);
-                            }
+    fn observe_run_changes(&mut self, cx: &mut Context<Self>) {
+        use hull_runtime::RuntimeChange;
+        use tokio::sync::broadcast::error::RecvError;
+
+        let mut changes = self.data.subscribe_changes();
+        self.run_change_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let change = match changes.recv().await {
+                    Ok(RuntimeChange::Run(change)) => Some(change),
+                    Ok(RuntimeChange::Data { .. }) => continue,
+                    Err(RecvError::Lagged(_)) => None,
+                    Err(RecvError::Closed) => break,
+                };
+                if this
+                    .update(cx, |view, cx| {
+                        let target = view.target;
+                        if change.is_some_and(|change| {
+                            change.project != target.project || change.owner != target.seat
+                        }) {
+                            return;
                         }
-                    }).is_err() { break; }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    if this.update(cx, |view, cx| {
-                        view.refresh_transcript_for(view.target, cx);
+                        view.refresh_transcript_for(target, cx);
                         view.refresh_run_state(cx);
-                    }).is_err() { break; }
+                        if let Some(change) = change
+                            && let Some(state) = change.state
+                        {
+                            view.apply_run_transition(target, change.run, state, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }));
     }

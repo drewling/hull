@@ -6,7 +6,7 @@ use hull_core::{
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, CredentialRef, DecisionReadContext, HostProviderRouteSettings,
-    ProviderId, ProviderRegistration, Route, RouteId, RunAdmitted, Runtime, RuntimeChange,
+    ProviderId, ProviderRegistration, Route, RouteId, RunChange, Runtime, RuntimeChange,
     ShutdownMode, Store, ToolRegistration, WakeDispatchInput, WakeDispatchOutcome,
 };
 use std::{path::Path, sync::Arc, time::Duration};
@@ -204,20 +204,23 @@ async fn prepare_due_wake(fixture: &RoutineProofFixture, routine: RoutineId) -> 
 }
 
 async fn scheduled_admission(
-    admitted: &mut tokio::sync::broadcast::Receiver<RunAdmitted>,
+    runtime: &Runtime,
+    admitted: &mut hull_runtime::testing::RunStarts,
     project: ProjectId,
     wake: &WakeIntent,
     target: SeatId,
-) -> RunAdmitted {
+) -> RunChange {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match admitted.recv().await {
                 Ok(event)
                     if event.project == Some(project)
-                        && matches!(wake.target, hull_core::WakeTarget::Project { task, .. } if event.task == Some(task))
                         && event.owner == target =>
                 {
-                    return event;
+                    let task = runtime.run_record(event.project, event.run).await.unwrap().unwrap().context.task();
+                    if matches!(wake.target, hull_core::WakeTarget::Project { task: expected, .. } if task == Some(expected)) {
+                        return event;
+                    }
                 }
                 Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
@@ -256,7 +259,7 @@ async fn wait_for_terminal_run(
 }
 
 async fn fire_one_off(fixture: &RoutineProofFixture, submitted_run: RunId, routine: RoutineId) {
-    let mut admitted = fixture.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&fixture.runtime);
     let wake = prepare_due_wake(fixture, routine).await;
     assert!(
         matches!(wake.target, hull_core::WakeTarget::Project { project, seat, .. } if project == fixture.project && seat == fixture.target)
@@ -273,7 +276,14 @@ async fn fire_one_off(fixture: &RoutineProofFixture, submitted_run: RunId, routi
         .await
         .expect("dispatch scheduled occurrence");
     assert!(matches!(outcome, WakeDispatchOutcome::Dispatched { wake: id } if id == wake.id));
-    let run = scheduled_admission(&mut admitted, fixture.project, &wake, fixture.target).await;
+    let run = scheduled_admission(
+        &fixture.runtime,
+        &mut admitted,
+        fixture.project,
+        &wake,
+        fixture.target,
+    )
+    .await;
     assert_ne!(run.run, submitted_run);
     assert_fired_once(fixture).await;
 }
@@ -337,7 +347,7 @@ fn lead_tool_persists_and_dispatches_one_off_routine_to_requested_project_seat()
 fn lead_one_off_routine_runs_through_the_app_wake_consumer_once() {
     let fixture = RoutineProofFixture::new();
     fixture.executor.block_on(async {
-        let mut admitted = fixture.runtime.subscribe_run_admitted();
+        let mut admitted = hull_runtime::testing::run_starts(&fixture.runtime);
         let mut changes = fixture.runtime.subscribe_changes();
         let submitted_run = RunId::new();
         let (sent_to, result) = fixture
@@ -370,7 +380,7 @@ fn lead_one_off_routine_runs_through_the_app_wake_consumer_once() {
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         // Exercise the app's production consumer path instead of dispatching through Runtime directly.
         let consumer = tokio::spawn(super::super::wake_consumer::run(contexts, fixture.runtime.clone(), Some(fixture.route.clone()), stop_rx));
-        let run = scheduled_admission(&mut admitted, fixture.project, &wake, fixture.target).await;
+        let run = scheduled_admission(&fixture.runtime, &mut admitted, fixture.project, &wake, fixture.target).await;
         assert_ne!(run.run, submitted_run);
         assert_eq!(
             wait_for_terminal_run(&mut changes, run.run).await,
@@ -395,7 +405,7 @@ fn scheduled_routine_declared_result_reaches_away_briefing_and_survives_reopen()
         let routine = create_routine_via_lead(&fixture).await;
         let interval = AwayIntervalId::new();
         set_routine_test_presence(&fixture.runtime, PresenceMode::Away, interval).await;
-        let mut admitted = fixture.runtime.subscribe_run_admitted();
+        let mut admitted = hull_runtime::testing::run_starts(&fixture.runtime);
         let mut changes = fixture.runtime.subscribe_changes();
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let consumer = tokio::spawn(super::super::wake_consumer::run(
@@ -422,7 +432,11 @@ fn scheduled_routine_declared_result_reaches_away_briefing_and_survives_reopen()
             .await
             .unwrap();
         assert_eq!(state, RunState::Completed, "scheduled run: {record:?}");
-        let task = run.task.expect("scheduled work has a task");
+        let task = record
+            .unwrap()
+            .context
+            .task()
+            .expect("scheduled work has a task");
         assert_routine_result_and_briefing(&fixture.runtime, fixture.project, task, interval).await;
         assert_eq!(fixture.provider.request_count(), 4);
         stop.send(()).unwrap();

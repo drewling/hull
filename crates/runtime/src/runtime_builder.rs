@@ -292,7 +292,6 @@ impl Runtime {
             }
         }
         ensure_project_tool_names_do_not_collide(&tool_map)?;
-        let (admitted, _) = broadcast::channel(super::PROVISIONAL_CAPACITY);
         Ok(Self {
             inner: Arc::new(RuntimeInner {
                 hull_seat,
@@ -321,7 +320,6 @@ impl Runtime {
                 store_workers,
                 active: Mutex::new(HashMap::new()),
                 queued_seat_messages: Mutex::new(HashMap::new()),
-                admitted,
                 changes,
                 tool_activity: Arc::new(super::tool_activity::ToolActivityRegistry::default()),
                 run_registered: tokio::sync::Notify::new(),

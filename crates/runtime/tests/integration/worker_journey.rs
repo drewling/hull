@@ -129,7 +129,7 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
     }
 
     let mut changes = runtime.subscribe_changes();
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let host_run = RunId::new();
     runtime
         .send_to_seat_with_cancellation(

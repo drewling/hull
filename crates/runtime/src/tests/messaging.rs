@@ -322,7 +322,7 @@ async fn admitted_pending_message_is_consumed_before_provider_turn() {
             None,
         )
         .unwrap();
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = crate::testing::run_starts(&runtime);
     runtime
         .open_projects_with_pending_messages(root.path())
         .await

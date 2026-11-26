@@ -176,7 +176,6 @@ pub(super) async fn prepare(
         // A dropped observer must not affect the admitted run.
         let _send_result = receipt.send(admitted);
     }
-    drop(runtime.inner.admitted.send(admitted));
 
     Ok(Box::new(GenerationActivation {
         attempt,
