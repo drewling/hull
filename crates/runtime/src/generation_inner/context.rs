@@ -55,7 +55,7 @@ pub(super) fn prepare_compaction_context(
     let mut transcript_ids = projected_transcript
         .iter()
         .map(Message::id)
-        .collect::<Vec<_>>();
+        .collect::<HashSet<_>>();
     transcript_ids.extend(prior_chat_history.iter().map(Message::id));
     let mut protected_messages = conversation
         .iter()
