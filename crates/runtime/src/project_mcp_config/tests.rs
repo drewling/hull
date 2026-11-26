@@ -1,4 +1,4 @@
-use super::{load_project_mcp_servers, load_project_mcp_startup_data};
+use super::load_project_mcp_startup_data;
 use hull_core::ProjectId;
 use std::{fs, process::Command};
 
@@ -44,9 +44,9 @@ fn updates_do_not_follow_config_symlinks() {
 #[test]
 fn missing_project_mcp_config_is_an_empty_registration_set() {
     let directory = tempfile::tempdir().unwrap();
-    let servers = load_project_mcp_servers(ProjectId::new(), directory.path())
+    let servers = load_project_mcp_startup_data(ProjectId::new(), directory.path())
         .unwrap()
-        .0;
+        .registrations;
     assert!(servers.is_empty());
 }
 
@@ -60,9 +60,9 @@ fn loads_project_stdio_mcp_servers_with_project_scope_and_root() {
     .unwrap();
     let project = ProjectId::new();
 
-    let servers = load_project_mcp_servers(project, directory.path())
+    let servers = load_project_mcp_startup_data(project, directory.path())
         .unwrap()
-        .0;
+        .registrations;
 
     assert_eq!(servers.len(), 1);
     assert_eq!(servers[0].key.project(), project);
@@ -92,9 +92,9 @@ fn loads_project_streamable_http_mcp_server_with_bearer_auth() {
     .unwrap();
     let project = ProjectId::new();
 
-    let servers = load_project_mcp_servers(project, directory.path())
+    let servers = load_project_mcp_startup_data(project, directory.path())
         .unwrap()
-        .0;
+        .registrations;
 
     assert_eq!(servers.len(), 1);
     assert_eq!(servers[0].key.project(), project);
@@ -139,7 +139,7 @@ fn invalid_json_preserves_parse_cause_and_public_message() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join(".mcp.json"), b"{").unwrap();
 
-    let Err(error) = load_project_mcp_servers(ProjectId::new(), directory.path()) else {
+    let Err(error) = load_project_mcp_startup_data(ProjectId::new(), directory.path()) else {
         panic!("invalid JSON should be rejected");
     };
 
@@ -165,9 +165,9 @@ fn a_bad_server_entry_fails_alone_and_the_rest_load() {
     )
     .unwrap();
 
-    let servers = load_project_mcp_servers(ProjectId::new(), directory.path())
+    let servers = load_project_mcp_startup_data(ProjectId::new(), directory.path())
         .unwrap()
-        .0;
+        .registrations;
 
     assert_eq!(servers.len(), 1);
 }
@@ -184,9 +184,9 @@ fn unknown_keys_and_arbitrary_headers_are_accepted() {
     )
     .unwrap();
 
-    let servers = load_project_mcp_servers(ProjectId::new(), directory.path())
+    let servers = load_project_mcp_startup_data(ProjectId::new(), directory.path())
         .unwrap()
-        .0;
+        .registrations;
 
     assert_eq!(servers.len(), 2);
 }
@@ -238,9 +238,9 @@ fn host_secret_expansion_child() {
     .unwrap();
 
     for directory in [http_directory, bearer_directory, stdio_directory] {
-        let servers = load_project_mcp_servers(ProjectId::new(), directory.path())
+        let servers = load_project_mcp_startup_data(ProjectId::new(), directory.path())
             .unwrap()
-            .0;
+            .registrations;
         assert!(
             servers.is_empty(),
             "host environment variables must not be expanded from project config"
