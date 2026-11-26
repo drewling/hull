@@ -1,20 +1,10 @@
 use super::{RunRecord, Store, StoreError, parse_id, routine, timestamp_text};
 use hull_core::{
-    AttemptId, ProjectId, RunContext, RunId, RunState, RunTarget, SeatId, TaskId, Timestamp,
+    AttemptId, NewRun, ProjectId, RunContext, RunId, RunState, RunTarget, SeatId, TaskId, Timestamp,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 mod attempts;
-
-/// A run to admit. It starts at attempt 1 on the given route and model.
-#[derive(Clone, Debug)]
-pub struct NewRun {
-    pub id: RunId,
-    pub target: RunTarget,
-    pub seat: SeatId,
-    pub route_id: String,
-    pub model: String,
-}
 
 pub(crate) const RUN_COLUMNS: &str =
     "id,project_id,task_id,seat_id,state,attempt,route_id,model,error,source_task_id";
