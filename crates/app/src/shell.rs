@@ -84,7 +84,6 @@ use crate::runtime_data::{
 };
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 pub(in crate::shell) use destination_navigation::AppDestination;
-use destination_navigation::initial_destination;
 
 const TITLEBAR_HEIGHT: f32 = 38.0;
 const TITLEBAR_SWITCHER_WIDTH: f32 = 240.0;
@@ -319,25 +318,45 @@ impl AppShell {
         }
     }
 
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
+        Self::mount(
+            window,
+            cx,
+            launch,
+            #[cfg(test)]
+            None,
+        )
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "Initializes the shell's owned views, focus handles, and runtime state as one setup sequence."
     )]
-    pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
+    fn mount(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        launch: AppLaunch,
+        #[cfg(test)] fixture: Option<SeatRoster>,
+    ) -> Self {
         if cx.try_global::<KeymapState>().is_none() {
             cx.set_global(KeymapState::load(launch.data_dir.as_deref()));
         }
         #[cfg(test)]
-        let snapshot = launch
-            .fixture
-            .clone()
-            .unwrap_or_else(|| SeatRoster::loading("Hull".to_owned()));
-        #[cfg(not(test))]
-        let snapshot = SeatRoster::loading("Hull".to_owned());
+        let capture_mode = fixture.is_some();
         #[cfg(test)]
-        let capture_mode = launch.fixture.is_some();
+        let (snapshot, destination) = match fixture {
+            Some(snapshot) => (snapshot, AppDestination::Seats),
+            None => (
+                SeatRoster::loading("Hull".to_owned()),
+                AppDestination::HullConversation,
+            ),
+        };
+        #[cfg(not(test))]
+        let (snapshot, destination) = (
+            SeatRoster::loading("Hull".to_owned()),
+            AppDestination::HullConversation,
+        );
         let project_items = Vec::new();
-        let destination = initial_destination(&launch);
         #[cfg(target_os = "macos")]
         cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
@@ -494,11 +513,6 @@ impl AppShell {
             shell.destination = AppDestination::AwayBriefing;
             shell.away_return_destination = Some(AppDestination::ProjectHome);
         }
-        #[cfg(test)]
-        if !shell.capture_mode {
-            shell.start_runtime_host(cx);
-        }
-        #[cfg(not(test))]
         shell.start_runtime_host(cx);
         cx.observe_in(&cx.entity(), window, |shell, _, window, cx| {
             // Runs after every shell state change and before render, so `render` only reads.

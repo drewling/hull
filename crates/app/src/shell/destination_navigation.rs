@@ -1,7 +1,6 @@
 use gpui::{AppContext, Context, Window};
 use hull_core::{ProjectId, Scope};
 
-use crate::launch::AppLaunch;
 use crate::routines_view::RoutinesView;
 
 use super::AppShell;
@@ -30,21 +29,6 @@ impl AppDestination {
             Self::ProjectScope(scope) => Some(scope),
             _ => None,
         }
-    }
-}
-
-pub(super) fn initial_destination(
-    #[cfg(test)] launch: &AppLaunch,
-    #[cfg(not(test))] _: &AppLaunch,
-) -> AppDestination {
-    #[cfg(test)]
-    let fixture_mode = launch.fixture.is_some();
-    #[cfg(not(test))]
-    let fixture_mode = false;
-    if fixture_mode {
-        AppDestination::Seats
-    } else {
-        AppDestination::HullConversation
     }
 }
 
