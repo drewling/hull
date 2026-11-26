@@ -187,7 +187,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Shell still owns destination and sidebar state: `shell.rs` is 732 lines; move remaining destination state into its views and stop mirroring sidebar state.
 
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
-- Remaining: Replace remaining custom shortcut dispatch with GPUI actions while preserving editable shortcuts: 25 key-down handler matches and 7 key-context matches in App source.
+- Remaining: Migrate safe non-text keyboard handling to existing GPUI actions without changing editable shortcut precedence or ordinary text entry. GPUI keybinding actions do not expose held-key state, so retain key-down handling where held-key suppression is required.
 
 **P2-70 Interrupted runs:** Verify the remaining project-chat wake interruption path. Synthetic subprocess tests cover admitted routine and host-chat wakes, a mid-tool kill, explicit continuation and answer Retry after reopen; their no-replay observations are bounded, not long-term proof. Preserve explicit answer Retry with the same `CommandId`; add no recovery machinery.
 
