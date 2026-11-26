@@ -1,7 +1,5 @@
 use hull_core::{SeatId, SeatModelRoute};
-use hull_runtime::{
-    HostProviderRouteSettings, RouteModelDiscovery, SeatModelSelection, SeatModelSelectionView,
-};
+use hull_runtime::{RouteModelDiscovery, SeatModelSelection, SeatModelSelectionView};
 use tokio_util::sync::CancellationToken;
 
 use super::RuntimeHostData;
@@ -123,10 +121,6 @@ impl RuntimeModelData {
             .await
             .map_err(|error| error.to_string())?;
         result.map_err(|error| error.to_string())
-    }
-
-    pub(crate) fn model_route_settings(&self) -> Result<HostProviderRouteSettings, String> {
-        self.current_route_settings()
     }
 
     pub(crate) async fn seat_model_selection(
