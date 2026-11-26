@@ -22,6 +22,7 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             observe_status: false,
         }
     } else {
+        let mut retry_sign_in = true;
         let message = match error {
             ProviderConnectionError::Authentication(
                 AuthError::Browser | AuthError::BrowserWorker(_),
@@ -32,19 +33,22 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             ProviderConnectionError::Authentication(AuthError::Provider) => {
                 "Provider connection couldn't be completed. Check your provider account and try again."
             }
-            ProviderConnectionError::Authentication(AuthError::SignInMetadataUnconfirmed) => {
-                "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
-            }
             ProviderConnectionError::Authentication(
                 AuthError::InvalidMetadata
                 | AuthError::InvalidMetadataJson(_)
                 | AuthError::SerializeMetadata(_),
-            ) => "Provider connection metadata is invalid. Review provider settings and try again.",
+            ) => {
+                retry_sign_in = false;
+                "Provider connection metadata is invalid. Review provider settings."
+            }
             ProviderConnectionError::Authentication(
                 AuthError::MetadataIo
                 | AuthError::MetadataIoCause(_)
                 | AuthError::MetadataWorker(_),
-            ) => "Hull couldn't update provider connection details. Try again.",
+            ) => {
+                retry_sign_in = false;
+                "Hull couldn't update provider connection details."
+            }
             ProviderConnectionError::Authentication(AuthError::ProfileNotConfigured)
             | ProviderConnectionError::ProfileUnavailable => {
                 "The selected provider profile is no longer configured. Refresh provider settings and try again."
@@ -66,7 +70,7 @@ pub(super) fn sign_in_error_completion(error: &ProviderConnectionError) -> Actio
             feedback: Some(ProfileFeedback {
                 message,
                 is_error: true,
-                retry_sign_in: true,
+                retry_sign_in,
                 retry_route_refresh: false,
             }),
             return_to_context: false,
@@ -97,8 +101,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sign_in_metadata_binding_failure_reports_partial_success() {
-        let error = ProviderConnectionError::Authentication(AuthError::SignInMetadataUnconfirmed);
+    fn sign_in_metadata_failure_shows_plain_error_without_sign_in_retry() {
+        let error = ProviderConnectionError::Authentication(AuthError::MetadataIo);
         let completion = sign_in_error_completion(&error);
         let Some(feedback) = completion.feedback else {
             panic!("metadata binding failure should show feedback");
@@ -106,9 +110,10 @@ mod tests {
 
         assert_eq!(
             feedback.message,
-            "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
+            "Hull couldn't update provider connection details."
         );
         assert!(feedback.is_error);
+        assert!(!feedback.retry_sign_in);
         assert!(!feedback.retry_route_refresh);
         assert!(!completion.return_to_context);
         assert!(completion.observe_status);
