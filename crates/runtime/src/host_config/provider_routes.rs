@@ -451,20 +451,19 @@ pub fn host_provider_routes_path(data_dir: &Path) -> PathBuf {
 
 pub(crate) fn read_host_provider_route_file(
     data_dir: &Path,
-) -> Result<Option<(RouteFile, SourceRevision)>, HostProviderConfigError> {
-    Ok(read_host_provider_route_document(data_dir)?
-        .map(|(file, _document, revision)| (file, revision)))
+) -> Result<Option<RouteFile>, HostProviderConfigError> {
+    Ok(read_host_provider_route_document(data_dir)?.map(|(file, _document)| file))
 }
 
 pub(crate) fn read_host_provider_route_document(
     data_dir: &Path,
-) -> Result<Option<(RouteFile, serde_json::Value, SourceRevision)>, HostProviderConfigError> {
+) -> Result<Option<(RouteFile, serde_json::Value)>, HostProviderConfigError> {
     let Some((file, contents)) = read_routes(&host_provider_routes_path(data_dir))? else {
         return Ok(None);
     };
     let document =
         serde_json::from_slice(&contents).map_err(HostProviderConfigError::InvalidJson)?;
-    Ok(Some((file, document, route_source(&contents)?)))
+    Ok(Some((file, document)))
 }
 
 fn route_source(contents: &[u8]) -> Result<SourceRevision, HostProviderConfigError> {
