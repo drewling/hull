@@ -78,20 +78,22 @@ pub(super) fn render_connection_list(
                 }),
         )
         .collect::<Vec<_>>();
+    let theme = cx.hull_theme();
     div()
         .w_full()
         .mt(px(spacing::ICON_GAP))
         .flex()
         .flex_col()
-        .gap(px(spacing::XL))
-        .child(
+        .rounded(px(SURFACE_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .overflow_hidden()
+        .children(rows.into_iter().enumerate().map(|(index, row)| {
             div()
                 .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::SM))
-                .children(rows),
-        )
+                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                .child(row)
+        }))
         .into_any_element()
 }
 
@@ -101,16 +103,12 @@ fn render_provider_card(
     header: gpui::AnyElement,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
     let page = profiles.model_drafts.get(route);
     let expanded = profiles.model_page.as_ref() == Some(route);
     div()
         .w_full()
         .flex()
         .flex_col()
-        .rounded(px(SURFACE_RADIUS))
-        .border_1()
-        .border_color(theme.border)
         .child(header)
         .when_some(page.filter(|_| expanded), |card, page| {
             card.child(page.render(
