@@ -645,7 +645,7 @@ async fn shutdown_drains_a_seat_message_queued_before_shutdown() {
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (runtime, provider) = runtime_with_gate(root.path(), started.clone(), release.clone());
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let first = RunId::new();
     let first_runtime = runtime.clone();
     let first_send = tokio::spawn(async move {
@@ -732,7 +732,7 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
     let release = Arc::new(Notify::new());
     let (runtime, provider) =
         runtime_with_gate(root.path(), started_provider.clone(), release.clone());
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let run = RunId::new();
 
     let mut handle = runtime

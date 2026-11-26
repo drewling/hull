@@ -176,7 +176,7 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
     });
     let mut updates = window.notifications(&transcript);
     let (stop, consumer) = test_support::start_wake_consumer(&data, route.clone());
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let mut changes = runtime.subscribe_changes();
     let run = RunId::new();
     let execution = SeatMessageExecution {

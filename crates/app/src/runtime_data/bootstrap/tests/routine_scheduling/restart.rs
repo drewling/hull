@@ -12,7 +12,7 @@ fn daily_catch_up_runs_once_after_scheduler_restart() {
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 
         let reopened = reopen(&fixture).await;
-        let mut admitted = reopened.subscribe_run_admitted();
+        let mut admitted = hull_runtime::testing::run_starts(&reopened);
         let mut changes = reopened.subscribe_changes();
         let (stop, consumer) = start_consumer(&fixture, &reopened);
         reopened.start_routine_scheduler().unwrap();
@@ -21,7 +21,7 @@ fn daily_catch_up_runs_once_after_scheduler_restart() {
             wait_for_terminal_run(&mut changes, run.run).await,
             RunState::Completed
         );
-        let task = run.task.unwrap();
+        let task = reopened.run_record(run.project, run.run).await.unwrap().unwrap().context.task().unwrap();
         assert_routine_result_and_briefing(&reopened, fixture.project, task, interval).await;
         let saved = reopened
             .routine(fixture.project, routine)
@@ -116,9 +116,9 @@ fn start_consumer(
 }
 
 async fn next_target_run(
-    admitted: &mut tokio::sync::broadcast::Receiver<RunAdmitted>,
+    admitted: &mut hull_runtime::testing::RunStarts,
     fixture: &RoutineProofFixture,
-) -> RunAdmitted {
+) -> RunChange {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let event = admitted.recv().await.unwrap();
@@ -141,7 +141,7 @@ async fn assert_restart_scans_without_a_second_catch_up(
     let reopened = reopen(fixture).await;
     // The independent one-off proves the restarted scheduler and wake consumer both ran.
     let barrier = create_barrier_routine(&reopened, fixture, routine).await;
-    let mut admitted = reopened.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&reopened);
     let mut changes = reopened.subscribe_changes();
     let (stop, consumer) = start_consumer(fixture, &reopened);
     reopened.start_routine_scheduler().unwrap();
@@ -156,8 +156,15 @@ async fn assert_restart_scans_without_a_second_catch_up(
         .await
         .unwrap()
         .unwrap();
+    let barrier_task = reopened
+        .run_record(barrier_run.project, barrier_run.run)
+        .await
+        .unwrap()
+        .unwrap()
+        .context
+        .task();
     assert!(
-        matches!(barrier_record.last_run, Some(last) if Some(last.task) == barrier_run.task && last.state == RoutineLastRunState::Ok)
+        matches!(barrier_record.last_run, Some(last) if Some(last.task) == barrier_task && last.state == RoutineLastRunState::Ok)
     );
     stop.send(()).unwrap();
     consumer.await.unwrap();

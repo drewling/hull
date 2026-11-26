@@ -172,7 +172,7 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
         ),
     );
     let (stop, stop_rx) = oneshot::channel();
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let consumer = tokio::spawn(run(
         contexts,
         runtime.clone(),
@@ -281,7 +281,7 @@ async fn post_admission_provider_failure_does_not_defer_or_redispatch_host_wake(
     ]));
     let runtime = super::super::test_support::scripted_host_runtime(root.path(), provider.clone());
     let wake = answered_host_wake(&runtime).await;
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let (_stop, mut stop_rx) = oneshot::channel();
     let (outcome, _) = scan_due_wakes(
         &runtime,

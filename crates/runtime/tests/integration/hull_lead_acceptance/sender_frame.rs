@@ -113,7 +113,7 @@ async fn escaped_project_sender_can_receive_an_explicit_id_reply() {
     let garden = garden_with_project(project, root.path(), host.clone(), worker.clone()).await;
     let canonical = format!("{}\\\n\u{7}Injected", "猫".repeat(160));
     configure_sender(&garden, sender, canonical.clone()).await;
-    let mut admitted = garden.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     let run = start_worker(&garden.runtime, project, sender).await;
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
@@ -165,13 +165,21 @@ async fn escaped_same_project_sender_frame_matches_the_pinned_delivery() {
     .await;
     let canonical = "Worker\n\u{7}Name";
     configure_sender(&garden, sender, canonical.into()).await;
-    let mut admitted = garden.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&garden.runtime);
     start_worker(&garden.runtime, project, sender).await;
     let task = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             let event = admitted.recv().await.unwrap();
             if event.owner == garden.lead {
-                break event.task.unwrap();
+                break garden
+                    .runtime
+                    .run_record(event.project, event.run)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .context
+                    .task()
+                    .unwrap();
             }
         }
     })
@@ -292,7 +300,7 @@ async fn start_pinned_delivery(
     target: (ProjectId, SeatId),
     started: &tokio::sync::Notify,
 ) {
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     runtime
         .open_projects_with_pending_messages(root)
         .await

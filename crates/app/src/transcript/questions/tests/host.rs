@@ -203,7 +203,7 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
             .unwrap()
             .is_some_and(|record| record.snapshot.request.state == DecisionState::Open)
     );
-    let mut admitted = runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let mut changes = runtime.subscribe_changes();
     assert!(matches!(
         admitted.try_recv(),

@@ -80,7 +80,7 @@ fn completed_new_work_closes_only_its_project_obligation() {
             .await
             .unwrap();
 
-        let mut admitted_events = fixture.runtime.subscribe_run_admitted();
+        let mut admitted_events = hull_runtime::testing::run_starts(&fixture.runtime);
         let plan = fixture.plan("Create todo.txt");
         let task = plan.create.task;
         let expected_run = plan.run;
@@ -93,14 +93,14 @@ fn completed_new_work_closes_only_its_project_obligation() {
         assert!(started.provisional.is_per_run());
         let admitted = tokio::time::timeout(Duration::from_secs(5), admitted_events.recv())
             .await
-            .expect("the exact run admission is published")
-            .expect("the global admission stream remains open");
+            .expect("the run change is published")
+            .expect("the change stream remains open");
         assert_eq!(admitted.project, Some(fixture.project));
-        assert_eq!(admitted.task, Some(task));
+        assert_eq!(started.task, Some(task));
         assert_eq!(admitted.run, expected_run);
         assert_eq!(admitted.owner, expected_owner);
         assert_eq!(started.run, admitted.run);
-        assert_eq!(started.attempt, admitted.attempt);
+        assert_eq!(started.attempt, hull_core::AttemptId::FIRST);
         tokio::time::timeout(Duration::from_secs(5), fixture.provider_started.notified())
             .await
             .expect("the provider run starts");
@@ -135,10 +135,10 @@ fn completed_new_work_closes_only_its_project_obligation() {
 }
 
 #[test]
-fn admitted_work_keeps_its_receipt_when_the_global_stream_lags() {
+fn admitted_work_keeps_its_receipt_when_change_notifications_lag() {
     let fixture = ComposerStartFixture::new();
     fixture.executor.block_on(async {
-        let mut lagging = fixture.runtime.subscribe_run_admitted();
+        let mut lagging = hull_runtime::testing::run_starts(&fixture.runtime);
         let seed = fixture.plan("Start the seat");
         fixture
             .runtime

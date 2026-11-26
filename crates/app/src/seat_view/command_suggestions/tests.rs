@@ -378,7 +378,7 @@ async fn enter_inserts_the_initial_suggestion_without_sending(cx: &mut gpui::Tes
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let host = ScriptedHost::new();
-    let mut admitted = host.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&host.runtime);
     let (view, window) = mount_chat(cx, &host.data);
     window.simulate_input("/hull-team");
     wait_for_matching_suggestions(&view, window, "/hull-team").await;
@@ -460,7 +460,7 @@ async fn arrow_selection_inserts_a_hull_skill_without_sending(cx: &mut gpui::Tes
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let host = ScriptedHost::new();
-    let mut admitted = host.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&host.runtime);
     let (view, window) = mount_chat(cx, &host.data);
     window.simulate_input("/hull-team");
     wait_for_matching_suggestions(&view, window, "/hull-team").await;
@@ -490,7 +490,7 @@ async fn held_enter_cannot_send_a_selected_command_but_release_allows_fresh_ente
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let host = ScriptedHost::new();
-    let mut admitted = host.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&host.runtime);
     let (view, window) = mount_chat(cx, &host.data);
     window.simulate_input("/hull-team");
     wait_for_matching_suggestions(&view, window, "/hull-team").await;
@@ -538,7 +538,7 @@ async fn plain_enter_sends_when_command_suggestions_are_not_open(cx: &mut gpui::
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let host = ScriptedHost::new();
-    let mut admitted = host.runtime.subscribe_run_admitted();
+    let mut admitted = hull_runtime::testing::run_starts(&host.runtime);
     let (view, window) = mount_chat(cx, &host.data);
     window.simulate_input("Hello Hull");
     window.simulate_keystrokes("enter");
