@@ -399,13 +399,10 @@ async fn cancellation_during_store_admission_prevents_provider_dispatch() {
         "cancellation may stop before Store creates a run, or persist a terminal cancellation; got {state:?}"
     );
     let current = runtime
-        .seat_run_state(None, runtime.hull_seat_id())
+        .active_seat_run(None, runtime.hull_seat_id())
         .await
         .unwrap();
-    assert!(
-        matches!(current, None | Some((_, RunState::Cancelled))),
-        "cancellation must not leave a live run; current seat state: {current:?}"
-    );
+    assert!(current.is_none(), "cancellation must not leave a live run");
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -726,6 +723,13 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
         .unwrap();
     assert_eq!(receipt.run, run);
     assert_eq!(
+        runtime
+            .active_seat_run(None, runtime.hull_seat_id())
+            .await
+            .unwrap(),
+        Some(receipt)
+    );
+    assert_eq!(
         tokio::time::timeout(std::time::Duration::from_secs(10), admitted.recv())
             .await
             .unwrap()
@@ -767,6 +771,13 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
 
     release.notify_one();
     completion.await.unwrap().unwrap();
+    assert!(
+        runtime
+            .active_seat_run(None, runtime.hull_seat_id())
+            .await
+            .unwrap()
+            .is_none()
+    );
     let context_completion =
         tokio::time::timeout(std::time::Duration::from_secs(10), handle.deltas.recv())
             .await
