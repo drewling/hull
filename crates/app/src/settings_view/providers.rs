@@ -363,6 +363,7 @@ impl ProviderProfiles {
                         profiles.default_retry = Some(route.clone());
                         Self::show_default_error(route, window, cx);
                     } else {
+                        profiles.route_management.load_snapshot(data.clone(), cx);
                         cx.emit(SettingsEvent::ProviderChanged);
                     }
                     cx.notify();
