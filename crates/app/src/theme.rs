@@ -260,6 +260,12 @@ impl Theme {
             colors.success = self.status_running.into();
             colors.warning = self.status_waiting.into();
             colors.danger = self.status_error.into();
+            let gutter = Some(self.surface.into());
+            if kit.highlight_theme.style.editor_gutter_background != gutter {
+                std::sync::Arc::make_mut(&mut kit.highlight_theme)
+                    .style
+                    .editor_gutter_background = gutter;
+            }
             kit.font_size = gpui::px(BODY_SIZE);
             kit.radius = gpui::px(CONTROL_RADIUS);
             kit.radius_lg = gpui::px(SURFACE_RADIUS);
@@ -397,6 +403,7 @@ pub const COMPOSER_DISCLOSURE_LINE_HEIGHT: f32 = 13.0;
 pub const FILE_VIEWER_WIDTH: f32 = 440.0;
 pub const FILE_VIEWER_NARROW_WINDOW: f32 = 840.0;
 pub const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
+pub const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
 pub const FILE_TREE_WIDTH: f32 = 184.0;
 pub const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
 pub const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
