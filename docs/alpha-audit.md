@@ -174,7 +174,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2b. Harness engine
 
-**P2-23 One tool system:** Finish file edit, patch, shell and bounded-process migrations, then the seven remaining backends: create seat, rename seat, create mission, create slice, GitHub skill install, MCP and skill. Reuse host dispatch for team commands; preserve hooks, targets, cancellation and read-before-edit. Keep MCP and skill separate until their validation can be preserved.
+**P2-23 One tool system:** Finish collapsing `Host`, `BuiltinWeb`, `Mcp` and `Skill` dispatch into the shared tool system. File, process and team commands now use host dispatch; preserve hooks, targets, cancellation, read-before-edit and MCP/skill validation.
 
 **P2-51 One seat kind and common tools:** Finish catalog parity and the default-off project-folder file-tool limit with cross-seat acceptance; 0 `requires_project_lead` references remain.
 
