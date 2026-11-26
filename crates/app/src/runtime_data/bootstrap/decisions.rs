@@ -67,18 +67,7 @@ impl RuntimeHostData {
             } else {
                 DecisionReadContext::for_local_user(projects)?
             };
-            let mut after_id = None;
-            let mut count = 0usize;
-            loop {
-                let page = runtime
-                    .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, after_id, 100)
-                    .await?;
-                count = count.saturating_add(page.decisions.len());
-                after_id = page.next_after_id;
-                if after_id.is_none() {
-                    return Ok::<usize, RuntimeError>(count);
-                }
-            }
+            runtime.decision_inbox_count(&context).await
         });
         tokio_util::task::AbortOnDropHandle::new(task)
             .await
