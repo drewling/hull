@@ -218,36 +218,6 @@ impl AppShell {
         change: Option<hull_runtime::RunChange>,
         cx: &mut Context<Self>,
     ) -> Option<(RuntimeProjectData, gpui::AnyWindowHandle)> {
-        let selected = self.seat_view_target.zip(self.seat_view.as_ref());
-        let host = self
-            .hull_conversation
-            .as_ref()
-            .zip(self.host_runtime_data())
-            .map(|(view, data)| {
-                (
-                    SeatViewTarget {
-                        project: None,
-                        seat: data.hull_seat_id(),
-                    },
-                    view,
-                )
-            });
-        for (target, view) in selected.into_iter().chain(host) {
-            if !change.is_none_or(|change| {
-                change.project == target.project && change.owner == target.seat
-            }) {
-                continue;
-            }
-            view.update(cx, |view, cx| {
-                view.refresh_transcript_for(target, cx);
-                view.refresh_run_state(cx);
-                if let Some(change) = change
-                    && let Some(state) = change.state
-                {
-                    view.apply_run_transition(target, change.run, state, cx);
-                }
-            });
-        }
         let data = self.runtime_data.clone()?;
         let project = data.project();
         if change.is_some_and(|change| change.project != Some(project)) {
