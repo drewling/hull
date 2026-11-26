@@ -390,14 +390,14 @@ async fn execute(
                     "tool arguments are invalid; correct them and try again",
                 );
             }
-            tool.invoke_with_native_search(context, call.clone(), cancellation, native_search)
-                .await
-                .unwrap_or_else(|_| {
-                    tool_error(
-                        "tool_failed",
-                        "tool execution failed; check state before retrying",
-                    )
-                })
+            crate::tool_dispatch::invoke_runtime_tool(
+                tool.as_ref(),
+                context,
+                call.clone(),
+                cancellation,
+                native_search,
+            )
+            .await
         }
         "project.ask_user" | "todo" => {
             let Some(crate::ToolBackend::Host(tool)) = runtime
