@@ -59,7 +59,9 @@ async fn route_retry_selects_saved_profile_when_clean_install_default_is_unusabl
     )
     .unwrap();
 
-    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
+    let settings = runtime
+        .retry_provider_routes(&data_dir, &route_id, None)
+        .unwrap();
     assert_eq!(settings.default_route, Some(route_id));
 
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
@@ -94,7 +96,13 @@ async fn route_retry_replaces_a_default_route_that_was_removed() {
     )
     .unwrap();
 
-    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
+    let settings = runtime
+        .retry_provider_routes(
+            &data_dir,
+            &route_id,
+            Some(crate::RouteId::from("removed-route")),
+        )
+        .unwrap();
     assert_eq!(settings.default_route, Some(route_id));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
@@ -130,7 +138,13 @@ async fn route_retry_preserves_a_configured_existing_default() {
     )
     .unwrap();
 
-    let settings = runtime.retry_provider_routes(&data_dir, &route_id).unwrap();
+    let settings = runtime
+        .retry_provider_routes(
+            &data_dir,
+            &route_id,
+            Some(crate::RouteId::from("openai_siwc")),
+        )
+        .unwrap();
     assert_eq!(
         settings.default_route,
         Some(crate::RouteId::from("openai_siwc"))
@@ -451,6 +465,49 @@ fn auth_metadata_io_retains_cause_without_changing_message() {
     );
 }
 
+#[test]
+fn concurrent_metadata_saves_and_remove_preserve_other_profiles() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let original = CredentialRef::from("initial-ref");
+    set_credential(root, AuthProvider::OpenAi, "keep", &original).unwrap();
+    set_credential(root, AuthProvider::OpenAi, "remove", &original).unwrap();
+    let barrier = std::sync::Barrier::new(3);
+    std::thread::scope(|scope| {
+        for (provider, profile, reference) in [
+            (AuthProvider::OpenAi, "one", "first-ref"),
+            (AuthProvider::Anthropic, "two", "second-ref"),
+        ] {
+            let barrier = &barrier;
+            scope.spawn(move || {
+                barrier.wait();
+                set_credential(root, provider, profile, &CredentialRef::from(reference)).unwrap();
+            });
+        }
+        scope.spawn(|| {
+            barrier.wait();
+            remove_credential(root, "remove").unwrap();
+        });
+    });
+    assert_eq!(
+        route_credential_reference(root, AuthProvider::OpenAi, "keep").unwrap(),
+        Some(original)
+    );
+    assert_eq!(
+        route_credential_reference(root, AuthProvider::OpenAi, "one").unwrap(),
+        Some(CredentialRef::from("first-ref"))
+    );
+    assert_eq!(
+        route_credential_reference(root, AuthProvider::Anthropic, "two").unwrap(),
+        Some(CredentialRef::from("second-ref"))
+    );
+    assert!(
+        route_credential_reference(root, AuthProvider::OpenAi, "remove")
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[tokio::test]
 async fn async_auth_metadata_round_trips_local_opaque_reference() {
     let directory = tempfile::tempdir().unwrap();
@@ -482,7 +539,7 @@ async fn async_auth_metadata_round_trips_local_opaque_reference() {
 }
 
 #[tokio::test]
-async fn failed_sign_in_metadata_binding_reports_unconfirmed_details_without_rewriting_data() {
+async fn failed_auth_metadata_binding_preserves_error_and_data() {
     use std::error::Error as _;
 
     let directory = tempfile::tempdir().unwrap();
@@ -498,14 +555,14 @@ async fn failed_sign_in_metadata_binding_reports_unconfirmed_details_without_rew
     )
     .await
     .unwrap_err();
-    assert!(matches!(error, AuthError::SignInMetadataUnconfirmed));
+    assert!(matches!(error, AuthError::InvalidMetadataJson(_)));
     assert_eq!(
         error.to_string(),
-        "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
+        "provider authentication metadata is invalid"
     );
     assert!(!error.to_string().contains(reference.as_str()));
     assert!(!format!("{error:?}").contains(reference.as_str()));
-    assert!(error.source().is_none());
+    assert!(error.source().is_some());
     assert_eq!(fs::read(metadata).unwrap(), b"invalid metadata");
 }
 

@@ -17,7 +17,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 use thiserror::Error;
 
@@ -26,6 +26,7 @@ pub const NO_CLAUDE_CODE_LOGIN_MESSAGE: &str =
     "No Claude Code login found on this Mac. Sign in with the claude command first.";
 const AUTH_FILE: &str = "provider-auth.json";
 const AUTH_FILE_VERSION: u32 = 1;
+static METADATA_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -136,10 +137,13 @@ pub enum AuthError {
     MetadataIoCause(#[source] std::io::Error),
     #[error("could not update provider authentication metadata")]
     MetadataWorker(#[source] tokio::task::JoinError),
-    #[error(
-        "Provider sign-in finished, but Hull couldn't confirm connection details were saved. Check Settings > Providers before trying again."
-    )]
-    SignInMetadataUnconfirmed,
+    #[error("could not update provider authentication metadata")]
+    MetadataSave {
+        provider: AuthProvider,
+        credential: CredentialRef,
+        #[source]
+        source: Box<AuthError>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -248,6 +252,9 @@ fn set_credential(
     credential_ref: &CredentialRef,
 ) -> Result<(), AuthError> {
     let key = profile_key(route_profile)?.to_owned();
+    let _guard = METADATA_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let mut metadata = read_metadata(data_dir)?;
     metadata.profiles.insert(
         key,
@@ -261,6 +268,9 @@ fn set_credential(
 
 fn remove_credential(data_dir: &Path, route_profile: &str) -> Result<(), AuthError> {
     let key = profile_key(route_profile)?;
+    let _guard = METADATA_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let mut metadata = read_metadata(data_dir)?;
     metadata.profiles.remove(key);
     write_metadata(data_dir, &metadata)
@@ -272,7 +282,7 @@ fn write_metadata(data_dir: &Path, metadata: &AuthMetadata) -> Result<(), AuthEr
         .map_err(AuthError::MetadataIoCause)
 }
 
-async fn set_credential_async(
+pub(crate) async fn set_credential_async(
     data_dir: &Path,
     provider: AuthProvider,
     route_profile: &str,
@@ -286,7 +296,6 @@ async fn set_credential_async(
         set_credential(&data_dir, provider, &route_profile, &credential_ref)
     })
     .await
-    .map_err(|_| AuthError::SignInMetadataUnconfirmed)
 }
 
 // Keep diagnostics to fixed stage/class fields; never format OAuth causes or request data.
@@ -349,7 +358,14 @@ pub async fn login(
     };
     set_credential_async(data_dir, provider, route_profile, &credential)
         .await
-        .inspect_err(|_| log_auth_failure("metadata", "write_failed"))
+        .map_err(|source| {
+            log_auth_failure("metadata", "write_failed");
+            AuthError::MetadataSave {
+                provider,
+                credential,
+                source: Box::new(source),
+            }
+        })
 }
 
 async fn login_anthropic(

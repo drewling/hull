@@ -47,6 +47,7 @@ pub enum ProviderReconnectOutcome {
     },
     SignInCompletedButRefreshFailed {
         route_id: RouteId,
+        initial_default: Option<RouteId>,
         reason: &'static str,
     },
 }
@@ -55,6 +56,14 @@ pub enum ProviderReconnectOutcome {
 pub enum ProviderConnectionError {
     #[error(transparent)]
     Authentication(#[from] auth::AuthError),
+    #[error("could not update provider authentication metadata")]
+    MetadataSave {
+        provider: AuthProvider,
+        credential: hull_providers::CredentialRef,
+        initial_default: Option<RouteId>,
+        #[source]
+        source: Box<auth::AuthError>,
+    },
     #[error(transparent)]
     Configuration(#[from] HostProviderConfigError),
     #[error(
@@ -230,33 +239,83 @@ impl Runtime {
         import_claude_code: bool,
     ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
         let profile = find_profile(data_dir, &route_id)?;
-        auth::login(
+        let initial_default = load_host_provider_routes(data_dir)?
+            .settings()
+            .default_route;
+        if let Err(error) = auth::login(
             data_dir,
             profile.provider,
             &profile.route_id,
             import_claude_code,
         )
-        .await?;
-        let Ok(_guard) = self.inner.provider_config_writes.lock() else {
-            return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
-                route_id,
-                reason: "Sign-in completed, but settings could not be updated. Refresh settings and try again.",
-            });
-        };
-        let default_is_configured = load_host_provider_routes(data_dir).is_ok_and(|routes| {
-            matches!(
-                routes.settings().provider_recovery_status(),
-                ProviderRecoveryStatus::Configured { .. }
-            )
-        });
-        let selected = default_is_configured || select_connected_route(data_dir, &route_id).is_ok();
-        if !selected || self.refresh_host_provider_routes_locked(data_dir).is_err() {
-            return Ok(ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
-                route_id,
-                reason: "Sign-in completed, but settings could not be updated. Refresh settings and try again.",
+        .await
+        {
+            return Err(match error {
+                auth::AuthError::MetadataSave {
+                    provider,
+                    credential,
+                    source,
+                } => ProviderConnectionError::MetadataSave {
+                    provider,
+                    credential,
+                    initial_default,
+                    source,
+                },
+                error => ProviderConnectionError::Authentication(error),
             });
         }
-        Ok(ProviderReconnectOutcome::SignInCompleted { route_id })
+        Ok(self.finish_provider_connection(data_dir, route_id, initial_default))
+    }
+
+    fn finish_provider_connection(
+        &self,
+        data_dir: &Path,
+        route_id: RouteId,
+        initial_default: Option<RouteId>,
+    ) -> ProviderReconnectOutcome {
+        let updated = (|| {
+            let _guard = self.inner.provider_config_writes.lock().ok()?;
+            let routes = load_host_provider_routes(data_dir).ok()?;
+            select_connected_route(
+                data_dir,
+                &route_id,
+                routes.settings().default_route == initial_default,
+            )
+            .ok()?;
+            self.refresh_host_provider_routes_locked(data_dir).ok()?;
+            Some(())
+        })();
+        if updated.is_some() {
+            ProviderReconnectOutcome::SignInCompleted { route_id }
+        } else {
+            ProviderReconnectOutcome::SignInCompletedButRefreshFailed {
+                route_id,
+                initial_default,
+                reason: "Provider settings could not be updated.",
+            }
+        }
+    }
+
+    /// Retries only the metadata write for a previously completed sign-in.
+    ///
+    /// # Errors
+    /// Returns an error if the profile changed, Runtime is shutting down, or the write fails.
+    pub async fn retry_provider_metadata(
+        &self,
+        data_dir: &Path,
+        route_id: &RouteId,
+        retry: (AuthProvider, hull_providers::CredentialRef, Option<RouteId>),
+    ) -> Result<ProviderReconnectOutcome, ProviderConnectionError> {
+        let (provider, credential, initial_default) = retry;
+        let _operation = self
+            .begin_public_operation()
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?;
+        let profile = find_profile(data_dir, route_id)?;
+        if profile.provider != provider {
+            return Err(ProviderConnectionError::ProfileUnavailable);
+        }
+        auth::set_credential_async(data_dir, provider, &profile.route_id, &credential).await?;
+        Ok(self.finish_provider_connection(data_dir, route_id.clone(), initial_default))
     }
 
     /// Signs out only the selected configured OAuth profile without changing route selection.
@@ -295,13 +354,17 @@ impl Runtime {
         &self,
         data_dir: &Path,
         route_id: &RouteId,
+        initial_default: Option<RouteId>,
     ) -> Result<HostProviderRouteSettings, ProviderConnectionError> {
         let _guard = self
             .inner
             .provider_config_writes
             .lock()
             .map_err(|_| ProviderConnectionError::SafeUpdateUnavailable)?;
-        select_connected_route(data_dir, route_id)?;
+        let current_default = load_host_provider_routes(data_dir)?
+            .settings()
+            .default_route;
+        select_connected_route(data_dir, route_id, current_default == initial_default)?;
         self.refresh_host_provider_routes_locked(data_dir)
             .map_err(ProviderConnectionError::Configuration)
     }
@@ -398,16 +461,19 @@ fn provider_name(provider: AuthProvider) -> &'static str {
 fn select_connected_route(
     data_dir: &Path,
     route_id: &RouteId,
+    may_select: bool,
 ) -> Result<(), ProviderConnectionError> {
     let profile = find_profile(data_dir, route_id)?;
     if auth::route_credential_reference(data_dir, profile.provider, &profile.route_id)?.is_none() {
         return Err(ProviderConnectionError::ProfileUnavailable);
     }
     let routes = load_host_provider_routes(data_dir)?;
-    if !matches!(
-        routes.settings().provider_recovery_status(),
-        ProviderRecoveryStatus::Configured { .. }
-    ) {
+    if may_select
+        && !matches!(
+            routes.settings().provider_recovery_status(),
+            ProviderRecoveryStatus::Configured { .. }
+        )
+    {
         set_default_route(data_dir, route_id).map_err(ProviderConnectionError::Configuration)?;
     }
     Ok(())

@@ -97,15 +97,33 @@ pub(super) fn render_profile_row(
         )
         .when_some(
             row.feedback
+                .as_ref()
                 .filter(|feedback| feedback.retry_route_refresh && !row.busy)
-                .map(|_| {
-                    render_route_retry_action(
-                        index,
-                        &row_id,
-                        provider_label(row.option.provider),
-                        &route_retry_focus,
-                        cx,
-                    )
+                .map(|feedback| {
+                    let provider = provider_label(row.option.provider);
+                    let metadata = feedback.retry_metadata.is_some();
+                    let restore_focus = route_retry_focus.clone();
+                    Button::new(format!("{row_id}-retry-routes"))
+                        .label("Retry")
+                        .accessibility_label(if metadata {
+                            format!("Retry saving {provider}")
+                        } else {
+                            format!("Retry updating {provider}")
+                        })
+                        .small()
+                        .outline()
+                        .track_focus(&route_retry_focus)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let parent_focus = this.focus.clone();
+                            let context =
+                                provider_action_context(this, restore_focus.clone(), parent_focus);
+                            this.provider_profiles.start_action(
+                                index,
+                                ProfileAction::RetryRoutes,
+                                context,
+                                cx,
+                            );
+                        }))
                 }),
             gpui::ParentElement::child,
         );
@@ -153,7 +171,7 @@ pub(super) fn render_profile_row(
                         })),
                 )
                 .child(status_line)
-                .children(row.feedback.map(|feedback| {
+                .children(row.feedback.as_ref().map(|feedback| {
                     div()
                         .text_size(px(META_SIZE))
                         .text_color(if feedback.is_error {
@@ -283,28 +301,6 @@ pub(super) fn render_saved_route_row(
         .into_any_element()
 }
 
-fn render_route_retry_action(
-    index: usize,
-    row_id: &str,
-    provider: &str,
-    focus: &FocusHandle,
-    cx: &mut Context<SettingsView>,
-) -> Button {
-    let restore_focus = focus.clone();
-    Button::new(format!("{row_id}-retry-routes"))
-        .label("Refresh models")
-        .accessibility_label(format!("Refresh models for {provider}"))
-        .small()
-        .outline()
-        .track_focus(focus)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let parent_focus = this.focus.clone();
-            let context = provider_action_context(this, restore_focus.clone(), parent_focus);
-            this.provider_profiles
-                .start_action(index, ProfileAction::RetryRoutes, context, cx);
-        }))
-}
-
 fn render_import_claude_code_action(
     index: usize,
     row_id: &str,
@@ -312,7 +308,7 @@ fn render_import_claude_code_action(
     cx: &mut Context<SettingsView>,
 ) -> Option<Button> {
     let signed_out = matches!(
-        profile_action_kind(row.status, row.busy, row.feedback),
+        profile_action_kind(row.status, row.busy, row.feedback.as_ref()),
         ProfileActionKind::SignIn | ProfileActionKind::TryAgain
     );
     if row.option.provider != AuthProvider::Anthropic || !signed_out {
@@ -345,7 +341,7 @@ fn render_profile_action(
     action_focus: &FocusHandle,
     cx: &mut Context<SettingsView>,
 ) -> Button {
-    let action_kind = profile_action_kind(row.status, row.busy, row.feedback);
+    let action_kind = profile_action_kind(row.status, row.busy, row.feedback.as_ref());
     let is_saved = has_saved_session(row.status);
     // Every action names its provider, so two Connect buttons are not the same name to assistive technology.
     let provider = provider_label(row.option.provider);
@@ -496,7 +492,7 @@ fn render_profile_status_line(
 fn profile_action_kind(
     status: ProfileStatus,
     busy: bool,
-    feedback: Option<ProfileFeedback>,
+    feedback: Option<&ProfileFeedback>,
 ) -> ProfileActionKind {
     if busy || matches!(status, ProfileStatus::Checking) {
         ProfileActionKind::Loading
