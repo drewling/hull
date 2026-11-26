@@ -324,7 +324,6 @@ impl ModelPage {
                     .small()
                     .primary()
                     .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
-                    .disabled(self.loading)
                     .on_click(cx.listener(|view, _, _, cx| view.provider_profiles.save_models(cx))),
             );
         if self.save_error {
