@@ -3,7 +3,7 @@
 //! This module validates caller payloads only. Store transactions still recheck the
 //! current routine revision, linked work and control state in the parent module.
 
-use super::{AdmitScheduledOccurrenceInput, RunRoutineNowInput, StoreError};
+use super::{AdmitScheduledOccurrenceInput, Occurrence, StoreError};
 use hull_core::{
     NominalScheduledOccurrenceKey, OccurrenceDisposition, OccurrenceKey, OccurrenceTiming,
     RoutineDefinition,
@@ -12,9 +12,8 @@ use hull_core::{
 const MAX_SCHEDULED_HISTORY_ROWS: usize = 128;
 
 pub(super) fn validate_run_now_occurrence(
-    input: &RunRoutineNowInput,
+    occurrence: &Occurrence,
 ) -> Result<hull_core::CommandId, StoreError> {
-    let occurrence = &input.occurrence;
     let OccurrenceKey::RunNow { command } = occurrence.key else {
         return Err(StoreError::InvalidRoutine);
     };

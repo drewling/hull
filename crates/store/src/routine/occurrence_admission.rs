@@ -3,10 +3,9 @@ use super::occurrence_input::{
     validate_scheduled_occurrence_input,
 };
 use super::{
-    AdmitScheduledOccurrenceInput, RunRoutineNowInput, Store, StoreError, Timestamp,
-    TransactionBehavior, load_routine, occurrence_disposition_label, routine_project,
-    routine_task_title, timestamp_text, validate_routine_definition, validate_scope_parents,
-    validate_seat_membership,
+    AdmitScheduledOccurrenceInput, Store, StoreError, Timestamp, TransactionBehavior, load_routine,
+    occurrence_disposition_label, routine_project, routine_task_title, timestamp_text,
+    validate_routine_definition, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{Occurrence, OccurrenceDisposition, RoutineDefinition};
 use rusqlite::{Transaction, params};
@@ -48,39 +47,32 @@ impl Store {
     /// # Errors
     /// Returns an error if validation, caller ID uniqueness, revision checks, or any transactional
     /// write fails. All writes are rolled back together on failure.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The occurrence, task, obligation, wake, and pinned input commit as one atomic run-now operation."
-    )]
     pub fn run_routine_now(
         &self,
-        input: RunRoutineNowInput,
+        occurrence: Occurrence,
         project_scope: super::ProjectId,
-    ) -> Result<hull_core::Occurrence, StoreError> {
-        let command = validate_run_now_occurrence(&input)?;
-        if input.title.trim().is_empty() || input.title.chars().count() > 256 {
-            return Err(StoreError::InvalidRoutine);
-        }
+    ) -> Result<Occurrence, StoreError> {
+        let command = validate_run_now_occurrence(&occurrence)?;
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let project = routine_project(&transaction, input.occurrence.routine)?;
+            let project = routine_project(&transaction, occurrence.routine)?;
             if project != project_scope {
                 return Err(StoreError::ProjectNotFound);
             }
-            let record = load_routine(&transaction, project, input.occurrence.routine)?;
+            let record = load_routine(&transaction, project, occurrence.routine)?;
             if record.deleted_at.is_some() {
                 return Err(StoreError::RoutineNotFound);
             }
-            if record.definition.revision != input.occurrence.routine_revision {
+            if record.definition.revision != occurrence.routine_revision {
                 return Err(StoreError::RevisionConflict);
             }
             let definition = record.definition;
             validate_scope_parents(&transaction, &definition.scope)?;
             validate_seat_membership(&transaction, project, definition.target)?;
 
-            let task = input.occurrence.task.ok_or(StoreError::InvalidRoutine)?;
-            let wake = input.occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
+            let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
+            let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
             let identifiers_exist: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
                      OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?2)
@@ -88,7 +80,7 @@ impl Store {
                 rusqlite::params![
                     task.to_string(),
                     wake.to_string(),
-                    input.occurrence.id.to_string(),
+                    occurrence.id.to_string(),
                 ],
                 |row| row.get(0),
             )?;
@@ -96,32 +88,27 @@ impl Store {
                 return Err(StoreError::Conflict("a caller-supplied routine run identifier is already in use"));
             }
 
-            let occurrence_json = serde_json::to_string(&input.occurrence)?;
+            let occurrence_json = serde_json::to_string(&occurrence)?;
             let now = Timestamp::now();
             transaction.execute(
                 "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8)",
                 rusqlite::params![
                     project.to_string(),
-                    input.occurrence.id.to_string(),
-                    input.occurrence.routine.to_string(),
-                    i64::try_from(input.occurrence.routine_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                    serde_json::to_string(&input.occurrence.key)?,
+                    occurrence.id.to_string(),
+                    occurrence.routine.to_string(),
+                    i64::try_from(occurrence.routine_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                    serde_json::to_string(&occurrence.key)?,
                     command.to_string(),
                     occurrence_json,
                     timestamp_text(now),
                 ],
             )?;
 
-            persist_routine_work(
-                &transaction,
-                project,
-                &definition,
-                &input.occurrence,
-                &input.title,
-            )?;
+            let title = routine_task_title(&definition.work.outcome);
+            persist_routine_work(&transaction, project, &definition, &occurrence, &title)?;
             transaction.commit()?;
-            Ok(input.occurrence)
+            Ok(occurrence)
         })
     }
 

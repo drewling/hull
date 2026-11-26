@@ -110,13 +110,7 @@ impl RoutinesView {
             finished_at: None,
             result: None,
         };
-        self.submit_command(
-            PendingCommand::RunNow(RunRoutineNowInput {
-                occurrence,
-                title: routine.work.outcome.clone(),
-            }),
-            cx,
-        );
+        self.submit_command(PendingCommand::RunNow(occurrence), cx);
     }
 
     pub(super) fn confirm_delete(&mut self, cx: &mut Context<Self>) {
@@ -349,8 +343,8 @@ impl RoutinesView {
         let accepted_run = match &command {
             PendingCommand::RunNow(input) => Some(AcceptedRoutineRun {
                 selection,
-                routine: input.occurrence.routine,
-                occurrence: input.occurrence.id,
+                routine: input.routine,
+                occurrence: input.id,
             }),
             _ => None,
         };
