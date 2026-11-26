@@ -5,12 +5,12 @@ use super::{
     NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext, ToolFailure,
     tool_outcome_class,
 };
-use crate::{project_mutation, skill_tool, tool_schema, tools::ToolBackend};
-use hull_core::{ContentHash, ProjectId, ToolCall, ToolOutcome};
+use crate::{skill_tool, tool_schema, tools::ToolBackend};
 use hull_core::{McpCall, Timestamp};
+use hull_core::{ProjectId, ToolCall, ToolOutcome};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::ProviderError;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tokio_util::sync::CancellationToken;
 use validation::validate_tool_backend;
 
@@ -499,101 +499,5 @@ impl Runtime {
             "tool execution finished"
         );
         Ok((call, hull_core::ToolResult::new(call_id, outcome)))
-    }
-
-    pub(super) async fn project_file_write(
-        &self,
-        project: ProjectId,
-        root: PathBuf,
-        run: &hull_core::RunContext,
-        call: &ToolCall,
-        cancellation: CancellationToken,
-    ) -> ToolOutcome {
-        if cancellation.is_cancelled() {
-            return ToolOutcome::Cancelled;
-        }
-        let Some(raw_path) = call
-            .arguments()
-            .get("path")
-            .and_then(serde_json::Value::as_str)
-        else {
-            return ToolOutcome::Error {
-                code: "invalid_path".into(),
-                message: "file path must be text".into(),
-            };
-        };
-        let raw_path = raw_path.to_owned();
-        let file_contents = call.arguments()["content"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let expected_hash = call.arguments()["expected_hash"]
-            .as_str()
-            .map(|value| ContentHash::new(value.to_owned()))
-            .transpose();
-        let Ok(expected_hash) = expected_hash else {
-            return ToolOutcome::Error {
-                code: "invalid_hash".into(),
-                message: "expected content hash is invalid".into(),
-            };
-        };
-        let resolve_root = root.clone();
-        let resolve_path = raw_path.clone();
-        let path = match tokio::task::spawn_blocking(move || {
-            crate::project_file_write::resolve_project_mutation_target(
-                &resolve_root,
-                &resolve_path,
-                true,
-            )
-        })
-        .await
-        {
-            Ok(Ok(path)) => path,
-            Ok(Err(_)) => {
-                return ToolOutcome::Error {
-                    code: "invalid_path".into(),
-                    message: "file path could not be resolved".into(),
-                };
-            }
-            Err(_) => {
-                return ToolOutcome::Error {
-                    code: "path_resolution_failed".into(),
-                    message: "file path resolution worker failed before writing".into(),
-                };
-            }
-        };
-        let bytes = file_contents.into_bytes();
-        crate::project_edit::invalidate_read(self, project, run.owner, run.run, &raw_path);
-        match self
-            .write_project_file(
-                path,
-                expected_hash,
-                Some(std::io::Cursor::new(bytes)),
-                cancellation,
-            )
-            .await
-        {
-            Ok(Some(result)) => ToolOutcome::Success {
-                content: vec![hull_core::ContentBlock::Text {
-                    text: format!("installed {} {}", result.path, result.new_hash),
-                }],
-            },
-            Ok(None) => ToolOutcome::Error {
-                code: "write_conflict".into(),
-                message: "project file changed before the write could be installed".into(),
-            },
-            Err(project_mutation::ProjectMutationWriteError::Cancelled) => ToolOutcome::Cancelled,
-            Err(project_mutation::ProjectMutationWriteError::InvalidPath) => ToolOutcome::Error {
-                code: "invalid_path".into(),
-                message: "project-relative path or root is invalid".into(),
-            },
-            Err(project_mutation::ProjectMutationWriteError::OutcomeUnknown) => {
-                ToolOutcome::Error {
-                    code: "outcome_unknown".into(),
-                    message: "the write may have been installed; inspect the file before retrying"
-                        .into(),
-                }
-            }
-        }
     }
 }
