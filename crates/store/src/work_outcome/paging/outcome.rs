@@ -60,7 +60,7 @@ pub(super) fn load_page(
             limit: WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
         },
     )?;
-    build_page(transaction, project, task, &declaration, cursor).map(Some)
+    build_page(transaction, project, task, declaration, cursor).map(Some)
 }
 
 pub(super) fn selected_evidence_artifact(
@@ -98,10 +98,10 @@ fn build_page(
     transaction: &Transaction<'_>,
     project: ProjectId,
     task: TaskId,
-    declaration: &Declaration,
+    declaration: Declaration,
     cursor: Option<&WorkOutcomeCursor>,
 ) -> Result<WorkOutcomePage, StoreError> {
-    let (text_offset, evidence_offset) = cursor_offsets(cursor, declaration)?;
+    let (text_offset, evidence_offset) = cursor_offsets(cursor, &declaration)?;
     let (text, text_length) = load_text_page(
         transaction,
         task,
@@ -109,7 +109,7 @@ fn build_page(
         text_offset,
         declaration.text_bytes,
     )?;
-    let evidence = declaration.evidence.clone();
+    let evidence = declaration.evidence;
     let total_evidence = declaration.total_evidence;
     let next_text_offset = text_offset
         .checked_add(text_length)
