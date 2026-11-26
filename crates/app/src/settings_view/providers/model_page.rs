@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, Icon, Sizable,
+    Icon, Sizable,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
@@ -433,11 +433,29 @@ impl ModelPage {
                                 .child("Default"),
                         )
                     })
-                    .child(
+                    .child(if is_default {
+                        gpui_kit::base::Checkbox::new(format!("provider-model-{id}"))
+                            .accessibility_label(name)
+                            .checked(true)
+                            .disabled(true)
+                            .size(px(crate::theme::PROVIDER_MODEL_CHECKBOX_SIZE))
+                            .rounded(px(spacing::XXS))
+                            .border_1()
+                            .border_color(theme.text_muted)
+                            .bg(theme.selected)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new(IconName::Check)
+                                    .size(px(crate::theme::ICON_SIZE_SM))
+                                    .text_color(theme.text_muted),
+                            )
+                            .into_any_element()
+                    } else {
                         Checkbox::new(format!("provider-model-{id}"))
                             .accessibility_label(name)
                             .checked(selected)
-                            .disabled(is_default)
                             .on_change(cx.listener(move |view, checked, _, cx| {
                                 if let Some(page) =
                                     view.provider_profiles.model_drafts.get_mut(&route)
@@ -449,8 +467,9 @@ impl ModelPage {
                                     }
                                 }
                                 cx.notify();
-                            })),
-                    )
+                            }))
+                            .into_any_element()
+                    })
             })
             .collect::<Vec<_>>();
         let count = rows.len();
@@ -479,11 +498,12 @@ impl ModelPage {
                     .w_full()
                     .gap(px(spacing::SM))
                     .child(
-                        Input::new(&self.search)
-                            .small()
-                            .h(px(crate::theme::CONTROL_HEIGHT))
-                            .prefix(Icon::new(IconName::Search).small())
-                            .flex_1(),
+                        Styled::h(
+                            Input::new(&self.search).small(),
+                            px(crate::theme::CONTROL_HEIGHT),
+                        )
+                        .prefix(Icon::new(IconName::Search).small())
+                        .flex_1(),
                     )
                     .when(self.loading && has_save_error, |row| {
                         row.child(

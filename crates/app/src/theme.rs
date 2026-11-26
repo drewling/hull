@@ -345,6 +345,7 @@ pub(crate) const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
 pub(crate) const PROVIDER_MODEL_LIST_HEIGHT: f32 = 144.0;
 pub(crate) const PROVIDER_MODEL_SAVE_WIDTH: f32 = 144.0;
 pub(crate) const PROVIDER_MODEL_FIND_WIDTH: f32 = 126.0;
+pub(crate) const PROVIDER_MODEL_CHECKBOX_SIZE: f32 = 18.0;
 /// The composer card is the largest surface in a chat, so it rounds one step more than menus.
 pub const COMPOSER_RADIUS: f32 = 12.0;
 /// FigCraft color/composer-gradient-blue, -pink, -amber; the doc uses the same values in light and dark.
