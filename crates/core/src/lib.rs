@@ -27,7 +27,7 @@ pub use away::{
     AwayIntervalEnd, AwayPolicy, AwayPolicyEvent, AwayPolicyRevision, BriefingItem, BriefingKind,
     BriefingSeat, PresenceMode, SetPresenceInput,
 };
-pub use context::{NewRun, RunContext, RunTarget};
+pub use context::{NewRun, RunContext, RunRecord, RunTarget};
 pub use decision_history::{
     DecisionActivity, DecisionActivityKind, DecisionHistoryPage, DecisionInboxFilter,
     DecisionInboxPage, DecisionOverride, DecisionRecord,
