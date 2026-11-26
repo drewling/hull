@@ -174,7 +174,7 @@ impl Store {
             let active: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM routine_occurrences
                  WHERE project_id=?1 AND routine_id=?2
-                   AND disposition IN ('pending','enqueued','delivered','running','interrupted')) ",
+                   AND disposition IN ('pending','running','interrupted')) ",
                 params![project.to_string(), routine.to_string()],
                 |row| row.get(0),
             )?;

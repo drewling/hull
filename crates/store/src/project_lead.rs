@@ -165,10 +165,8 @@ fn read_designation(
     let Some((state, seat_text)) = row else {
         return Err(StoreError::ProjectNotFound);
     };
-    // Older databases may still contain the removed revoked state. Treat it like an
-    // uninitialized project so ordinary provisioning can continue without a migration.
     let state = match state.as_str() {
-        "uninitialized" | "revoked" => ProjectLeadState::Uninitialized,
+        "uninitialized" => ProjectLeadState::Uninitialized,
         "designated" => ProjectLeadState::Designated,
         _ => return Err(StoreError::InvalidProjectLeadDesignation),
     };
