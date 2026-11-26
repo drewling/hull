@@ -11,8 +11,6 @@ type PersistedSelectionRow = (Option<String>, Option<String>, i64, Option<String
 pub struct SeatModelAdmission {
     pub expected_revision: u64,
     pub route: SeatModelRoute,
-    /// Saved intent that resolved to `route` in the same Runtime registry snapshot.
-    pub target: Option<SeatModelRoute>,
     /// False for a one-command route override. Overrides never consume a pending selection.
     pub apply_pending: bool,
 }
@@ -189,7 +187,7 @@ pub(super) fn validate_and_apply_admission(
         return Ok(());
     }
     if selection.pending_failed && selection.pending.is_some() {
-        if selection.current.is_some() || admission.target.is_some() {
+        if selection.current.is_some() {
             return Err(StoreError::RevisionConflict);
         }
         let revision = selection
@@ -208,9 +206,7 @@ pub(super) fn validate_and_apply_admission(
         return Ok(());
     }
     let selected = selection.pending.as_ref().or(selection.current.as_ref());
-    if selected != admission.target.as_ref()
-        || selected.is_some_and(|route| route != &admission.route)
-    {
+    if selected.is_some_and(|route| route != &admission.route) {
         return Err(StoreError::RevisionConflict);
     }
     let selected = match (selection.pending, selection.current) {

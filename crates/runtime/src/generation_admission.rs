@@ -181,7 +181,6 @@ async fn prepare_seat_model_selection(
     input.seat_model_admission = Some(hull_store::SeatModelAdmission {
         expected_revision: selection.revision,
         route,
-        target,
         apply_pending,
     });
     Ok(())
