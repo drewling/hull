@@ -26,6 +26,8 @@ Finish the exit boxes first, then reduce machinery under the kept features in pa
 
 **Current-main premise check (25 Nov, 708cc3694):** `rg -o` across crates found 88 `begin_public_operation`, 208 `ToolBackend`, 398 `CommandId`, 318 `expected_revision`, 29 `snapshot_json`, 124 `wake_intents|occurrence_`, 7 `generation: u64|epoch: u64`, and 74 `unknown.outcome|reconcil` matches. These are occurrences, including tests, not proof that every match is unwanted. Away briefing cursor signing was removed in #3875; recheck each family before deletion.
 
+**Also: code mode.** Add simple pi-rust-style code mode for tool and MCP calls through Hull's existing shared dispatch (P3-29). This is separate from MCP add/remove.
+
 **Then: UI matches FigCraft.** Complete the remaining section 3 visual journeys, shared motion and polish without adding states or review gates.
 
 **Later:** P2-43 shell split beyond P3-36 needs, P2-53 work-size limits and per-seat footprint tuning beyond the budget.
@@ -249,7 +251,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Complete the Settings provider model-list journey for configured OpenAI, Anthropic and OpenAI-compatible routes; 1 model-list renderer uses the shared latest filter.
 
 **P3-29 Base agent tools and tool/MCP/code-mode calls, learned from pi-rust and jcode**, medium, simplify, M
-- How: learn tool exposure (callable, codemode, deferred) and the default tool set from pi-rust (`tool_model.rs`, `registry.rs`, `tools/`) and jcode; add or simplify Hull's base tools and codemode for tools and MCPs. Keep Hull authorization and no-replay; refusal-bound MCP paths stay untouched and are noted, not removed. Accept: base tools and codemode match the learned shape, and the diff removes more code.
+- Add simple pi-rust-style code mode for composing tool and MCP calls through Hull's existing shared dispatch. This is separate from MCP add/remove. Learn callable, code-mode and deferred exposure from pi-rust (`tool_model.rs`, `registry.rs`, `tools/`) and jcode. Preserve Hull authorization, cancellation and tool-call safety; do not add a second registry or dispatch system. Refusal-bound MCP paths stay out of alpha scope.
 
 **P3-30 Shared interaction animation from one timing set**, medium, build, M
 - Remaining: Verify native reduced-motion behavior at launch and window activation; transcript scrolling uses the shared timing set.
