@@ -198,7 +198,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "One Store lifecycle test protects rename atomicity, domain no-op behavior, project scope, and the emitted event contract."
+    reason = "One Store lifecycle test protects rename atomicity, no-op behavior, project scope, and run ownership."
 )]
 fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     let directory = tempfile::tempdir().unwrap();
@@ -210,6 +210,20 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
     let pod = create_test_pod(&store, project, seat, "Core");
     let _duplicate_name_pod = create_test_pod(&store, project, seat, "Review");
     let foreign_pod = create_test_pod(&store, other_project, other_seat, "Foreign");
+    let task = hull_core::TaskId::new();
+    store
+        .create_task(project, task, "Manage the team", seat)
+        .unwrap();
+    let run = RunId::new();
+    store
+        .begin_run(&crate::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat,
+            route_id: "route".to_owned(),
+            model: "model".to_owned(),
+        })
+        .unwrap();
 
     let rename = RenamePodInput {
         project,
@@ -217,40 +231,60 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
         name: "Platform".to_owned(),
         actor: Actor::Seat(seat),
     };
-    store.rename_pod(rename.clone()).unwrap();
-    store.rename_pod(rename.clone()).unwrap();
+    store
+        .rename_pod_for_run_owner(rename.clone(), run, seat)
+        .unwrap();
+    store
+        .rename_pod_for_run_owner(rename.clone(), run, seat)
+        .unwrap();
     assert!(matches!(
-        store.rename_pod(RenamePodInput {
-            name: "Review".to_owned(),
-            ..rename.clone()
-        }),
+        store.rename_pod_for_run_owner(
+            RenamePodInput {
+                name: "Review".to_owned(),
+                ..rename.clone()
+            },
+            run,
+            seat
+        ),
         Err(StoreError::PodNameAlreadyExists)
     ));
     assert!(matches!(
-        store.rename_pod(RenamePodInput {
-            name: "  \n".to_owned(),
-            ..rename.clone()
-        }),
+        store.rename_pod_for_run_owner(
+            RenamePodInput {
+                name: "  \n".to_owned(),
+                ..rename.clone()
+            },
+            run,
+            seat
+        ),
         Err(StoreError::InvalidPodName)
     ));
     assert!(matches!(
-        store.rename_pod(RenamePodInput {
-            project,
-            pod: foreign_pod,
-            name: "Moved across projects".to_owned(),
-            actor: Actor::Seat(seat),
-        }),
+        store.rename_pod_for_run_owner(
+            RenamePodInput {
+                project,
+                pod: foreign_pod,
+                name: "Moved across projects".to_owned(),
+                actor: Actor::Seat(seat),
+            },
+            run,
+            seat
+        ),
         Err(StoreError::PodNotFound)
     ));
     assert!(matches!(
-        store.rename_pod(RenamePodInput {
-            actor: Actor::Seat(other_seat),
-            ..rename.clone()
-        }),
-        Err(StoreError::SeatNotFound)
+        store.rename_pod_for_run_owner(
+            RenamePodInput {
+                actor: Actor::Seat(other_seat),
+                ..rename.clone()
+            },
+            run,
+            seat
+        ),
+        Err(StoreError::WrongOwner)
     ));
 
-    store.rename_pod(rename).unwrap();
+    store.rename_pod_for_run_owner(rename, run, seat).unwrap();
     let roster = store.project_roster(project, 10).unwrap();
     assert_eq!(
         roster
