@@ -807,7 +807,10 @@ fn render_plain_message_row(
             .items_center()
             .justify_between()
             .child(render_message_row_labels(
-                display_role,
+                (
+                    display_role,
+                    message.role() == Role::User && sender.is_none(),
+                ),
                 key,
                 expanded,
                 research_result.as_ref(),
@@ -820,7 +823,7 @@ fn render_plain_message_row(
 }
 
 fn render_message_row_labels(
-    role: &str,
+    (role, is_user): (&str, bool),
     key: TranscriptMessageKey,
     expanded: bool,
     research_result: Option<&ResearchTranscript>,
@@ -836,9 +839,17 @@ fn render_message_row_labels(
         .gap(px(crate::theme::spacing::XS))
         .child(
             div()
-                .text_size(px(crate::theme::META_SIZE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text_muted)
+                .text_size(px(crate::theme::LABEL_SIZE))
+                .font_weight(if is_user {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(if is_user {
+                    theme.transcript_user
+                } else {
+                    theme.transcript_agent
+                })
                 .child(role.to_owned()),
         )
         .children(research_result.map(|result| {
