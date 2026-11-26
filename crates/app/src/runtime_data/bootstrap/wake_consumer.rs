@@ -23,7 +23,6 @@ struct ScanReport {
 enum ScanOutcome {
     Complete,
     Stopping,
-    CursorStalled,
 }
 
 pub(super) async fn run(
@@ -126,10 +125,6 @@ async fn scan_project_wakes(
             false
         }
         Ok((ScanOutcome::Stopping, _)) => true,
-        Ok((ScanOutcome::CursorStalled, report)) => {
-            tracing::error!(%project, dispatched = report.dispatched, "wake scan cursor did not advance; remaining wakes are left pending");
-            false
-        }
         Err(error) => {
             report_runtime_error(Severity::Warning, Some(project), "wake_scan", &error);
             false
@@ -158,10 +153,6 @@ async fn scan_host_wakes(
     let now = Timestamp::now();
     match scan_due_wakes(runtime, None, route, now, stop).await {
         Ok((ScanOutcome::Stopping, _)) => true,
-        Ok((ScanOutcome::CursorStalled, _)) => {
-            tracing::error!("host wake scan cursor did not advance");
-            false
-        }
         Err(error) => {
             report_runtime_error(Severity::Warning, None, "wake_scan", &error);
             false
@@ -226,9 +217,6 @@ async fn scan_due_wakes(
         let Some(next_cursor) = page.next_cursor else {
             return Ok((ScanOutcome::Complete, report));
         };
-        if cursor == Some(next_cursor) {
-            return Ok((ScanOutcome::CursorStalled, report));
-        }
         cursor = Some(next_cursor);
     }
 }
