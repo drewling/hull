@@ -42,7 +42,23 @@ impl RoutinesView {
         cx.notify();
     }
 
+    pub(super) fn discard_failed_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mutation_busy {
+            return;
+        }
+        let pending_save = self.pending_command.as_ref().is_some_and(|command| {
+            matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
+        });
+        if pending_save || self.pending_author.is_some() {
+            use gpui_component::WindowExt as _;
+            self.pending_command = None;
+            self.pending_author = None;
+            window.remove_notification::<Self>(cx);
+        }
+    }
+
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard_failed_save(window, cx);
         if let Some(draft) = self.conflict_draft.as_mut()
             && self
                 .editing
@@ -113,7 +129,8 @@ impl RoutinesView {
         );
     }
 
-    pub(super) fn cycle_target(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn cycle_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard_failed_save(window, cx);
         let mut targets = self.seat_names.keys().copied().collect::<Vec<_>>();
         targets.sort();
         if targets.is_empty() {
@@ -127,7 +144,8 @@ impl RoutinesView {
         cx.notify();
     }
 
-    pub(super) fn toggle_weekly(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_weekly(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard_failed_save(window, cx);
         self.weekly = Some(!self.weekly.unwrap_or(true));
         self.frequency_change = FrequencyChange::UserSelected;
         cx.notify();

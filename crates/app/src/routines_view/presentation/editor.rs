@@ -184,7 +184,9 @@ impl RoutinesView {
                             .small()
                             .outline()
                             .disabled(self.seat_names.is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| this.cycle_target(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.cycle_target(window, cx)),
+                            ),
                     ),
             )
     }
@@ -226,7 +228,7 @@ impl RoutinesView {
                             .label(frequency_label)
                             .small()
                             .outline()
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_weekly(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_weekly(window, cx))),
                     )
                     .child(
                         div()
