@@ -101,9 +101,7 @@ pub use team_definition::{
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use work_creation::CreateTaskWithInput;
-pub use work_outcome::{
-    MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_PAYLOAD_BYTES, WorkEvidenceArtifactPageAuthorization,
-};
+pub use work_outcome::WorkEvidenceArtifactPageAuthorization;
 pub use work_snapshot::MAX_WORK_EVIDENCE_BYTES;
 pub(crate) use work_validation::{
     increment_work_revision, parse_task_state, validate_evidence_obligation,
