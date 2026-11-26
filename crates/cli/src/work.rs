@@ -148,10 +148,8 @@ pub(super) async fn work_list(
     let mut runs_by_task = HashMap::new();
     if !task_ids.is_empty() {
         // Run states are a separate bounded read and may change after the work page.
-        for record in runtime.latest_runs_for_tasks(project, task_ids).await? {
-            if let Some(task) = record.context.task() {
-                runs_by_task.insert(task, (record.context.run, record.state));
-            }
+        for (task, run, state) in runtime.latest_runs_for_tasks(project, task_ids).await? {
+            runs_by_task.insert(task, (run, state));
         }
     }
     let works = work_tasks
@@ -212,8 +210,8 @@ pub(super) async fn work_status(
         "outcome": work.outcome,
         "done_condition": work.done_condition,
         "status": status,
-        "run": latest_run.as_ref().map(|record| record.context.run),
-        "run_status": latest_run.as_ref().map(|record| run_state_name(record.state)),
+        "run": latest_run.as_ref().map(|(run, _)| run),
+        "run_status": latest_run.as_ref().map(|(_, state)| run_state_name(*state)),
         "owner": work.owner,
         "blocked_reason": work.blocked_reason,
         "evidence": work.evidence,
