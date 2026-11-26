@@ -1,0 +1,8 @@
+# Pair with HULL_CAPTURE_VIEWER=1 on a build containing the viewer.
+sleep:1200
+click:75,177
+sleep:700
+shot conversation
+click:455,185
+sleep:800
+shot file-viewer

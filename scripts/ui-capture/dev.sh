@@ -164,6 +164,24 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (plan,))
 PYTHON
     fi
+    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 ]]; then
+      python3 - "$DATA" <<'PYTHON'
+import json, sqlite3, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+(root / "viewer-preview.md").write_text("# Project report\n\nThe viewer opens this local Markdown file beside the conversation.\n\n## Next steps\n\nReview the result with the team.\n")
+with sqlite3.connect(root / "hull.sqlite") as db:
+    rows = db.execute("SELECT t.id, t.message_json FROM transcripts t JOIN runs r ON r.id=t.run_id JOIN seats s ON s.id=r.seat_id WHERE s.name='Builder' ORDER BY t.id").fetchall()
+    for row_id, encoded in rows:
+        message = json.loads(encoded)
+        if message.get("role") == "assistant" and message.get("content", [{}])[0].get("type") == "text":
+            message["content"][0]["value"]["text"] = "[Open project report](viewer-preview.md)"
+            db.execute("UPDATE transcripts SET message_json=? WHERE id=?", (json.dumps(message), row_id))
+            break
+    else:
+        raise SystemExit("viewer fixture requires a Builder assistant message")
+PYTHON
+    fi
     # A keyless route gives the Hull chat composer its model chip and a Message box. Seat composers still read
     # "Checking providers..." because they wait on a real provider check that the offscreen app cannot finish.
     if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 1 ]]; then
