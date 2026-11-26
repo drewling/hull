@@ -399,6 +399,7 @@ async fn completion_round_trips_large_text_through_bounded_pages() {
         "project.complete_work",
         "result",
         WorkOutcomeKind::Completion,
+        40,
     )
     .await;
 }
@@ -409,6 +410,29 @@ async fn cancellation_round_trips_large_text_through_bounded_pages() {
         "project.cancel_work",
         "reason",
         WorkOutcomeKind::Cancellation,
+        40,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn completion_with_many_verified_artifacts_finishes_and_pages() {
+    assert_large_work_outcome_round_trips(
+        "project.complete_work",
+        "result",
+        WorkOutcomeKind::Completion,
+        600,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn cancellation_with_many_verified_artifacts_finishes_and_pages() {
+    assert_large_work_outcome_round_trips(
+        "project.cancel_work",
+        "reason",
+        WorkOutcomeKind::Cancellation,
+        600,
     )
     .await;
 }
@@ -427,6 +451,7 @@ async fn assert_large_work_outcome_round_trips(
     tool: &str,
     text_field: &str,
     kind: WorkOutcomeKind,
+    evidence_count: usize,
 ) {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -436,7 +461,10 @@ async fn assert_large_work_outcome_round_trips(
     let text_slot = Arc::new(Mutex::new(None::<String>));
     let provider = large_outcome_provider(tool, text_field, &evidence_slot, &text_slot);
     let runtime = fixture(&root, project, seat, task, provider.clone()).await;
-    let evidence = create_large_outcome_evidence(&runtime, project).await;
+    let evidence = create_large_outcome_evidence(&runtime, project, evidence_count).await;
+    if evidence_count > 500 {
+        assert!(serde_json::to_vec(&evidence).unwrap().len() > 64 * 1024);
+    }
     let text = "🧭".repeat(20_000);
     assert!(text.len() > 64 * 1024);
     *evidence_slot.lock().unwrap() = Some(evidence.clone());
@@ -457,8 +485,17 @@ async fn assert_large_work_outcome_round_trips(
     assert_large_outcome_tool_succeeded(&provider, tool);
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let revision = collect_large_outcome_pages(&runtime, &context, &expected).await;
-    let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
-    assert_large_outcome_snapshot(snapshot, &expected, revision);
+    if evidence_count > 500 {
+        assert!(matches!(
+            runtime.work_snapshot(project, task, 100).await,
+            Err(hull_runtime::RuntimeError::Store(
+                hull_store::StoreError::LimitExceeded
+            ))
+        ));
+    } else {
+        let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
+        assert_large_outcome_snapshot(snapshot, &expected, revision);
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
@@ -489,9 +526,13 @@ fn large_outcome_provider(
     ))
 }
 
-async fn create_large_outcome_evidence(runtime: &Runtime, project: ProjectId) -> Vec<ArtifactRef> {
+async fn create_large_outcome_evidence(
+    runtime: &Runtime,
+    project: ProjectId,
+    count: usize,
+) -> Vec<ArtifactRef> {
     let mut evidence = Vec::new();
-    for index in 0..40 {
+    for index in 0..count {
         let message = Message::new(
             MessageId::new(),
             Role::Assistant,

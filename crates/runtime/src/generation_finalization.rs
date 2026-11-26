@@ -1,5 +1,4 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::TaskState;
 use hull_core::{ArtifactRef, AttemptId, ProjectId, RunId, RunState, SeatId, TaskId};
 
 pub(super) struct TerminalStateInput {
@@ -56,20 +55,9 @@ pub(super) async fn source_work_to_complete(
     attempt: AttemptId,
     owner: SeatId,
 ) -> Result<Option<hull_core::TaskId>, RuntimeError> {
-    let snapshot = match runtime
-        .store_call(move |store| store.work_snapshot(project, task, 500))
-        .await
-    {
-        Ok(snapshot) => snapshot,
-        Err(RuntimeError::Store(hull_store::StoreError::WorkNotFound)) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if snapshot.task != task
-        || snapshot.scope.project() != project
-        || snapshot.cancellation.is_some()
-        || snapshot.owner != owner
-        || snapshot.state != TaskState::Pending
-        || snapshot.blocked_reason.is_some()
+    if !runtime
+        .store_call(move |store| store.work_needs_completion(project, task, owner))
+        .await?
     {
         return Ok(None);
     }
@@ -91,24 +79,10 @@ pub(super) async fn complete_source_work(
     owner: SeatId,
     evidence: ArtifactRef,
 ) -> Result<(), RuntimeError> {
-    let snapshot = match runtime
-        .store_call(move |store| store.work_snapshot(project, task, 500))
-        .await
+    if !runtime
+        .store_call(move |store| store.work_needs_completion(project, task, owner))
+        .await?
     {
-        Ok(snapshot) => snapshot,
-        Err(RuntimeError::Store(hull_store::StoreError::WorkNotFound)) => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    if snapshot.task != task
-        || snapshot.scope.project() != project
-        || snapshot.cancellation.is_some()
-        || snapshot.owner != owner
-        || snapshot.state != TaskState::Pending
-        || snapshot.blocked_reason.is_some()
-    {
-        return Ok(());
-    }
-    if snapshot.state == TaskState::Completed {
         return Ok(());
     }
 

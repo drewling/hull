@@ -161,6 +161,36 @@ impl Store {
         })
     }
 
+    /// Checks whether source work still needs automatic completion.
+    ///
+    /// # Errors
+    /// Returns an error if the work belongs to another project or cannot be read.
+    pub fn work_needs_completion(
+        &self,
+        project: ProjectId,
+        task: TaskId,
+        owner: SeatId,
+    ) -> Result<bool, StoreError> {
+        self.with_connection(|connection| {
+            let row: Option<(String, Option<String>, String, bool, bool)> = connection
+                .query_row(
+                    "SELECT project_id,owner,state,blocked_reason IS NULL,cancellation_revision IS NULL FROM tasks WHERE id=?1",
+                    [task.to_string()],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                )
+                .optional()?;
+            let Some((task_project, task_owner, state, unblocked, not_cancelled)) = row else {
+                return Ok(false);
+            };
+            if crate::parse_id::<ProjectId>(&task_project)? != project {
+                return Err(StoreError::ProjectNotFound);
+            }
+            let task_owner = task_owner.map(|value| crate::parse_id::<SeatId>(&value)).transpose()?;
+            let state = crate::parse_task_state(&state).map_err(crate::to_sql_conversion_error)?;
+            Ok(task_owner == Some(owner) && state == hull_core::TaskState::Pending && unblocked && not_cancelled)
+        })
+    }
+
     /// Pins an explicitly authored, hash-addressed execution input to a task.
     ///
     /// Runtime verifies the artifact bytes and schema before calling this transaction. The pin
