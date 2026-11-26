@@ -1,9 +1,4 @@
-use crate::{ProviderRegistration, Route, RouteId, RouteRegistry, Runtime, RuntimeError};
-
-pub(super) struct RoutePreparationInput<'a> {
-    pub(super) route_id: &'a RouteId,
-    pub(super) route_registry: &'a RouteRegistry,
-}
+use crate::{ProviderRegistration, Route, RouteId, RouteRegistry, RuntimeError};
 
 pub(super) struct PreparedGenerationRoutes {
     pub(super) route: Route,
@@ -11,29 +6,29 @@ pub(super) struct PreparedGenerationRoutes {
     pub(super) fallbacks: std::vec::IntoIter<(Route, ProviderRegistration)>,
 }
 
-struct PrimaryRoute {
-    route: Route,
-    provider: ProviderRegistration,
-}
-
-impl Runtime {
-    pub(super) async fn prepare_generation_routes(
-        &self,
-        input: RoutePreparationInput<'_>,
-    ) -> Result<PreparedGenerationRoutes, RuntimeError> {
-        let registry = input.route_registry;
-        let primary = resolve_primary_route(registry, &input)?;
-        primary
-            .provider
-            .adapter
-            .preflight_route(&primary.route)
-            .map_err(RuntimeError::ProviderRoutePreflight)?;
-        Ok(PreparedGenerationRoutes {
-            fallbacks: fallback_routes(registry, input.route_id).into_iter(),
-            route: primary.route,
-            provider: primary.provider,
-        })
-    }
+pub(super) fn prepare_generation_routes(
+    registry: &RouteRegistry,
+    route_id: &RouteId,
+) -> Result<PreparedGenerationRoutes, RuntimeError> {
+    let route = registry
+        .routes
+        .get(route_id)
+        .cloned()
+        .ok_or(RuntimeError::UnknownRoute)?;
+    let provider = registry
+        .providers
+        .get(&route.provider)
+        .cloned()
+        .ok_or(RuntimeError::UnknownRoute)?;
+    provider
+        .adapter
+        .preflight_route(&route)
+        .map_err(RuntimeError::ProviderRoutePreflight)?;
+    Ok(PreparedGenerationRoutes {
+        fallbacks: fallback_routes(registry, route_id).into_iter(),
+        route,
+        provider,
+    })
 }
 
 fn fallback_routes(
@@ -68,21 +63,4 @@ fn fallback_routes(
             Some((route.clone(), provider.clone()))
         })
         .collect()
-}
-
-fn resolve_primary_route(
-    registry: &RouteRegistry,
-    input: &RoutePreparationInput<'_>,
-) -> Result<PrimaryRoute, RuntimeError> {
-    let route = registry
-        .routes
-        .get(input.route_id)
-        .cloned()
-        .ok_or(RuntimeError::UnknownRoute)?;
-    let provider = registry
-        .providers
-        .get(&route.provider)
-        .cloned()
-        .ok_or(RuntimeError::UnknownRoute)?;
-    Ok(PrimaryRoute { route, provider })
 }
