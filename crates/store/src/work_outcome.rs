@@ -119,7 +119,8 @@ fn validate_active_declaration(
     if project != run_project {
         return Err(StoreError::ProjectNotFound);
     }
-    validate_evidence_obligation(transaction, declaration.task, declaration.owner)?;
+    let (completed, cancelled) =
+        validate_evidence_obligation(transaction, declaration.task, declaration.owner)?;
     let source: Option<(String, String)> = transaction
         .query_row(
             "SELECT task_id,source_task_id FROM runs WHERE id=?1",
@@ -135,15 +136,7 @@ fn validate_active_declaration(
     {
         return Err(StoreError::WrongOwner);
     }
-    let state: Option<(bool, bool, bool)> = transaction.query_row(
-        "SELECT owner IS NOT NULL AND state='pending', outcome_revision IS NOT NULL, cancellation_revision IS NOT NULL FROM tasks WHERE id=?1",
-        [declaration.task.to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    ).optional()?;
-    match state {
-        Some((true, completed, cancelled)) => Ok((completed, cancelled)),
-        _ => Err(StoreError::WorkIncomplete),
-    }
+    Ok((completed, cancelled))
 }
 
 fn persist_declaration(
