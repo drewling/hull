@@ -131,9 +131,9 @@ pub use provider_connection::{
     ProviderReconnectOutcome, ProviderRecoveryStatus,
 };
 pub use provider_route_management::{
-    ProviderRouteAddOutcome, ProviderRouteCredentialMode, ProviderRouteDraftHandle,
-    ProviderRouteModelPreview, ProviderRoutePreviewOutcome, ProviderRouteSetupInput,
-    ProviderRouteSetupKind, ProviderRouteSnapshot, ProviderRouteSummary,
+    ProviderRouteCredentialMode, ProviderRouteDraftHandle, ProviderRouteModelPreview,
+    ProviderRoutePreviewOutcome, ProviderRouteSetupInput, ProviderRouteSetupKind,
+    ProviderRouteSnapshot, ProviderRouteSummary,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
 pub use runtime_error::{AnswerRejection, ContextSourceCause, RuntimeError, RuntimeStoreErrorKind};

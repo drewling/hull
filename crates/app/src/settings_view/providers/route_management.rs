@@ -1,9 +1,9 @@
 use gpui::{AnyElement, AppContext, Context, Entity, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_runtime::{
-    ModelListCompleteness, ProviderConnectionError, ProviderRouteAddOutcome,
-    ProviderRouteDraftHandle, ProviderRouteModelPreview, ProviderRoutePreviewOutcome,
-    ProviderRouteSetupInput, ProviderRouteSetupKind, ProviderRouteSnapshot, ProviderRouteSummary,
+    ModelListCompleteness, ProviderConnectionError, ProviderRouteDraftHandle,
+    ProviderRouteModelPreview, ProviderRoutePreviewOutcome, ProviderRouteSetupInput,
+    ProviderRouteSetupKind, ProviderRouteSnapshot, ProviderRouteSummary,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -445,12 +445,12 @@ impl RouteManagement {
 
     fn apply_add_result(
         &mut self,
-        result: Result<ProviderRouteAddOutcome, ProviderConnectionError>,
+        result: Result<ProviderRouteSnapshot, ProviderConnectionError>,
         cx: &mut Context<SettingsView>,
     ) {
         self.operation = RouteOperation::Idle;
         match result {
-            Ok(ProviderRouteAddOutcome::Added { snapshot }) => {
+            Ok(snapshot) => {
                 self.snapshot = Some(snapshot);
                 self.retry_add = None;
                 self.notice = Some(RouteNotice {
@@ -459,7 +459,7 @@ impl RouteManagement {
                 });
                 cx.emit(SettingsEvent::ProviderChanged);
             }
-            Ok(ProviderRouteAddOutcome::Stale { .. }) | Err(_) => {
+            Err(_) => {
                 self.notice = Some(RouteNotice {
                     message: "Could not save provider. Try again.",
                     is_error: true,
