@@ -5,24 +5,15 @@ pub(super) fn validate_tool_backend(
     backend: &ToolBackend,
     context: &RunContext,
     call: &ToolCall,
-    validated_target: Option<hull_core::ProjectId>,
 ) -> Result<(), RuntimeError> {
-    let scoped = |project| context.project() == Some(project) || validated_target == Some(project);
     match backend {
-        ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => {
-            if tool.validate(context, call) {
-                Ok(())
-            } else {
-                Err(RuntimeError::InvalidToolArguments)
-            }
+        ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool)
+            if !tool.validate(context, call) =>
+        {
+            Err(RuntimeError::InvalidToolArguments)
         }
-        ToolBackend::Mcp { project, .. } => {
-            if scoped(*project) {
-                Ok(())
-            } else {
-                Err(RuntimeError::InvalidToolArguments)
-            }
-        }
+        // Dispatch checks project ownership; MCP validates the call against its session catalog.
+        ToolBackend::Mcp { .. } | ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_) => Ok(()),
     }
 }
 
@@ -31,14 +22,6 @@ mod validation_tests {
     use super::*;
     use hull_core::{ProjectId, RunId, SeatId, TaskId, ToolCallId};
     use serde_json::json;
-
-    fn validate_tool_backend(
-        backend: &ToolBackend,
-        context: &RunContext,
-        call: &ToolCall,
-    ) -> Result<(), RuntimeError> {
-        super::validate_tool_backend(backend, context, call, None)
-    }
 
     #[test]
     fn project_edit_accepts_old_and_new_strings_above_one_mebibyte() {
