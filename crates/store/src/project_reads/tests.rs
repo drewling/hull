@@ -202,6 +202,54 @@ fn active_work_requires_a_live_source_owner_and_active_target() {
 }
 
 #[test]
+fn active_work_title_preview_preserves_unicode_and_nul_semantics() {
+    let fixture = Fixture::new();
+    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
+    let prefix = format!("{}é", "🧭".repeat(255));
+    connection
+        .execute(
+            "UPDATE tasks SET title=?2 WHERE id=?1",
+            params![
+                fixture.task.to_string(),
+                format!("{prefix}{}", "x".repeat(1_048_577))
+            ],
+        )
+        .unwrap();
+    let page = fixture
+        .store
+        .active_project_work_page(fixture.target, None, 1, fixture.caller())
+        .unwrap();
+    assert_eq!(page.items[0].title, prefix);
+    assert!(page.items[0].title_truncated);
+
+    connection
+        .execute(
+            "UPDATE tasks SET title=?2 WHERE id=?1",
+            params![fixture.task.to_string(), format!("{prefix}\0tail")],
+        )
+        .unwrap();
+    let page = fixture
+        .store
+        .active_project_work_page(fixture.target, None, 1, fixture.caller())
+        .unwrap();
+    assert_eq!(page.items[0].title, prefix);
+    assert!(!page.items[0].title_truncated);
+
+    connection
+        .execute(
+            "UPDATE tasks SET title=?2 WHERE id=?1",
+            params![fixture.task.to_string(), "A\0B"],
+        )
+        .unwrap();
+    let page = fixture
+        .store
+        .active_project_work_page(fixture.target, None, 1, fixture.caller())
+        .unwrap();
+    assert_eq!(page.items[0].title, "A");
+    assert!(!page.items[0].title_truncated);
+}
+
+#[test]
 fn active_work_rejects_archived_target_even_for_a_live_owner() {
     let fixture = Fixture::new();
     let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
