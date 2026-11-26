@@ -435,21 +435,12 @@ impl DiscoveryState {
         source: &DiscoverySource<'_>,
         directory_limit: usize,
     ) {
-        let Some(directories) = self.skill_directories(skills_root, directory_limit) else {
+        let Some(entries) = self.open_skill_directory(skills_root) else {
             return;
         };
-        for directory in directories {
+        for directory in self.scan_skill_directory_entries(skills_root, entries, directory_limit) {
             self.discover_skill(&directory, source);
         }
-    }
-
-    fn skill_directories(
-        &mut self,
-        skills_root: &Path,
-        directory_limit: usize,
-    ) -> Option<Vec<PathBuf>> {
-        let entries = self.open_skill_directory(skills_root)?;
-        Some(self.scan_skill_directory_entries(skills_root, entries, directory_limit))
     }
 
     fn scan_skill_directory_entries(

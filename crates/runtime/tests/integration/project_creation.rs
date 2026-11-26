@@ -4,6 +4,50 @@ use hull_store::Store;
 use tempfile::TempDir;
 
 #[tokio::test]
+async fn user_directory_listing_is_immediate_unbounded_and_project_relative() {
+    let scratch = TempDir::new().unwrap();
+    let root = scratch.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("folder")).unwrap();
+    std::fs::write(root.join("folder/child.txt"), b"child").unwrap();
+    for index in 0..501 {
+        std::fs::write(root.join(format!("file-{index}")), b"").unwrap();
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("folder"), root.join("linked")).unwrap();
+        std::os::unix::fs::symlink("loop", root.join("loop")).unwrap();
+    }
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Project".into(), root.clone())
+        .await
+        .unwrap();
+    let entries = runtime
+        .list_user_directory(Some(project), ".".into())
+        .await
+        .unwrap();
+    let root = root.canonicalize().unwrap().join(".");
+    assert!(entries.contains(&(root.join("folder"), true)));
+    assert!(entries.contains(&(root.join("file-500"), false)));
+    assert!(!entries.iter().any(|(path, _)| path.ends_with("child.txt")));
+    #[cfg(unix)]
+    {
+        assert!(entries.contains(&(root.join("linked"), true)));
+        assert!(entries.contains(&(root.join("loop"), false)));
+    }
+    let error = runtime
+        .list_user_directory(Some(project), "missing".into())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, hull_runtime::RuntimeError::UserFileRead(ref source) if source.kind() == std::io::ErrorKind::NotFound)
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn user_confirmed_file_read_resolves_origin_and_reports_real_errors() {
     let scratch = TempDir::new().unwrap();
     let project_root = scratch.path().join("project");

@@ -673,7 +673,7 @@ fn catalog_fixture(
     (runtime, data, target, seat_view)
 }
 
-pub(super) fn scripted_model_fixture(
+pub(in crate::seat_view) fn scripted_model_fixture(
     root: &std::path::Path,
     executor: &tokio::runtime::Runtime,
     provider: Arc<ScriptedProvider>,

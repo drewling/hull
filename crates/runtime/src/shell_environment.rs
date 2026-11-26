@@ -46,9 +46,9 @@ pub async fn capture_login_shell_environment(
     inherited: Vec<(OsString, OsString)>,
     cancellation: CancellationToken,
 ) -> Result<ShellEnvironment, RuntimeError> {
-    let fallback = crate::project_shell_environment(inherited.clone());
+    let inherited = crate::project_shell_environment(inherited);
     let result =
-        capture_login_shell_environment_inner(shell, inherited, cancellation.clone()).await;
+        capture_login_shell_environment_inner(shell, inherited.clone(), cancellation.clone()).await;
     match result {
         Ok(environment) => Ok(environment),
         Err(RuntimeError::LoginShellEnvironment("timed out after 3 seconds")) => {
@@ -56,7 +56,7 @@ pub async fn capture_login_shell_environment(
                 return Err(RuntimeError::LoginShellEnvironment("cancelled"));
             }
             tracing::warn!("login shell environment timed out; using inherited environment");
-            shell_environment(fallback)
+            shell_environment(inherited)
         }
         Err(error) => Err(error),
     }
@@ -85,13 +85,7 @@ async fn capture_login_shell_environment_inner(
     let start = format!("HULL_LOGIN_ENV_START_{id}");
     let end = format!("HULL_LOGIN_ENV_END_{id}");
     let script = format!("printf '\\0{start}\\0'; /usr/bin/env -0 || exit $?; printf '{end}\\0'");
-    let bytes = capture_login_output(
-        shell.to_path_buf(),
-        script,
-        crate::project_shell_environment(inherited),
-        cancellation,
-    )
-    .await?;
+    let bytes = capture_login_output(shell.to_path_buf(), script, inherited, cancellation).await?;
     let entries = parse_login_output(&bytes, start.as_bytes(), end.as_bytes())?;
     shell_environment(crate::project_shell_environment(entries))
 }
