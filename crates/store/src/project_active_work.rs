@@ -57,20 +57,20 @@ impl Store {
                         SELECT t.id, substr(t.title,1,256) AS title,
                             length(CAST(t.title AS BLOB))>length(CAST(substr(t.title,1,256) AS BLOB)) AS title_truncated,
                             EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running') AS running,
-                            (length(CAST(t.id AS BLOB)) > 64
-                             OR COALESCE(length(CAST(t.owner AS BLOB)),0) > 64
-                             OR COALESCE(length(CAST(t.mission_id AS BLOB)),0) > 64
-                             OR COALESCE(length(CAST(t.slice_id AS BLOB)),0) > 64
+                            (octet_length(t.id) > 64
+                             OR COALESCE(octet_length(t.owner),0) > 64
+                             OR COALESCE(octet_length(t.mission_id),0) > 64
+                             OR COALESCE(octet_length(t.slice_id),0) > 64
                              OR (t.cancellation_revision IS NOT NULL AND (
-                                 COALESCE(length(CAST(t.cancellation_reason AS BLOB)),0) > ?5
-                                 OR COALESCE(length(CAST(t.cancellation_actor_json AS BLOB)),0) > 1024
-                                 OR COALESCE(length(CAST(t.cancellation_declared_at AS BLOB)),0) > 128
-                                 OR COALESCE(length(CAST(t.cancellation_source_task_id AS BLOB)),0) > 64
-                                 OR COALESCE(length(CAST(t.cancellation_source_run_id AS BLOB)),0) > 64
+                                 COALESCE(octet_length(t.cancellation_reason),0) > ?5
+                                 OR COALESCE(octet_length(t.cancellation_actor_json),0) > 1024
+                                 OR COALESCE(octet_length(t.cancellation_declared_at),0) > 128
+                                 OR COALESCE(octet_length(t.cancellation_source_task_id),0) > 64
+                                 OR COALESCE(octet_length(t.cancellation_source_run_id),0) > 64
                              ))) AS oversized
                         FROM tasks t WHERE t.project_id=?1
                           AND ((t.owner IS NOT NULL AND t.state='pending') OR EXISTS(SELECT 1 FROM runs r WHERE r.project_id=t.project_id AND r.task_id=t.id AND r.state='running'))
-                    ) SELECT CASE WHEN length(CAST(id AS BLOB)) <= 64 THEN id END,title,title_truncated,running,oversized FROM candidates
+                    ) SELECT CASE WHEN octet_length(id) <= 64 THEN id END,title,title_truncated,running,oversized FROM candidates
                     WHERE ?2 IS NULL OR running<?2 OR (running=?2 AND id>?3)
                     ORDER BY running DESC,id ASC LIMIT ?4"
                 )?;
