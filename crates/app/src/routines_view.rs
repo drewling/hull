@@ -70,6 +70,7 @@ pub(crate) struct RoutinesView {
     state: RoutinesViewState,
     seat_names: HashMap<SeatId, String>,
     load_task: Option<Task<()>>,
+    instruction_load_task: Option<Task<()>>,
     declared_result: Option<DeclaredResultDetail>,
     declared_result_task: Option<Task<()>>,
     pending_command: Option<PendingCommand>,
@@ -254,6 +255,7 @@ struct ConflictDraft {
     frequency_change: FrequencyChange,
     title: String,
     time: String,
+    instruction: String,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -272,9 +274,8 @@ struct PendingAuthor {
     instruction: String,
     target: SeatId,
     title: String,
-    hour: i8,
-    minute: i8,
-    weekly: bool,
+    recurrence: Recurrence,
+    editing: Option<RoutineDefinition>,
 }
 
 impl RoutinesView {
@@ -284,6 +285,7 @@ impl RoutinesView {
 
     fn editor_save_blocked(&self) -> bool {
         self.mutation_busy
+            || self.instruction_load_task.is_some()
             || self.pending_command.as_ref().is_some_and(|command| {
                 !matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
             })
@@ -292,7 +294,8 @@ impl RoutinesView {
     fn can_submit_command(&self, command: &PendingCommand) -> bool {
         command_submission_allowed(
             self.mutation_busy,
-            self.pending_author.is_some() && !matches!(command, PendingCommand::Create(_)),
+            self.pending_author.is_some()
+                && !matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_)),
             self.pending_command
                 .as_ref()
                 .is_none_or(|pending| pending == command),
@@ -320,6 +323,7 @@ impl RoutinesView {
         let instruction_subscription =
             cx.subscribe_in(&instruction_input, window, |view, _, event, window, cx| {
                 if matches!(event, InputEvent::Change) {
+                    view.instruction_load_task = None;
                     view.discard_failed_save(window, cx);
                     cx.notify();
                 }
@@ -339,6 +343,7 @@ impl RoutinesView {
             state: RoutinesViewState::default(),
             seat_names,
             load_task: None,
+            instruction_load_task: None,
             declared_result: None,
             declared_result_task: None,
             pending_command: None,
@@ -388,6 +393,7 @@ impl RoutinesView {
             window.remove_notification::<Self>(cx);
             self.editor_open = false;
             self.editing = None;
+            self.instruction_load_task = None;
             self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
             self.state = RoutinesViewState::default();
             self.pending_command = None;

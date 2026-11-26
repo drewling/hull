@@ -157,16 +157,13 @@ impl RoutinesView {
                     .child("Name"),
             )
             .child(Input::new(&self.outcome_input).w_full())
-            .when(self.editing.is_none(), |panel| {
-                panel
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Work instruction"),
-                    )
-                    .child(Textarea::new(&self.instruction_input).w_full().h(px(96.)))
-            })
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Work instruction"),
+            )
+            .child(Textarea::new(&self.instruction_input).w_full().h(px(96.)))
             .child(self.render_editor_schedule(cx))
             .child(
                 h_flex()
