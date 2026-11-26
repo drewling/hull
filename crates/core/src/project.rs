@@ -223,6 +223,14 @@ pub struct ProjectLeadDesignation {
     pub seat: Option<SeatId>,
 }
 
+/// The lead designation and whether provisioning created it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectLeadProvision {
+    pub designation: ProjectLeadDesignation,
+    /// True when a new seat and designation were created.
+    pub created: bool,
+}
+
 /// One mission and its slices for the project sidebar.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectMission {
