@@ -81,28 +81,26 @@ impl Store {
 
     /// Marks the matching pending model route failed without replacing the current route.
     ///
-    /// The Runtime calls this after it observes that a pending target is unavailable. Revision
-    /// and target are checked again inside the write transaction so a newer selection always
-    /// wins. `Ok(None)` means the observation became stale or the seat is still active.
+    /// Runtime calls this after observing that the pending route is unavailable. The revision is
+    /// checked inside the write transaction so a newer selection wins. `Ok(None)` means the
+    /// observation became stale or the seat is still active.
     ///
     /// # Errors
     ///
-    /// Returns an error if the target is invalid or the database transaction fails.
+    /// Returns an error if the seat is absent or the database transaction fails.
     pub fn fail_pending_seat_model_change(
         &self,
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
-        target: &SeatModelRoute,
     ) -> Result<Option<SeatModelSelection>, StoreError> {
         let project = project.into();
-        validate_route(target)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut selection = load_selection(&transaction, project, seat)?;
             if selection.revision != expected_revision
-                || selection.pending.as_ref() != Some(target)
+                || selection.pending.is_none()
                 || selection.pending_failed
                 || seat_has_active_work(&transaction, project, seat)?
             {
