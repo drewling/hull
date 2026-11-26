@@ -28,23 +28,25 @@ impl Runtime {
         let mut cursor = None;
         let mut artifact = None;
         loop {
-            let WorkEvidenceArtifactRead::Page(page) = self
-                .work_evidence_artifact_page_for_user(context, selection, cursor)
-                .await?
+            let (response, page_artifact) = self
+                .work_evidence_artifact_page(context, selection, cursor)
+                .await?;
+            let (WorkEvidenceArtifactRead::Page(page), Some(page_artifact)) =
+                (response, page_artifact)
             else {
                 return Err(RuntimeError::WorkEvidenceArtifactRead);
             };
             if page.total_bytes > MAX_EVIDENCE_TEXT_BYTES
                 || artifact
                     .as_ref()
-                    .is_some_and(|prior| prior != &page.artifact)
+                    .is_some_and(|prior| prior != &page_artifact)
                 || page.byte_offset != bytes.len() as u64
                 || (page.bytes.is_empty() && page.next_cursor.is_some())
                 || (bytes.len() as u64 + page.bytes.len() as u64) > page.total_bytes
             {
                 return Err(RuntimeError::WorkEvidenceArtifactRead);
             }
-            artifact = Some(page.artifact);
+            artifact = Some(page_artifact);
             bytes.extend(page.bytes);
             cursor = page.next_cursor;
             if cursor.is_none() {
@@ -103,6 +105,17 @@ impl Runtime {
         selection: WorkEvidenceArtifactSelection,
         cursor: Option<WorkEvidenceArtifactCursor>,
     ) -> Result<WorkEvidenceArtifactRead, RuntimeError> {
+        self.work_evidence_artifact_page(context, selection, cursor)
+            .await
+            .map(|(page, _)| page)
+    }
+
+    async fn work_evidence_artifact_page(
+        &self,
+        context: &DecisionReadContext,
+        selection: WorkEvidenceArtifactSelection,
+        cursor: Option<WorkEvidenceArtifactCursor>,
+    ) -> Result<(WorkEvidenceArtifactRead, Option<hull_core::ArtifactRef>), RuntimeError> {
         let authorized_projects = context.authorized_projects.clone();
         let authorization = self
             .store_call(move |store| {
@@ -115,7 +128,7 @@ impl Runtime {
             .await?;
         match authorization {
             WorkEvidenceArtifactPageAuthorization::Unavailable(reason) => {
-                Ok(WorkEvidenceArtifactRead::Unavailable(reason))
+                Ok((WorkEvidenceArtifactRead::Unavailable(reason), None))
             }
             WorkEvidenceArtifactPageAuthorization::Page {
                 artifact,
@@ -129,13 +142,19 @@ impl Runtime {
                     return Err(RuntimeError::WorkEvidenceArtifactRead);
                 }
                 let Some(commitment) = artifact.integrity_commitment.as_ref() else {
-                    return Ok(WorkEvidenceArtifactRead::Unavailable(
-                        WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment,
+                    return Ok((
+                        WorkEvidenceArtifactRead::Unavailable(
+                            WorkEvidenceArtifactUnavailableReason::MissingIntegrityCommitment,
+                        ),
+                        None,
                     ));
                 };
                 if commitment.version != merkle::COMMITMENT_VERSION {
-                    return Ok(WorkEvidenceArtifactRead::Unavailable(
-                        WorkEvidenceArtifactUnavailableReason::UnsupportedCommitmentVersion,
+                    return Ok((
+                        WorkEvidenceArtifactRead::Unavailable(
+                            WorkEvidenceArtifactUnavailableReason::UnsupportedCommitmentVersion,
+                        ),
+                        None,
                     ));
                 }
                 let total_bytes = commitment.total_bytes;
@@ -146,14 +165,16 @@ impl Runtime {
                         index::read_verified_page(&artifact_root, &artifact_for_read, byte_offset)
                     })
                     .await?;
-                Ok(WorkEvidenceArtifactRead::Page(WorkEvidenceArtifactPage {
-                    selection,
-                    artifact,
-                    byte_offset,
-                    total_bytes,
-                    bytes,
-                    next_cursor,
-                }))
+                Ok((
+                    WorkEvidenceArtifactRead::Page(WorkEvidenceArtifactPage {
+                        selection,
+                        byte_offset,
+                        total_bytes,
+                        bytes,
+                        next_cursor,
+                    }),
+                    Some(artifact),
+                ))
             }
         }
     }
