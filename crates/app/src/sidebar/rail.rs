@@ -338,8 +338,7 @@ fn briefing_item(
         return None;
     }
     let theme = cx.hull_theme();
-    let (_, label, tooltip) =
-        crate::away::footer::briefing_copy(state == AwayBriefingState::Failed);
+    let (_, label, tooltip) = crate::away::footer::briefing_copy();
     let open = weak.clone();
     Some(
         div()

@@ -312,6 +312,8 @@ pub(crate) mod tools_settings {
     pub const CONTENT_SHIFT_Y: f32 = -9.0;
 }
 
+pub(crate) const BRIEFING_META_LINE_HEIGHT: f32 = 16.0;
+pub(crate) const BRIEFING_TITLE_LINE_HEIGHT: f32 = 20.0;
 pub const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
@@ -379,6 +381,9 @@ pub const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
 pub const BRIEFING_ACTION_WIDTH: f32 = 64.0;
 pub const BRIEFING_RETRY_WIDTH: f32 = 144.0;
+pub(crate) const AWAY_BADGE_WIDTH: f32 = 112.0;
+pub(crate) const AWAY_BADGE_RADIUS: f32 = 14.0;
+pub(crate) const AWAY_BADGE_ICON_SIZE: f32 = 14.0;
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
 pub const CONTROL_HEIGHT_SM: f32 = 24.0;
