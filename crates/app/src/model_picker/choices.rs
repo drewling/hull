@@ -29,8 +29,13 @@ pub(super) fn choices(
                 .or(view.selection.current.as_ref())
         }
     });
-    let selected_discovered =
-        selected.and_then(|selected| selected_discovered_identity(settings, selected));
+    let selected_discovered = selected.and_then(|selected| {
+        settings
+            .route_summaries
+            .iter()
+            .find(|route| route.id.as_str() == selected.route_id.as_str())
+            .map(|route| model_identity(route, &route.model))
+    });
     let route_display_names = route_display_names(settings);
     let (discovered, mut seen_models) = if include_catalog {
         discovered_choices(
@@ -204,18 +209,6 @@ fn annotate_choices(
 
 /// Label of the saved row whose route no longer exists. The menu keys its non-interactive block on it.
 pub(crate) const REMOVED_MODEL_LABEL: &str = "Removed model";
-
-fn selected_discovered_identity(
-    settings: &HostProviderRouteSettings,
-    selected: &SeatModelRoute,
-) -> Option<ModelIdentity> {
-    let route_id = selected.route_id.as_str();
-    let route = settings
-        .route_summaries
-        .iter()
-        .find(|route| route.id.as_str() == route_id)?;
-    Some(model_identity(route, &route.model))
-}
 
 fn model_identity(route: &ConfiguredRouteSummary, model: &str) -> ModelIdentity {
     (
