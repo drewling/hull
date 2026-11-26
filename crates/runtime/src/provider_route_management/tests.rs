@@ -158,22 +158,16 @@ async fn add_provider_route_does_not_create_a_missing_route_file() {
 
     let draft = preview_keyless_compatible_route(&runtime).await;
     let selected_model = draft.model_ids.iter().next().expect("one model").clone();
-    let outcome = runtime
-        .add_provider_route(data_dir, &draft, &selected_model)
-        .unwrap();
-
     assert!(matches!(
-        outcome,
-        ProviderRouteAddOutcome::Stale {
-            current_revision: None
-        }
+        runtime.add_provider_route(data_dir, &draft, &selected_model),
+        Err(HostProviderConfigError::Invalid)
     ));
     assert!(!path.exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn add_provider_route_reports_stale_when_previewed_file_disappears() {
+async fn add_provider_route_fails_when_route_file_disappears() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path();
     crate::initialize_host_provider_routes(data_dir).unwrap();
@@ -183,15 +177,9 @@ async fn add_provider_route_reports_stale_when_previewed_file_disappears() {
     std::fs::remove_file(&path).unwrap();
     let selected_model = draft.model_ids.iter().next().expect("one model").clone();
 
-    let outcome = runtime
-        .add_provider_route(data_dir, &draft, &selected_model)
-        .unwrap();
-
     assert!(matches!(
-        outcome,
-        ProviderRouteAddOutcome::Stale {
-            current_revision: None
-        }
+        runtime.add_provider_route(data_dir, &draft, &selected_model),
+        Err(HostProviderConfigError::Invalid)
     ));
     assert!(!path.exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -208,11 +196,9 @@ async fn add_provider_route_preserves_a_file_created_after_missing_preview() {
     let before = std::fs::read(&path).unwrap();
     let selected_model = draft.model_ids.iter().next().expect("one model").clone();
 
-    let outcome = runtime
+    runtime
         .add_provider_route(data_dir, &draft, &selected_model)
         .unwrap();
-
-    assert!(matches!(outcome, ProviderRouteAddOutcome::Added { .. }));
     assert_ne!(std::fs::read(&path).unwrap(), before);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -236,12 +222,9 @@ async fn add_provider_route_preserves_default_and_unknown_configuration() {
         route_id: uuid::Uuid::now_v7().to_string(),
     };
 
-    let outcome = runtime
+    let snapshot = runtime
         .add_provider_route(data_dir, &draft, "selected-model")
         .unwrap();
-    let ProviderRouteAddOutcome::Added { snapshot } = outcome else {
-        panic!("valid draft should add the selected route");
-    };
     assert_eq!(snapshot.routes.len(), 3);
     assert_eq!(
         snapshot
@@ -286,10 +269,9 @@ async fn retry_provider_save_preserves_concurrent_changes_without_duplicate_rout
         route_id: uuid::Uuid::now_v7().to_string(),
     };
 
-    let outcome = runtime
+    runtime
         .add_provider_route(data_dir, &draft, "selected-model")
         .unwrap();
-    assert!(matches!(outcome, ProviderRouteAddOutcome::Added { .. }));
     let mut edited: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     edited["external_change"] = true.into();
@@ -301,10 +283,9 @@ async fn retry_provider_save_preserves_concurrent_changes_without_duplicate_rout
         .unwrap();
     route["model"] = "externally-edited-model".into();
     std::fs::write(&path, serde_json::to_vec_pretty(&edited).unwrap()).unwrap();
-    let retry = runtime
+    runtime
         .add_provider_route(data_dir, &draft, "selected-model")
         .unwrap();
-    assert!(matches!(retry, ProviderRouteAddOutcome::Added { .. }));
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(saved["routes"].as_array().unwrap().len(), 3);
     assert_eq!(saved["default_route"], "anthropic_subscription_oauth");
