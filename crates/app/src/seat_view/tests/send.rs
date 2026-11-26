@@ -715,6 +715,42 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         });
     });
 
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("original draft", window, cx);
+            });
+        });
+    });
+    window.run_until_parked();
+    let restored_run = RunId::new();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.record_pending_sent_draft(target, restored_run, "original draft".into(), None);
+            view.focus_composer(window, cx);
+        });
+    });
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_input("changed draft");
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "changed draft");
+    });
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_input("original draft");
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "original draft");
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.apply_run_transition(target, restored_run, RunState::Completed, cx);
+        });
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "original draft");
+    });
+
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
