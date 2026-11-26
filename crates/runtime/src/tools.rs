@@ -76,7 +76,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(fetch.unwrap_or_else(crate::web_fetch::registration));
     tools.push(ToolRegistration::project_create_seat(project));
     tools.push(ToolRegistration::project_rename_pod(project));
-    tools.push(ToolRegistration::project_rename_seat(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
     tools.push(ToolRegistration::project_send_message(project));
     tools.push(ToolRegistration::project_complete_work(project));
@@ -1278,9 +1277,6 @@ pub(crate) enum ToolBackend {
     ProjectCreateSeat {
         project: ProjectId,
     },
-    ProjectRenameSeat {
-        project: ProjectId,
-    },
     ProjectCreateMission {
         project: ProjectId,
     },
@@ -1321,7 +1317,6 @@ impl ToolRegistration {
                 project_root.as_ref().map(|(project, _)| *project)
             }
             ToolBackend::ProjectCreateSeat { project }
-            | ToolBackend::ProjectRenameSeat { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
             | ToolBackend::Mcp { project, .. } => Some(*project),

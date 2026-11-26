@@ -332,6 +332,7 @@ impl Runtime {
                         | "project.create_seat"
                         | "project.create_mission"
                         | "project.create_slice"
+                        | "project.rename_seat"
                 ) || self.inner.tools.contains_key(&(None, schema.name.clone()))
                     || self
                         .inner
