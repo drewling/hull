@@ -97,6 +97,16 @@ impl TodoPlanContent {
         let mut active_count = 0;
         let mut unfinished = false;
         for item in &self.items {
+            if item.title.len() > MAX_TODO_TITLE_CHARS * 4 {
+                return Err(TodoPlanError::InvalidTitle);
+            }
+            if item
+                .blocked_reason
+                .as_ref()
+                .is_some_and(|reason| reason.len() > MAX_BLOCKED_REASON_CHARS * 4)
+            {
+                return Err(TodoPlanError::InvalidBlockedReason);
+            }
             if !ids.insert(item.id) {
                 return Err(TodoPlanError::DuplicateItemId);
             }
@@ -203,6 +213,28 @@ mod tests {
             }
             .validate()
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn padded_item_fields_remain_bounded() {
+        let mut padded = item(TodoStatus::InProgress);
+        padded.title = format!("{}work", " ".repeat(1024));
+        assert_eq!(
+            TodoPlanContent {
+                items: vec![padded]
+            }
+            .validate(),
+            Err(TodoPlanError::InvalidTitle)
+        );
+        let mut padded = item(TodoStatus::InProgress);
+        padded.blocked_reason = Some(format!("{}waiting", " ".repeat(4096)));
+        assert_eq!(
+            TodoPlanContent {
+                items: vec![padded]
+            }
+            .validate(),
+            Err(TodoPlanError::InvalidBlockedReason)
         );
     }
 
