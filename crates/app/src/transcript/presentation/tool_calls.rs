@@ -160,6 +160,10 @@ fn render_tool_call_card(
             .items_center()
     } else {
         card.px(px(crate::theme::spacing::MD))
+            .max_w(px(
+                crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH + 2.0 * crate::theme::spacing::MD
+            ))
+            .mx_auto()
     };
     if failed_or_denied {
         let row_width = if render_context.window.bounds().size.width
