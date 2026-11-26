@@ -26,7 +26,7 @@ impl Runtime {
         &self,
         project: Option<ProjectId>,
         run: RunId,
-    ) -> Result<Option<hull_store::RunRecord>, RuntimeError> {
+    ) -> Result<Option<hull_core::RunRecord>, RuntimeError> {
         self.store_call(move |store| store.run_record(project, run))
             .await
     }

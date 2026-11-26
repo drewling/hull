@@ -1,4 +1,5 @@
 pub use hull_core::DecisionSnapshot;
+pub use hull_core::RunRecord;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{
@@ -331,17 +332,6 @@ struct StoreInner {
     connection: Mutex<Connection>,
     moved_aside_as: Option<String>,
     _coordinator_lock: File,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct RunRecord {
-    pub context: RunContext,
-    pub state: RunState,
-    pub attempt: AttemptId,
-    pub route_id: String,
-    pub model: String,
-    pub error: Option<String>,
-    pub source_task_id: Option<TaskId>,
 }
 
 impl Store {
