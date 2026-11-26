@@ -312,6 +312,7 @@ pub(crate) mod tools_settings {
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
+pub const TRANSCRIPT_SENDER_SIZE: f32 = 10.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
 /// The "Settings" heading above the Settings page list.
