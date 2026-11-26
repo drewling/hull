@@ -29,7 +29,9 @@ impl Store {
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
-            crate::seat_view::validate_seat_scope(&transaction, project, seat)?;
+            if let Some(project) = project {
+                crate::validate_project_exists(&transaction, project)?;
+            }
             let plan = load_plan(&transaction, project, seat)?;
             transaction.commit()?;
             Ok(plan)
@@ -60,7 +62,9 @@ impl Store {
         validate_cursor_scope(cursor.as_ref(), project, seat)?;
         self.with_connection(move |connection| {
             let transaction = connection.unchecked_transaction()?;
-            crate::seat_view::validate_seat_scope(&transaction, project, seat)?;
+            if let Some(project) = project {
+                crate::validate_project_exists(&transaction, project)?;
+            }
             let plan = load_plan(&transaction, project, seat)?;
             let page = todo_plan_page(&plan, cursor.as_ref())?;
             transaction.commit()?;
