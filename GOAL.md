@@ -132,8 +132,8 @@ Each has observable acceptance lines. "A seat" includes the Hull lead and projec
     - An existing target returns Conflict and stays byte-for-byte unchanged; no blind retry.
 
 24. **In-app file and Markdown viewer.** Open supported file links in a read-only side panel without
-    leaving the conversation. Adapt the chat layout while keeping the draft and preserving existing path
-    confirmation and access rules.
+    leaving the conversation. A simple project file tree opens selected files in the same panel. Adapt
+    the chat layout while keeping the draft and preserving existing path confirmation and access rules.
 
 Before an alpha prerelease, one short real-model smoke run uses the owner's own authorized provider with a scratch
 data directory.
