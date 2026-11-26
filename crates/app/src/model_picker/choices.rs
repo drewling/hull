@@ -57,7 +57,41 @@ pub(super) fn choices(
         &mut seen_models,
         &route_display_names,
     );
-    choices.extend(discovered);
+    if include_catalog {
+        let mut groups: BTreeMap<String, Vec<ModelPickerChoice>> = BTreeMap::new();
+        let mut ungrouped = Vec::new();
+        for source in [choices, discovered] {
+            let mut provider = None;
+            for mut choice in source {
+                if let Some(heading) = choice.heading.take() {
+                    provider = Some(heading);
+                }
+                if let Some(provider) = &provider {
+                    groups.entry(provider.clone()).or_default().push(choice);
+                } else {
+                    ungrouped.push(choice);
+                }
+            }
+        }
+        let mut groups = groups.into_iter().collect::<Vec<_>>();
+        groups.sort_by_key(|(provider, _)| {
+            let disconnected = settings
+                .route_summaries
+                .iter()
+                .filter(|route| route.provider_name == provider)
+                .all(is_disconnected_route);
+            (disconnected, provider.clone())
+        });
+        choices = ungrouped;
+        for (provider, mut group) in groups {
+            if let Some(first) = group.first_mut() {
+                first.heading = Some(provider);
+            }
+            choices.extend(group);
+        }
+    } else {
+        choices.extend(discovered);
+    }
     annotate_choices(&mut choices, settings, selection, selected, failed);
     if include_catalog {
         retain_latest_models(&mut choices, settings, selected);
