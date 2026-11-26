@@ -377,21 +377,15 @@ impl Store {
                 &source.path,
                 &source.content_hash,
             )?;
-            let updated = transaction.execute(
-                "UPDATE portable_definition_sources SET content_hash=?4
-                  WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2
-                    AND path=?3 AND content_hash=?5",
+            transaction.execute(
+                "UPDATE portable_definition_sources SET content_hash=?3
+                  WHERE project_id=?1 AND entity_kind='seat' AND entity_id=?2",
                 params![
                     input.project.to_string(),
                     seat.to_string(),
-                    source.path.as_str(),
-                    after_hash.as_str(),
-                    source.content_hash.as_str(),
+                    after_hash.as_str()
                 ],
             )?;
-            if updated != 1 {
-                return Err(StoreError::SourceRevisionChanged);
-            }
             transaction.commit()?;
             Ok(())
         });
