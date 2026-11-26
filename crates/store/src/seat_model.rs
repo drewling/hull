@@ -254,7 +254,7 @@ pub(super) fn seat_has_active_work(
     clippy::too_many_arguments,
     reason = "The selection fields are committed together within the caller's transaction."
 )]
-fn persist_selection(
+pub(super) fn persist_selection(
     transaction: &Transaction<'_>,
     project: Option<ProjectId>,
     seat: SeatId,
