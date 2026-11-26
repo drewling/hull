@@ -390,7 +390,7 @@ pub(super) async fn canonical_project_root(root: PathBuf) -> Result<PathBuf, Roo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_runtime::{Runtime, Store};
+    use hull_runtime::open_project_free_host_runtime;
 
     #[test]
     fn context_unavailable_uses_plain_project_language() {
@@ -416,15 +416,11 @@ mod tests {
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&project_root).unwrap();
         let project = ProjectId::new();
-        let runtime = Runtime::new_with_tools(
-            Store::open(data_dir.join("hull.sqlite")).unwrap(),
-            data_dir.join("artifacts"),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            None,
-        )
-        .unwrap();
+        let environment = super::super::test_support::test_shell_environment(&data_dir).await;
+        let runtime = open_project_free_host_runtime(&data_dir, environment)
+            .await
+            .unwrap()
+            .runtime;
         runtime
             .create_project(project, "Moved project".to_owned(), project_root.clone())
             .await
@@ -463,15 +459,11 @@ mod tests {
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&root).unwrap();
         let startup_project = ProjectId::new();
-        let runtime = Runtime::new_with_tools(
-            Store::open(data_dir.join("hull.sqlite")).unwrap(),
-            data_dir.join("artifacts"),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            None,
-        )
-        .unwrap();
+        let environment = super::super::test_support::test_shell_environment(&data_dir).await;
+        let runtime = open_project_free_host_runtime(&data_dir, environment)
+            .await
+            .unwrap()
+            .runtime;
         for index in 0..=ProjectRuntimeContexts::PROJECT_DISCOVERY_PAGE_SIZE {
             let project = if index == 0 {
                 startup_project
