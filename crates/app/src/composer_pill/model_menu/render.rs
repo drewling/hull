@@ -107,9 +107,9 @@ impl Render for ModelMenu {
             .when(!no_search, |menu| {
                 menu.child(
                     div()
-                        .h(px(MODEL_ROW_HEIGHT))
+                        .h(px(MODEL_ROW_HEIGHT + MODEL_ROW_GAP + MODEL_DIVIDER_HEIGHT))
                         .flex_shrink_0()
-                        .px(px(spacing::XS))
+                        .pb(px(MODEL_ROW_GAP))
                         .border_b_1()
                         .border_color(cx.hull_theme().border)
                         .child(
@@ -123,6 +123,7 @@ impl Render for ModelMenu {
                                         .text_color(cx.hull_theme().text_muted),
                                 )
                                 .small()
+                                .gap(px(spacing::ICON_GAP))
                                 .text_size(px(crate::theme::BODY_SIZE))
                                 .aria_label(search_label)
                                 .w_full(),
@@ -214,14 +215,16 @@ impl Render for ModelMenu {
                                 .gap(px(spacing::SM))
                                 .px(px(spacing::SM))
                                 .py(px(spacing::XS))
-                                .text_size(px(META_SIZE))
-                                .text_color(cx.hull_theme().text_muted)
+                                .text_size(px(crate::theme::BODY_SIZE))
+                                .text_color(cx.hull_theme().text)
                                 .child(div().min_w_0().truncate().child(message))
                                 .child(
                                     Button::new("model-search-clear")
                                         .label("Clear search")
                                         .xsmall()
                                         .ghost()
+                                        .text_size(px(crate::theme::BODY_SIZE))
+                                        .text_color(cx.hull_theme().accent)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.search.update(cx, |search, cx| {
                                                 search.set_value("", window, cx);
