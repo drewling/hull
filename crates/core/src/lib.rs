@@ -54,8 +54,8 @@ pub use project::{
     CreateMissionInput, CreatePodInput, CreateSeatInput, CreateSliceInput, PodRecord,
     ProjectCreationOutcome, ProjectLeadDesignation, ProjectLeadState, ProjectListItem,
     ProjectListPage, ProjectMission, ProjectMissionSnapshot, ProjectRecord, ProjectRoster,
-    ProjectSeatCursor, ProjectSeatPage, ProjectSlice, RenamePodInput, RenameSeatInput, SeatRecord,
-    SetSeatPodInput,
+    ProjectSeatCursor, ProjectSeatPage, ProjectSlice, RenamePodInput, RenameSeatInput,
+    SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput,
 };
 pub use routine_commands::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
