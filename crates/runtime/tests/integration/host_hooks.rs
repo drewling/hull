@@ -161,6 +161,28 @@ async fn vetoed_host_tool_never_publishes_activity() {
 }
 
 #[tokio::test]
+async fn host_response_runs_user_stop_hook() {
+    let root = tempfile::tempdir().unwrap();
+    let server = fixture(root.path(), "Stop", "exit 0", 2);
+    let settings = root.path().join("home/.claude");
+    std::fs::create_dir_all(&settings).unwrap();
+    let marker = root.path().join("stop-ran");
+    let command = format!("cat >/dev/null; touch '{}'", marker.display());
+    std::fs::write(
+        settings.join("settings.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "hooks": {"Stop": [{"hooks":[{"type":"command", "command":command}]}]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (result, _) = run(root.path(), RunId::new()).await;
+    assert!(result.is_ok(), "{result:?}");
+    assert!(marker.exists(), "host Stop hook must run");
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn host_loads_hooks_from_captured_user_home() {
     let root = tempfile::tempdir().unwrap();
     let settings = root.path().join("home/.claude");
