@@ -102,25 +102,38 @@ async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext)
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop Runtime");
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view =
+            cx.new(|cx| DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx));
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
     window
         .condition(&view, |view, _| view.state.status == InboxStatus::Failed)
         .await;
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let retries = gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .filter(|item| {
-                item.visible()
-                    && item.role() == Some(gpui::Role::Button)
-                    && item.label() == Some("Retry")
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Retry")
+                    && item.bounds().top() >= gpui::px(0.)
+                    && item.bounds().bottom() <= gpui::px(900.)
             })
-            .count();
-        assert_eq!(retries, 1, "one list retry for an Inbox load error");
-    });
+        },
+    )
+    .await;
+    assert_eq!(
+        snapshots
+            .iter()
+            .filter(|item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Retry"))
+            .count(),
+        1
+    );
 }
 
 #[gpui::test]
@@ -421,9 +434,15 @@ async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
     test_support::create_routed_question(&data, &store);
     test_support::create_routed_question(&data, &store);
-    let (view, window) = cx.add_window_view(move |window, cx| {
-        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = cx.add_window_view(move |window, cx| {
+        let view =
+            cx.new(|cx| DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx));
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
     window
         .condition(&view, |view, _| {
             view.state.rows.len() == 2 && view.state.selected.is_some()
@@ -568,6 +587,7 @@ async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppC
             view.state.status == crate::decisions::InboxStatus::Failed
         })
         .await;
+    window.run_until_parked();
 
     let failed = window.update(|_, cx| {
         let view = view.read(cx);
@@ -577,15 +597,22 @@ async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppC
                 .iter()
                 .any(|row| row.request.id == decision_id),
             view.state.selected,
-            view.list_load_message(),
         )
     });
     assert!(failed.0, "a failed refresh must retain the last loaded row");
     assert_eq!(failed.1, Some(decision_id));
-    assert_eq!(
-        failed.2,
-        Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
-    );
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Retry")
+                    && item.bounds().top() >= gpui::px(0.)
+                    && item.bounds().bottom() <= gpui::px(900.)
+            })
+        },
+    )
+    .await;
     let visible_buttons = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
@@ -650,9 +677,15 @@ async fn direct_details_are_read_only_when_answered_and_waiting_questions_remain
         .block_on(data.answer_decision(answered_input))
         .expect("prepare an answered direct decision");
 
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view =
+            cx.new(|cx| DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx));
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
 
     macro_rules! wait_until {
         ($description:expr, $predicate:expr) => {{

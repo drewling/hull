@@ -151,10 +151,20 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view({
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view({
         let data = data.clone();
-        move |window, cx| TranscriptView::new(data, target, "Hull".into(), None, window, cx)
+        move |window, cx| {
+            let view =
+                cx.new(|cx| TranscriptView::new(data, target, "Hull".into(), None, window, cx));
+            *mounted.borrow_mut() = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+                .flex()
+                .flex_col()
+        }
     });
+    let view = slot.borrow().clone().expect("mounted transcript");
     window
         .condition(&view, |view, _| {
             view.question_answers.contains_key(&decision)
