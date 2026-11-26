@@ -289,7 +289,7 @@ pub(super) fn validate_seat_mutation(
     super::seat_view::ensure_project_active(transaction, project)
 }
 
-fn valid_team_name(name: &str) -> bool {
+pub(super) fn valid_team_name(name: &str) -> bool {
     !name.trim().is_empty() && name.chars().count() <= 128 && !name.chars().any(char::is_control)
 }
 
