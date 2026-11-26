@@ -62,7 +62,9 @@ pub use decision::{
 pub use generation_admission::{
     GenerateAdmissionOptions, WakeAdmissionTarget, WakeGenerateAdmission,
 };
+pub use hull_core::MAX_DUE_WAKE_PAGE_SIZE;
 pub use hull_core::NewRun;
+pub use hull_core::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use hull_core::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, ReplaceSeatTodoPlanInput,
 };
@@ -74,7 +76,6 @@ pub use hull_core::{DueWakePage, WakeIntent, WakeState};
 pub use pending_messages::PendingMessage;
 pub use portable_instruction_update::ReplaceLeadSeatInstruction;
 pub use project_active_work::ProjectToolActiveWorkPage;
-pub use project_completed_work::PROJECT_COMPLETED_WORK_PAGE_SIZE;
 pub use project_definition::{
     ImportProjectDefinition, ImportProjectDefinitionMission, ImportProjectDefinitionPod,
     ImportProjectDefinitionSeat, ImportProjectDefinitionSlice, ProjectDefinitionImportOutcome,
@@ -100,7 +101,6 @@ pub use team_definition::{
 };
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
-pub use wake_queries::MAX_DUE_WAKE_PAGE_SIZE;
 pub use work_creation::CreateTaskWithInput;
 pub use work_outcome::{
     MAX_WORK_OUTCOME_BYTES, MAX_WORK_OUTCOME_PAYLOAD_BYTES, WorkEvidenceArtifactPageAuthorization,
