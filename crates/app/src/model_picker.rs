@@ -1,5 +1,11 @@
 //! Model selection for seat chat.
-use gpui::{AppContext, Context, Entity, Task};
+use crate::theme::ActiveHullTheme as _;
+use gpui::{
+    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Task, Window, div, px,
+};
+use gpui_component::{WindowExt as _, button::Button};
+use gpui_kit::TestSupportExt as _;
 use hull_core::SeatId;
 use hull_runtime::{
     HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelection, SeatModelSelectionView,
@@ -84,6 +90,7 @@ impl ModelPicker {
         &mut self,
         data: RuntimeModelData,
         seat: Option<SeatId>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.data.project() == data.project() && self.seat == seat && self.data.same_host(&data)
@@ -92,6 +99,9 @@ impl ModelPicker {
             return;
         }
         self.cancel_reload();
+        if self.retry_choice.is_some() {
+            window.remove_notification::<Self>(cx);
+        }
         self.save_cancellation.cancel();
         self.save_cancellation = CancellationToken::new();
         self.data = data;
@@ -113,7 +123,7 @@ impl ModelPicker {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
         }
-        if open && !self.saving && self.retry_choice.is_none() {
+        if open && !self.saving {
             self.reload_selection(true, cx);
         }
         cx.notify();
@@ -124,7 +134,7 @@ impl ModelPicker {
     }
 
     pub(crate) fn refresh_after_change(&mut self, cx: &mut Context<Self>) {
-        if !self.saving && self.retry_choice.is_none() {
+        if !self.saving {
             self.reload(cx);
         }
     }
@@ -133,7 +143,12 @@ impl ModelPicker {
         self.reload_selection(false, cx);
     }
 
-    pub fn select(&mut self, target: ModelChoiceTarget, cx: &mut Context<Self>) {
+    pub fn select(
+        &mut self,
+        target: ModelChoiceTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let target = match target {
             ModelChoiceTarget::RefreshSelection => {
                 if !self.loading && !self.saving {
@@ -141,15 +156,12 @@ impl ModelPicker {
                 }
                 return;
             }
-            ModelChoiceTarget::RetrySave => {
-                let Some(choice) = self.retry_choice.clone() else {
-                    return;
-                };
-                choice
-            }
             target => target,
         };
-        if self.loading || self.saving || matches!(target, ModelChoiceTarget::OpenSettings) {
+        if (self.loading && self.retry_choice.as_ref() != Some(&target))
+            || self.saving
+            || matches!(target, ModelChoiceTarget::OpenSettings)
+        {
             return;
         }
         let (Some(seat), Some(_)) = (self.seat, self.selection.as_ref()) else {
@@ -160,7 +172,10 @@ impl ModelPicker {
         let cancellation = self.save_cancellation.clone();
         let data = self.data.clone();
         let retry_choice = target.clone();
-        self.retry_choice = None;
+        if self.retry_choice.take().is_some() {
+            window.remove_notification::<Self>(cx);
+        }
+        let window_handle = window.window_handle();
         self.saving = true;
         *self.menu.borrow_mut() = None;
         self.open = false;
@@ -169,14 +184,17 @@ impl ModelPicker {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let outcome = save_model_choice(data, seat, target).await;
-            this.update(cx, |this, cx| {
-                if cancellation.is_cancelled() {
-                    return;
-                }
-                this.saving = false;
-                *this.menu.borrow_mut() = None;
-                this.apply_save_outcome(outcome, retry_choice, cx);
-                cx.notify();
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    if cancellation.is_cancelled() {
+                        return;
+                    }
+                    this.saving = false;
+                    *this.menu.borrow_mut() = None;
+                    this.apply_save_outcome(outcome, retry_choice, window, cx);
+                    cx.notify();
+                })
+                .ok();
             })
             .ok();
         })
@@ -187,6 +205,7 @@ impl ModelPicker {
         &mut self,
         outcome: Result<SeatModelSelection, ()>,
         retry_choice: ModelChoiceTarget,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.status = None;
@@ -198,9 +217,42 @@ impl ModelPicker {
                 self.reload(cx);
             }
             Err(()) => {
-                self.retry_choice = Some(retry_choice);
-                self.status = Some("Couldn’t change model.".to_owned());
-                self.menu_notice = Some(ModelMenuNotice::Text("Couldn’t change model.".to_owned()));
+                self.retry_choice = Some(retry_choice.clone());
+                let weak = cx.weak_entity();
+                window.push_notification(
+                    gpui_component::notification::Notification::new()
+                        .id::<Self>()
+                        .placement(gpui::Anchor::TopRight)
+                        .w(px(crate::theme::ERROR_TOAST_WIDTH))
+                        .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+                        .bg(cx.hull_theme().bg)
+                        .content(|_, _, _| {
+                            div()
+                                .id("model-picker-save-error")
+                                .role(gpui::Role::Status)
+                                .aria_label("Couldn’t change model.")
+                                .text_size(px(crate::theme::BODY_SIZE))
+                                .child("Couldn’t change model.")
+                                .test_support()
+                                .into_any_element()
+                        })
+                        .action(move |_, _, _| {
+                            let weak = weak.clone();
+                            let choice = retry_choice.clone();
+                            Button::new("model-picker-save-retry")
+                                .label("Retry")
+                                .w(px(crate::theme::ERROR_TOAST_RETRY_WIDTH))
+                                .h(px(crate::theme::CONTROL_HEIGHT_SM))
+                                .outline()
+                                .on_click(move |_, window, cx| {
+                                    weak.update(cx, |picker, cx| {
+                                        picker.select(choice.clone(), window, cx)
+                                    })
+                                    .ok();
+                                })
+                        }),
+                    cx,
+                );
             }
         }
     }
@@ -294,9 +346,7 @@ async fn save_model_choice(
             }
             None => return Err(()),
         },
-        ModelChoiceTarget::OpenSettings
-        | ModelChoiceTarget::RefreshSelection
-        | ModelChoiceTarget::RetrySave => {
+        ModelChoiceTarget::OpenSettings | ModelChoiceTarget::RefreshSelection => {
             return Err(());
         }
     };

@@ -84,9 +84,6 @@ impl ModelPicker {
     }
 
     pub fn notice(&self, _seat_name: Option<&str>) -> Option<String> {
-        if self.retry_choice.is_some() {
-            return self.status.clone();
-        }
         if self.saved_notice_pending {
             return Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
         }
@@ -181,17 +178,6 @@ impl ModelPicker {
                     choices
                 }),
             };
-        if self.retry_choice.is_some() {
-            choices.insert(
-                0,
-                ModelPickerChoice {
-                    label: "Retry".to_owned(),
-                    target: Some(ModelChoiceTarget::RetrySave),
-                    style: ModelPickerChoiceStyle::InlineRetry,
-                    ..Default::default()
-                },
-            );
-        }
         if self.loading || self.saving || self.selection.is_none() {
             for choice in &mut choices {
                 if matches!(choice.target, Some(ModelChoiceTarget::OpenSettings)) {

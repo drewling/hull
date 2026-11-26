@@ -173,7 +173,7 @@ impl SeatView {
             let data =
                 crate::runtime_data::RuntimeModelData::new(self.data.clone(), self.target.project);
             picker.update(cx, |picker, cx| {
-                picker.set_target(data, Some(self.target.seat), cx)
+                picker.set_target(data, Some(self.target.seat), window, cx)
             });
         }
         let recovery_notice = self.recovery_notice(cx);
@@ -295,7 +295,7 @@ impl SeatView {
             }
             ComposerEvent::ModelChanged(target) => {
                 if let Some(picker) = &self.model_picker {
-                    picker.update(cx, |picker, cx| picker.select(target.clone(), cx));
+                    picker.update(cx, |picker, cx| picker.select(target.clone(), window, cx));
                 }
             }
             ComposerEvent::Stop => {
