@@ -3276,16 +3276,16 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         lead_provider,
     } = garden(root.path()).await;
 
-    assert!(runtime.seat_run_state(None, lead).await.is_err());
+    assert!(runtime.active_seat_run(None, lead).await.is_err());
     assert!(
         runtime
-            .seat_run_state(Some(project), runtime.hull_seat_id())
+            .active_seat_run(Some(project), runtime.hull_seat_id())
             .await
             .is_err()
     );
     assert_eq!(
         runtime
-            .seat_run_state(None, runtime.hull_seat_id())
+            .active_seat_run(None, runtime.hull_seat_id())
             .await
             .unwrap(),
         None
