@@ -190,13 +190,14 @@ pub(super) fn validate_and_apply_admission(
             .revision
             .checked_add(1)
             .ok_or(StoreError::MalformedRecord)?;
-        persist_selection(
-            transaction,
-            seat,
-            revision,
-            Some(&admission.route),
-            selection.pending.as_ref(),
-            true,
+        transaction.execute(
+            "UPDATE seats SET model_route_current_json=?2,model_route_revision=?3 WHERE id=?1",
+            params![
+                seat.to_string(),
+                serde_json::to_string(&admission.route)?,
+                i64::try_from(revision)
+                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            ],
         )?;
         return Ok(());
     }
