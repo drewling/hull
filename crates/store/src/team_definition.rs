@@ -228,12 +228,20 @@ fn upsert_pods(
 ) -> Result<(), StoreError> {
     let project = definition.project.to_string();
     for pod in &definition.pods {
-        ensure_entity_project(transaction, "pods", pod.id.to_string().as_str(), &project)?;
-        transaction.execute(
-            "INSERT INTO pods(id,project_id,name,created_at) VALUES(?1,?2,?3,?4)
-             ON CONFLICT(id) DO UPDATE SET name=excluded.name WHERE pods.project_id=excluded.project_id",
-            params![pod.id.to_string(), project, pod.name, timestamp_text(Timestamp::now())],
+        let changed = transaction.execute(
+            "INSERT INTO pods(id,project_id,name,created_at)
+             SELECT ?1,?2,?3,?4 WHERE NOT EXISTS(SELECT 1 FROM pods WHERE id=?1 AND project_id<>?2)
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name",
+            params![
+                pod.id.to_string(),
+                project,
+                pod.name,
+                timestamp_text(Timestamp::now())
+            ],
         )?;
+        if changed == 0 {
+            return Err(StoreError::ProjectDefinitionConflict);
+        }
     }
     Ok(())
 }
@@ -359,22 +367,6 @@ fn sync_project_lead(
         "UPDATE projects SET lead_state='designated',lead_seat_id=?2 WHERE id=?1",
         params![definition.project.to_string(), lead.to_string()],
     )?;
-    Ok(())
-}
-
-fn ensure_entity_project(
-    transaction: &Transaction<'_>,
-    table: &str,
-    id: &str,
-    project: &str,
-) -> Result<(), StoreError> {
-    let query = format!("SELECT project_id FROM {table} WHERE id=?1");
-    let existing: Option<String> = transaction
-        .query_row(&query, [id], |row| row.get(0))
-        .optional()?;
-    if existing.as_deref().is_some_and(|owner| owner != project) {
-        return Err(StoreError::ProjectDefinitionConflict);
-    }
     Ok(())
 }
 
