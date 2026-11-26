@@ -306,6 +306,17 @@ async fn seed(
     };
     let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
     seed_transcript(&store, project, seat, task, fixture)?;
+    if fixture == CaptureFixture::Delegation {
+        let lead = runtime
+            .ensure_default_project_lead(project)
+            .await?
+            .designation
+            .seat
+            .ok_or("project lead was not provisioned")?;
+        let lead_task = TaskId::new();
+        store.create_task(project, lead_task, "Review release notes", lead)?;
+        seed_transcript(&store, project, lead, lead_task, fixture)?;
+    }
     let questions = if todo_fixture
         || matches!(
             fixture,
