@@ -10,8 +10,8 @@ use gpui_kit::TestSupportExt;
 
 use super::rows::{self, choice_accessible_label, provider_mark};
 use super::{
-    MODEL_ACTION_ICON_SIZE, MODEL_DIVIDER_HEIGHT, MODEL_HEADING_HEIGHT, MODEL_HEADING_INSET,
-    MODEL_ICON_SIZE, MODEL_MENU_MAX_WIDTH, MODEL_MENU_PADDING, MODEL_ROW_GAP, MODEL_ROW_HEIGHT,
+    MODEL_DIVIDER_HEIGHT, MODEL_HEADING_HEIGHT, MODEL_HEADING_INSET, MODEL_ICON_SIZE,
+    MODEL_MENU_MAX_WIDTH, MODEL_MENU_PADDING, MODEL_ROW_GAP, MODEL_ROW_HEIGHT,
     MODEL_ROW_INSET_RIGHT, MODEL_TAG_PADDING, ModelMenu, ModelMenuNotice, is_model, is_removed,
     model_warning,
 };
@@ -310,7 +310,7 @@ impl Render for ModelMenu {
                             .cursor_pointer()
                             .child(
                                 Icon::new(gpui_kit::assets::IconName::Settings2)
-                                    .size(px(MODEL_ACTION_ICON_SIZE))
+                                    .size(px(crate::theme::ICON_SIZE))
                                     .text_color(cx.hull_theme().text_muted),
                             )
                             .child("Manage providers…")
