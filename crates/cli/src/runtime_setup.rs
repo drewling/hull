@@ -111,15 +111,20 @@ pub(super) async fn ensure_project_for_root(
 ) -> Result<ProjectId, hull_runtime::RuntimeError> {
     match runtime.project_roster(project, 1).await {
         Ok(_) => Ok(project),
-        Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::ProjectNotFound)) => Ok(
-            match runtime
-                .create_project(project, name.to_owned(), root)
-                .await?
-            {
-                hull_core::ProjectCreationOutcome::Created(project)
-                | hull_core::ProjectCreationOutcome::AlreadyExists(project) => project,
-            },
-        ),
+        Err(error)
+            if error.store_error_kind()
+                == Some(hull_runtime::RuntimeStoreErrorKind::ProjectNotFound) =>
+        {
+            Ok(
+                match runtime
+                    .create_project(project, name.to_owned(), root)
+                    .await?
+                {
+                    hull_core::ProjectCreationOutcome::Created(project)
+                    | hull_core::ProjectCreationOutcome::AlreadyExists(project) => project,
+                },
+            )
+        }
         Err(error) => Err(error),
     }
 }
