@@ -174,12 +174,17 @@ fn admit_hull(store: &Store, pending: &PendingMessage) -> Result<hull_core::RunI
 }
 
 #[test]
-fn older_decision_snapshots_without_ambiguous_ids_remain_readable() {
+fn empty_ambiguous_triage_ids_remain_readable_after_reopen() {
     let (directory, store, project, decision) = ready_question();
     drop(store);
     let database = directory.path().join("decision.sqlite3");
     let connection = rusqlite::Connection::open(&database).unwrap();
-    connection.execute("UPDATE decisions SET snapshot_json=json_remove(snapshot_json,'$.ambiguous_triage_messages') WHERE decision_id=?1", [decision.to_string()]).unwrap();
+    connection
+        .execute(
+            "UPDATE decisions SET ambiguous_triage_json='[]' WHERE decision_id=?1",
+            [decision.to_string()],
+        )
+        .unwrap();
     drop(connection);
     let reopened = Store::open(database).unwrap();
     assert!(
@@ -934,7 +939,12 @@ fn unattributed_question() -> (TempDir, Store, ProjectId, DecisionId, PendingMes
     drop(store);
     let database = directory.path().join("decision.sqlite3");
     let connection = rusqlite::Connection::open(&database).unwrap();
-    connection.execute("UPDATE decisions SET snapshot_json=json_remove(snapshot_json,'$.away_triage') WHERE decision_id=?1", [decision.to_string()]).unwrap();
+    connection
+        .execute(
+            "UPDATE decisions SET away_triage_json=NULL WHERE decision_id=?1",
+            [decision.to_string()],
+        )
+        .unwrap();
     drop(connection);
     let store = Store::open(&database).unwrap();
     let mut old_batch = message(&store);

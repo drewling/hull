@@ -94,14 +94,20 @@ fn seed_open_decisions(
              INSERT INTO decisions(
                  project_id,decision_id,requester_seat_id,source_run_id,source_attempt,
                  source_message_id,source_call_id,urgency,created_at,current_holder_json,state,
-                 answer_command_json,override_reasons_json,snapshot_json
+                 revision,mission_id,slice_id,origin_task_id,route_json,current_hop,blocked_json,
+                 question_kind,question,response_options_json,evidence_json,proposal_json,
+                 review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,
+                 ambiguous_triage_json,answer_command_json,override_reasons_json
              )
              SELECT template.project_id,
                     printf('a0000000-0000-4000-8000-%012x',n.x),
                     template.requester_seat_id,NULL,NULL,NULL,NULL,'normal',template.created_at,
-                    template.current_holder_json,'open',NULL,'[]',
-                    json_set(template.snapshot_json,'$.request.id',
-                             printf('a0000000-0000-4000-8000-%012x',n.x))
+                    template.current_holder_json,'open',template.revision,template.mission_id,
+                    template.slice_id,template.origin_task_id,template.route_json,template.current_hop,
+                    template.blocked_json,template.question_kind,template.question,
+                    template.response_options_json,template.evidence_json,template.proposal_json,
+                    template.review_links_json,template.blocker_task_id,template.blocker_owner_id,
+                    template.away_triage_json,template.ambiguous_triage_json,NULL,'[]'
              FROM decisions AS template CROSS JOIN n
              WHERE template.decision_id=?1",
             rusqlite::params![template_id.to_string()],
