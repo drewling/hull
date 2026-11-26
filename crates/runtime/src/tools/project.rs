@@ -63,6 +63,22 @@ pub(super) fn host_task_result_schema() -> hull_core::ToolSchema {
     )
 }
 
+pub(super) fn rename_seat_schema() -> hull_core::ToolSchema {
+    schema(
+        "project.rename_seat",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
+                "seat": {"type": "string"},
+                "name": {"type": "string"}
+            },
+            "required": ["seat", "name"],
+            "additionalProperties": false
+        }),
+    )
+}
+
 impl ToolRegistration {
     /// Registers a read-only file tool bound to one project root.
     #[must_use]
@@ -300,28 +316,6 @@ impl ToolRegistration {
             project,
             schema,
         }))
-    }
-
-    /// Registers the project-scoped team command for renaming a seat.
-    #[must_use]
-    pub fn project_rename_seat(project: ProjectId) -> Self {
-        let schema = schema(
-            "project.rename_seat",
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "project_id": {"type": "string", "description": "Target project; omit to use the current project."},
-                    "seat": {"type": "string"},
-                    "name": {"type": "string"}
-                },
-                "required": ["seat", "name"],
-                "additionalProperties": false
-            }),
-        );
-        Self {
-            backend: ToolBackend::ProjectRenameSeat { project },
-            schema,
-        }
     }
 
     /// Registers project-scoped routine creation.

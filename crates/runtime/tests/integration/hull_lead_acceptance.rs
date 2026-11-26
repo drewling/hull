@@ -861,7 +861,6 @@ async fn garden_with_project(
         vec![
             ToolRegistration::project_send_message(project),
             ToolRegistration::project_complete_work(project),
-            ToolRegistration::project_rename_seat(project),
             ToolRegistration::project_file_read(project, project_root.clone()),
         ],
         None,
