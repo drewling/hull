@@ -164,7 +164,7 @@ fn open_target_parent(
     Ok((directory, leaf))
 }
 
-fn replace_in_directory<R: Read>(
+pub(crate) fn replace_in_directory<R: Read>(
     parent: &File,
     leaf: &CString,
     expected: Option<&ContentHash>,

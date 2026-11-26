@@ -121,7 +121,12 @@ impl Runtime {
         hook_config_paths: Option<hooks::HookConfigPaths>,
         shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
-        let (connected, failures) = connect_mcp_servers(servers, shell_environment.as_ref()).await;
+        let (connected, failures) = connect_mcp_servers(
+            servers,
+            shell_environment.as_ref(),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
         let mut failures: HashMap<super::ProjectId, Vec<super::McpServerFailure>> = failures
             .into_iter()
             .fold(HashMap::new(), |mut failures, (project, failure)| {
@@ -129,10 +134,13 @@ impl Runtime {
                 failures
             });
         let mut sessions = Vec::with_capacity(connected.len());
+        let host_schemas = super::tools::host::tool_schemas();
         for entry in connected {
             let project = entry.session.key().project();
             let collision = entry.catalog.tools.iter().any(|schema| {
-                schema.name == "project.ask_user"
+                host_schemas.iter().any(|host| host.name == schema.name)
+                    || schema.name == "github_skill_install"
+                    || schema.name == "project.ask_user"
                     || schema.name == "todo"
                     || tools.iter().any(|tool| {
                         tool.schema().name == schema.name
