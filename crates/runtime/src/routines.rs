@@ -301,22 +301,12 @@ impl Runtime {
         instruction: String,
     ) -> Result<ArtifactRef, RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        self.author_routine_input_with_message_id(project, instruction, MessageId::new())
+        self.author_routine_input_for_tool(project, instruction, MessageId::new())
             .await
     }
 
-    /// Runs inside the calling seat's admitted turn, so it does not take public admission again.
+    /// Tool callers already hold admission; public callers take it before entering here.
     pub(crate) async fn author_routine_input_for_tool(
-        &self,
-        project: ProjectId,
-        instruction: String,
-        message_id: MessageId,
-    ) -> Result<ArtifactRef, RuntimeError> {
-        self.author_routine_input_with_message_id(project, instruction, message_id)
-            .await
-    }
-
-    async fn author_routine_input_with_message_id(
         &self,
         project: ProjectId,
         instruction: String,
