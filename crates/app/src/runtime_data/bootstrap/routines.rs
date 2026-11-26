@@ -5,7 +5,7 @@ use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectDat
 use hull_core::{ArtifactRef, CommandId, RoutineDefinition, RoutineId, RoutineRevision};
 use hull_core::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, Occurrence, RoutineListItem,
-    RoutineListPage, RunRoutineNowInput, SetRoutinePausedInput,
+    RoutineListPage, SetRoutinePausedInput,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -193,14 +193,14 @@ impl RuntimeProjectData {
     pub async fn run_routine_now(
         &self,
         selection: ProjectSelection,
-        input: RunRoutineNowInput,
+        input: Occurrence,
     ) -> RoutineCommandOutcome<Occurrence> {
         let result = if selection.project() == self.project {
             let runtime = self.runtime.clone();
             let project = self.project;
             self.executor
                 .spawn(async move {
-                    ensure_routine_project(&runtime, project, input.occurrence.routine).await?;
+                    ensure_routine_project(&runtime, project, input.routine).await?;
                     runtime
                         .run_routine_now(input)
                         .await
