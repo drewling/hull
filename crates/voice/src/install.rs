@@ -17,7 +17,8 @@ use tokio_util::sync::CancellationToken;
 
 const MODEL_ARCHIVE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
 const MODEL_ARCHIVE_DIRECTORY: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
-const MODEL_ARCHIVE_BYTES: u64 = 487_211_443;
+/// Size in bytes of the pinned model archive, the download progress total.
+pub const MODEL_DOWNLOAD_BYTES: u64 = 487_211_443;
 const MODEL_ARCHIVE_SHA256: &str =
     "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9";
 const VOICE_DIRECTORY: &str = "voice";
@@ -51,9 +52,6 @@ pub enum InstallPhase {
     /// place. None of those steps reports progress, so show this as indeterminate.
     Verifying,
 }
-
-/// Size in bytes of the pinned model archive: the total that `InstallPhase::Downloading` counts toward.
-pub const MODEL_DOWNLOAD_BYTES: u64 = MODEL_ARCHIVE_BYTES;
 
 /// Installs the pinned local model under the app's artifact root.
 ///
@@ -90,18 +88,18 @@ pub async fn install_voice_model(
     .error_for_status()?;
     if response
         .content_length()
-        .is_some_and(|length| length != MODEL_ARCHIVE_BYTES)
+        .is_some_and(|length| length != MODEL_DOWNLOAD_BYTES)
     {
         return Err(VoiceError::ChecksumMismatch);
     }
 
     let mut output = tokio::fs::File::create(&archive_path).await?;
-    let stream = with_progress(response.bytes_stream(), progress, MODEL_ARCHIVE_BYTES);
+    let stream = with_progress(response.bytes_stream(), progress, MODEL_DOWNLOAD_BYTES);
     write_archive_stream(
         stream,
         &mut output,
         &cancellation,
-        MODEL_ARCHIVE_BYTES,
+        MODEL_DOWNLOAD_BYTES,
         MODEL_ARCHIVE_SHA256,
     )
     .await?;
@@ -118,7 +116,7 @@ pub async fn install_voice_model(
         staging,
         cancellation.clone(),
         MODEL_ARCHIVE_SHA256,
-        MODEL_ARCHIVE_BYTES,
+        MODEL_DOWNLOAD_BYTES,
     )
     .await?;
     if cancellation.is_cancelled() {
