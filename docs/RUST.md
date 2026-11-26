@@ -118,7 +118,7 @@ Allowed only when all three hold:
 
 `CommandId` survives only on user commands the UI holds across a pending state and a retry.
 `expected_revision` survives only where a user edit races an agent edit (drafts, routine edit,
-profile text). Ratchets: `command_id_new`, `source_revision_new`, `const_max`.
+profile text). Ratchets: `command_id_new`, `source_revision_new`.
 
 ## Invariants
 These are load-bearing. A PR that removes one says why. Each names the behaviour test that
