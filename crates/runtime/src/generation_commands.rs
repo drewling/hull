@@ -184,6 +184,7 @@ impl Runtime {
             done: done.clone(),
             hook_diagnostics: std::sync::Mutex::new(Vec::new()),
             provisional_events: input.provisional_events.clone(),
+            live_response: std::sync::Arc::new(std::sync::Mutex::new(None)),
         });
         {
             let mut runs = self

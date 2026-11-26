@@ -11,6 +11,7 @@ pub(super) struct ActiveRun {
     pub(super) done: CancellationToken,
     pub(super) hook_diagnostics: std::sync::Mutex<Vec<crate::hooks::HookDiagnostic>>,
     pub(super) provisional_events: Option<mpsc::Sender<crate::ProvisionalOutput>>,
+    pub(super) live_response: Arc<std::sync::Mutex<Option<crate::ProvisionalOutput>>>,
 }
 
 pub(super) struct ActiveRunGuard {
