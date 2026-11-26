@@ -85,7 +85,7 @@ fn validate_read_context(
 ) -> Result<(), StoreError> {
     let project_ids = serde_json::to_string(projects)?;
     let found: i64 = transaction.query_row(
-        "SELECT COUNT(DISTINCT id) FROM projects WHERE id IN (
+        "SELECT COUNT(*) FROM projects WHERE id IN (
             SELECT value FROM json_each(?1)
         )",
         [project_ids],
