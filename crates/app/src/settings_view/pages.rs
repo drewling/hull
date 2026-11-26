@@ -141,7 +141,13 @@ impl SettingsView {
             .flex_col()
             .gap(px(spacing::XS))
             .pt(px(spacing::MD))
-            .bg(theme.surface)
+            .bg(if crate::sidebar_material_enabled() {
+                theme
+                    .surface
+                    .opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
+            } else {
+                theme.surface
+            })
             .border_r_1()
             .border_color(theme.border)
             .child(
