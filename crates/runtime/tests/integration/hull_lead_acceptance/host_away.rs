@@ -222,9 +222,7 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
             None,
             seat,
             current.revision,
-            hull_core::SeatModelTarget::Explicit(
-                hull_core::SeatModelRoute::new("host-away-alternate").unwrap(),
-            ),
+            hull_core::SeatModelRoute::new("host-away-alternate").unwrap(),
         )
         .await
         .unwrap();
@@ -330,7 +328,7 @@ async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
             .unwrap()
             .selection
             .current,
-        hull_core::SeatModelTarget::Explicit(hull_core::SeatModelRoute::new("host-away").unwrap())
+        Some(hull_core::SeatModelRoute::new("host-away").unwrap())
     );
     let mut changes = runtime.subscribe_changes();
     set_away(&runtime).await;
@@ -356,7 +354,7 @@ async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
             .unwrap()
             .selection
             .current,
-        hull_core::SeatModelTarget::Explicit(hull_core::SeatModelRoute::new("host-away").unwrap())
+        Some(hull_core::SeatModelRoute::new("host-away").unwrap())
     );
     dispatch_once(
         &reopened,

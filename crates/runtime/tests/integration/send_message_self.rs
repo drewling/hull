@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatModelRoute,
-    SeatModelTarget, TaskId,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatModelRoute, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -66,7 +65,7 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
             project,
             lead,
             selection.selection.revision,
-            SeatModelTarget::Explicit(SeatModelRoute::new("provenance").unwrap()),
+            SeatModelRoute::new("provenance").unwrap(),
         )
         .await
         .unwrap();
