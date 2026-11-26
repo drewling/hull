@@ -322,6 +322,15 @@ pub(crate) const INBOX_DETAIL_RADIUS: f32 = 10.0;
 pub(crate) const INBOX_CHOICE_HEIGHT: f32 = 52.0;
 pub(crate) const INBOX_SELECTED_BORDER_OPACITY: f32 = 0.4;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
+pub const WELCOME_TITLE_SIZE: f32 = 26.0;
+pub const WELCOME_CARD_HEIGHT: f32 = 59.0;
+pub const WELCOME_CARD_WIDTH: f32 = 354.0;
+pub const WELCOME_CARD_PADDING: f32 = 14.0;
+pub const WELCOME_LABEL_SIZE: f32 = 13.0;
+pub const WELCOME_MARK_GAP: f32 = 8.0;
+pub const WELCOME_SUBTITLE_GAP: f32 = 4.0;
+pub const WELCOME_COMPOSER_GAP: f32 = 24.0;
+pub const WELCOME_CARD_GAP: f32 = 12.0;
 /// The "Settings" heading above the Settings page list.
 pub const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
