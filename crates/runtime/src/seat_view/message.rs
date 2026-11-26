@@ -126,10 +126,7 @@ impl Runtime {
             .inner
             .tools
             .get(&(None, "skill".to_owned()))
-            .and_then(|tool| match &tool.backend {
-                crate::ToolBackend::Skill { user_root, .. } => user_root.clone(),
-                _ => None,
-            });
+            .and_then(|tool| tool.skill_user_root.clone().flatten());
         let registry = self.host_command_registry(user_root.as_deref()).await?;
         let instruction =
             tokio::task::spawn_blocking(move || match registry.expand_message(&original) {

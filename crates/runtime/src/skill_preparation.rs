@@ -1,6 +1,6 @@
 //! Skill preparation keeps filesystem traversal off async executor threads.
 
-use crate::{Runtime, ToolBackend, ToolRegistration};
+use crate::{Runtime, ToolRegistration};
 use hull_core::ProjectId;
 use std::sync::Arc;
 
@@ -30,7 +30,7 @@ impl Runtime {
                 self.inner
                     .tools
                     .values()
-                    .find(|registration| matches!(registration.backend, ToolBackend::Skill { .. }))
+                    .find(|registration| registration.skill_user_root.is_some())
                     .cloned()
             })?;
         if self
@@ -45,9 +45,7 @@ impl Runtime {
         {
             return Some(registration);
         }
-        let ToolBackend::Skill { user_root, .. } = registration.backend else {
-            return None;
-        };
+        let user_root = registration.skill_user_root?;
         let root = self
             .project_roster_internal(project, 1)
             .await
@@ -66,9 +64,7 @@ impl Runtime {
 
     pub(super) async fn skill_model_index(&self, project: ProjectId) -> Option<String> {
         let registration = self.project_skill_registration(project).await?;
-        let ToolBackend::Skill { user_root, .. } = registration.backend else {
-            return None;
-        };
+        let user_root = registration.skill_user_root?;
         let project_root = self
             .project_roster_internal(project, 1)
             .await

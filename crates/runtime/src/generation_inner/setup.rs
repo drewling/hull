@@ -75,13 +75,8 @@ pub(super) async fn prepare_tool_schemas(
             }
         }
         if let Some(tool) = runtime.inner.tools.get(&(None, "skill".to_owned()))
-            && matches!(
-                tool.backend,
-                crate::ToolBackend::Skill {
-                    project_root: None,
-                    ..
-                }
-            )
+            && tool.skill_user_root.is_some()
+            && tool.project_scope().is_none()
         {
             schemas.push(tool.schema().clone());
         }
@@ -106,7 +101,7 @@ pub(super) async fn prepare_tool_schemas(
                 context
                     .tools
                     .get("skill")
-                    .is_some_and(|tool| matches!(tool.backend, crate::ToolBackend::Skill { .. }))
+                    .is_some_and(|tool| tool.skill_user_root.is_some())
             })
         });
     let mut tool_schemas = runtime
@@ -114,9 +109,7 @@ pub(super) async fn prepare_tool_schemas(
         .tools
         .iter()
         .filter(|((tool_project, _), _)| tool_project.is_none() || *tool_project == Some(project))
-        .filter(|(_, registration)| {
-            !(project_has_skill && matches!(registration.backend, crate::ToolBackend::Skill { .. }))
-        })
+        .filter(|(_, registration)| !(project_has_skill && registration.skill_user_root.is_some()))
         .map(|(_, registration)| registration)
         .map(|registration| registration.schema().clone())
         .collect::<Vec<_>>();
