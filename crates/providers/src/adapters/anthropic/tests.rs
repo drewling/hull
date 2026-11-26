@@ -83,7 +83,7 @@ fn files_use_pdf_document_only_when_bytes_are_pdf() {
     );
     assert!(matches!(
         super::request_body(&make_request(b"not a PDF")),
-        Err(ProviderError::UnsupportedCapability)
+        Err(ProviderError::UnsupportedFile)
     ));
 }
 

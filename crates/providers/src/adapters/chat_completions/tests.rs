@@ -79,10 +79,46 @@ fn unsupported_file_is_rejected_before_request() {
     );
     let request = ProviderRequest::new(route, vec![message], vec![], None)
         .with_images(vec![(artifact, bytes)]);
-    assert!(matches!(
-        super::request_body(&request),
-        Err(crate::ProviderError::UnsupportedCapability)
-    ));
+    let error = super::request_body(&request).unwrap_err();
+    assert!(matches!(error, crate::ProviderError::UnsupportedFile));
+    assert_eq!(
+        error.to_string(),
+        "This provider can’t accept this file. Choose another provider or file."
+    );
+
+    let bytes = b"%PDF-bytes".to_vec();
+    let artifact = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new("attachments/pdf").unwrap(),
+        content_hash: ContentHash::sha256(&bytes),
+        media_type: Some("application/octet-stream".into()),
+        integrity_commitment: None,
+    };
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::File {
+            artifact: artifact.clone(),
+            name: "document.pdf".into(),
+        }],
+    );
+    let route = Route::new(
+        RouteId::from("test"),
+        ProviderId::from("compatible"),
+        "https://example.com",
+        "model",
+        None,
+    );
+    let request = ProviderRequest::new(route, vec![message], vec![], None)
+        .with_images(vec![(artifact, bytes)]);
+    let body = super::request_body(&request).unwrap();
+    assert_eq!(
+        body["messages"][0]["content"][0]["file"]["filename"],
+        "document.pdf"
+    );
+    assert_eq!(
+        body["messages"][0]["content"][0]["file"]["file_data"],
+        "data:application/pdf;base64,JVBERi1ieXRlcw=="
+    );
 }
 
 struct FixtureCredentials;

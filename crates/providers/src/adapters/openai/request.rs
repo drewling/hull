@@ -91,7 +91,7 @@ fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, Pr
                 }
                 ContentBlock::File { artifact, name } => {
                     if siwc || message.role() != Role::User {
-                        return Err(ProviderError::UnsupportedCapability);
+                        return Err(ProviderError::UnsupportedFile);
                     }
                     let data =
                         base64::engine::general_purpose::STANDARD.encode(request.file(artifact)?);
