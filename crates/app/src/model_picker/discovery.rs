@@ -67,7 +67,7 @@ impl ModelPicker {
         };
         self.loading = true;
         self.menu_notice = None;
-        let settings = self.data.model_route_settings();
+        let settings = self.data.current_route_settings();
         self.settings = settings.as_ref().ok().cloned();
         let discovery_routes: Vec<RouteId> = settings
             .as_ref()
