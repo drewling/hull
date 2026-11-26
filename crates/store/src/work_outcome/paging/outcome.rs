@@ -26,6 +26,7 @@ struct OutcomeFlags {
 }
 
 struct Declaration {
+    row_id: i64,
     kind: WorkOutcomeKind,
     revision: u64,
     source_task: TaskId,
@@ -104,7 +105,7 @@ fn build_page(
     let (text_offset, evidence_offset) = cursor_offsets(cursor, &declaration)?;
     let (text, text_length) = load_text_page(
         transaction,
-        task,
+        declaration.row_id,
         declaration.kind,
         text_offset,
         declaration.text_bytes,
@@ -149,11 +150,11 @@ fn load_header(transaction: &Transaction<'_>, task: TaskId) -> Result<OutcomeHea
     transaction
         .query_row(
             "SELECT project_id,rowid,outcome_revision,outcome_source_task_id,
-                    CASE WHEN outcome_result IS NOT NULL THEN length(CAST(outcome_result AS BLOB)) END,
+                    octet_length(outcome_result),
                     outcome_source_task_id IS NOT NULL OR outcome_result IS NOT NULL OR outcome_actor_json IS NOT NULL OR outcome_declared_at IS NOT NULL OR outcome_evidence_json IS NOT NULL,
                     outcome_source_task_id IS NOT NULL AND outcome_result IS NOT NULL AND outcome_actor_json IS NOT NULL AND outcome_declared_at IS NOT NULL AND outcome_evidence_json IS NOT NULL,
                     cancellation_revision,cancellation_source_task_id,
-                    CASE WHEN cancellation_reason IS NOT NULL THEN length(CAST(cancellation_reason AS BLOB)) END,
+                    octet_length(cancellation_reason),
                     cancellation_source_task_id IS NOT NULL OR cancellation_source_run_id IS NOT NULL OR cancellation_source_attempt IS NOT NULL OR cancellation_revision IS NOT NULL OR cancellation_reason IS NOT NULL OR cancellation_actor_json IS NOT NULL OR cancellation_declared_at IS NOT NULL OR cancellation_evidence_json IS NOT NULL,
                     cancellation_revision IS NOT NULL AND cancellation_source_task_id IS NOT NULL AND cancellation_source_run_id IS NOT NULL AND cancellation_source_attempt IS NOT NULL AND cancellation_reason IS NOT NULL AND cancellation_actor_json IS NOT NULL AND cancellation_declared_at IS NOT NULL AND cancellation_evidence_json IS NOT NULL
              FROM tasks WHERE id=?1",
@@ -271,6 +272,7 @@ fn declaration_for(
         })
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     Ok(Declaration {
+        row_id: header.row_id,
         kind,
         revision,
         source_task,
@@ -351,7 +353,7 @@ fn cursor_offsets(
 
 fn load_text_page(
     transaction: &Transaction<'_>,
-    task: TaskId,
+    row_id: i64,
     kind: WorkOutcomeKind,
     offset: u64,
     total_bytes: u64,
@@ -359,24 +361,19 @@ fn load_text_page(
     if offset == total_bytes {
         return Ok((String::new(), 0));
     }
-    let start = i64::try_from(offset)
-        .ok()
-        .and_then(|value| value.checked_add(1))
+    let start = usize::try_from(offset).map_err(|_| StoreError::InvalidCursor)?;
+    let remaining = total_bytes
+        .checked_sub(offset)
         .ok_or(StoreError::InvalidCursor)?;
-    let limit = i64::try_from(WORK_OUTCOME_TEXT_PAGE_BYTES)
+    let length = usize::try_from(remaining.min(WORK_OUTCOME_TEXT_PAGE_BYTES as u64))
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let sql = match kind {
-        WorkOutcomeKind::Completion => {
-            "SELECT substr(CAST(outcome_result AS BLOB),?2,?3) FROM tasks WHERE id=?1"
-        }
-        WorkOutcomeKind::Cancellation => {
-            "SELECT substr(CAST(cancellation_reason AS BLOB),?2,?3) FROM tasks WHERE id=?1"
-        }
+    let column = match kind {
+        WorkOutcomeKind::Completion => "outcome_result",
+        WorkOutcomeKind::Cancellation => "cancellation_reason",
     };
-    let bytes: Vec<u8> =
-        transaction.query_row(sql, params![task.to_string(), start, limit], |row| {
-            row.get(0)
-        })?;
+    let blob = transaction.blob_open(rusqlite::MAIN_DB, "tasks", column, row_id, true)?;
+    let mut bytes = vec![0; length];
+    blob.read_at_exact(&mut bytes, start)?;
     if bytes.is_empty() {
         return Err(StoreError::MalformedRecord);
     }
