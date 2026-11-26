@@ -80,7 +80,7 @@ pub(super) fn render_connection_list(
         .collect::<Vec<_>>();
     div()
         .w_full()
-        .mt(px(spacing::ICON_GAP))
+        .mt(px(spacing::XXS))
         .flex()
         .flex_col()
         .gap(px(spacing::XL))
@@ -476,7 +476,7 @@ impl ModelPage {
         let mut page = div()
             .w_full()
             .px(px(spacing::MD))
-            .pt(px(spacing::MD))
+            .pt(px(spacing::XS))
             .pb(px(spacing::MD))
             .flex()
             .flex_col()
@@ -502,7 +502,12 @@ impl ModelPage {
                             Input::new(&self.search).small(),
                             px(crate::theme::CONTROL_HEIGHT),
                         )
-                        .prefix(Icon::new(IconName::Search).small())
+                        .px(px(spacing::XS + spacing::XXXS))
+                        .gap(px(spacing::XS + spacing::XXXS))
+                        .text_size(px(BODY_SIZE))
+                        .prefix(
+                            Icon::new(IconName::Search).size(px(crate::theme::INLINE_ICON_SIZE)),
+                        )
                         .flex_1(),
                     )
                     .when(self.loading && has_save_error, |row| {
