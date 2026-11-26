@@ -676,18 +676,11 @@ fn normalized_result(
     Some(SearchResult {
         title: title.trim().to_owned(),
         url: url.to_owned(),
-        snippet: truncate_utf8(snippet, MAX_SNIPPET_BYTES),
+        snippet: snippet[..snippet.floor_char_boundary(snippet.len().min(MAX_SNIPPET_BYTES))]
+            .to_owned(),
         provider,
         snippet_truncated: snippet.len() > MAX_SNIPPET_BYTES,
     })
-}
-
-fn truncate_utf8(value: &str, max_bytes: usize) -> String {
-    let mut end = value.len().min(max_bytes);
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value[..end].to_owned()
 }
 
 async fn bounded_body(
