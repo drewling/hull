@@ -100,7 +100,46 @@ impl DecisionsView {
         ] {
             let selected = self.state.filter == filter;
             let mut button = Button::new(("inbox-tab", index))
-                .label(label)
+                .accessibility_label(label.to_owned())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(spacing::XS))
+                        .child(if filter == InboxTab::NeedsYou {
+                            "Needs you"
+                        } else {
+                            "Answered"
+                        })
+                        .when_some(
+                            (filter == InboxTab::NeedsYou)
+                                .then_some(self.state.inbox_count)
+                                .and_then(|count| match count {
+                                    crate::decisions::InboxCountState::Ready(count)
+                                        if count > 0 =>
+                                    {
+                                        Some(count)
+                                    }
+                                    _ => None,
+                                }),
+                            |row, count| {
+                                row.child(
+                                    div()
+                                        .min_w(px(crate::theme::INBOX_COUNT_SIZE))
+                                        .h(px(crate::theme::INBOX_COUNT_SIZE))
+                                        .px(px(spacing::XXS))
+                                        .rounded_full()
+                                        .bg(theme.selected)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(crate::theme::LABEL_SIZE))
+                                        .child(count.to_string()),
+                                )
+                            },
+                        ),
+                )
                 .small()
                 .ghost()
                 .flex_1()
@@ -115,7 +154,13 @@ impl DecisionsView {
                     this.select_filter(filter, window, cx);
                 }));
             if selected {
-                button = button.bg(theme.raised);
+                button = button.custom(
+                    gpui_component::button::ButtonCustomVariant::new(cx)
+                        .color(theme.raised.into())
+                        .hover(theme.raised.into())
+                        .active(theme.raised.into())
+                        .foreground(theme.text.into()),
+                );
             }
             segments = segments.child(inbox_button_tooltip(button, "Switch tabs · ←/→".to_owned()));
         }
