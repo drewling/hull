@@ -240,12 +240,8 @@ fn scan(
     if carry != 0 {
         return Err(PageError::InvalidUtf8);
     }
-    let mut version = String::with_capacity(64);
-    for byte in digest.finalize() {
-        version.push(char::from(b"0123456789abcdef"[usize::from(byte >> 4)]));
-        version.push(char::from(b"0123456789abcdef"[usize::from(byte & 15)]));
-    }
-    Ok((page, version))
+    let version = hull_core::ContentHash::from_sha256_digest(digest.finalize().into());
+    Ok((page, version.to_string()))
 }
 
 #[cfg(test)]
