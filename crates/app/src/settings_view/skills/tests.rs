@@ -3,7 +3,8 @@ use crate::test_wait::RealCondition as _;
 use hull_core::ProjectId;
 use hull_runtime::skills::SkillSourceId;
 use hull_runtime::{
-    HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope, SkillSourceView, Store,
+    HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope, SkillSourceView,
+    open_project_free_host_runtime,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -19,7 +20,6 @@ struct SkillsTestFixture {
 
 fn skills_test_fixture() -> SkillsTestFixture {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let project_a = ProjectId::new();
     let project_b = ProjectId::new();
     let project_a_root = root.path().join("project-a");
@@ -30,16 +30,22 @@ fn skills_test_fixture() -> SkillsTestFixture {
     let project_b_root = project_b_root.canonicalize().unwrap();
     let skills_root = project_a_root.join("skills");
     std::fs::create_dir(&skills_root).unwrap();
-    store
-        .create_project(project_a, "Project A", &project_a_root)
-        .unwrap();
-    store
-        .create_project(project_b, "Project B", &project_b_root)
-        .unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .unwrap();
+    let environment = executor.block_on(crate::runtime_data::test_support::test_shell_environment(
+        root.path(),
+    ));
+    let runtime = executor
+        .block_on(open_project_free_host_runtime(root.path(), environment))
+        .unwrap()
+        .runtime;
+    executor
+        .block_on(runtime.create_project(project_a, "Project A".into(), project_a_root))
+        .unwrap();
+    executor
+        .block_on(runtime.create_project(project_b, "Project B".into(), project_b_root))
         .unwrap();
     let source = executor
         .block_on(runtime.register_skill_source(SkillSourceScope::Project(project_a), &skills_root))
