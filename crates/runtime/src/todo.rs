@@ -1,6 +1,6 @@
 use hull_core::{
-    Actor, ContentHash, MAX_TODO_PLAN_SERIALIZED_BYTES, Message, TodoItem, TodoPlanContent,
-    TodoPlanCursor, TodoPlanPage, ToolCall, ToolOutcome, ToolSchema,
+    Actor, ContentHash, Message, TodoItem, TodoPlanContent, TodoPlanCursor, TodoPlanPage, ToolCall,
+    ToolOutcome, ToolSchema,
 };
 use hull_store::{ReplaceSeatTodoPlanInput, Store, StoreError};
 use serde::{Deserialize, Serialize};
@@ -412,14 +412,6 @@ where
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {
-    if matches!(error, StoreError::TodoPlanTooLarge) {
-        return tool_error(
-            "todo_plan_too_large",
-            format!(
-                "The saved todo plan exceeds the {MAX_TODO_PLAN_SERIALIZED_BYTES}-byte safety limit."
-            ),
-        );
-    }
     if error.is_kind(&StoreError::InvalidTodoPlan) {
         let message = std::error::Error::source(error)
             .and_then(|source| source.downcast_ref::<hull_core::TodoPlanError>())
