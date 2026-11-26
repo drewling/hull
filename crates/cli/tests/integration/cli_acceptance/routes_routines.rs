@@ -611,6 +611,220 @@ async fn killed_routine_wake_reopens_interrupted() {
     restarted.wait().await.unwrap();
 }
 
+async fn read_request_body(socket: &mut tokio::net::TcpStream) -> String {
+    let mut headers = Vec::new();
+    while !headers.ends_with(b"\r\n\r\n") {
+        headers.push(socket.read_u8().await.unwrap());
+    }
+    let size = String::from_utf8_lossy(&headers)
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap();
+    let mut body = vec![0; size];
+    socket.read_exact(&mut body).await.unwrap();
+    String::from_utf8(body).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn killed_host_chat_wake_reopens_interrupted_without_replay() {
+    use hull_core::{
+        Actor, AnswerOrigin, AwayIntervalId, CommandId, DecisionAnswer, DecisionResponsePayload,
+        DecisionValue, MessageId, PresenceMode, RunId, SetPresenceInput, WakeId,
+    };
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
+    use hull_runtime::{
+        AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput,
+        SeatMessageExecution,
+    };
+
+    let root = TempDir::new().unwrap();
+    let data = root.path().join("data");
+    let home = root.path().join("home");
+    let project_root = root.path().join("project");
+    let (project, seat) = seed_workspace(&data, &home, &project_root).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    write_routes(&data, Some("route-b"), &endpoint);
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "ask-once",
+            "project.ask_user",
+            serde_json::json!({"question":"Which direction?", "options":["North", "South"]}),
+        ),
+        text_turn("Waiting for the answer."),
+    ]));
+    let runtime = Runtime::new(
+        Store::open(data.join("hull.sqlite")).unwrap(),
+        data.join("artifacts"),
+        vec![Route::new(
+            RouteId::from("route-b"),
+            ProviderId::from("cli-test-provider"),
+            "https://example.invalid",
+            "model-b",
+            None,
+        )],
+        vec![ProviderRegistration {
+            id: ProviderId::from("cli-test-provider"),
+            name: "scripted".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap();
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    let source = RunId::new();
+    runtime
+        .send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat: SeatId::HULL_LEAD,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Choose a direction".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run: source,
+                    work: None,
+                    route: RouteId::from("route-b"),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    let inbox = runtime
+        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
+        .await
+        .unwrap();
+    let [question] = inbox.decisions.as_slice() else {
+        panic!("one host question expected")
+    };
+    let option = &question.request.response_options[0];
+    let wake = WakeId::new();
+    let answer = AnswerDecisionInput {
+        answer: DecisionAnswer {
+            decision: question.request.id,
+            command: CommandId::new(),
+            actor: Actor::User,
+            origin: AnswerOrigin::Manual,
+            selected_option: option.id,
+            payload: DecisionResponsePayload::Choose {
+                value: DecisionValue::Text(option.label.clone()),
+            },
+            proposal: None,
+            note: None,
+        },
+        owner: None,
+        continuation_wake: Some(wake),
+    };
+    runtime.answer_decision(answer.clone()).await.unwrap();
+    runtime.answer_decision(answer).await.unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let mut command = hull_command(&data, &home);
+    command
+        .args(["run", "--idle-after-seconds", "30"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = tokio::process::Command::from(command)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let (mut socket, _) =
+        tokio::time::timeout(std::time::Duration::from_secs(25), listener.accept())
+            .await
+            .expect("chat wake provider request")
+            .unwrap();
+    let body = read_request_body(&mut socket).await;
+    assert!(body.contains("Which direction?"));
+    assert!(body.contains("North"));
+    let connection = rusqlite::Connection::open(data.join("hull.sqlite")).unwrap();
+    let state: String = connection
+        .query_row(
+            "SELECT state FROM wake_intents WHERE id=?1",
+            [wake.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "delivered");
+    let run: String = connection
+        .query_row(
+            "SELECT id FROM runs WHERE project_id IS NULL AND state='running'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    drop(connection);
+    child.kill().await.unwrap();
+    child.wait().await.unwrap();
+    drop(socket);
+    let runtime = open_test_runtime(&data);
+    let run = RunId::from_uuid(uuid::Uuid::parse_str(&run).unwrap());
+    assert_eq!(
+        runtime.run_record(None, run).await.unwrap().unwrap().state,
+        hull_core::RunState::Interrupted
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+
+    let sentinel = create_due_routine(&data, project, seat, "Sentinel after chat wake").await;
+    let mut command = hull_command(&data, &home);
+    command
+        .args(["run", "--idle-after-seconds", "30"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut restarted = tokio::process::Command::from(command)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let (mut socket, _) =
+        tokio::time::timeout(std::time::Duration::from_secs(25), listener.accept())
+            .await
+            .expect("sentinel request proves scheduler dispatch")
+            .unwrap();
+    let body = read_request_body(&mut socket).await;
+    assert!(body.contains("Sentinel after chat wake"));
+    let connection = rusqlite::Connection::open(data.join("hull.sqlite")).unwrap();
+    let active: String = connection
+        .query_row(
+            "SELECT routine_id FROM runs WHERE state='running'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(active, sentinel.to_string());
+    drop(connection);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(2), listener.accept())
+            .await
+            .is_err(),
+        "chat wake must not replay after scheduler dispatch"
+    );
+    restarted.kill().await.unwrap();
+    restarted.wait().await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn due_one_off_routine_runs_after_restart_on_the_pinned_route() {
     let root = TempDir::new().unwrap();
