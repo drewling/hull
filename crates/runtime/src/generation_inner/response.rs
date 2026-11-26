@@ -82,15 +82,9 @@ pub(super) async fn run(
         *final_text = turn.text;
         if !completed_work_landing_turn {
             *max_turns_stop_requested = true;
-        }
-        if !turn.tool_calls.is_empty() {
-            *provider_error = Some(if completed_work_landing_turn {
-                RuntimeError::TextOnlyToolCall
-            } else {
-                RuntimeError::ToolRoundLimit
-            });
-        } else if !completed_work_landing_turn {
             *provider_error = Some(RuntimeError::ToolRoundLimit);
+        } else if !turn.tool_calls.is_empty() {
+            *provider_error = Some(RuntimeError::TextOnlyToolCall);
         }
         return Ok(ProviderResponseAction::Stop);
     }
