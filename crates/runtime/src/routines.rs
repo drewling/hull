@@ -531,16 +531,10 @@ impl Runtime {
             })
             .await?
             .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
-        if item.definition.revision != occurrence.routine_revision || item.deleted_at.is_some() {
-            let outcome = self
-                .with_routine_admission(project, move |store, project| {
-                    store.run_routine_now(occurrence, project)
-                })
+        if item.definition.revision == occurrence.routine_revision && item.deleted_at.is_none() {
+            self.verify_routine_payload(project, item.definition.work.payload)
                 .await?;
-            return Ok(outcome);
         }
-        self.verify_routine_payload(project, item.definition.work.payload)
-            .await?;
         let outcome = self
             .with_routine_admission(project, move |store, project| {
                 store.run_routine_now(occurrence, project)
