@@ -198,7 +198,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-73 Seats, chat, providers, composer and tools**: preserve kept features and FigCraft while completing one tool system and run lifecycle; preserve edit-and-restore draft ordering, shutdown drain and MCP-child safety while simplifying the machinery.
 
 **P2-74 Command palette and editable shortcuts: keep, simplify, draw the palette**, medium, simplify, M
-- Remaining: Finish GPUI action migration and compare the editable palette against live FigCraft; `ActionId` appears 89 times in keymap source.
+- Remaining: Finish safe GPUI action migration and match the live FigCraft palette's in-content refractive glass, with opaque fallback for Reduce Transparency and Increase Contrast. Pinned GPUI exposes whole-window backdrop blur, not an in-content glass surface.
 
 ### Phase 3: the UX core loop
 
