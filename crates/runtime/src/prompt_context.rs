@@ -95,14 +95,14 @@ impl Runtime {
             })?;
         let root = project_root(self, &roster.project).await?;
         let working_directory = self
-            .seat_working_directory(project, seat, Some(root.as_path()))
+            .resolved_seat_working_directory(project, seat, Some(root.as_path()))
             .await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let paths = self.hook_paths_for_project(project);
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
         let instructions = load_prompt_instructions(
             Some(root.as_path()),
-            working_directory.path.as_deref(),
+            working_directory.as_deref(),
             data_dir,
             seat_source.as_ref(),
         )
@@ -122,7 +122,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, base, false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(working_directory.path.as_deref())),
+            Some(environment_layer(working_directory.as_deref())),
         );
         let combined_prompt = layers
             .iter()
@@ -154,14 +154,14 @@ impl Runtime {
         let roster = self.project_roster_internal(project, 1).await?;
         let project_root = project_root(self, &roster.project).await?;
         let working_directory = self
-            .seat_working_directory(project, seat, Some(project_root.as_path()))
+            .resolved_seat_working_directory(project, seat, Some(project_root.as_path()))
             .await?;
         let seat_source = self.seat_instruction_source(project, seat).await?;
         let paths = self.hook_paths_for_project(project);
         let data_dir = paths.as_ref().map(|paths| paths.user_data_dir.as_path());
         let instructions = load_prompt_instructions(
             Some(project_root.as_path()),
-            working_directory.path.as_deref(),
+            working_directory.as_deref(),
             data_dir,
             seat_source.as_ref(),
         )
@@ -183,7 +183,7 @@ impl Runtime {
             layer(PromptLayerKind::Base, None, String::new(), false),
             instructions.layers,
             skill_index,
-            Some(environment_layer(working_directory.path.as_deref())),
+            Some(environment_layer(working_directory.as_deref())),
         );
         Ok((
             system_messages(
@@ -205,35 +205,17 @@ impl Runtime {
             .await
     }
 
-    async fn seat_working_directory(
-        &self,
-        project: ProjectId,
-        seat: SeatId,
-        project_root: Option<&Path>,
-    ) -> Result<ResolvedWorkingDirectory, RuntimeError> {
-        let preference = self
-            .store_call(move |store| store.seat_working_directory(project, seat))
-            .await?;
-        Ok(ResolvedWorkingDirectory {
-            path: resolve_working_directory(project_root, preference.path.as_ref()).await?,
-        })
-    }
-
     pub(crate) async fn resolved_seat_working_directory(
         &self,
         project: ProjectId,
         seat: SeatId,
         project_root: Option<&Path>,
     ) -> Result<Option<PathBuf>, RuntimeError> {
-        Ok(self
-            .seat_working_directory(project, seat, project_root)
-            .await?
-            .path)
+        let preference = self
+            .store_call(move |store| store.seat_working_directory(project, seat))
+            .await?;
+        resolve_working_directory(project_root, preference.path.as_ref()).await
     }
-}
-
-struct ResolvedWorkingDirectory {
-    path: Option<PathBuf>,
 }
 
 fn ordered_layers(
