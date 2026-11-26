@@ -417,7 +417,7 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
             .await;
     };
     let is_target = |item: &gpui_kit::base::test_support::ElementSnapshot, id: &str| {
-        item.visible() && item.path().last() == Some(&gpui::ElementId::from(id.to_owned()))
+        item.path().last() == Some(&gpui::ElementId::from(id.to_owned()))
     };
     let snapshots =
         std::panic::AssertUnwindSafe(crate::notification_test_support::wait_for_rendered_view(
@@ -430,12 +430,12 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         ))
         .catch_unwind()
         .await;
-    let _snapshots = match snapshots {
+    let snapshots = match snapshots {
         Ok(snapshots) => snapshots,
         Err(_) => {
             let (
-                lead_copy_target_visible,
-                hull_copy_target_visible,
+                lead_copy_target_rendered,
+                hull_copy_target_rendered,
                 hull_destination,
                 roster_count,
                 host,
@@ -465,26 +465,45 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
                 .ok()
                 .map(|runs| runs.len());
             panic!(
-                "live chain did not render: lead_copy_target_visible={lead_copy_target_visible}; hull_copy_target_visible={hull_copy_target_visible}; hull_destination={hull_destination}; roster_count={roster_count}; durable_hull_run_count={durable_run_count:?}; diagnostic={diagnostic}"
+                "live chain did not render: lead_copy_target_rendered={lead_copy_target_rendered}; hull_copy_target_rendered={hull_copy_target_rendered}; hull_destination={hull_destination}; roster_count={roster_count}; durable_hull_run_count={durable_run_count:?}; diagnostic={diagnostic}"
             );
         }
     };
-    let lead_selector: &'static str = Box::leak(lead_id.clone().into_boxed_str());
-    let lead_copy = window
-        .debug_bounds(lead_selector)
-        .expect("lead message copy button is rendered");
-    window.simulate_click(lead_copy.center(), gpui::Modifiers::default());
-    wait_for_clipboard(window, &shell, "lead report", lead_text).await;
-    let snapshots = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-    });
-    let copy = snapshots
+    let lead_copy = snapshots
+        .iter()
+        .find(|item| is_target(item, &lead_id))
+        .expect("lead message copy button is rendered")
+        .bounds();
+    let hull_copy = snapshots
         .iter()
         .find(|item| is_target(item, &hull_id))
-        .unwrap()
+        .expect("Hull message copy button is rendered")
         .bounds();
-    window.simulate_click(copy.center(), gpui::Modifiers::default());
+    window.simulate_mouse_move(lead_copy.center(), None, gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(10),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.visible() && is_target(item, &lead_id))
+        },
+    )
+    .await;
+    window.simulate_click(lead_copy.center(), gpui::Modifiers::default());
+    wait_for_clipboard(window, &shell, "lead report", lead_text).await;
+    window.simulate_mouse_move(hull_copy.center(), None, gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(10),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.visible() && is_target(item, &hull_id))
+        },
+    )
+    .await;
+    window.simulate_click(hull_copy.center(), gpui::Modifiers::default());
     wait_for_clipboard(window, &shell, "Hull response", hull_text).await;
     window
         .condition(&shell, |shell, _| {
