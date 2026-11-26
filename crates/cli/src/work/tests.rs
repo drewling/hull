@@ -1,4 +1,4 @@
-use hull_runtime::{Runtime, ShutdownMode, Store};
+use hull_runtime::ShutdownMode;
 
 #[tokio::test]
 async fn missing_work_reports_project_specific_error() {
@@ -76,25 +76,12 @@ async fn work_list_continues_beyond_one_run_lookup_batch() {
 }
 
 #[tokio::test]
-async fn missing_host_route_keeps_work_unstarted() {
+async fn missing_host_route_produces_no_route() {
     let directory = tempfile::tempdir().expect("temporary CLI data directory");
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite")).expect("open test Store"),
-        directory.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .expect("construct test Runtime");
-
     let route = super::configured_work_route(directory.path(), None)
         .await
         .expect("missing provider route is valid");
-    assert!(route.is_none(), "work should remain queued without a route");
-
-    runtime
-        .shutdown(ShutdownMode::Drain)
-        .await
-        .expect("drain Runtime workers");
+    assert!(route.is_none());
 }
 
 #[tokio::test]
