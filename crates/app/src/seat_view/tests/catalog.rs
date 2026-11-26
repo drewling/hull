@@ -45,22 +45,7 @@ async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::Te
     .unwrap();
     runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (data, target, seat) = project_seat_fixture(&runtime, root.path(), &executor, "Retry");
-    let (harness, window) = test_cx.add_window_view(|window, cx| {
-        let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
-        let harness = cx.new(|_| SeatViewFocusHarness { view });
-        gpui_kit::base::Root::new(harness, window, cx)
-    });
-    let view = window.update(|_, cx| {
-        harness
-            .read(cx)
-            .view()
-            .clone()
-            .downcast::<SeatViewFocusHarness>()
-            .unwrap()
-            .read(cx)
-            .view
-            .clone()
-    });
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat);
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
     window
         .condition(&picker, |picker, _| !picker.is_loading())
@@ -616,9 +601,20 @@ pub(super) fn mount_catalog_view(
             cx,
         )
         .unwrap();
-        SeatViewFocusHarness { view }
+        let harness = cx.new(|_| SeatViewFocusHarness { view });
+        gpui_kit::base::Root::new(harness, window, cx)
     });
-    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    let view = window.update(|_, cx| {
+        harness
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<SeatViewFocusHarness>()
+            .unwrap()
+            .read(cx)
+            .view
+            .clone()
+    });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
