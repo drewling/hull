@@ -66,6 +66,59 @@ async fn chat_adds_calls_and_removes_server_without_reopening_project() {
 }
 
 #[tokio::test]
+async fn code_mode_refreshes_the_catalog_after_adding_and_removing_a_server() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    fs::create_dir_all(&project_root).unwrap();
+    let calls = root.path().join("calls");
+    let exit = root.path().join("exit");
+    let add = serde_json::json!({
+        "name": "fixture", "server": {"command":"python3", "args":[fixture(), "stdio"],
+            "env":{"MCP_CALL_LOG": calls, "MCP_EXIT_MARKER": exit}}
+    });
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "add",
+            "code_mode",
+            serde_json::json!({"code": format!("text(await tools.add_mcp_server({add}));")}),
+        ),
+        tool_turn("echo", "echo", serde_json::json!({"text": TOOL_TEXT})),
+        tool_turn(
+            "remove",
+            "code_mode",
+            serde_json::json!({"code": "text(await tools.remove_mcp_server({name:'fixture'}));"}),
+        ),
+        text_turn("Done"),
+    ]));
+    let (route, registration, _) = route_and_provider(provider.clone());
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![registration],
+        vec![],
+        Some(shell_environment(root.path()).await),
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
+    runtime
+        .register_host_project_context(root.path(), project)
+        .await
+        .unwrap();
+    generate_command(&runtime, project, task, owner)
+        .await
+        .unwrap();
+    provider.requests(|requests| {
+        assert!(tool_names(&requests[1]).contains(&"echo"));
+        assert!(!tool_names(&requests[3]).contains(&"echo"));
+    });
+    assert_eq!(call_log_lines(&calls), 1);
+    assert!(exit.exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn cancelling_chat_while_server_connects_releases_the_run() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");

@@ -21,6 +21,16 @@ struct ProjectEntry {
 pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
     vec![
         schema(
+            "code_mode",
+            serde_json::json!({
+                "type": "object",
+                "description": "Run JavaScript to call available tools by name as tools[\"tool.name\"](arguments). Use text(value) to return selected results. Calls use the same authorization and hooks as direct calls. Ask, complete and answer decisions must be called directly.",
+                "properties": {"code": {"type": "string"}},
+                "required": ["code"],
+                "additionalProperties": false
+            }),
+        ),
+        schema(
             "list_projects",
             serde_json::json!({
                 "type": "object",
@@ -247,6 +257,7 @@ async fn execute(
         )
     };
     match call.name() {
+        "code_mode" => super::code_mode::execute(context, call, cancellation, native_search).await,
         "list_projects" => list_projects(runtime, (context.run.run, context.run.owner)).await,
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
         "add_mcp_server" | "remove_mcp_server" => {
