@@ -92,7 +92,7 @@ pub use work::{
     ProjectActiveWorkListPage, ProjectActiveWorkPage, ProjectCompletedWorkItem,
     ProjectTaskTitleCursor, ProjectTaskTitlePage, ProjectWorkItem, ProjectWorkPage, TaskState,
     WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
-    WORK_OUTCOME_TEXT_PAGE_BYTES, WakeStopReason, WakeTarget, WorkCancellationRecord,
+    WORK_OUTCOME_TEXT_PAGE_BYTES, WakeFailure, WakeStopReason, WakeTarget, WorkCancellationRecord,
     WorkEvidenceArtifactCursor, WorkEvidenceArtifactPage, WorkEvidenceArtifactRead,
     WorkEvidenceArtifactSelection, WorkEvidenceArtifactUnavailableReason, WorkEvidenceRecord,
     WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage, WorkOutcomeRecord, WorkSnapshot,
