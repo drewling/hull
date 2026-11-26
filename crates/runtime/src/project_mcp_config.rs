@@ -51,15 +51,7 @@ pub(crate) struct LoadedProjectMcpServers {
     pub(crate) snapshot: ProjectMcpStartupSnapshot,
 }
 
-/// Loads every server that parses and returns named failures for entries that are skipped. Unknown keys are ignored, so configs written for other tools work.
-pub(crate) fn load_project_mcp_servers(
-    project: ProjectId,
-    project_root: &Path,
-) -> Result<(Vec<McpServerRegistration>, Vec<McpServerFailure>), HostMcpConfigError> {
-    let loaded = load_project_mcp_startup_data(project, project_root)?;
-    Ok((loaded.registrations, loaded.failures))
-}
-
+/// Loads servers and named failures. Unknown keys are ignored for compatibility with other tools.
 pub(crate) fn load_project_mcp_startup_data(
     project: ProjectId,
     project_root: &Path,
