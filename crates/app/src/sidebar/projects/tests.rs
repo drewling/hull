@@ -2,23 +2,7 @@ use super::PROJECT_PAGE_SIZE;
 use crate::{runtime_data::RuntimeProjectData, sidebar::Sidebar};
 use gpui::AppContext as _;
 use hull_core::ProjectId;
-use hull_runtime::{Runtime, ShutdownMode, Store};
-
-fn runtime_with_projects(root: &std::path::Path, selected: ProjectId, others: usize) -> Runtime {
-    let store = Store::open(root.join("hull.sqlite")).expect("test Store opens");
-    let selected_root = root.join(selected.as_uuid().to_string());
-    store
-        .create_project(selected, "Selected project", &selected_root)
-        .expect("selected project is persisted");
-    for index in 0..others {
-        let project = ProjectId::new();
-        let project_root = root.join(project.as_uuid().to_string());
-        store
-            .create_project(project, &format!("Other project {index:03}"), &project_root)
-            .expect("fixture project is persisted");
-    }
-    Runtime::new(store, root.join("artifacts"), vec![], vec![]).expect("Runtime starts")
-}
+use hull_runtime::{ShutdownMode, open_project_free_host_runtime};
 
 #[gpui::test]
 fn empty_project_sidebar_has_one_empty_state_and_a_named_add_control(
@@ -125,7 +109,30 @@ async fn projects_created_and_renamed_elsewhere_refresh_the_paged_list(
         .build()
         .expect("executor starts");
     let selected = ProjectId::new();
-    let runtime = runtime_with_projects(root.path(), selected, PROJECT_PAGE_SIZE);
+    let environment = executor.block_on(crate::runtime_data::test_support::test_shell_environment(
+        root.path(),
+    ));
+    let runtime = executor
+        .block_on(open_project_free_host_runtime(root.path(), environment))
+        .expect("Runtime starts")
+        .runtime;
+    for index in 0..=PROJECT_PAGE_SIZE {
+        let project = if index == 0 {
+            selected
+        } else {
+            ProjectId::new()
+        };
+        let project_root = root.path().join(project.as_uuid().to_string());
+        std::fs::create_dir(&project_root).expect("fixture project directory");
+        let name = if index == 0 {
+            "Selected project".to_owned()
+        } else {
+            format!("Other project {:03}", index - 1)
+        };
+        executor
+            .block_on(runtime.create_project(project, name, project_root))
+            .expect("fixture project is persisted");
+    }
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
