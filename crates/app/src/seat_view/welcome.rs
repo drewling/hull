@@ -181,6 +181,7 @@ impl SeatView {
             .with_size(px(crate::theme::ICON_SIZE))
             .text_color(theme.text_muted);
         let title_line = div()
+            .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
             .line_height(px(spacing::MD))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .child(title);
@@ -196,7 +197,6 @@ impl SeatView {
             .flex_1()
             .px(px(crate::theme::WELCOME_CARD_PADDING))
             .rounded(px(crate::theme::SURFACE_RADIUS))
-            .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
             .border_1()
             .border_color(theme.border)
             .accessibility_label(format!("{title}: {prompt}"))
