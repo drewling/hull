@@ -157,15 +157,16 @@ impl Store {
             validate_scope_parents(&transaction, &definition.scope)?;
             validate_seat_membership(&transaction, project, definition.target)?;
 
-            let active: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM routine_occurrences
-                 WHERE project_id=?1 AND routine_id=?2
-                   AND disposition IN ('pending','running','interrupted')) ",
-                params![project.to_string(), routine.to_string()],
-                |row| row.get(0),
-            )?;
             let mut occurrence = input.occurrence.clone();
-            if active && occurrence.disposition == OccurrenceDisposition::Pending {
+            if occurrence.disposition == OccurrenceDisposition::Pending
+                && transaction.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM routine_occurrences
+                     WHERE project_id=?1 AND routine_id=?2
+                       AND disposition IN ('pending','running','interrupted'))",
+                    params![project.to_string(), routine.to_string()],
+                    |row| row.get::<_, bool>(0),
+                )?
+            {
                 occurrence.disposition = OccurrenceDisposition::Held {
                     reason: hull_core::HoldReason::ActiveOccurrence,
                 };
