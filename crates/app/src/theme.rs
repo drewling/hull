@@ -396,7 +396,10 @@ pub const COMPOSER_DISCLOSURE_LINE_HEIGHT: f32 = 13.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
 pub const FILE_VIEWER_WIDTH: f32 = 440.0;
 pub const FILE_VIEWER_NARROW_WINDOW: f32 = 840.0;
-pub const FILE_VIEWER_HEADER_HEIGHT: f32 = 48.0;
+pub const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
+pub const FILE_TREE_WIDTH: f32 = 184.0;
+pub const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
+pub const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
 pub const BRIEFING_ACTION_WIDTH: f32 = 64.0;
 pub const BRIEFING_RETRY_WIDTH: f32 = 144.0;
 pub(crate) const AWAY_BADGE_WIDTH: f32 = 112.0;
