@@ -236,6 +236,67 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 }
 
 #[gpui::test]
+async fn failed_model_discovery_retries_from_the_toast(test_cx: &mut TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (root, _store, runtime, executor, project_data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (endpoint, server) = model_list_server(2, "invalid model response");
+    let config = serde_json::json!({"default_route":"a","routes":[
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+    ]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        project_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(3),
+        |snapshots| {
+            snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("Couldn’t load OpenAI-compatible 1 models.")
+            })
+        },
+    )
+    .await;
+    click_toast_retry(&mut window).await;
+    wait_for_route_management_state(
+        &mut window,
+        &settings,
+        "discovery retry completes",
+        |view| {
+            view.provider_profiles
+                .model_page
+                .as_ref()
+                .and_then(|route| view.provider_profiles.model_drafts.get(route))
+                .is_some_and(|page| !page.loading)
+        },
+    )
+    .await;
+    assert!(
+        rendered_labels(&mut window)
+            .iter()
+            .any(|label| label == "Couldn’t load OpenAI-compatible 1 models.")
+    );
+    server.join().unwrap();
+}
+
+#[gpui::test]
 async fn failed_model_save_remains_retryable_after_opening_another_provider(
     test_cx: &mut TestAppContext,
 ) {
@@ -340,7 +401,7 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
     assert!(
         rendered_labels(&mut window)
             .iter()
-            .any(|label| label == "Couldn’t save OpenAI-compatible 1 model selection.")
+            .any(|label| label == "Couldn’t save OpenAI-compatible 1 models.")
     );
     std::fs::write(&route_path, &config).unwrap();
     click_label(&mut window, "Model B2");
@@ -359,15 +420,27 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
     assert!(
         labels
             .iter()
-            .any(|label| label == "Couldn’t save OpenAI-compatible 3 model selection.")
+            .any(|label| label == "Couldn’t save OpenAI-compatible 3 models.")
     );
     assert!(
         !labels
             .iter()
-            .any(|label| label == "Couldn’t save OpenAI-compatible 1 model selection.")
+            .any(|label| label == "Couldn’t save OpenAI-compatible 1 models.")
     );
     std::fs::write(&route_path, &config).unwrap();
-    click_label(&mut window, "Retry");
+    click_toast_retry(&mut window).await;
+    window.update(|_, cx| {
+        assert!(
+            !settings
+                .read(cx)
+                .provider_profiles
+                .model_drafts
+                .get(&hull_runtime::RouteId::from("b"))
+                .unwrap()
+                .save_error,
+            "B Retry starts B save"
+        )
+    });
     wait_for_route_management_state(&mut window, &settings, "second provider saves", |view| {
         view.provider_profiles
             .data
@@ -384,10 +457,10 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
     assert!(
         rendered_labels(&mut window)
             .iter()
-            .any(|label| label == "Couldn’t save OpenAI-compatible 1 model selection.")
+            .any(|label| label == "Couldn’t save OpenAI-compatible 1 models.")
     );
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Retry");
+    click_toast_retry(&mut window).await;
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -968,6 +1041,22 @@ fn rendered_labels(window: &mut VisualTestContext) -> Vec<String> {
             .filter_map(|snapshot| snapshot.label().map(str::to_owned))
             .collect()
     })
+}
+
+async fn click_toast_retry(window: &mut VisualTestContext) {
+    let height = window.update(|window, _| window.bounds().size.height);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(3),
+        |snapshots| {
+            snapshots.iter().any(|snapshot| {
+                snapshot.label() == Some("Retry")
+                    && snapshot.bounds().origin.y + snapshot.bounds().size.height <= height
+            })
+        },
+    )
+    .await;
+    click_label(window, "Retry");
 }
 
 fn click_label(window: &mut VisualTestContext, label: &'static str) {

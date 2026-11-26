@@ -27,23 +27,6 @@ pub(super) fn render_connection_list(
         .data
         .as_ref()
         .and_then(|data| data.current_route_settings().ok());
-    let failed = profiles
-        .model_page
-        .as_ref()
-        .filter(|route| {
-            profiles
-                .model_drafts
-                .get(*route)
-                .is_some_and(|page| page.save_error)
-        })
-        .or_else(|| {
-            profiles
-                .model_drafts
-                .iter()
-                .filter(|(_, page)| page.save_error)
-                .map(|(route, _)| route)
-                .min_by_key(|route| route.as_str())
-        });
     let rows = [
         hull_runtime::auth::AuthProvider::OpenAi,
         hull_runtime::auth::AuthProvider::Anthropic,
@@ -63,7 +46,7 @@ pub(super) fn render_connection_list(
             profiles.model_page.as_ref() == Some(&row.option.route_id),
             cx,
         );
-        render_provider_card(profiles, &row.option.route_id, header, failed, cx)
+        render_provider_card(profiles, &row.option.route_id, header, cx)
     })
     .collect::<Vec<_>>();
     let rows = rows
@@ -91,7 +74,7 @@ pub(super) fn render_connection_list(
                         profiles.model_page.as_ref() == Some(&route.route_id),
                         cx,
                     );
-                    render_provider_card(profiles, &route.route_id, header, failed, cx)
+                    render_provider_card(profiles, &route.route_id, header, cx)
                 }),
         )
         .collect::<Vec<_>>();
@@ -116,13 +99,11 @@ fn render_provider_card(
     profiles: &ProviderProfiles,
     route: &hull_runtime::RouteId,
     header: gpui::AnyElement,
-    failed: Option<&hull_runtime::RouteId>,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let page = profiles.model_drafts.get(route);
     let expanded = profiles.model_page.as_ref() == Some(route);
-    let show_error = failed == Some(route);
     div()
         .w_full()
         .flex()
@@ -131,19 +112,11 @@ fn render_provider_card(
         .border_1()
         .border_color(theme.border)
         .child(header)
-        .when_some(page, |card, page| {
-            if expanded {
-                card.child(page.render(show_error, cx))
-            } else if show_error {
-                card.child(
-                    div()
-                        .px(px(spacing::MD))
-                        .pb(px(spacing::SM))
-                        .child(page.render_save_error(cx)),
-                )
-            } else {
-                card
-            }
+        .when_some(page.filter(|_| expanded), |card, page| {
+            card.child(page.render(
+                profiles.model_drafts.values().any(|page| page.save_error),
+                cx,
+            ))
         })
         .into_any_element()
 }
@@ -190,11 +163,13 @@ impl ProviderProfiles {
             .unwrap_or_else(|| route.id.clone());
         if self.model_page.as_ref() == Some(&base) {
             self.model_page = None;
+            self.refresh_model_toast(window, cx);
             cx.notify();
             return;
         }
         if self.model_drafts.contains_key(&base) {
             self.model_page = Some(base);
+            self.refresh_model_toast(window, cx);
             cx.notify();
             return;
         }
@@ -242,10 +217,10 @@ impl ProviderProfiles {
                 task: None,
             },
         );
-        self.find_models(cx);
+        self.find_models(window, cx);
     }
 
-    fn find_models(&mut self, cx: &mut Context<SettingsView>) {
+    fn find_models(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
         let (Some(page), Some(data)) = (
             self.model_page
                 .as_ref()
@@ -260,43 +235,127 @@ impl ProviderProfiles {
         page.load_error = false;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
+        let window_handle = window.window_handle();
         page.task = Some(cx.spawn(async move |this, cx| {
             let result = crate::runtime_data::RuntimeModelData::new(data, None)
                 .discover_route_models(route.clone(), cancellation)
                 .await;
-            this.update(cx, |view, cx| {
-                let Some(page) = view.provider_profiles.model_drafts.get_mut(&route) else {
-                    return;
-                };
-                page.loading = false;
-                match result {
-                    Ok(
-                        RouteModelDiscovery::Complete { model_ids }
-                        | RouteModelDiscovery::Incomplete { model_ids },
-                    ) => {
-                        for model in model_ids {
-                            if !page.models.contains(&model) {
-                                page.models.push(model);
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |view, cx| {
+                    let Some(page) = view.provider_profiles.model_drafts.get_mut(&route) else {
+                        return;
+                    };
+                    page.loading = false;
+                    match result {
+                        Ok(
+                            RouteModelDiscovery::Complete { model_ids }
+                            | RouteModelDiscovery::Incomplete { model_ids },
+                        ) => {
+                            for model in model_ids {
+                                if !page.models.contains(&model) {
+                                    page.models.push(model);
+                                }
                             }
                         }
+                        _ => page.load_error = true,
                     }
-                    _ => page.load_error = true,
-                }
-                cx.notify();
+                    view.provider_profiles.refresh_model_toast(window, cx);
+                    cx.notify();
+                })
+                .ok();
             })
             .ok();
         }));
+        self.refresh_model_toast(window, cx);
         cx.notify();
     }
 
-    fn save_models(&mut self, cx: &mut Context<SettingsView>) {
+    fn refresh_model_toast(&self, window: &mut Window, cx: &mut Context<SettingsView>) {
+        use gpui_component::WindowExt as _;
+        let failed = self
+            .model_page
+            .as_ref()
+            .and_then(|route| self.model_drafts.get_key_value(route))
+            .filter(|(_, page)| page.save_error)
+            .or_else(|| {
+                self.model_drafts
+                    .iter()
+                    .filter(|(_, page)| page.save_error)
+                    .min_by_key(|(route, _)| route.as_str())
+            });
+        let failed = failed.map(|(route, page)| (route, page, true)).or_else(|| {
+            self.model_page
+                .as_ref()
+                .and_then(|route| self.model_drafts.get_key_value(route))
+                .filter(|(_, page)| page.load_error)
+                .map(|(route, page)| (route, page, false))
+        });
+        let Some((route, page, save)) = failed else {
+            window.remove_notification::<ProviderProfiles>(cx);
+            return;
+        };
+        let route = route.clone();
+        let message = if save {
+            format!("Couldn’t save {} models.", page.name)
+        } else {
+            format!("Couldn’t load {} models.", page.name)
+        };
+        let weak = cx.weak_entity();
+        window.push_notification(
+            gpui_component::notification::Notification::new()
+                .id::<ProviderProfiles>()
+                .placement(gpui::Anchor::BottomRight)
+                .w(px(crate::theme::ERROR_TOAST_WIDTH))
+                .ml_auto()
+                .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+                .content(move |_, _, _| {
+                    div()
+                        .id("provider-model-error-message")
+                        .text_size(px(BODY_SIZE))
+                        .role(gpui::Role::Label)
+                        .aria_label(message.clone())
+                        .child(message.clone())
+                        .test_support()
+                        .into_any_element()
+                })
+                .bg(cx.hull_theme().bg)
+                .action(move |_, _, _| {
+                    let route = route.clone();
+                    let weak = weak.clone();
+                    Button::new("provider-model-save-retry")
+                        .label("Retry")
+                        .on_click(move |_, window, cx| {
+                            weak.update(cx, |view, cx| {
+                                if save {
+                                    view.provider_profiles.submit_model_save(
+                                        route.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                } else {
+                                    view.provider_profiles.find_models(window, cx);
+                                }
+                            })
+                            .ok();
+                        })
+                }),
+            cx,
+        );
+    }
+
+    fn save_models(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
         let Some(route) = self.model_page.clone() else {
             return;
         };
-        self.submit_model_save(route, cx);
+        self.submit_model_save(route, window, cx);
     }
 
-    pub(super) fn submit_model_save(&mut self, route: RouteId, cx: &mut Context<SettingsView>) {
+    fn submit_model_save(
+        &mut self,
+        route: RouteId,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
         let (Some(data), Some(page)) = (self.data.clone(), self.model_drafts.get_mut(&route))
         else {
             return;
@@ -305,21 +364,29 @@ impl ProviderProfiles {
         models.sort();
         page.save_error = false;
         let data_dir = data.data_dir().map(std::path::Path::to_path_buf);
+        let window_handle = window.window_handle();
+        self.refresh_model_toast(window, cx);
         cx.spawn(async move |this, cx| {
             let result = data.save_provider_models(route.clone(), models).await;
-            this.update(cx, |view, cx| {
-                let profiles = &mut view.provider_profiles;
-                if profiles.data.as_ref().and_then(|data| data.data_dir()) != data_dir.as_deref() {
-                    return;
-                }
-                if result.is_err() {
-                    if let Some(page) = profiles.model_drafts.get_mut(&route) {
-                        page.save_error = true;
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |view, cx| {
+                    let profiles = &mut view.provider_profiles;
+                    if profiles.data.as_ref().and_then(|data| data.data_dir())
+                        != data_dir.as_deref()
+                    {
+                        return;
                     }
-                } else {
-                    cx.emit(SettingsEvent::ProviderChanged);
-                }
-                cx.notify();
+                    if result.is_err() {
+                        if let Some(page) = profiles.model_drafts.get_mut(&route) {
+                            page.save_error = true;
+                        }
+                    } else {
+                        cx.emit(SettingsEvent::ProviderChanged);
+                    }
+                    profiles.refresh_model_toast(window, cx);
+                    cx.notify();
+                })
+                .ok();
             })
             .ok();
         })
@@ -331,7 +398,7 @@ impl ProviderProfiles {
 impl ModelPage {
     pub(super) fn render(
         &self,
-        show_error: bool,
+        has_save_error: bool,
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
@@ -418,7 +485,7 @@ impl ModelPage {
                             .prefix(Icon::new(IconName::Search).small())
                             .flex_1(),
                     )
-                    .when(self.loading && show_error, |row| {
+                    .when(self.loading && has_save_error, |row| {
                         row.child(
                             h_flex()
                                 .w(px(crate::theme::PROVIDER_MODEL_FIND_WIDTH))
@@ -430,22 +497,25 @@ impl ModelPage {
                                 )),
                         )
                     })
-                    .when(!self.loading && (!self.load_error || show_error), |row| {
-                        row.child(
-                            Button::new("find-provider-models")
-                                .label("Find models")
-                                .small()
-                                .w(px(crate::theme::PROVIDER_MODEL_FIND_WIDTH))
-                                .h(px(crate::theme::CONTROL_HEIGHT))
-                                .outline()
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.provider_profiles.find_models(cx)
-                                })),
-                        )
-                    }),
+                    .when(
+                        !self.loading && (!self.load_error || has_save_error),
+                        |row| {
+                            row.child(
+                                Button::new("find-provider-models")
+                                    .label("Find models")
+                                    .small()
+                                    .w(px(crate::theme::PROVIDER_MODEL_FIND_WIDTH))
+                                    .h(px(crate::theme::CONTROL_HEIGHT))
+                                    .outline()
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.provider_profiles.find_models(window, cx)
+                                    })),
+                            )
+                        },
+                    ),
             );
-        if show_error && (self.loading || self.load_error || rows.is_empty()) {
-            return page.child(self.render_save_error(cx)).into_any_element();
+        if self.loading && has_save_error {
+            return page.into_any_element();
         }
         if self.loading {
             return page
@@ -465,32 +535,10 @@ impl ModelPage {
                 .into_any_element();
         }
         if self.load_error {
-            return page
-                .child(
-                    div()
-                        .mt(px(spacing::SM))
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(px(spacing::XS))
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.status_error)
-                        .child("Couldn’t load models.")
-                        .child(
-                            Button::new("provider-model-load-retry")
-                                .label("Retry")
-                                .small()
-                                .primary()
-                                .bg(theme.accent)
-                                .text_color(theme.on_accent)
-                                .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
-                                .h(px(crate::theme::CONTROL_HEIGHT))
-                                .on_click(cx.listener(|view, _, _, cx| {
-                                    view.provider_profiles.find_models(cx)
-                                })),
-                        ),
-                )
-                .into_any_element();
+            return page.into_any_element();
+        }
+        if rows.is_empty() && has_save_error {
+            return page.into_any_element();
         }
         if rows.is_empty() {
             return page
@@ -515,9 +563,7 @@ impl ModelPage {
                     .border_color(theme.border)
                     .children(rows),
             )
-            .child(if show_error {
-                self.render_save_error(cx)
-            } else {
+            .child(
                 h_flex()
                     .w_full()
                     .justify_between()
@@ -536,49 +582,12 @@ impl ModelPage {
                             .text_color(theme.on_accent)
                             .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
                             .h(px(crate::theme::CONTROL_HEIGHT))
-                            .on_click(
-                                cx.listener(|view, _, _, cx| {
-                                    view.provider_profiles.save_models(cx)
-                                }),
-                            ),
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.provider_profiles.save_models(window, cx)
+                            })),
                     )
-                    .into_any_element()
-            });
+                    .into_any_element(),
+            );
         page.into_any_element()
-    }
-
-    pub(super) fn render_save_error(&self, cx: &mut Context<SettingsView>) -> gpui::AnyElement {
-        let theme = cx.hull_theme();
-        let route = self.route.clone();
-        let message = format!("Couldn’t save {} model selection.", self.name);
-        h_flex()
-            .w_full()
-            .items_center()
-            .gap(px(spacing::SM))
-            .child(
-                div()
-                    .id("provider-model-save-error")
-                    .flex_1()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.status_error)
-                    .role(gpui::Role::Label)
-                    .aria_label(message.clone())
-                    .child(message)
-                    .test_support(),
-            )
-            .child(
-                Button::new("provider-model-save-retry")
-                    .label("Retry")
-                    .small()
-                    .primary()
-                    .bg(theme.accent)
-                    .text_color(theme.on_accent)
-                    .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
-                    .h(px(crate::theme::CONTROL_HEIGHT))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.provider_profiles.submit_model_save(route.clone(), cx)
-                    })),
-            )
-            .into_any_element()
     }
 }
