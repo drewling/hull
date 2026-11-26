@@ -85,7 +85,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
     tools.push(ToolRegistration::project_read_task_result(project));
     tools.push(ToolRegistration::project_read_work_outcome(project));
     tools.push(ToolRegistration::project_list_missions(project));
-    tools.push(ToolRegistration::project_create_mission(project));
     tools.push(ToolRegistration::project_create_routine(project));
     tools.push(ToolRegistration::project_create_own_routine(project));
     tools.push(ToolRegistration::project_list_own_routines(project));
@@ -1276,9 +1275,6 @@ pub(crate) enum ToolBackend {
     ProjectCreateSeat {
         project: ProjectId,
     },
-    ProjectCreateMission {
-        project: ProjectId,
-    },
     Mcp {
         project: ProjectId,
         session: Arc<McpSession>,
@@ -1312,9 +1308,9 @@ impl ToolRegistration {
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
             }
-            ToolBackend::ProjectCreateSeat { project }
-            | ToolBackend::ProjectCreateMission { project }
-            | ToolBackend::Mcp { project, .. } => Some(*project),
+            ToolBackend::ProjectCreateSeat { project } | ToolBackend::Mcp { project, .. } => {
+                Some(*project)
+            }
         }
     }
 
