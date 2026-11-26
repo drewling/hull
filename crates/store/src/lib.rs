@@ -63,6 +63,7 @@ pub use decision::{
 pub use generation_admission::{
     GenerateAdmissionOptions, WakeAdmissionTarget, WakeGenerateAdmission,
 };
+pub use hull_core::ReplaceSeatTodoPlanInput;
 use hull_core::{
     CreateWorkInput, TaskState, WorkCancellationRecord, WorkEvidenceRecord, WorkSnapshot,
 };
@@ -95,7 +96,6 @@ pub use team_definition::{
     ProjectTeamDefinition, ProjectTeamDefinitionSnapshot, ProjectTeamDefinitionSyncOutcome,
     ProjectTeamMission, ProjectTeamPod, ProjectTeamSeat, ProjectTeamSlice,
 };
-pub use todo::ReplaceSeatTodoPlanInput;
 pub use wake_commands::{WakeFailure, WakeStopReason};
 pub(crate) use wake_commands::{parse_wake_failure, parse_wake_stop_reason};
 pub use wake_queries::MAX_DUE_WAKE_PAGE_SIZE;
