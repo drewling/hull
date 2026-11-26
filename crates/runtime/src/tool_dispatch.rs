@@ -67,6 +67,8 @@ impl Runtime {
                 | "project.grep"
                 | "project.glob"
                 | "shell"
+                | "add_mcp_server"
+                | "remove_mcp_server"
         );
         let target_argument = targetable_tool
             .then(|| call.arguments().get("project_id").cloned())
@@ -172,6 +174,8 @@ impl Runtime {
                 | "project.create_mission"
                 | "project.create_slice"
                 | "project.rename_seat"
+                | "add_mcp_server"
+                | "remove_mcp_server"
         ) {
             return dispatch_host_tool(self, execution_context, call, cancellation, native_search)
                 .await;

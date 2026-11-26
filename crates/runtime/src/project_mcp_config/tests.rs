@@ -3,6 +3,32 @@ use hull_core::ProjectId;
 use std::{fs, process::Command};
 
 #[test]
+fn updates_refuse_invalid_json_without_changing_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(".mcp.json");
+    fs::write(&path, b"{").unwrap();
+    let bound = crate::project_root::BoundProjectRoot::open(fs::canonicalize(directory.path()).unwrap()).unwrap();
+    let result = super::update_project_mcp_file(&bound, ProjectId::new(), "new", Some(serde_json::json!({"command":"server"})));
+    assert!(result.is_err());
+    assert_eq!(fs::read(path).unwrap(), b"{");
+}
+
+#[cfg(unix)]
+#[test]
+fn updates_do_not_follow_config_symlinks() {
+    let directory = tempfile::tempdir().unwrap();
+    let outside = directory.path().join("outside");
+    let project = directory.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(&outside, b"{}").unwrap();
+    std::os::unix::fs::symlink(&outside, project.join(".mcp.json")).unwrap();
+    let bound = crate::project_root::BoundProjectRoot::open(fs::canonicalize(project).unwrap()).unwrap();
+    let result = super::update_project_mcp_file(&bound, ProjectId::new(), "new", Some(serde_json::json!({"command":"server"})));
+    assert!(result.is_err());
+    assert_eq!(fs::read(outside).unwrap(), b"{}");
+}
+
+#[test]
 fn missing_project_mcp_config_is_an_empty_registration_set() {
     let directory = tempfile::tempdir().unwrap();
     let servers = load_project_mcp_servers(ProjectId::new(), directory.path())
