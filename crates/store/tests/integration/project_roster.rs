@@ -181,7 +181,11 @@ fn project_list_persists_roots_and_mutations() {
         .create_project(third, "Third", std::path::Path::new("/project"))
         .unwrap();
 
-    store.rename_project(first, "  Renamed  ").unwrap();
+    store.rename_project(first, "\n  Renamed  \t").unwrap();
+    assert!(matches!(
+        store.rename_project(first, "bad\nname"),
+        Err(StoreError::InvalidProjectName)
+    ));
     store.set_project_archived(second, true).unwrap();
 
     let page = store.list_projects(0, 2).unwrap();

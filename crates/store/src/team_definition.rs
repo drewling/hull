@@ -1,4 +1,4 @@
-use crate::team_composition::valid_team_text;
+use crate::valid_team_text;
 use crate::{
     MissionId, ProjectId, SeatId, SeatModelRoute, SliceId, Store, StoreError, Timestamp,
     normalize_project_name, parse_id, timestamp_text,
