@@ -41,7 +41,7 @@ fn validate_scheduled_history(
         };
         if occurrence.id == input.occurrence.id
             || occurrence.routine != input.occurrence.routine
-            || occurrence.routine_revision != input.expected_revision
+            || occurrence.routine_revision != input.occurrence.routine_revision
             || !nominal_key_precedes(key, anchor_key)
             || input.history[..index]
                 .iter()
@@ -127,10 +127,7 @@ pub(super) fn validate_scheduled_occurrence_input(
         OccurrenceKey::Scheduled(key) => key,
         OccurrenceKey::RunNow { .. } => return Err(StoreError::InvalidRoutine),
     };
-    if occurrence.routine_revision != input.expected_revision
-        || occurrence.run.is_some()
-        || input.history.len() > MAX_SCHEDULED_HISTORY_ROWS
-    {
+    if occurrence.run.is_some() || input.history.len() > MAX_SCHEDULED_HISTORY_ROWS {
         return Err(StoreError::InvalidRoutine);
     }
     match (&occurrence.timing, &occurrence.disposition) {
