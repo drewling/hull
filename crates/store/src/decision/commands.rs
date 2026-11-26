@@ -336,8 +336,6 @@ impl Store {
                     &transaction, self.hull_seat_id(), message, message_fingerprint,
                 )?;
             }
-            snapshot.request.state = DecisionState::Answered;
-            snapshot.request.current_hop = None;
             for hop in &mut snapshot.request.route {
                 if hop.state == DecisionHopState::Current {
                     hop.state = DecisionHopState::Answered;
@@ -345,19 +343,23 @@ impl Store {
                     hop.state = DecisionHopState::Superseded;
                 }
             }
-            snapshot.request.revision = next_revision;
             let scope = snapshot.request.scope;
             let option = snapshot.request.response_options.iter()
                 .find(|option| option.id == answer.selected_option)
                 .ok_or(StoreError::InvalidDecision)?;
-            save_snapshot(&transaction, &snapshot)?;
+            transaction.execute(
+                "UPDATE decisions SET state='answered', current_hop=NULL, current_holder_json='null',
+                 revision=?2, route_json=?3, answer_command_json=?4 WHERE decision_id=?1",
+                params![
+                    answer.decision.to_string(),
+                    i64::try_from(next_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    serde_json::to_string(&snapshot.request.route)?,
+                    serde_json::to_string(&input)?,
+                ],
+            )?;
             super::append_decision_activity(
                 &transaction, &snapshot, answer.actor,
                 super::DecisionActivity::Answered { label: &option.label, reason: answer.note.as_deref() },
-            )?;
-            transaction.execute(
-                "UPDATE decisions SET answer_command_json=?2 WHERE decision_id=?1",
-                params![answer.decision.to_string(), serde_json::to_string(&input)?],
             )?;
             if answer.actor == Actor::User && answer.origin == hull_core::AnswerOrigin::Manual {
                 let evidence_id = hull_core::EventId::new();
