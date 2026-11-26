@@ -108,7 +108,12 @@ impl super::RuntimeHostData {
             .spawn(async move { runtime.write_file_attachment(bytes).await })
             .await
             .map_err(|_| "Hull stopped before the file could be attached.".to_owned())?
-            .map_err(|_| "The file could not be attached.".to_owned())
+            .map_err(|error| match error {
+                hull_runtime::RuntimeError::FileTooLarge => {
+                    "File exceeds 5 MiB. Choose a smaller file.".to_owned()
+                }
+                _ => "The file could not be attached.".to_owned(),
+            })
     }
 
     pub(crate) async fn send_seat_message(
