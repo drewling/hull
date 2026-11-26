@@ -318,13 +318,19 @@ impl TranscriptView {
                     })
             });
         let old_count = self.rows.iter().filter(|row| row.run == run).count();
+        let mut replacement = self.prompt_rows(run);
         let old_blocks = self
             .rows
             .iter()
-            .filter(|row| row.run == run && matches!(row.kind, TranscriptRowKind::Block(_)))
+            .filter(|row| {
+                row.run == run
+                    && matches!(row.kind, TranscriptRowKind::Block(_))
+                    && !replacement
+                        .iter()
+                        .any(|prompt| prompt.message().id() == row.message().id())
+            })
             .cloned()
             .collect::<Vec<_>>();
-        let mut replacement = self.prompt_rows(run);
         replacement.extend(old_blocks);
         let new_count = replacement.len();
         self.rows.retain(|row| row.run != run);
@@ -583,22 +589,25 @@ impl TranscriptView {
         replace: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        if page.project != self.target.project
-            || page.run != requested_run
-            || !self
-                .loaded_runs
-                .iter()
-                .any(|loaded| loaded.metadata.run == page.run)
-        {
+        if page.project != self.target.project || page.run != requested_run {
             return false;
         }
         let run = page.run;
+        let Some(loaded) = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == run)
+        else {
+            return false;
+        };
         let next_cursor = page.next_cursor;
         let blocks: Vec<_> = page
             .blocks
             .into_iter()
             .filter(|block| {
-                block.message.role() != Role::System || block.message.covered_up_to().is_some()
+                (block.message.role() != Role::System || block.message.covered_up_to().is_some())
+                    // A committed copy can repeat the task prompt; keep its existing row and key.
+                    && !loaded.metadata.user_messages.iter().any(|prompt| prompt.id() == block.message.id())
             })
             .collect();
         let count = blocks.len();
