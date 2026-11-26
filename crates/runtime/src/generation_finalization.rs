@@ -1,13 +1,5 @@
 use crate::{Runtime, RuntimeError};
-use hull_core::{ArtifactRef, AttemptId, ProjectId, RunId, RunState, SeatId, TaskId};
-
-pub(super) struct TerminalStateInput {
-    pub(super) run: RunId,
-    pub(super) project: Option<ProjectId>,
-    pub(super) owner: SeatId,
-    pub(super) state: RunState,
-    pub(super) error: Option<String>,
-}
+use hull_core::{ArtifactRef, AttemptId, ProjectId, RunContext, RunId, RunState, SeatId, TaskId};
 
 const MAX_ATTEMPT_FAILURE_DETAIL_CHARS: usize = 1_024;
 
@@ -29,16 +21,21 @@ pub(super) fn provider_failure_detail(error: Option<&RuntimeError>) -> Option<St
 
 pub(super) async fn persist_terminal_state(
     runtime: &Runtime,
-    input: TerminalStateInput,
+    context: &RunContext,
+    state: RunState,
+    error: Option<String>,
 ) -> Option<RuntimeError> {
+    let run = context.run;
+    let owner = context.owner;
+    let project = context.project();
     let changes = runtime.inner.changes.clone();
     runtime
         .store_call(move |store| {
-            store.finish_run(input.run, input.state, input.owner, input.error.as_deref())?;
+            store.finish_run(run, state, owner, error.as_deref())?;
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
-                project: input.project,
-                owner: input.owner,
-                run: input.run,
+                project,
+                owner,
+                run,
                 state: None,
             })));
             Ok(())
