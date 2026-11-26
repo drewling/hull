@@ -6,7 +6,10 @@ use super::{
     RuntimeError, TokenUsage, ToolCall, ToolCallId, provider_error_class::provider_error_class,
 };
 use futures_util::StreamExt;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -24,6 +27,8 @@ pub(super) struct StreamPublication {
     pub(super) attempt: AttemptId,
     pub(super) context_usage: bool,
     pub(super) provisional_events: Option<mpsc::Sender<ProvisionalOutput>>,
+    snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
+    sequence: Arc<std::sync::atomic::AtomicU64>,
 }
 
 struct StartedToolCall {
@@ -95,17 +100,27 @@ impl Runtime {
         let request = ProviderRequest::new(route, messages, tools, max_output_tokens)
             .with_effort(effort)
             .with_images(images);
-        let provisional_events = self
+        let active = self
             .inner
             .active
             .lock()
             .ok()
-            .and_then(|runs| runs.get(&run)?.provisional_events.clone());
-        let publication = publish_provisional.then_some(StreamPublication {
+            .and_then(|runs| runs.get(&run).cloned());
+        let publication = publish_provisional.then(|| StreamPublication {
             run,
             attempt,
             context_usage: publish_context_usage,
-            provisional_events,
+            provisional_events: active
+                .as_ref()
+                .and_then(|run| run.provisional_events.clone()),
+            snapshot: active.as_ref().map_or_else(
+                || Arc::new(Mutex::new(None)),
+                |run| run.live_response.clone(),
+            ),
+            sequence: active.as_ref().map_or_else(
+                || Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                |run| run.output_sequence.clone(),
+            ),
         });
         self.collect_provider_stream(
             adapter,
@@ -124,6 +139,18 @@ impl Runtime {
         cancellation: &CancellationToken,
         output: ProvisionalOutput,
     ) {
+        {
+            let mut snapshot = publication
+                .snapshot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(snapshot) = snapshot.as_mut() {
+                snapshot.sequence = output.sequence;
+                if output.context_usage.is_some() {
+                    snapshot.context_usage = output.context_usage;
+                }
+            }
+        }
         if let Some(events) = &publication.provisional_events {
             tokio::select! {
                 biased;
@@ -139,11 +166,6 @@ impl Runtime {
         drop(self.inner.provisional.send(output));
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        clippy::too_many_arguments,
-        reason = "Provider events form one stream protocol state machine."
-    )]
     pub(super) async fn collect_provider_stream(
         &self,
         adapter: Arc<dyn Provider>,
@@ -153,6 +175,78 @@ impl Runtime {
         max_text_bytes: Option<usize>,
         reject_tools: bool,
     ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
+        let snapshot = publication.as_ref().map_or_else(
+            || Arc::new(Mutex::new(None)),
+            |value| value.snapshot.clone(),
+        );
+        let (run, attempt) = publication
+            .as_ref()
+            .map_or((RunId::new(), AttemptId::FIRST), |value| {
+                (value.run, value.attempt)
+            });
+        *snapshot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ProvisionalOutput {
+            run,
+            attempt,
+            sequence: publication.as_ref().map_or(0, |value| {
+                value.sequence.load(std::sync::atomic::Ordering::Relaxed)
+            }),
+            text: String::new(),
+            context_usage: None,
+        });
+        let is_published = publication.is_some();
+        let result = self
+            .collect_provider_stream_inner(
+                adapter,
+                request,
+                cancellation,
+                publication,
+                max_text_bytes,
+                reject_tools,
+                snapshot.clone(),
+            )
+            .await;
+        let text = is_published
+            .then(|| self.live_response(run))
+            .flatten()
+            .map_or_else(
+                || {
+                    snapshot
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .as_ref()
+                        .map_or_else(String::new, |value| value.text.clone())
+                },
+                |value| value.text,
+            );
+        match result {
+            Ok(mut turn) => {
+                turn.text = text;
+                Ok(turn)
+            }
+            Err((error, mut turn)) => {
+                turn.text = text;
+                Err((error, turn))
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "Provider events form one stream protocol state machine."
+    )]
+    async fn collect_provider_stream_inner(
+        &self,
+        adapter: Arc<dyn Provider>,
+        request: ProviderRequest,
+        cancellation: CancellationToken,
+        publication: Option<StreamPublication>,
+        max_text_bytes: Option<usize>,
+        reject_tools: bool,
+        snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
+    ) -> Result<ProviderTurn, (RuntimeError, Box<ProviderTurn>)> {
         let route_id = request.route().id.clone();
         let provider_id = request.route().provider.as_str().to_owned();
         let model = request.route().model.clone();
@@ -160,7 +254,10 @@ impl Runtime {
         if let Some(publication) = &publication
             && publication.context_usage
         {
-            sequence = 1;
+            sequence = publication
+                .sequence
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                + 1;
             self.publish_provisional(
                 publication,
                 &cancellation,
@@ -201,15 +298,34 @@ impl Runtime {
             };
             match next {
                 Some(Ok(ProviderEvent::TextDelta(delta))) => {
-                    sequence = sequence.saturating_add(1);
+                    sequence = publication
+                        .as_ref()
+                        .map_or(sequence.saturating_add(1), |value| {
+                            value
+                                .sequence
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                                + 1
+                        });
                     turn.activity_started |= !delta.is_empty();
-                    if max_text_bytes
-                        .is_some_and(|limit| delta.len() > limit.saturating_sub(turn.text.len()))
                     {
-                        cancellation.cancel();
-                        return Err((RuntimeError::ProviderOutputLimitExceeded, Box::new(turn)));
+                        let mut state = snapshot
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let Some(state) = state.as_mut() else {
+                            return Err((RuntimeError::StoreWorkerFailed, Box::new(turn)));
+                        };
+                        if max_text_bytes.is_some_and(|limit| {
+                            delta.len() > limit.saturating_sub(state.text.len())
+                        }) {
+                            cancellation.cancel();
+                            return Err((
+                                RuntimeError::ProviderOutputLimitExceeded,
+                                Box::new(turn),
+                            ));
+                        }
+                        state.text.push_str(&delta);
+                        state.sequence = sequence;
                     }
-                    turn.text.push_str(&delta);
                     if let Some(publication) = &publication {
                         self.publish_provisional(
                             publication,
@@ -387,7 +503,10 @@ impl Runtime {
             if let Some(publication) = &publication
                 && publication.context_usage
             {
-                sequence = sequence.saturating_add(1);
+                sequence = publication
+                    .sequence
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    + 1;
                 let context_usage = turn
                     .tokens
                     .filter(|usage| {

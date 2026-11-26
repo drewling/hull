@@ -385,6 +385,13 @@ pub(crate) struct RouteRegistry {
 }
 
 impl Runtime {
+    /// Returns the in-progress response for an active run, if one has started.
+    #[must_use]
+    pub fn live_response(&self, run: RunId) -> Option<ProvisionalOutput> {
+        let active = self.inner.active.lock().ok()?.get(&run).cloned()?;
+        active.live_response.lock().ok()?.clone()
+    }
+
     /// Prepares an authoritative, redacted activity watch before a generation is submitted.
     ///
     /// The subscription begins Pending. It reports Active only while an authorized tool
