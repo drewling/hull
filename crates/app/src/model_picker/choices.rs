@@ -32,7 +32,7 @@ pub(super) fn choices(
     let selected_discovered =
         selected.and_then(|selected| selected_discovered_identity(settings, selected));
     let route_display_names = route_display_names(settings);
-    let discovered = if include_catalog {
+    let (discovered, discovered_identities) = if include_catalog {
         discovered_choices(
             settings,
             discovered_models,
@@ -40,18 +40,8 @@ pub(super) fn choices(
             &route_display_names,
         )
     } else {
-        Vec::new()
+        (Vec::new(), HashSet::new())
     };
-    let discovered_identities = discovered
-        .iter()
-        .filter_map(|choice| match &choice.target {
-            Some(ModelChoiceTarget::Catalog {
-                source_route,
-                model,
-            }) => Some((source_route.as_str().to_owned(), model.clone())),
-            _ => None,
-        })
-        .collect();
     let mut choices = provider_choices(
         settings,
         (
@@ -348,7 +338,7 @@ fn discovered_choices(
     models: &[(hull_runtime::RouteId, String)],
     selected_discovered: Option<&ModelIdentity>,
     route_display_names: &HashMap<String, String>,
-) -> Vec<ModelPickerChoice> {
+) -> (Vec<ModelPickerChoice>, HashSet<ModelIdentity>) {
     let mut seen = HashSet::new();
     let mut choices = Vec::new();
     let mut previous_provider = None;
@@ -390,7 +380,7 @@ fn discovered_choices(
             ..Default::default()
         });
     }
-    choices
+    (choices, seen)
 }
 
 #[cfg(test)]
