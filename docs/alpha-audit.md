@@ -237,7 +237,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Verify native reduced-motion behavior at launch and window activation; transcript scrolling uses the shared timing set.
 
 **P3-31 File/upload entry in the composer**, medium, build, M
-- Remaining: Verify PNG/JPEG sending in Hull and seat chats against FigCraft and a real provider, including unsupported-file and provider errors. One shared composer attachment tray exists.
+- Remaining: Verify JPEG independently with a real provider, PNG/JPEG in seat chat, and attachment states against FigCraft, including draft restoration, unsupported-file and provider errors. A valid PNG received a correct real-provider answer in native scratch Hull chat; the following JPEG shared that conversation, so its image-specific acceptance is unproven. One shared composer attachment tray exists.
 
 **P3-34 Project results and evidence**: verify multiple named artifacts, conversation text, unsupported content, continuation and stale Retry in the native app against live FigCraft; preserve authorization and stale-response safety.
 
