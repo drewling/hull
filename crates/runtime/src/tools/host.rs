@@ -64,9 +64,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::ToolRegistration::project_create_mission(ProjectId::new())
             .schema()
             .clone(),
-        super::ToolRegistration::project_create_slice(ProjectId::new())
-            .schema()
-            .clone(),
+        super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
         schema(
             "project.create_pod",
