@@ -4,7 +4,7 @@ use crate::{
 };
 use hull_core::{
     ContentHash, DecisionId, MissionId, PodId, ProjectId, ProjectRelativePath, SeatId,
-    SeatModelRoute, SeatModelTarget, SliceId,
+    SeatModelRoute, SliceId,
 };
 use hull_store::{
     ProjectTeamDefinition, ProjectTeamMission, ProjectTeamPod, ProjectTeamSeat, ProjectTeamSlice,
@@ -171,10 +171,7 @@ impl TeamDefinitionFile {
                     id: seat.id,
                     name: seat.name.clone(),
                     role: seat.role.clone(),
-                    model_route: match &seat.model {
-                        SeatModelTarget::HostDefault => None,
-                        SeatModelTarget::Explicit(route) => Some(route.route_id.clone()),
-                    },
+                    model_route: seat.model.as_ref().map(|route| route.route_id.clone()),
                     pod_id: seat.pod,
                 })
                 .collect(),
@@ -215,12 +212,11 @@ impl TeamDefinitionFile {
             .seats
             .into_iter()
             .map(|seat| {
-                let model = match seat.model_route {
-                    Some(route_id) => SeatModelTarget::Explicit(
-                        SeatModelRoute::new(route_id).map_err(|_| "seat model route is invalid")?,
-                    ),
-                    None => SeatModelTarget::HostDefault,
-                };
+                let model = seat
+                    .model_route
+                    .map(SeatModelRoute::new)
+                    .transpose()
+                    .map_err(|_| "seat model route is invalid")?;
                 Ok(ProjectTeamSeat {
                     id: seat.id,
                     name: seat.name,

@@ -36,8 +36,7 @@ impl Runtime {
                 }
                 Err(error) => return Err(error.into()),
             };
-        let mut input = store_import_input(validated)?;
-        input.initial_model = self.initial_seat_model()?;
+        let input = store_import_input(validated)?;
         let project = input.project;
         let name = input.name.clone();
         let bound = std::sync::Arc::new(bound);

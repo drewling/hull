@@ -32,8 +32,7 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
 
     definition.name = "Edited project name".to_owned();
     definition.seats[0].name = "Edited seat name".to_owned();
-    definition.seats[0].model =
-        SeatModelTarget::Explicit(SeatModelRoute::new("route-b").expect("valid model route"));
+    definition.seats[0].model = Some(SeatModelRoute::new("route-b").expect("valid model route"));
     definition.missions[0].goal = Some("Edited goal".to_owned());
     assert_eq!(
         store
@@ -101,7 +100,7 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
         id: SeatId::new(),
         name: "Retained seat".to_owned(),
         role: "worker".to_owned(),
-        model: SeatModelTarget::HostDefault,
+        model: None,
         pod: None,
     };
     let mut expanded = definition.clone();
@@ -159,16 +158,14 @@ fn team_definition() -> ProjectTeamDefinition {
                 id: lead,
                 name: "Lead".to_owned(),
                 role: "lead".to_owned(),
-                model: SeatModelTarget::HostDefault,
+                model: None,
                 pod: None,
             },
             ProjectTeamSeat {
                 id: worker,
                 name: "Worker".to_owned(),
                 role: "implementer".to_owned(),
-                model: SeatModelTarget::Explicit(
-                    SeatModelRoute::new("route-a").expect("valid model route"),
-                ),
+                model: Some(SeatModelRoute::new("route-a").expect("valid model route")),
                 pod: Some(pod),
             },
         ],

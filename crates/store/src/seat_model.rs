@@ -1,6 +1,5 @@
 use super::{
-    ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget, Store, StoreError,
-    TransactionBehavior,
+    ProjectId, SeatId, SeatModelRoute, SeatModelSelection, Store, StoreError, TransactionBehavior,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -13,13 +12,13 @@ pub struct SeatModelAdmission {
     pub expected_revision: u64,
     pub route: SeatModelRoute,
     /// Saved intent that resolved to `route` in the same Runtime registry snapshot.
-    pub target: SeatModelTarget,
+    pub target: Option<SeatModelRoute>,
     /// False for a one-command route override. Overrides never consume a pending selection.
     pub apply_pending: bool,
 }
 
 impl Store {
-    /// Reads the durable model selection for a seat. An absent row means the host default is used.
+    /// Reads the durable model selection for a seat. An absent selection means unselected.
     ///
     /// # Errors
     /// Returns `SeatNotFound` when the project does not contain the requested seat, or a database
@@ -48,16 +47,12 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut selection = load_selection(&transaction, project, seat)?;
-            let implicit_current = selection.current == SeatModelTarget::HostDefault;
-            let implicit_pending = selection.pending.as_ref() == Some(&SeatModelTarget::HostDefault);
-            if implicit_current || implicit_pending {
-                let target = SeatModelTarget::Explicit(route.clone());
-                if implicit_current { selection.current = target.clone(); }
-                if implicit_pending { selection.pending = Some(target); }
+            if selection.current.is_none() && selection.pending.is_none() {
+                selection.current = Some(route.clone());
                 selection.revision = selection.revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
                 transaction.execute(
                     "UPDATE seats SET model_route_current_json=?3,model_route_pending_json=?4,model_route_revision=?5 WHERE project_id IS ?1 AND id=?2",
-                    params![project.map(|id| id.to_string()), seat.to_string(), serde_json::to_string(&selection.current)?, selection.pending.as_ref().map(serde_json::to_string).transpose()?, i64::try_from(selection.revision).map_err(|_| StoreError::MalformedRecord)?],
+                    params![project.map(|id| id.to_string()), seat.to_string(), selection.current.as_ref().map(serde_json::to_string).transpose()?, selection.pending.as_ref().map(serde_json::to_string).transpose()?, i64::try_from(selection.revision).map_err(|_| StoreError::MalformedRecord)?],
                 )?;
             }
             transaction.commit()?;
@@ -76,10 +71,10 @@ impl Store {
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
-        target: SeatModelTarget,
+        target: SeatModelRoute,
     ) -> Result<SeatModelSelection, StoreError> {
         let project = project.into();
-        validate_target(&target)?;
+        validate_route(&target)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -87,12 +82,12 @@ impl Store {
             if selection.revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            if selection.current == target {
+            if selection.current.as_ref() == Some(&target) {
                 selection.pending = None;
             } else if seat_has_active_work(&transaction, project, seat)? {
                 selection.pending = Some(target);
             } else {
-                selection.current = target;
+                selection.current = Some(target);
                 selection.pending = None;
             }
             selection.revision = selection
@@ -105,7 +100,7 @@ impl Store {
                 project,
                 seat,
                 selection.revision,
-                &selection.current,
+                selection.current.as_ref(),
                 selection.pending.as_ref(),
                 false,
             )?;
@@ -128,10 +123,10 @@ impl Store {
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
-        target: &SeatModelTarget,
+        target: &SeatModelRoute,
     ) -> Result<Option<SeatModelSelection>, StoreError> {
         let project = project.into();
-        validate_target(target)?;
+        validate_route(target)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -154,7 +149,7 @@ impl Store {
                 project,
                 seat,
                 selection.revision,
-                &selection.current,
+                selection.current.as_ref(),
                 selection.pending.as_ref(),
                 true,
             )?;
@@ -180,16 +175,17 @@ fn load_selection(
     let Some((current, pending, revision, outcome)) = row else {
         return Err(StoreError::SeatNotFound);
     };
-    let current: SeatModelTarget = current
-        .map(|json| serde_json::from_str(&json))
-        .transpose()?
-        .unwrap_or(SeatModelTarget::HostDefault);
-    let pending: Option<SeatModelTarget> = pending
+    let current: Option<SeatModelRoute> = current
         .map(|json| serde_json::from_str(&json))
         .transpose()?;
-    validate_target(&current)?;
-    if let Some(target) = pending.as_ref() {
-        validate_target(target)?;
+    let pending: Option<SeatModelRoute> = pending
+        .map(|json| serde_json::from_str(&json))
+        .transpose()?;
+    if let Some(route) = current.as_ref() {
+        validate_route(route)?;
+    }
+    if let Some(route) = pending.as_ref() {
+        validate_route(route)?;
     }
     Ok(SeatModelSelection {
         project,
@@ -223,23 +219,30 @@ pub(super) fn validate_and_apply_admission(
     if selection.pending_failed && selection.pending.is_some() {
         return Err(StoreError::RevisionConflict);
     }
-    let selected = selection.pending.as_ref().unwrap_or(&selection.current);
-    if selected != &admission.target {
-        return Err(StoreError::RevisionConflict);
-    }
-    if let SeatModelTarget::Explicit(route) = selected
-        && route != &admission.route
+    let selected = selection.pending.as_ref().or(selection.current.as_ref());
+    if selected != admission.target.as_ref()
+        || selected.is_some_and(|route| route != &admission.route)
     {
         return Err(StoreError::RevisionConflict);
     }
-    let Some(pending) = selection.pending else {
-        return Ok(());
+    let selected = match (selection.pending, selection.current) {
+        (Some(pending), _) => pending,
+        (None, None) => admission.route.clone(),
+        (None, Some(_)) => return Ok(()),
     };
     let revision = selection
         .revision
         .checked_add(1)
         .ok_or(StoreError::MalformedRecord)?;
-    persist_selection(transaction, project, seat, revision, &pending, None, false)?;
+    persist_selection(
+        transaction,
+        project,
+        seat,
+        revision,
+        Some(&selected),
+        None,
+        false,
+    )?;
     Ok(())
 }
 
@@ -247,13 +250,6 @@ fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
     SeatModelRoute::new(route.route_id.clone())
         .map(|_| ())
         .map_err(|_| StoreError::InvalidSeatModelRoute)
-}
-
-fn validate_target(target: &SeatModelTarget) -> Result<(), StoreError> {
-    if let SeatModelTarget::Explicit(route) = target {
-        validate_route(route)?;
-    }
-    Ok(())
 }
 
 pub(super) fn seat_has_active_work(
@@ -281,11 +277,11 @@ fn persist_selection(
     project: Option<ProjectId>,
     seat: SeatId,
     revision: u64,
-    current: &SeatModelTarget,
-    pending: Option<&SeatModelTarget>,
+    current: Option<&SeatModelRoute>,
+    pending: Option<&SeatModelRoute>,
     pending_failed: bool,
 ) -> Result<(), StoreError> {
-    let current_json = serde_json::to_string(current)?;
+    let current_json = current.map(serde_json::to_string).transpose()?;
     let pending_json = pending.map(serde_json::to_string).transpose()?;
     let outcome_text = pending_failed.then_some("failed");
     let changed = transaction.execute(

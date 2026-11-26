@@ -438,7 +438,6 @@ fn insert_definition_seat(
         .as_ref()
         .map(|route| {
             hull_core::SeatModelRoute::new(&route.route_id)
-                .map(hull_core::SeatModelTarget::Explicit)
                 .map_err(|_| StoreError::InvalidSeatModelRoute)
                 .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
         })

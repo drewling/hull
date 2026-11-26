@@ -584,20 +584,18 @@ impl Runtime {
         {
             return Ok(Err(WakeUnavailableReason::ProviderSettingsUnavailable));
         }
-        let selection = self
-            .load_pinned_seat_model(project, seat, &registry)
-            .await?;
+        let selection = self.load_seat_model(project, seat).await?;
         let (target, apply_pending) = crate::seat_model::admission_target(&selection);
-        let target = target.clone();
-        let route = match crate::seat_model::resolve_target_route(&registry, &target) {
+        let target = target.cloned();
+        let route = match crate::seat_model::resolve_target_route(&registry, target.as_ref()) {
             Ok(route) => route,
             Err(RuntimeError::SeatModelRouteUnavailable) => {
-                if apply_pending {
+                if apply_pending && let Some(target) = target.as_ref() {
                     self.fail_unavailable_pending_selection(
                         project,
                         seat,
                         selection.revision,
-                        &target,
+                        target,
                     )
                     .await?;
                 }
