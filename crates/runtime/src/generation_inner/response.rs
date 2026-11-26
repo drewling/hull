@@ -1,14 +1,13 @@
 use super::{ContentBlock, Message, MessageId, Role, Runtime, RuntimeError, hooks};
 use crate::provider_stream::ProviderTurn;
 use crate::turn_loop;
-use hull_core::{AttemptId, ProjectId, RunContext};
+use hull_core::{AttemptId, RunContext};
 use tokio_util::sync::CancellationToken;
 
 pub(super) struct ProviderResponseInput<'a> {
     pub(super) turn: ProviderTurn,
     pub(super) call_kind: turn_loop::CallKind,
     pub(super) completed_work_landing_turn: bool,
-    pub(super) scope_project: Option<ProjectId>,
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
     pub(super) cancellation: &'a CancellationToken,
@@ -43,7 +42,6 @@ pub(super) async fn run(
         turn,
         call_kind,
         completed_work_landing_turn,
-        scope_project,
         attempt,
         context,
         cancellation,
@@ -99,7 +97,7 @@ pub(super) async fn run(
 
     *final_text = turn.text;
     if call_kind == turn_loop::CallKind::ToolEnabled
-        && let Some(paths) = runtime.hook_paths_for_run(scope_project)
+        && let Some(paths) = runtime.hook_paths_for_run(context.project())
         && let Some(reason) = runtime
             .run_stop_hooks(
                 &paths,
