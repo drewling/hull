@@ -48,7 +48,6 @@ pub(super) fn occurrence_started(
         return Err(StoreError::InvalidTransition);
     }
     occurrence.run = Some(run);
-    occurrence.delivered_at.get_or_insert(at);
     occurrence.started_at.get_or_insert(at);
     occurrence.disposition = OccurrenceDisposition::Running;
     persist_occurrence_transition(transaction, &id, &occurrence)?;

@@ -29,7 +29,6 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
         wake: Some(WakeId::new()),
         run: None,
         created_at: scheduled_at,
-        delivered_at: None,
         started_at: None,
         finished_at: None,
         result: None,
@@ -127,7 +126,6 @@ fn scheduled_overlap_is_held_without_creating_a_second_task_or_wake() {
             wake: Some(WakeId::new()),
             run: None,
             created_at: scheduled_at,
-            delivered_at: None,
             started_at: None,
             finished_at: None,
             result: None,
@@ -193,7 +191,6 @@ fn interrupted_routine_run_survives_reopen_and_keeps_the_next_occurrence_held() 
         stored_run_now.disposition,
         OccurrenceDisposition::Interrupted
     );
-    assert!(stored_run_now.delivered_at.is_some());
     assert!(stored_run_now.started_at.is_some());
     assert!(stored_run_now.finished_at.is_none());
 
