@@ -53,9 +53,9 @@ pub use paths::{
 pub use project::{
     CreateMissionInput, CreatePodInput, CreateSeatInput, CreateSliceInput,
     MAX_SEAT_ROLE_PROMPT_BYTES, PodRecord, ProjectCreationOutcome, ProjectLeadDesignation,
-    ProjectLeadState, ProjectListItem, ProjectListPage, ProjectMission, ProjectMissionSnapshot,
-    ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage, ProjectSlice, RenamePodInput,
-    RenameSeatInput, SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput,
+    ProjectLeadProvision, ProjectLeadState, ProjectListItem, ProjectListPage, ProjectMission,
+    ProjectMissionSnapshot, ProjectRecord, ProjectRoster, ProjectSeatCursor, ProjectSeatPage,
+    ProjectSlice, RenamePodInput, RenameSeatInput, SEAT_ICON_NAMES, SeatRecord, SetSeatPodInput,
 };
 pub use routine_commands::{
     AdmitScheduledOccurrenceInput, CreateRoutineInput, DeleteOwnRoutineInput, DeleteRoutineInput,
