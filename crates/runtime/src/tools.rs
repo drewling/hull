@@ -16,6 +16,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 mod away_decision;
+pub(crate) mod code_mode;
 pub(crate) mod host;
 mod mcp;
 pub(crate) mod messaging;
@@ -174,6 +175,7 @@ pub struct ToolExecutionContext {
     pub(crate) runtime: crate::Runtime,
     pub(crate) project_root: Option<PathBuf>,
     pub(crate) tool_round: u64,
+    pub(crate) code_mode: Option<Arc<code_mode::CodeModeContext>>,
     pub run: RunContext,
     pub attempt: AttemptId,
     /// Persisted assistant proposal containing this tool call.
@@ -209,6 +211,15 @@ impl NativeSearchContext {
             provider_label,
             used: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    pub(crate) fn fresh(&self) -> Self {
+        Self {
+            provider: self.provider.clone(),
+            route: self.route.clone(),
+            provider_label: self.provider_label,
+            used: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     /// Stable attribution for the active provider's native search service.
