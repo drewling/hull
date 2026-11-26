@@ -421,10 +421,15 @@ fn failed_provider_wait(mut child: std::process::Child, reason: &str) -> ! {
     );
 }
 
-async fn create_due_routine(data: &Path, project: ProjectId, seat: SeatId) -> hull_core::RoutineId {
+async fn create_due_routine(
+    data: &Path,
+    project: ProjectId,
+    seat: SeatId,
+    instruction: &str,
+) -> hull_core::RoutineId {
     let runtime = open_test_runtime(data);
     let authored = runtime
-        .author_routine_input(project, "Complete the scheduled check".into())
+        .author_routine_input(project, instruction.into())
         .await
         .unwrap();
     let scheduled_at =
@@ -493,6 +498,120 @@ async fn run_due_routine(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn killed_routine_wake_reopens_interrupted() {
+    let root = TempDir::new().unwrap();
+    let data = root.path().join("data");
+    let home = root.path().join("home");
+    let project_root = root.path().join("project");
+    let (project, seat) = seed_workspace(&data, &home, &project_root).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    write_routes(&data, Some("route-b"), &endpoint);
+    let routine = create_due_routine(&data, project, seat, "Original routine").await;
+    let mut command = hull_command(&data, &home);
+    command
+        .args(["run", "--idle-after-seconds", "30"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = tokio::process::Command::from(command)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let (mut socket, _) =
+        tokio::time::timeout(std::time::Duration::from_secs(25), listener.accept())
+            .await
+            .expect("routine provider request")
+            .unwrap();
+    let mut byte = [0];
+    socket.read_exact(&mut byte).await.unwrap();
+    let connection = rusqlite::Connection::open(data.join("hull.sqlite")).unwrap();
+    let run: String = connection
+        .query_row(
+            "SELECT id FROM runs WHERE routine_id=?1 AND state='running'",
+            [routine.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    drop(connection);
+    child.kill().await.unwrap();
+    child.wait().await.unwrap();
+    drop(socket);
+
+    let runtime = open_test_runtime(&data);
+    let run = hull_core::RunId::from_uuid(uuid::Uuid::parse_str(&run).unwrap());
+    let record = runtime
+        .run_record(Some(project), run)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, hull_core::RunState::Interrupted);
+    let sentinel_seat = SeatId::new();
+    runtime
+        .create_seat(project, sentinel_seat, "Sentinel".into(), "worker".into())
+        .await
+        .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let sentinel = create_due_routine(&data, project, sentinel_seat, "Sentinel routine").await;
+
+    let mut command = hull_command(&data, &home);
+    command
+        .args(["run", "--idle-after-seconds", "30"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut restarted = tokio::process::Command::from(command)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let (mut sentinel_socket, _) =
+        tokio::time::timeout(std::time::Duration::from_secs(25), listener.accept())
+            .await
+            .expect("restarted scheduler must dispatch the sentinel")
+            .unwrap();
+    let mut headers = Vec::new();
+    while !headers.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        sentinel_socket.read_exact(&mut byte).await.unwrap();
+        headers.push(byte[0]);
+    }
+    let size = String::from_utf8_lossy(&headers)
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap();
+    let mut body = vec![0; size];
+    sentinel_socket.read_exact(&mut body).await.unwrap();
+    let body = String::from_utf8(body).unwrap();
+    assert!(
+        body.contains("Sentinel routine"),
+        "unexpected first request: {body}"
+    );
+    assert!(!body.contains("Original routine"));
+    let connection = rusqlite::Connection::open(data.join("hull.sqlite")).unwrap();
+    let active_routine: String = connection
+        .query_row(
+            "SELECT routine_id FROM runs WHERE state='running'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(active_routine, sentinel.to_string());
+    drop(connection);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(2), listener.accept())
+            .await
+            .is_err(),
+        "the killed routine must not replay after scheduler readiness"
+    );
+    restarted.kill().await.unwrap();
+    restarted.wait().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn due_one_off_routine_runs_after_restart_on_the_pinned_route() {
     let root = TempDir::new().unwrap();
     let data = root.path().join("data");
@@ -501,6 +620,6 @@ async fn due_one_off_routine_runs_after_restart_on_the_pinned_route() {
     let mut provider = local_provider().await;
     let (project, seat) = seed_workspace(&data, &home, &project_root).await;
     pin_route_b_then_change_default(&data, &home, seat, &provider);
-    let routine = create_due_routine(&data, project, seat).await;
+    let routine = create_due_routine(&data, project, seat, "Complete the scheduled check").await;
     run_due_routine(&data, &home, &mut provider, project, routine).await;
 }
