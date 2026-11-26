@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use hull_runtime::{
-    ProviderConnectionError, ProviderRouteAddOutcome, ProviderRouteDraftHandle,
-    ProviderRoutePreviewOutcome, ProviderRouteSetupInput, ProviderRouteSnapshot,
+    ProviderConnectionError, ProviderRouteDraftHandle, ProviderRoutePreviewOutcome,
+    ProviderRouteSetupInput, ProviderRouteSnapshot,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -98,7 +98,7 @@ impl RuntimeHostData {
         &self,
         draft: ProviderRouteDraftHandle,
         selected_model_id: String,
-    ) -> Result<ProviderRouteAddOutcome, ProviderConnectionError> {
+    ) -> Result<ProviderRouteSnapshot, ProviderConnectionError> {
         let data_dir = provider_data_dir(self)?;
         let guard = self
             .tracker

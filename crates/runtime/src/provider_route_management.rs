@@ -87,16 +87,6 @@ pub enum ProviderRoutePreviewOutcome {
 }
 
 /// Result of explicitly adding a route.
-#[derive(Debug)]
-pub enum ProviderRouteAddOutcome {
-    Added {
-        snapshot: ProviderRouteSnapshot,
-    },
-    Stale {
-        current_revision: Option<SourceRevision>,
-    },
-}
-
 /// Safe host provider route listing and its exact source revision.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderRouteSnapshot {
@@ -325,7 +315,7 @@ impl Runtime {
         data_dir: &Path,
         draft: &ProviderRouteDraftHandle,
         selected_model_id: &str,
-    ) -> Result<ProviderRouteAddOutcome, HostProviderConfigError> {
+    ) -> Result<ProviderRouteSnapshot, HostProviderConfigError> {
         let _operation = self
             .begin_public_operation()
             .map_err(HostProviderConfigError::Runtime)?;
@@ -337,12 +327,10 @@ impl Runtime {
             .provider_config_writes
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
-        let Some((_file, document, revision)) = read_host_provider_route_document(data_dir)? else {
-            return Ok(ProviderRouteAddOutcome::Stale {
-                current_revision: None,
-            });
+        let Some((_file, document, _)) = read_host_provider_route_document(data_dir)? else {
+            return Err(HostProviderConfigError::Invalid);
         };
-        self.apply_provider_route_add(data_dir, draft, selected_model_id, (document, revision))
+        self.apply_provider_route_add(data_dir, draft, selected_model_id, document)
     }
 
     fn apply_provider_route_add(
@@ -350,9 +338,8 @@ impl Runtime {
         data_dir: &Path,
         draft: &ProviderRouteDraftHandle,
         selected_model_id: &str,
-        document_and_revision: (serde_json::Value, SourceRevision),
-    ) -> Result<ProviderRouteAddOutcome, HostProviderConfigError> {
-        let (document, revision) = document_and_revision;
+        document: serde_json::Value,
+    ) -> Result<ProviderRouteSnapshot, HostProviderConfigError> {
         let previously_saved = document
             .get("routes")
             .and_then(serde_json::Value::as_array)
@@ -367,24 +354,6 @@ impl Runtime {
         } else {
             persist_route_add_credential(prepared.credential_ref.as_ref(), draft.api_key.as_ref())?
         };
-        let Some((_file, _document, current_revision)) =
-            read_host_provider_route_document(data_dir)?
-        else {
-            if !previously_saved {
-                clear_route_add_credential(credentials);
-            }
-            return Ok(ProviderRouteAddOutcome::Stale {
-                current_revision: None,
-            });
-        };
-        if revision != current_revision {
-            if !previously_saved {
-                clear_route_add_credential(credentials);
-            }
-            return Ok(ProviderRouteAddOutcome::Stale {
-                current_revision: Some(current_revision),
-            });
-        }
         let path = crate::host_provider_routes_path(data_dir);
         if let Err(error) =
             crate::host_config::write_route_config_atomically(&path, &prepared.bytes)
@@ -398,7 +367,7 @@ impl Runtime {
         let (file, revision) =
             read_host_provider_route_file(data_dir)?.ok_or(HostProviderConfigError::Invalid)?;
         let snapshot = snapshot_from_file(file, Some(revision))?;
-        Ok(ProviderRouteAddOutcome::Added { snapshot })
+        Ok(snapshot)
     }
 }
 
