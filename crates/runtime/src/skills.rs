@@ -295,11 +295,9 @@ impl SkillRegistry {
             .cloned()
             .ok_or(SkillLoadError::NotFound)?;
         if metadata.scope == SkillScope::BuiltIn {
-            let body = BUILTIN_SKILLS
-                .iter()
-                .find(|(name, _, _)| *name == metadata.name)
-                .map(|(_, _, body)| (*body).to_owned())
-                .ok_or(SkillLoadError::Changed)?;
+            let body = builtin_skill_body(&metadata.name)
+                .ok_or(SkillLoadError::Changed)?
+                .to_owned();
             return Ok(LoadedSkill { metadata, body });
         }
         let skills_root = metadata
