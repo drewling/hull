@@ -312,6 +312,21 @@ async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext)
         })
         .await;
     assert_status(window, "No commands or skills match ‘definitely-no-match’");
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.contains("No commands or skills match")))
+        );
+        assert_eq!(
+            view.read(cx).editor.read(cx).value(),
+            "/definitely-no-match"
+        );
+    });
     drop(view);
     drop(data);
     shutdown_test_host(&mut host);
@@ -346,6 +361,31 @@ async fn builtin_hull_skill_shortcut_appears_in_suggestions(cx: &mut gpui::TestA
     drop(view);
     drop(data);
     shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn enter_inserts_the_initial_suggestion_without_sending(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let host = ScriptedHost::new();
+    let mut admitted = host.runtime.subscribe_run_admitted();
+    let (view, window) = mount_chat(cx, &host.data);
+    window.simulate_input("/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    assert_selected_command_visible(window, &view, None);
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/hull-team ");
+        assert!(view.transcript.read(cx).is_empty_hull_chat());
+        assert!(!view.composer_sending);
+    });
+    assert!(matches!(
+        admitted.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    host.shutdown();
 }
 
 #[gpui::test]

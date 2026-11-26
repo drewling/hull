@@ -126,6 +126,11 @@ impl SeatView {
                 )
             }
             Ok(registry) => {
+                let indices = command_suggestion_indices(registry, &query);
+                let selected = self
+                    .command_selected_index
+                    .filter(|index| indices.contains(index))
+                    .or_else(|| indices.first().copied());
                 let mut found = false;
                 for source in COMMAND_SOURCES {
                     let mut heading = false;
@@ -153,7 +158,7 @@ impl SeatView {
                         panel = panel.child(Self::render_command_entry(
                             index,
                             entry,
-                            self.command_selected_index == Some(index),
+                            selected == Some(index),
                             cx,
                         ));
                     }
@@ -296,11 +301,16 @@ impl SeatView {
             .map_or_else(Vec::new, |registry| {
                 command_suggestion_indices(registry, &query)
             });
-        if indices.is_empty() {
-            return false;
-        }
         match action {
-            CommandSuggestionKeyAction::MoveUp | CommandSuggestionKeyAction::MoveDown => {
+            CommandSuggestionKeyAction::Escape => {
+                self.command_dismissed = Some(text);
+                self.command_selected_index = None;
+                cx.notify();
+                true
+            }
+            CommandSuggestionKeyAction::MoveUp | CommandSuggestionKeyAction::MoveDown
+                if !indices.is_empty() =>
+            {
                 self.step_command_selection(
                     matches!(action, CommandSuggestionKeyAction::MoveDown),
                     &query,
@@ -308,19 +318,14 @@ impl SeatView {
                 );
                 true
             }
-            CommandSuggestionKeyAction::Escape => {
-                self.command_dismissed = Some(text);
-                self.command_selected_index = None;
-                cx.notify();
-                true
-            }
-            CommandSuggestionKeyAction::Enter { secondary, shift } => {
+            CommandSuggestionKeyAction::Enter { secondary, shift } if !indices.is_empty() => {
                 if secondary || shift {
                     return false;
                 }
                 let Some(selected) = self
                     .command_selected_index
                     .filter(|selected| indices.contains(selected))
+                    .or_else(|| indices.first().copied())
                 else {
                     return false;
                 };
@@ -336,6 +341,7 @@ impl SeatView {
                 self.select_command_suggestion(&format!("/{name} "), window, cx);
                 true
             }
+            _ => false,
         }
     }
 
@@ -346,7 +352,8 @@ impl SeatView {
         let indices = command_suggestion_indices(registry, query);
         let current = self
             .command_selected_index
-            .and_then(|selected| indices.iter().position(|index| *index == selected));
+            .and_then(|selected| indices.iter().position(|index| *index == selected))
+            .or_else(|| (!indices.is_empty()).then_some(0));
         let Some(position) = crate::list_nav::step_wrapping(current, indices.len(), forward) else {
             return;
         };
