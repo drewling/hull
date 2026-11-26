@@ -3,14 +3,23 @@ use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
-    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, INBOX_ANSWER_INPUT_SIZE,
-    INBOX_LOAD_RETRY_BUTTON_WIDTH, INBOX_REFRESH_RETRY_BUTTON_WIDTH, INBOX_RETRY_BUTTON_WIDTH,
-    INBOX_RETRY_STATUS_GAP, LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
+    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, INBOX_ANSWER_INPUT_SIZE, INBOX_CHOICE_HEIGHT,
+    INBOX_DETAIL_RADIUS, INBOX_DETAIL_WIDTH, INBOX_LOAD_RETRY_BUTTON_WIDTH, INBOX_QUESTION_SIZE,
+    INBOX_REFRESH_RETRY_BUTTON_WIDTH, INBOX_RETRY_BUTTON_WIDTH, INBOX_RETRY_STATUS_GAP, LABEL_SIZE,
+    STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::IconName;
 
 mod list;
+
+fn requester_icon(seat: SeatId, cx: &gpui::App) -> impl IntoElement {
+    let (path, tone) = crate::seat_symbol::seat_symbol(seat);
+    gpui::svg()
+        .path(path)
+        .size(px(ICON_SIZE))
+        .text_color(crate::seat_symbol::seat_tone(&cx.hull_theme(), tone))
+}
 
 impl DecisionsView {
     pub(super) fn render_inline_answer(
@@ -120,11 +129,18 @@ impl DecisionsView {
         let mut content = div()
             .id("inbox-detail-content")
             .w_full()
-            .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-            .px(px(spacing::LG))
+            .max_w(px(INBOX_DETAIL_WIDTH))
+            .p(px(spacing::MD))
+            .when(self.state.selected().is_some(), |content| {
+                content
+                    .bg(theme.raised)
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(px(INBOX_DETAIL_RADIUS))
+            })
             .flex()
             .flex_col()
-            .gap(px(spacing::SM))
+            .gap(px(spacing::XS))
             .when_some(detail_hint, |content, message| {
                 content.flex_1().min_h_0().justify_center().child(
                     div()
@@ -150,19 +166,22 @@ impl DecisionsView {
             );
         }
         content = self.render_detail_status(content, cx);
+        if self.answer_entry_visible() {
+            content = content.child(self.render_answer_footer(cx));
+        }
         let body = div()
             .id("decision-detail-scroll")
             .min_h_0()
             .min_w_0()
             .flex_1()
             .overflow_y_scroll()
-            .py(px(spacing::LG))
-            .pb(px(spacing::LG))
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
             .flex()
             .flex_col()
             .items_center()
             .child(content);
-        let detail = div()
+        div()
             .id("decision-detail")
             .track_focus(&self.detail_focus_handle)
             .tab_stop(false)
@@ -172,18 +191,11 @@ impl DecisionsView {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(body);
-        let can_answer = self.state.can_answer();
-        if self.answer_entry_visible() {
-            let detail = detail.child(self.render_answer_footer(cx));
-            if can_answer {
-                detail.children(self.render_triage_retry(cx))
-            } else {
-                detail
-            }
-        } else {
-            detail
-        }
+            .child(body)
+            .when(
+                self.answer_entry_visible() && self.state.can_answer(),
+                |detail| detail.children(self.render_triage_retry(cx)),
+            )
     }
 
     fn answer_entry_visible(&self) -> bool {
@@ -224,11 +236,54 @@ impl DecisionsView {
         } else {
             format!("Blocks {} tasks", request.blocked.items.len())
         };
+        let project_id = request.scope.project();
+        let requester_id = request.origin.requester;
+        let requester_available = project_id.map_or_else(
+            || requester_id == self.data.hull_seat_id(),
+            |project| self.state.seat_names.contains_key(&(project, requester_id)),
+        );
+        if !self.inline {
+            let source = div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .text_size(px(META_SIZE))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(requester_icon(requester_id, cx))
+                .child(format!("{requester} · {project}"));
+            content = if requester_available {
+                content.child(
+                    div().flex().child(
+                        inbox_button_tooltip(
+                            Button::new("open-requesting-seat")
+                                .accessibility_label(format!("Open {requester}"))
+                                .h(px(ICON_SIZE))
+                                .px_0()
+                                .ghost()
+                                .child(source),
+                            format!("Open {requester}"),
+                        )
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(OpenRequestingSeat {
+                                project: project_id,
+                                seat: requester_id,
+                            });
+                        })),
+                    ),
+                )
+            } else {
+                content.child(source)
+            };
+        }
         content = content
             .child(
                 div()
                     .w_full()
-                    .text_size(px(TITLE_SIZE))
+                    .text_size(px(if self.inline {
+                        TITLE_SIZE
+                    } else {
+                        INBOX_QUESTION_SIZE
+                    }))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(request.question.clone()),
             )
@@ -237,34 +292,12 @@ impl DecisionsView {
                     .w_full()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(format!("{requester} · {project} · {blocking}")),
+                    .child(if self.inline {
+                        format!("{requester} · {project} · {blocking}")
+                    } else {
+                        blocking
+                    }),
             );
-        let project_id = request.scope.project();
-        let requester_id = request.origin.requester;
-        let requester_available = project_id.map_or_else(
-            || requester_id == self.data.hull_seat_id(),
-            |project| self.state.seat_names.contains_key(&(project, requester_id)),
-        );
-        if !self.inline && requester_available {
-            content = content.child(
-                div().flex().items_start().child(
-                    inbox_button_tooltip(
-                        Button::new("open-requesting-seat")
-                            .label("Open seat")
-                            .accessibility_label(format!("Open {requester}"))
-                            .small()
-                            .outline(),
-                        format!("Open {requester}"),
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(OpenRequestingSeat {
-                            project: project_id,
-                            seat: requester_id,
-                        });
-                    })),
-                ),
-            );
-        }
         if !request.blocked.summary.trim().is_empty() {
             content = content.child(
                 div()
@@ -443,7 +476,7 @@ impl DecisionsView {
                     .mb(px(spacing::XS))
                     .text_size(px(META_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text_muted)
+                    .text_color(theme.text)
                     .child("Or add your own"),
             );
         }
@@ -535,7 +568,7 @@ impl DecisionsView {
                     .mb(px(spacing::XS))
                     .text_size(px(META_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text_muted)
+                    .text_color(theme.text)
                     .child("Choose an answer"),
             )
             .child(
@@ -602,10 +635,16 @@ impl DecisionsView {
             .radio(checked)
             .keyboard_focused(keyboard_focused)
             .accessibility_label(accessibility_label)
-            .min_h(px(CONTROL_HEIGHT))
+            .min_h(px(INBOX_CHOICE_HEIGHT))
+            .px(px(spacing::MD))
             .py(px(spacing::XS))
+            .bg(if checked {
+                cx.hull_theme().selected
+            } else {
+                cx.hull_theme().surface
+            })
             .flex()
-            .items_start()
+            .items_center()
             .gap(px(spacing::SM))
             .child(answer_choice_indicator(checked, cx))
             .child(div().flex_1().min_w_0().child(label));
@@ -663,7 +702,7 @@ impl DecisionsView {
             .w_full()
             .max_w(px(CHAT_COLUMN_MAX_WIDTH))
             .mx_auto()
-            .px(px(spacing::LG))
+            .when(self.inline, |footer| footer.px(px(spacing::LG)))
             .py_2()
             .flex()
             .items_center()
@@ -677,7 +716,8 @@ impl DecisionsView {
                         .w(px(INBOX_RETRY_BUTTON_WIDTH))
                         .h(px(CONTROL_HEIGHT))
                         .rounded(px(CONTROL_RADIUS))
-                        .primary()
+                        .when(answer_disabled, |button| button.outline())
+                        .when(!answer_disabled, |button| button.primary())
                         .disabled(answer_disabled)
                         .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
                 ),
@@ -685,9 +725,12 @@ impl DecisionsView {
         div()
             .w_full()
             .flex_shrink_0()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.raised)
+            .when(self.inline, |footer| {
+                footer
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .bg(theme.raised)
+            })
             .child(footer_content)
     }
 
@@ -856,7 +899,11 @@ fn answer_choice_indicator(checked: bool, cx: &mut Context<DecisionsView>) -> gp
         .justify_center()
         .rounded_full()
         .border_1()
-        .border_color(if checked { theme.accent } else { theme.border })
+        .border_color(if checked {
+            theme.accent
+        } else {
+            theme.border_strong
+        })
         .when(checked, |ring| {
             ring.child(
                 div()
