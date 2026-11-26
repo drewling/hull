@@ -110,7 +110,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 93;
+pub const CURRENT_SCHEMA_VERSION: i64 = 94;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -165,6 +165,8 @@ pub enum StoreError {
     ProjectArchived,
     #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
     InvalidSeatRole,
+    #[error("seat icon or role instructions are invalid")]
+    InvalidSeatIdentity,
     #[error("seat name must be non-empty and contain no control characters")]
     InvalidSeatName,
     #[error("seat does not belong to the requested project")]

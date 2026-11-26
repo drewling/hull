@@ -295,7 +295,7 @@ async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::Tes
             view.state
                 .seat_names
                 .get(&(project, row.request.origin.requester))
-                .map(String::as_str),
+                .map(|(name, _)| name.as_str()),
             Some("Requester")
         );
         assert!(view.state.answer_confirmation.is_none());
