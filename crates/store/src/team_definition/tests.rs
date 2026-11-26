@@ -7,6 +7,20 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
     let project_root = tempfile::tempdir().expect("project folder");
     let store = Store::open(data.path().join("store.sqlite")).expect("open Store");
     let mut definition = team_definition();
+    definition.missions[0].slices.push(ProjectTeamSlice {
+        id: SliceId::new(),
+        name: "Second slice".into(),
+    });
+    definition.missions.push(ProjectTeamMission {
+        id: MissionId::new(),
+        name: "Second mission".into(),
+        goal: None,
+        done_condition: None,
+        slices: vec![ProjectTeamSlice {
+            id: SliceId::new(),
+            name: "Second mission slice".into(),
+        }],
+    });
     assert_eq!(
         store
             .sync_project_team_definition(project_root.path(), &definition)
@@ -34,6 +48,7 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
     definition.seats[0].name = "Edited seat name".to_owned();
     definition.seats[0].model = Some(SeatModelRoute::new("route-b").expect("valid model route"));
     definition.missions[0].goal = Some("Edited goal".to_owned());
+    definition.missions[0].slices[1].name = "Edited slice name".into();
     assert_eq!(
         store
             .sync_project_team_definition(project_root.path(), &definition)
@@ -287,6 +302,7 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
     other.id = MissionId::new();
     other.name = "Other mission".into();
     other.slices.push(slice);
+    moved.missions[0].goal = Some("Must roll back".into());
     moved.missions.push(other);
     assert!(matches!(
         store.sync_project_team_definition(project_root.path(), &moved),
