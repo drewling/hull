@@ -52,9 +52,7 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
         super::ToolRegistration::project_glob(ProjectId::new(), std::path::Path::new("."))
             .schema()
             .clone(),
-        super::ToolRegistration::project_create_seat(ProjectId::new())
-            .schema()
-            .clone(),
+        super::project::create_seat_schema(),
         super::project::create_mission_schema(),
         super::project::create_slice_schema(),
         super::project::rename_seat_schema(),
