@@ -1,6 +1,6 @@
 use hull_core::{
     ContentBlock, ExecutionState, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId,
-    SeatModelRoute, SeatModelTarget, TaskId, TodoItem, TodoItemId, TodoStatus,
+    SeatModelRoute, TaskId, TodoItem, TodoItemId, TodoStatus,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -129,12 +129,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
         .await
         .unwrap();
     runtime
-        .request_seat_model_change(
-            project,
-            seat,
-            0,
-            SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap()),
-        )
+        .request_seat_model_change(project, seat, 0, SeatModelRoute::new("route-b").unwrap())
         .await
         .unwrap();
     let original_run = RunId::new();

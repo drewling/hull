@@ -1,6 +1,5 @@
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute,
-    SeatModelTarget, TaskId,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -1393,7 +1392,7 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
         .unwrap();
     assert_eq!(
         selection.current,
-        SeatModelTarget::Explicit(SeatModelRoute::new("seat-route").unwrap())
+        Some(SeatModelRoute::new("seat-route").unwrap())
     );
     assert_eq!(selection.pending, None);
 }
@@ -1656,9 +1655,7 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
             target,
             recipient,
             revision,
-            hull_core::SeatModelTarget::Explicit(
-                hull_core::SeatModelRoute::new(reply_route.as_str()).unwrap(),
-            ),
+            hull_core::SeatModelRoute::new(reply_route.as_str()).unwrap(),
         )
         .await
         .unwrap();

@@ -1,6 +1,6 @@
 use hull_core::{
     CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role,
-    RunId, SeatId, SeatModelRoute, SeatModelTarget, SourceRevision,
+    RunId, SeatId, SeatModelRoute, SourceRevision,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -900,7 +900,7 @@ async fn garden_with_project(
             project,
             lead,
             revision,
-            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route").unwrap()),
+            SeatModelRoute::new("lead-route").unwrap(),
         )
         .await
         .unwrap();
@@ -1248,7 +1248,7 @@ async fn add_routed_worker(garden: &Garden, worker: SeatId) -> hull_core::TaskId
             garden.project,
             worker,
             revision,
-            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route").unwrap()),
+            SeatModelRoute::new("lead-route").unwrap(),
         )
         .await
         .unwrap();
@@ -2034,7 +2034,7 @@ async fn prepare_scoped_recipients(
             garden.project,
             worker,
             revision,
-            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route").unwrap()),
+            SeatModelRoute::new("lead-route").unwrap(),
         )
         .await
         .unwrap();
@@ -2370,12 +2370,7 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
             .selection
             .revision;
         runtime
-            .request_seat_model_change(
-                project,
-                seat,
-                revision,
-                SeatModelTarget::Explicit(SeatModelRoute::new(route).unwrap()),
-            )
+            .request_seat_model_change(project, seat, revision, SeatModelRoute::new(route).unwrap())
             .await
             .unwrap();
     }

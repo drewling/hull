@@ -1318,9 +1318,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
             project,
             seat,
             revision,
-            hull_core::SeatModelTarget::Explicit(
-                hull_core::SeatModelRoute::new(route.as_str()).unwrap(),
-            ),
+            hull_core::SeatModelRoute::new(route.as_str()).unwrap(),
         )
         .await
         .unwrap();
