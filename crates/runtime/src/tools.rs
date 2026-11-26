@@ -213,15 +213,6 @@ impl NativeSearchContext {
         })
     }
 
-    pub(crate) fn fresh(&self) -> Self {
-        Self {
-            provider: self.provider.clone(),
-            route: self.route.clone(),
-            provider_label: self.provider_label,
-            used: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
     /// Stable attribution for the active provider's native search service.
     #[must_use]
     pub const fn provider_label(&self) -> &'static str {
