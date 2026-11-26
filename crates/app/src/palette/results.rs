@@ -2,7 +2,7 @@ use crate::view_model::SeatRoster;
 use crate::view_model::app_seat_status_for_view;
 use hull_core::SeatView;
 use hull_runtime::commands::{CommandDiagnostic, CommandDiagnosticKind};
-use std::{collections::HashMap, ops::Range};
+use std::collections::HashMap;
 
 use crate::keymap::{self, ActionId, KeymapState};
 
@@ -78,9 +78,7 @@ pub(crate) fn apply_keymap_shortcuts(results: &mut [PaletteResult], keymap: &Key
             PaletteCommandId::OpenProjectSwitcher => Some(ActionId::SwitchProject),
             PaletteCommandId::OpenProject => Some(ActionId::OpenProjectFolder),
             PaletteCommandId::OpenInbox => Some(ActionId::OpenInbox),
-            PaletteCommandId::OpenSettings | PaletteCommandId::OpenShortcuts => {
-                Some(ActionId::OpenSettings)
-            }
+            PaletteCommandId::OpenSettings => Some(ActionId::OpenSettings),
             PaletteCommandId::NewWork => Some(ActionId::NewWork),
             _ => None,
         };
@@ -507,7 +505,7 @@ fn settings_palette_actions() -> [PaletteResult; 2] {
             "Open shortcuts".to_owned(),
             "View and change keyboard shortcuts".to_owned(),
             &["shortcuts", "keymap", "settings"],
-            keymap::chord(ActionId::OpenSettings).map(str::to_owned),
+            None,
             Availability::Available,
         ),
     ]
@@ -652,52 +650,6 @@ pub fn rank_results(items: &[PaletteResult], query: &str) -> Vec<PaletteResult> 
         },
     );
     scored.into_iter().map(|(_, _, _, result)| result).collect()
-}
-
-pub fn label_match_ranges(label: &str, query: &str) -> Vec<Range<usize>> {
-    let normalized_label = label
-        .char_indices()
-        .flat_map(|(start, character)| {
-            let source_range = start..start + character.len_utf8();
-            character
-                .to_lowercase()
-                .map(move |lowercase| (lowercase, source_range.clone()))
-        })
-        .collect::<Vec<_>>();
-    let mut ranges = query
-        .split_whitespace()
-        .filter_map(|word| {
-            let normalized_word = word.to_lowercase().chars().collect::<Vec<_>>();
-            if normalized_word.is_empty() {
-                return None;
-            }
-            normalized_label
-                .windows(normalized_word.len())
-                .position(|window| {
-                    window
-                        .iter()
-                        .map(|(character, _)| *character)
-                        .eq(normalized_word.iter().copied())
-                })
-                .map(|start| {
-                    normalized_label[start].1.start
-                        ..normalized_label[start + normalized_word.len() - 1].1.end
-                })
-        })
-        .collect::<Vec<_>>();
-    ranges.sort_by_key(|range| range.start);
-
-    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
-    for range in ranges {
-        if let Some(previous) = merged.last_mut()
-            && range.start <= previous.end
-        {
-            previous.end = previous.end.max(range.end);
-        } else {
-            merged.push(range);
-        }
-    }
-    merged
 }
 
 pub(super) fn visible_results(
