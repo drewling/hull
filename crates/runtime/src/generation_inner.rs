@@ -511,7 +511,7 @@ impl Runtime {
                         }
                     }
                     let refresh_tools = turn.tool_calls.iter().any(|call| {
-                        matches!(call.name(), "add_mcp_server" | "remove_mcp_server")
+                        matches!(call.name(), "add_mcp_server" | "remove_mcp_server" | "code_mode")
                     });
                     let should_stop_generation = tool_turn::run(
                         self,

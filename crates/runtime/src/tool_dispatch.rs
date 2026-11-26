@@ -106,7 +106,7 @@ impl Runtime {
                 );
             }
         }
-        if matches!(call.name(), "todo" | "github_skill_install") {
+        if matches!(call.name(), "todo" | "github_skill_install" | "code_mode") {
             return dispatch_host_tool(self, execution_context, call, cancellation, native_search)
                 .await;
         }

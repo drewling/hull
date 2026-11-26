@@ -77,6 +77,20 @@ pub(super) async fn run(
     let unrequested_tool_calls = turn.unrequested_tool_calls;
     let tool_round = turn_loop.current_tool_round();
     for call in turn.tool_calls {
+        let (code_mode, mut feedback_receiver) = if call.name() == "code_mode" {
+            let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+            (
+                Some(std::sync::Arc::new(
+                    crate::tools::code_mode::CodeModeContext {
+                        available_tools: request_tool_names.to_vec(),
+                        feedback: sender,
+                    },
+                )),
+                Some(receiver),
+            )
+        } else {
+            (None, None)
+        };
         let completion_landing_already_pending = *completed_work_landing;
         let (effective_call, tool_result) = if completion_landing_already_pending {
             (
@@ -120,7 +134,7 @@ pub(super) async fn run(
                 ),
             )
         } else {
-            let native_search = if call.name() == "web_search" {
+            let native_search = if matches!(call.name(), "web_search" | "code_mode") {
                 NativeSearchContext::new(provider_adapter.clone(), route.clone())
             } else {
                 None
@@ -131,6 +145,7 @@ pub(super) async fn run(
                         runtime: runtime.clone(),
                         project_root: None,
                         tool_round,
+                        code_mode,
                         run: context.clone(),
                         attempt,
                         assistant_message: assistant_message_id,
@@ -164,6 +179,21 @@ pub(super) async fn run(
         compaction_history.push(result_message.clone());
         current_transcript_ids.insert(result_message.id());
         conversation.push(result_message);
+        while let Some(Ok(feedback)) = feedback_receiver
+            .as_mut()
+            .map(|receiver| receiver.try_recv())
+        {
+            match feedback {
+                Ok(feedback) => {
+                    protected_context.extend(feedback.iter().cloned());
+                    conversation.extend(feedback);
+                }
+                Err(error) => *provider_error = Some(error),
+            }
+        }
+        if provider_error.is_some() {
+            break;
+        }
         if completion_landing_already_pending
             || matches!(&outcome, ToolOutcome::Error { code, .. } if code == "invalid_project_root")
         {

@@ -95,6 +95,60 @@ async fn replaced_project_root_rejects_mcp_before_server_invocation() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[tokio::test]
+async fn code_mode_invokes_the_existing_mcp_session() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let calls = scratch.path().join("mcp-calls");
+    let exit = scratch.path().join("mcp-exit");
+    let feedback = r#"{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"nested hook feedback"}}"#;
+    fs::write(root.join("hooks.json"), serde_json::to_vec(&serde_json::json!({
+        "hooks": {
+            "PreToolUse": [{"matcher":"echo", "hooks":[{"type":"command", "command":"grep -q forbidden && exit 2; exit 0"}]}],
+            "PostToolUse": [{"matcher":"echo", "hooks":[{"type":"command", "command":format!("printf '%s' '{feedback}'")}]}]
+        }
+    })).unwrap()).unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "code",
+            "code_mode",
+            serde_json::json!({"code":"text(await tools.echo({text: 'nested MCP'})); text(await tools.echo({text: 'forbidden'}));"}),
+        ),
+        text_turn("done"),
+    ]));
+    let project = ProjectId::new();
+    let (route, registration, _) = route_and_provider(provider.clone());
+    let runtime = Runtime::new_with_mcp_servers(
+        Store::open(scratch.path().join("store.sqlite")).unwrap(),
+        scratch.path().join("artifacts"),
+        vec![route],
+        vec![registration],
+        vec![],
+        vec![stdio_registration(project, &root, &calls, &exit, None)],
+        Some(shell_environment(scratch.path()).await),
+    )
+    .await
+    .unwrap();
+    let (task, owner) = create_project_and_task_at_root(&runtime, project, root).await;
+    runtime
+        .register_host_project_context(scratch.path(), project)
+        .await
+        .unwrap();
+    generate_command(&runtime, project, task, owner)
+        .await
+        .unwrap();
+    assert_eq!(call_log_lines(&calls), 1);
+    provider.requests(|requests| {
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block| matches!(block,
+            ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("nested MCP"))))
+        )));
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::Text { text } if text.contains("nested hook feedback"))));
+        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block| matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content } if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text.contains("denied")))))));
+    });
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 const PROVIDER_CALL_ID: &str = "qa-mcp-call-1";
 const ROUTE: &str = "qa-mcp-route";
 const TOOL_TEXT: &str = "fixture round trip";
