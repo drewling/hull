@@ -121,7 +121,12 @@ impl Runtime {
         hook_config_paths: Option<hooks::HookConfigPaths>,
         shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
-        let (connected, failures) = connect_mcp_servers(servers, shell_environment.as_ref()).await;
+        let (connected, failures) = connect_mcp_servers(
+            servers,
+            shell_environment.as_ref(),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
         let mut failures: HashMap<super::ProjectId, Vec<super::McpServerFailure>> = failures
             .into_iter()
             .fold(HashMap::new(), |mut failures, (project, failure)| {

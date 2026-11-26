@@ -66,6 +66,84 @@ async fn chat_adds_calls_and_removes_server_without_reopening_project() {
 }
 
 #[tokio::test]
+async fn cancelling_chat_while_server_connects_releases_the_run() {
+    let root = tempfile::tempdir().unwrap();
+    let project_root = root.path().join("project");
+    let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let marker = root.path().join("started");
+    let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
+        "add",
+        "add_mcp_server",
+        serde_json::json!({
+            "name":"stalled", "server":{"command":"python3", "args":[fixture(), "stdio"],
+                "env":{"MCP_REQUEST_GATE":gate.local_addr().unwrap().to_string(), "MCP_START_MARKER":marker}}
+        }),
+    )]));
+    let (route, registration, _) = route_and_provider(provider);
+    let runtime = Runtime::new_with_tools(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![registration],
+        vec![],
+        Some(shell_environment(root.path()).await),
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
+    runtime
+        .register_host_project_context(root.path(), project)
+        .await
+        .unwrap();
+    let run = RunId::new();
+    let running = runtime.clone();
+    let generation = tokio::spawn(async move {
+        running
+            .generate(
+                owner,
+                hull_runtime::SeatMessageExecution {
+                    run,
+                    work: Some((Scope::new(project, None, None).unwrap(), task)),
+                    route: RouteId::from(ROUTE),
+                    max_output_tokens: Some(64),
+                },
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Add server".into(),
+                    }],
+                )],
+                None,
+            )
+            .await
+    });
+    let (_connection, _) = tokio::time::timeout(Duration::from_secs(10), gate.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    runtime.cancel(run).await.unwrap();
+    let _result = tokio::time::timeout(Duration::from_secs(10), generation)
+        .await
+        .expect("cancelled connection must not strand the run")
+        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        runtime.shutdown(ShutdownMode::Drain),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let pid: i32 = fs::read_to_string(marker).unwrap().trim().parse().unwrap();
+    // SAFETY: signal zero checks whether this fixture process still exists.
+    assert_eq!(
+        unsafe { libc::kill(pid, 0) },
+        -1,
+        "cancelled MCP child must exit"
+    );
+}
+
+#[tokio::test]
 async fn chat_reports_a_saved_server_that_cannot_connect() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
