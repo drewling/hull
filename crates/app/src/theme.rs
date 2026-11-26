@@ -2,6 +2,7 @@ use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*,
 
 pub(crate) const ERROR_TOAST_HEIGHT: f32 = 48.0;
 pub(crate) const ERROR_TOAST_WIDTH: f32 = 320.0;
+pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
 pub(crate) const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 pub(crate) const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const PROJECT_RENAME_RETRY_WIDTH: f32 = 144.0;
@@ -313,10 +314,12 @@ pub(crate) mod tools_settings {
 
 pub(crate) const BRIEFING_META_LINE_HEIGHT: f32 = 16.0;
 pub(crate) const BRIEFING_TITLE_LINE_HEIGHT: f32 = 20.0;
+pub const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub const TRANSCRIPT_SENDER_SIZE: f32 = 10.0;
+pub(crate) const TRANSCRIPT_RESULT_LINE_HEIGHT: f32 = 16.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub(crate) const INBOX_QUESTION_SIZE: f32 = 20.0;
 pub(crate) const INBOX_DETAIL_WIDTH: f32 = 647.0;
@@ -324,6 +327,15 @@ pub(crate) const INBOX_DETAIL_RADIUS: f32 = 10.0;
 pub(crate) const INBOX_CHOICE_HEIGHT: f32 = 52.0;
 pub(crate) const INBOX_SELECTED_BORDER_OPACITY: f32 = 0.4;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
+pub const WELCOME_TITLE_SIZE: f32 = 26.0;
+pub const WELCOME_CARD_HEIGHT: f32 = 59.0;
+pub const WELCOME_CARD_WIDTH: f32 = 354.0;
+pub const WELCOME_CARD_PADDING: f32 = 14.0;
+pub const WELCOME_LABEL_SIZE: f32 = 13.0;
+pub const WELCOME_MARK_GAP: f32 = 8.0;
+pub const WELCOME_SUBTITLE_GAP: f32 = 4.0;
+pub const WELCOME_COMPOSER_GAP: f32 = 24.0;
+pub const WELCOME_CARD_GAP: f32 = 12.0;
 /// The "Settings" heading above the Settings page list.
 pub const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
@@ -377,9 +389,7 @@ pub const CONTROL_HEIGHT_SM: f32 = 24.0;
 /// FigCraft Inbox answer error action width; height and radius use the shared control tokens.
 pub const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
 /// FigCraft Inbox retained-refresh Retry width.
-pub const INBOX_REFRESH_RETRY_BUTTON_WIDTH: f32 = 64.0;
 /// FigCraft Inbox initial-load Retry width.
-pub const INBOX_LOAD_RETRY_BUTTON_WIDTH: f32 = 144.0;
 pub const INBOX_RETRY_STATUS_GAP: f32 = 6.0;
 pub const INBOX_ANSWER_INPUT_SIZE: f32 = 13.0;
 pub const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;

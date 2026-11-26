@@ -18,6 +18,181 @@ async fn wait_for_routine_view_idle(
     .await;
 }
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises a mounted edit of a complex verified payload."
+)]
+async fn editing_metadata_preserves_complex_routine_input(test_cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use hull_core::{
+        ContentBlock, CreateRoutineInput, Message, MessageId, MissedRunPolicy, PinnedRoutineWork,
+        ProjectId, Role, RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, TaskId,
+        ValidatedZone,
+    };
+    use hull_runtime::{Runtime, Store};
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().expect("directory");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let routine = RoutineId::new();
+    let artifact_root = root.path().join("artifacts");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("routines.sqlite")).expect("store"),
+        artifact_root.clone(),
+        vec![],
+        vec![],
+    )
+    .expect("runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("executor");
+    executor
+        .block_on(runtime.create_project(project, "Scratch".into(), root.path().to_owned()))
+        .expect("project");
+    executor
+        .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
+        .expect("seat");
+    let messages = vec![
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![
+                ContentBlock::Text {
+                    text: "First block".into(),
+                },
+                ContentBlock::Text {
+                    text: "Second block".into(),
+                },
+            ],
+        ),
+        Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Another message".into(),
+            }],
+        ),
+    ];
+    let payload = executor
+        .block_on(runtime.write_task_execution_input_artifact(project, TaskId::new(), messages))
+        .expect("payload");
+    let input_path = artifact_root.join(payload.path.as_str());
+    let original = std::fs::read(&input_path).expect("original bytes");
+    let definition = RoutineDefinition {
+        id: routine,
+        revision: RoutineRevision::FIRST,
+        scope: Scope::new(project, None, None).expect("scope"),
+        target: seat,
+        work: PinnedRoutineWork {
+            outcome: "Daily check".into(),
+            done_condition: "Done".into(),
+            payload: payload.clone(),
+        },
+        recurrence: Recurrence::Daily {
+            at_local: jiff::civil::time(9, 0, 0, 0),
+            zone: ValidatedZone::parse("Etc/UTC").expect("zone"),
+        },
+        enabled: true,
+        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+        paused_ranges: Vec::new(),
+        next_due: None,
+    };
+    executor
+        .block_on(runtime.create_routine(CreateRoutineInput {
+            scheduled_at: Timestamp::now(),
+            definition: definition.clone(),
+        }))
+        .expect("created");
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Scratch",
+    );
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, "Worker".to_owned())]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().expect("view");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    wait_for_routine_view_idle(window, &view).await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(Some(&definition), window, cx)
+        })
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| view.instruction_load_task.is_none(),
+    )
+    .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Updated title", window, cx));
+            view.begin_save(window, cx);
+        })
+    });
+    wait_for_routine_view_idle(window, &view).await;
+    let saved = executor
+        .block_on(runtime.routine(project, routine))
+        .expect("lookup")
+        .expect("routine")
+        .definition;
+    assert_eq!(
+        saved.revision,
+        RoutineRevision::FIRST.next().expect("revision")
+    );
+    assert_eq!(saved.work.outcome, "Updated title");
+    assert_eq!(saved.work.payload, payload);
+    assert_eq!(std::fs::read(&input_path).expect("saved bytes"), original);
+
+    std::fs::write(&input_path, "corrupt").expect("damage payload");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_editor(Some(&saved), window, cx))
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| view.instruction_load_task.is_none(),
+    )
+    .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Must not save", window, cx));
+            view.begin_save(window, cx);
+        })
+    });
+    wait_for_routine_view_idle(window, &view).await;
+    let after = executor
+        .block_on(runtime.routine(project, routine))
+        .expect("lookup")
+        .expect("routine")
+        .definition;
+    assert_eq!(after.revision, saved.revision);
+    assert_eq!(after.work, saved.work);
+}
+
 async fn wait_for_routine_rows(
     window: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::RoutinesView>,
@@ -30,6 +205,76 @@ async fn wait_for_routine_rows(
             && view.state.paging_state == RoutinePagingState::Idle
     })
     .await;
+}
+
+#[gpui::test]
+async fn failed_routine_save_allows_editing_and_an_explicit_new_save(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = crate::runtime_data::test_support::create_host_project(&host);
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    let seat = hull_core::SeatId::new();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(data, HashMap::from([(seat, "Worker".into())]), window, cx)
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(None, window, cx);
+            view.weekly = Some(false);
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("First draft", window, cx));
+            view.time_input
+                .update(cx, |input, cx| input.set_value("09:00", window, cx));
+            view.instruction_input
+                .update(cx, |input, cx| input.set_value("Do the work", window, cx));
+            view.begin_save(window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| !view.mutation_busy && view.pending_author.is_some(),
+    )
+    .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.editor_open);
+            assert_eq!(view.outcome_input.read(cx).value(), "First draft");
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Edited draft", window, cx));
+            view.begin_save(window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| {
+            !view.mutation_busy
+                && view
+                    .pending_author
+                    .as_ref()
+                    .is_some_and(|author| author.title == "Edited draft")
+        },
+    )
+    .await;
+    window.update(|_, cx| assert!(view.read(cx).editor_open));
 }
 
 #[test]
@@ -293,10 +538,306 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
+    reason = "Exercises a create and subsequent edit through the mounted editor."
+)]
+async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use hull_core::{ProjectId, SeatId};
+    use hull_runtime::{Runtime, Store};
+    use std::collections::HashMap;
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().expect("test directory");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let artifact_root = root.path().join("artifacts");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("routines.sqlite")).expect("store"),
+        artifact_root.clone(),
+        vec![],
+        vec![],
+    )
+    .expect("runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("executor");
+    executor
+        .block_on(runtime.create_project(project, "Scratch".to_owned(), root.path().to_owned()))
+        .expect("project");
+    executor
+        .block_on(runtime.create_seat(project, seat, "Worker".to_owned(), "worker".to_owned()))
+        .expect("seat");
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Scratch",
+    );
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        super::RoutinesView::new(
+            data,
+            HashMap::from([(seat, "Worker".to_owned())]),
+            window,
+            cx,
+        )
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    wait_for_routine_view_idle(window, &view).await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(None, window, cx);
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Daily check", window, cx));
+            view.instruction_input.update(cx, |input, cx| {
+                input.set_value("Original instruction", window, cx)
+            });
+            view.time_input
+                .update(cx, |input, cx| input.set_value("09:00", window, cx));
+            view.weekly = Some(false);
+            view.begin_save(window, cx);
+            view.instruction_input.update(cx, |input, cx| {
+                input.set_value("Updated instruction", window, cx)
+            });
+        })
+    });
+    wait_for_routine_view_idle(window, &view).await;
+    let routine = window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.editor_open,
+            "newer instruction must remain available for explicit Save"
+        );
+        assert_eq!(
+            view.instruction_input.read(cx).value(),
+            "Updated instruction"
+        );
+        view.state.rows.first().expect("created routine").id
+    });
+    window.update(|window, cx| view.update(cx, |view, cx| view.begin_save(window, cx)));
+    wait_for_routine_view_idle(window, &view).await;
+    let saved = executor
+        .block_on(runtime.routine(project, routine))
+        .expect("lookup")
+        .expect("same routine")
+        .definition;
+    assert_eq!(
+        saved.revision,
+        hull_core::RoutineRevision::FIRST
+            .next()
+            .expect("next revision")
+    );
+    let bytes = std::fs::read_to_string(artifact_root.join(saved.work.payload.path.as_str()))
+        .expect("saved input");
+    assert!(bytes.contains("Updated instruction"));
+    let routines = executor
+        .block_on(runtime.list_routines(project, 0, 10))
+        .expect("routines");
+    assert_eq!(routines.routines.len(), 1);
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises verified instruction loading, editing and failure through the mounted editor."
+)]
+async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on_load_failure(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use hull_core::{
+        CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence,
+        RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, ValidatedZone,
+    };
+    use hull_runtime::{Runtime, Store};
+    use std::collections::HashMap;
+    use std::{cell::RefCell, rc::Rc};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().expect("test directory");
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let routine = RoutineId::new();
+    let artifact_root = root.path().join("artifacts");
+    let runtime = Runtime::new(
+        Store::open(root.path().join("routines.sqlite")).expect("store"),
+        artifact_root.clone(),
+        vec![],
+        vec![],
+    )
+    .expect("runtime");
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("executor");
+    executor
+        .block_on(runtime.create_project(project, "Scratch".into(), root.path().to_owned()))
+        .expect("project");
+    executor
+        .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
+        .expect("seat");
+    let payload = executor
+        .block_on(runtime.author_routine_input(project, "Original instruction".into()))
+        .expect("authored input");
+    let definition = RoutineDefinition {
+        id: routine,
+        revision: RoutineRevision::FIRST,
+        scope: Scope::new(project, None, None).expect("scope"),
+        target: seat,
+        work: PinnedRoutineWork {
+            outcome: "Daily check".into(),
+            done_condition: "Done".into(),
+            payload,
+        },
+        recurrence: Recurrence::Daily {
+            at_local: jiff::civil::time(9, 0, 0, 0),
+            zone: ValidatedZone::parse("Etc/UTC").expect("zone"),
+        },
+        enabled: true,
+        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+        paused_ranges: Vec::new(),
+        next_due: None,
+    };
+    executor
+        .block_on(runtime.create_routine(CreateRoutineInput {
+            scheduled_at: Timestamp::now(),
+            definition: definition.clone(),
+        }))
+        .expect("created");
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Scratch",
+    );
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, "Worker".to_owned())]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().expect("view");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    wait_for_routine_view_idle(window, &view).await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(Some(&definition), window, cx)
+        })
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| view.instruction_load_task.is_none(),
+    )
+    .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert_eq!(
+                view.instruction_input.read(cx).value(),
+                "Original instruction"
+            );
+            view.instruction_input.update(cx, |input, cx| {
+                input.set_value("Updated instruction", window, cx)
+            });
+            view.begin_save(window, cx);
+        })
+    });
+    wait_for_routine_view_idle(window, &view).await;
+    let saved = executor
+        .block_on(runtime.routine(project, routine))
+        .expect("lookup")
+        .expect("routine")
+        .definition;
+    assert_eq!(
+        saved.revision,
+        RoutineRevision::FIRST.next().expect("revision")
+    );
+    let input_path = artifact_root.join(saved.work.payload.path.as_str());
+    let original = std::fs::read(&input_path).expect("saved input");
+    assert!(String::from_utf8_lossy(&original).contains("Updated instruction"));
+
+    std::fs::write(&input_path, "corrupt").expect("damage input to exercise verification");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_editor(Some(&saved), window, cx))
+    });
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, _| view.instruction_load_task.is_none(),
+    )
+    .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.instruction_input.update(cx, |input, cx| {
+                input.set_value("Must not overwrite", window, cx)
+            });
+            view.begin_save(window, cx);
+        })
+    });
+    wait_for_routine_view_idle(window, &view).await;
+    let after = executor
+        .block_on(runtime.routine(project, routine))
+        .expect("lookup")
+        .expect("routine")
+        .definition;
+    assert_eq!(
+        after.revision, saved.revision,
+        "failed verification must not save a replacement instruction"
+    );
+    assert_eq!(after.work.payload, saved.work.payload);
+    std::fs::write(&input_path, original).expect("restore input");
+    window.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(900.0)));
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Retry") && item.bounds().center().y < gpui::px(900.0)
+            })
+        },
+    )
+    .await;
+    let retry = snapshots
+        .iter()
+        .find(|item| item.label() == Some("Retry"))
+        .expect("retry")
+        .bounds();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_view(
+        window,
+        &view,
+        std::time::Duration::from_secs(5),
+        |view, cx| {
+            view.instruction_loaded
+                && view.instruction_input.read(cx).value() == "Updated instruction"
+        },
+    )
+    .await;
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
     reason = "Exercises the real mounted Routines edit conflict through refresh and draft review."
 )]
 async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui::TestAppContext) {
-    use std::collections::HashMap;
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
     use hull_core::{CreateRoutineInput, EditRoutineInput};
     use hull_core::{
@@ -387,14 +928,21 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
         project,
         "Routine conflict test",
     );
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        super::RoutinesView::new(
-            data,
-            HashMap::from([(seat, "Worker".to_owned())]),
-            window,
-            cx,
-        )
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, "Worker".to_owned())]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().unwrap();
     window.update(|window, cx| window.draw(cx).clear(cx));
     wait_for_routine_view_idle(window, &view).await;
 

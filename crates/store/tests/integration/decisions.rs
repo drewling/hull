@@ -1430,11 +1430,26 @@ fn bounded_reads_remain_indexed_with_fifty_thousand_matching_decision_events() {
         .query_row("SELECT COUNT(*) FROM activity", [], |row| row.get(0))
         .unwrap();
     assert_eq!(total, matching);
+    let deep_cursor: i64 = connection.query_row(
+        "SELECT id FROM activity WHERE project_id IS ?1 AND ref_id=?2 ORDER BY id ASC LIMIT 1 OFFSET 1000",
+        rusqlite::params![project.to_string(), decision.to_string()], |row| row.get(0),
+    ).unwrap();
+    let mut expected_deep: Vec<u64> = connection.prepare(
+        "SELECT id FROM activity WHERE project_id IS ?1 AND ref_id=?2 AND id<?3 ORDER BY id DESC LIMIT 20",
+    ).unwrap().query_map(
+        rusqlite::params![project.to_string(), decision.to_string(), deep_cursor],
+        |row| row.get::<_, i64>(0),
+    ).unwrap().map(|row| u64::try_from(row.unwrap()).unwrap()).collect();
+    expected_deep.reverse();
+    connection.execute(
+        "INSERT INTO activity(id,at,project_id,seat_id,kind,ref_id,summary_json) VALUES(?1,?2,?3,?4,'decision_routed',?5,'{}')",
+        rusqlite::params![i64::MAX, Timestamp::now().to_string(), project.to_string(), requester.to_string(), decision.to_string()],
+    ).unwrap();
     let query = format!(
         "EXPLAIN QUERY PLAN {}",
         include_str!("../../src/decision/history_page.sql")
     );
-    for before in [None, Some(i64::MAX)] {
+    for before in [None, Some(i64::MAX), Some(deep_cursor)] {
         let plan: Vec<String> = connection
             .prepare(&query)
             .unwrap()
@@ -1449,8 +1464,9 @@ fn bounded_reads_remain_indexed_with_fifty_thousand_matching_decision_events() {
             plan.iter().any(|detail| detail
                 .contains("SEARCH activity USING INDEX activity_by_project_reference")
                 && detail.contains("project_id=?")
-                && detail.contains("ref_id=?")),
-            "decision history must seek by project and decision: {plan:?}"
+                && detail.contains("ref_id=?")
+                && detail.contains("id<?")),
+            "decision history must seek by project, decision and cursor: {plan:?}"
         );
         assert!(
             !plan.iter().any(|detail| detail.contains("USE TEMP B-TREE")),
@@ -1482,11 +1498,33 @@ fn bounded_reads_remain_indexed_with_fifty_thousand_matching_decision_events() {
         .unwrap();
     let history_elapsed = started.elapsed();
     eprintln!(
-        "50,001 matching decision events: transcript wall {transcript_elapsed:?}, chat wall {chat_elapsed:?}, away wall {away_elapsed:?}, history-page wall {history_elapsed:?}"
+        "50,002 matching decision events: transcript wall {transcript_elapsed:?}, chat wall {chat_elapsed:?}, away wall {away_elapsed:?}, history-page wall {history_elapsed:?}"
     );
     assert_eq!(page.items.len(), 20);
+    assert_eq!(
+        page.items.last().unwrap().id,
+        u64::try_from(i64::MAX).unwrap()
+    );
     assert!(page.next_before_id.is_some());
     assert!(page.items.windows(2).all(|pair| pair[0].id < pair[1].id));
+    let deep_page = store
+        .decision_history_page(
+            &[project],
+            false,
+            Some(project),
+            decision,
+            Some(u64::try_from(deep_cursor).unwrap()),
+            20,
+        )
+        .unwrap();
+    assert_eq!(
+        deep_page
+            .items
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        expected_deep
+    );
     let older = store
         .decision_history_page(
             &[project],
@@ -1568,6 +1606,6 @@ fn bounded_reads_remain_indexed_with_fifty_thousand_matching_decision_events() {
         history_reader.join().unwrap(),
     ];
     eprintln!(
-        "50,001 matching decision events, four readers x eight rounds: max call wall times, transcript {transcript:?}, chat {chat:?}, away {away:?}, decision history {history:?}"
+        "50,002 matching decision events, four readers x eight rounds: max call wall times, transcript {transcript:?}, chat {chat:?}, away {away:?}, decision history {history:?}"
     );
 }

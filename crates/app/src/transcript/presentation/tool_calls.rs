@@ -275,6 +275,7 @@ fn render_tool_result_block(
         } else {
             crate::theme::META_SIZE
         }))
+        .line_height(px(crate::theme::TRANSCRIPT_RESULT_LINE_HEIGHT))
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text);
     if failed_or_denied || message {

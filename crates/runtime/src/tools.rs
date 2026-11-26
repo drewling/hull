@@ -1261,10 +1261,55 @@ impl RuntimeTool for RoutineCancelTool {
     }
 }
 
+struct SkillTool {
+    project: Option<ProjectId>,
+    user_root: Option<PathBuf>,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for SkillTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        self.project
+    }
+
+    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
+        self.project
+            .is_none_or(|project| context.project() == Some(project))
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        let user_root = self.user_root.clone();
+        Box::pin(async move {
+            let name = call
+                .arguments()
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            Ok(crate::skill_tool::configured(
+                &context.runtime,
+                (context.run.project(), context.project_root, user_root),
+                name,
+                cancellation,
+            )
+            .await)
+        })
+    }
+}
+
 /// Host-configured tool implementation. The Runtime retains sole control of dispatch ordering.
 #[derive(Clone)]
 pub struct ToolRegistration {
     pub(crate) backend: ToolBackend,
+    pub(crate) skill_user_root: Option<Option<PathBuf>>,
     schema: ToolSchema,
 }
 
@@ -1276,10 +1321,6 @@ pub(crate) enum ToolBackend {
         project: ProjectId,
         session: Arc<McpSession>,
         catalog_revision: ContentHash,
-    },
-    Skill {
-        project_root: Option<(ProjectId, PathBuf)>,
-        user_root: Option<PathBuf>,
     },
 }
 
@@ -1301,9 +1342,6 @@ impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
             ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => tool.project_scope(),
-            ToolBackend::Skill { project_root, .. } => {
-                project_root.as_ref().map(|(project, _)| *project)
-            }
             ToolBackend::Mcp { project, .. } => Some(*project),
         }
     }
@@ -1313,6 +1351,7 @@ impl ToolRegistration {
         let schema = tool.schema().clone();
         Self {
             backend: ToolBackend::Host(tool),
+            skill_user_root: None,
             schema,
         }
     }
@@ -1321,6 +1360,7 @@ impl ToolRegistration {
         let schema = tool.schema().clone();
         Self {
             backend: ToolBackend::BuiltinWeb(tool),
+            skill_user_root: None,
             schema,
         }
     }
@@ -1337,6 +1377,7 @@ impl ToolRegistration {
                 session,
                 catalog_revision,
             },
+            skill_user_root: None,
             schema,
         }
     }
@@ -1419,13 +1460,14 @@ impl ToolRegistration {
                 "additionalProperties": false
             }),
         );
-        Self {
-            backend: ToolBackend::Skill {
-                project_root,
-                user_root,
-            },
+        let project = project_root.map(|(project, _)| project);
+        let mut registration = Self::new(Arc::new(SkillTool {
+            project,
+            user_root: user_root.clone(),
             schema,
-        }
+        }));
+        registration.skill_user_root = Some(user_root);
+        registration
     }
 
     /// Registers one explicitly host-authorized command with fixed arguments.

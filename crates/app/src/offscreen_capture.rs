@@ -43,7 +43,6 @@ pub(crate) struct CaptureScenario {
     pub project_home: Option<ProjectHomeState>,
     pub project_open_busy: bool,
     pub away: Option<away::Scenario>,
-    pub inbox_stale: bool,
     pub voice: Option<crate::voice_controls::VoiceControlState>,
     pub voice_elapsed_seconds: u64,
     pub appearance: crate::theme::AppearanceOverrides,
@@ -97,8 +96,6 @@ impl OffscreenCapture {
                 Ok("partial") => Some(away::Scenario::Partial),
                 _ => None,
             },
-            inbox_stale: std::env::var_os("HULL_INBOX_CAPTURE_STALE")
-                .is_some_and(|value| value == "1"),
             voice: match std::env::var("HULL_VOICE_CAPTURE").as_deref() {
                 Ok("ready") => Some(crate::voice_controls::VoiceControlState::Ready),
                 Ok("recording") => Some(crate::voice_controls::VoiceControlState::Recording),

@@ -95,6 +95,7 @@ impl DecisionsView {
         let projects = inbox_query_project_ids(&self.state.authorized_projects, self.project_scope);
         let data = self.data.clone();
         let scope = self.project_scope;
+        let window_handle = self.window_handle;
         let query = crate::runtime_data::InboxQuery {
             projects,
             include_host: scope.is_none(),
@@ -110,6 +111,7 @@ impl DecisionsView {
                 )
                 .await
                 .result;
+            let failed = result.is_err();
             let seat_names = load_project_seat_names(
                 &data,
                 result
@@ -118,9 +120,9 @@ impl DecisionsView {
                     .filter_map(|row| row.request.scope.project()),
             )
             .await;
-            this.update(cx, |this, cx| {
+            let applied = this.update(cx, |this, cx| {
                 if this.project_scope != scope || this.state.handling_next != Some(cursor) {
-                    return;
+                    return false;
                 }
                 this.state.handling_load.loading = false;
                 match result {
@@ -133,8 +135,26 @@ impl DecisionsView {
                     Err(_) => this.state.handling_load.error = true,
                 }
                 cx.notify();
-            })
-            .ok();
+                true
+            });
+            if failed && matches!(applied, Ok(true)) {
+                cx.update_window(window_handle, |_, window, cx| {
+                    super::retry_toast(
+                        window,
+                        cx,
+                        this.clone(),
+                        "Couldn’t load more questions.",
+                        move |view, _, cx| {
+                            if view.project_scope == scope
+                                && view.state.handling_next == Some(cursor)
+                            {
+                                view.load_more_handling(cx);
+                            }
+                        },
+                    );
+                })
+                .ok();
+            }
         }));
         cx.notify();
     }
@@ -215,8 +235,9 @@ impl DecisionsView {
                 Some(data.load_inbox_count(query()).await)
             };
             let load_succeeded = result.result.is_ok() && count.as_ref().is_none_or(Result::is_ok);
+            let handling_failed = handling.as_ref().is_some_and(Result::is_err);
             let applied = cx.update_window(window_handle, |_, window, app| {
-                this.update(app, |this, cx| {
+                let applied = this.update(app, |this, cx| {
                     let disconnected =
                         matches!(&result.result, Err(ProjectLoadError::ExecutorStopped));
                     let selected_before_load = this.state.selected;
@@ -226,7 +247,7 @@ impl DecisionsView {
                         append,
                     );
                     if !accepted {
-                        return false;
+                        return None;
                     }
                     if this.state.selected != selected_before_load {
                         this.sync_answer_editor(window, cx);
@@ -269,12 +290,31 @@ impl DecisionsView {
                     this.refresh_history(cx);
                     this.schedule_pending_row_focus(window, cx);
                     cx.notify();
-                    load_succeeded
-                })
+                    Some(load_succeeded)
+                });
+                if matches!(applied, Ok(Some(false)))
+                    || matches!(applied, Ok(Some(true))) && handling_failed
+                {
+                    super::retry_toast(
+                        window,
+                        app,
+                        this.clone(),
+                        "Couldn’t load the Inbox.",
+                        move |view, _, cx| {
+                            if view.project_scope == project_scope
+                                && view.state.filter == filter
+                                && (!append || view.state.next == cursor)
+                            {
+                                view.reload(append, cx);
+                            }
+                        },
+                    );
+                }
+                applied
             });
             if let Some(completion) = completion.take()
                 && completion
-                    .send(applied.ok().and_then(Result::ok).unwrap_or(false))
+                    .send(applied.ok().and_then(Result::ok).flatten().unwrap_or(false))
                     .is_err()
             {
                 tracing::debug!("Completion receiver was dropped");
@@ -293,17 +333,27 @@ impl DecisionsView {
         completion: &mut Option<oneshot::Sender<bool>>,
     ) {
         cx.update_window(window_handle, |_, window, app| {
-            this.update(app, |this, cx| {
+            let accepted = this.update(app, |this, cx| {
                 let accepted =
                     this.state
                         .finish_load(request, Err(read_error(error).to_owned()), append);
-                if !accepted {
-                    return;
+                if accepted {
+                    this.state.inbox_count = crate::decisions::InboxCountState::Failed;
+                    this.schedule_pending_row_focus(window, cx);
+                    cx.notify();
                 }
-                this.state.inbox_count = crate::decisions::InboxCountState::Failed;
-                this.schedule_pending_row_focus(window, cx);
-                cx.notify();
-            })
+                accepted
+            });
+            if matches!(accepted, Ok(true)) {
+                super::retry_toast(
+                    window,
+                    app,
+                    this.clone(),
+                    "Couldn’t load the Inbox.",
+                    move |view, _, cx| view.reload(append, cx),
+                );
+            }
+            accepted
         })
         .ok();
         if let Some(completion) = completion.take()

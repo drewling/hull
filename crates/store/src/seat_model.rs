@@ -268,7 +268,7 @@ fn persist_selection(
     let current_json = current.map(serde_json::to_string).transpose()?;
     let pending_json = pending.map(serde_json::to_string).transpose()?;
     let outcome_text = pending_failed.then_some("failed");
-    let changed = transaction.execute(
+    transaction.execute(
         "UPDATE seats SET model_route_current_json=?3,model_route_pending_json=?4,
          model_route_revision=?5,model_route_outcome=?6 WHERE project_id IS ?1 AND id=?2",
         params![
@@ -281,9 +281,6 @@ fn persist_selection(
             outcome_text,
         ],
     )?;
-    if changed != 1 {
-        return Err(StoreError::SeatNotFound);
-    }
     Ok(())
 }
 

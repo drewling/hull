@@ -25,6 +25,7 @@ impl SettingsView {
             .small()
             .outline()
             .w(px(crate::theme::SETTINGS_APPEARANCE_WIDTH))
+            .h(px(crate::theme::CONTROL_HEIGHT))
             .dropdown_menu(move |menu, _, _| {
                 [
                     ("System", None),

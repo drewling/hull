@@ -50,8 +50,8 @@ mod voice_preferences;
 
 use about::AboutWindow;
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PromptButton, PromptLevel, SystemMenuType,
-    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, point, px, size,
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, PromptButton, PromptLevel, Styled as _,
+    SystemMenuType, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, point, px, size,
 };
 use launch::{AppLaunch, usage};
 use quit_warning::QuitWarningState;
@@ -235,6 +235,33 @@ fn main() {
         });
 }
 
+fn sidebar_material_enabled() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        !objc2_app_kit::NSWorkspace::sharedWorkspace()
+            .accessibilityDisplayShouldReduceTransparency()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+fn configure_sidebar_material(window: &mut Window, cx: &mut App) {
+    let enabled = sidebar_material_enabled();
+    window.set_background_appearance(if enabled {
+        gpui::WindowBackgroundAppearance::Blurred
+    } else {
+        gpui::WindowBackgroundAppearance::Opaque
+    });
+    if let Some(root) = window.root::<gpui_kit::base::Root>().flatten() {
+        root.update(cx, |root, cx| {
+            root.style().background = enabled.then(|| gpui::transparent_black().into());
+            cx.notify();
+        });
+    }
+}
+
 fn open_main_window(
     launch: AppLaunch,
     window_size: gpui::Size<gpui::Pixels>,
@@ -266,7 +293,8 @@ fn open_main_window(
     ) {
         Ok((window, shell)) => {
             // Wake the platform frame source while startup waits for the runtime.
-            if let Err(error) = window.update(cx, |_, window, _| {
+            if let Err(error) = window.update(cx, |_, window, cx| {
+                configure_sidebar_material(window, cx);
                 window.on_next_frame(|_, _| {});
             }) {
                 tracing::debug!(%error, "initial Hull window closed before its first frame");

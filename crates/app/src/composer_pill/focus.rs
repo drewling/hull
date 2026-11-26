@@ -110,9 +110,6 @@ impl Composer {
         {
             order.extend(handles.recovery_actions.iter().cloned());
         }
-        if status.show_open_folder {
-            order.push(handles.open_folder.clone());
-        }
         order.push(self.editor.read(cx).focus_handle(cx));
         if status.attachment_name.is_some() && !status.attachment_busy && !status.sending {
             order.push(handles.remove_attachment.clone());
@@ -173,6 +170,9 @@ impl Composer {
         }
         if !presentation.send_disabled {
             order.push(handles.send.clone());
+        }
+        if status.show_open_folder {
+            order.push(handles.open_folder.clone());
         }
         if status.attachment_error_retry {
             order.push(handles.attachment_retry.clone());
