@@ -178,57 +178,6 @@ impl Composer {
             .into_any_element()
     }
 
-    pub(super) fn attachment_error_element(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let message = self.status.attachment_error.clone()?;
-        let theme = cx.hull_theme();
-        let mut row = div()
-            .id(format!("{}.attachment-error", self.config.id_prefix))
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(spacing::SM))
-            .child(
-                div()
-                    .id(format!(
-                        "{}.attachment-error.message",
-                        self.config.id_prefix
-                    ))
-                    .role(gpui::Role::Status)
-                    .aria_label(message.clone())
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(message)
-                    .test_support(),
-            );
-        if self.status.attachment_error_retry {
-            let id = format!("{}.attachment-error.retry", self.config.id_prefix);
-            let listener = Self::emit(cx, ComposerEvent::AttachFile);
-            let click_handler = listener.clone();
-            let button = Button::new(id.clone())
-                .accessibility_id(id.clone())
-                .accessibility_label("Retry")
-                .label("Retry")
-                .small()
-                .primary()
-                .tab_stop(false)
-                .on_click(move |event, window, cx| click_handler(event, window, cx))
-                .into_any_element();
-            let retry = Self::focusable_control(
-                button,
-                &self.focus.attachment_retry,
-                window,
-                &listener,
-                cx,
-            );
-            row = row.child(div().debug_selector(move || id.clone()).child(retry));
-        }
-        Some(row.into_any_element())
-    }
-
     pub(super) fn surface(
         &self,
         editor_height: gpui::Pixels,

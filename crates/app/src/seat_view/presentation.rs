@@ -213,8 +213,6 @@ impl SeatView {
                 .then_some("Images up to 5 MiB are sent to your provider when you send.")
             }),
             attachment_busy: self.attachment_task.is_some(),
-            attachment_error: self.attachment_error.clone(),
-            attachment_error_retry: self.attachment_error_retry,
             model: picker.map_or_else(Default::default, |picker| picker.label()),
             model_chip_state: if provider_recovery_primary && self.showing_open_folder(cx) {
                 ModelChipState::Hidden
@@ -269,7 +267,7 @@ impl SeatView {
     ) {
         match event {
             ComposerEvent::Send => self.send_message(cx),
-            ComposerEvent::AttachFile => self.select_attachment(cx),
+            ComposerEvent::AttachFile => self.select_attachment(window, cx),
             ComposerEvent::RemoveAttachment => self.remove_attachment(window, cx),
             ComposerEvent::RoutineIntent(selected)
                 if self.project_lead == Some(true)
