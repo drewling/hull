@@ -392,7 +392,6 @@ impl RoutinesView {
         if changed {
             use gpui_component::WindowExt as _;
             window.remove_notification::<Self>(cx);
-            window.remove_notification1::<Self>("routine-instruction", cx);
             self.editor_open = false;
             self.editing = None;
             self.instruction_load_task = None;
