@@ -1,9 +1,11 @@
-use super::{Runtime, RuntimeError};
+use super::{ActiveRun, DEFAULT_SEAT_SYSTEM_PROMPT, RunAdmitted, Runtime, RuntimeError};
+use crate::generation_activation::GenerationActivation;
 use crate::{
     generation_payload::GenerateInnerInput,
     generation_setup::{PreparedGenerationRoutes, RoutePreparationInput},
 };
 use hull_core::ProjectLeadState;
+use hull_core::{AttemptId, Scope};
 use hull_core::{ContentBlock, Message, MessageId, Role};
 
 const OPERATOR_INSTRUCTIONS: &str = "You are Hull's project operator and staffing agent, represented by the project's designated Lead seat. Use project.list_seats and project.list_active_work to inspect the current roster and active work before deciding whether another seat is useful. The active-work view reports work state, not worker output or proof of completion; do not infer a result from an item disappearing. Delegate work to a seat with send_message; the seat replies with a message, and you report only what it actually reported or what you observed. Each successful send_message is a new message: do not send the same request again while waiting for a reply. When you need the user's input to proceed, use project.ask_user with at least two distinct options instead of only asking in plain text; its success ends this turn and an answer can resume the work. If Hull delegated the work, send the actual result back to hull before calling project.complete_work. If an answer was needed, continue the work first. A successful completion ends tool use, so you cannot send the result afterward. When useful, create and instruct a seat with a clear role and bounded outcome first. Repair actionable project problems with the existing tools, stay within the current project's boundaries, and report evidence honestly. Do not claim or attempt second-process Store access or app-restart support; those capabilities are not available in this single-host setup.";
@@ -14,15 +16,6 @@ fn stable_synthetic_message_id(kind: &str, identity: &str) -> MessageId {
         &uuid::Uuid::NAMESPACE_URL,
         name.as_bytes(),
     ))
-}
-
-pub(super) struct PreparedGenerationAdmission {
-    pub(super) input: GenerateInnerInput,
-    pub(super) routes: PreparedGenerationRoutes,
-    pub(super) admission: hull_core::RunContext,
-    pub(super) transcript_history: Vec<hull_core::Message>,
-    pub(super) prior_chat_history: Vec<hull_core::Message>,
-    pub(super) prior_transcript_sequence: u64,
 }
 
 async fn add_operator_instructions(
@@ -103,7 +96,8 @@ async fn add_portable_instructions(
 pub(super) async fn prepare(
     runtime: &Runtime,
     mut input: GenerateInnerInput,
-) -> Result<Box<PreparedGenerationAdmission>, RuntimeError> {
+    active_run: &ActiveRun,
+) -> Result<Box<GenerationActivation>, RuntimeError> {
     add_operator_instructions(runtime, &mut input).await?;
     let wake_admission = input.wake_admission.take();
     let mut route_registry = match input.route_registry.take() {
@@ -149,13 +143,62 @@ pub(super) async fn prepare(
     let (admission, transcript_history, prior_transcript_sequence) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
 
-    Ok(Box::new(PreparedGenerationAdmission {
-        input,
-        routes,
-        admission,
+    let GenerateInnerInput {
+        work,
+        messages,
+        max_output_tokens,
+        effort,
+        admission_receipt,
+        ..
+    } = input;
+    let scope = work.map(|(scope, _)| scope);
+    let task = work.map(|(_, task)| task);
+    let PreparedGenerationRoutes {
+        route,
+        provider,
+        fallbacks,
+        ..
+    } = routes;
+    let context = admission;
+    let run = context.run;
+    let owner = context.owner;
+    let default_system_message =
+        crate::generation_activation::default_system_message(if scope.is_some() {
+            DEFAULT_SEAT_SYSTEM_PROMPT
+        } else {
+            crate::tools::host::HULL_LEAD_PROMPT
+        });
+    let attempt = AttemptId::FIRST;
+    runtime.inner.tool_activity.set_attempt(run, attempt);
+    // A recipient can cancel immediately after this notification.
+    let admitted = RunAdmitted {
+        project: scope.as_ref().map(Scope::project),
+        task,
+        run,
+        attempt,
+        owner,
+    };
+    if let Some(receipt) = admission_receipt {
+        // A dropped observer must not affect the admitted run.
+        let _send_result = receipt.send(admitted);
+    }
+    drop(runtime.inner.admitted.send(admitted));
+
+    Ok(Box::new(GenerationActivation {
+        attempt,
+        scope,
+        messages,
+        max_output_tokens,
+        effort,
+        route,
+        provider,
+        fallbacks,
+        context,
         transcript_history,
         prior_chat_history,
         prior_transcript_sequence,
+        default_system_message,
+        cancellation: active_run.cancellation.clone(),
     }))
 }
 
