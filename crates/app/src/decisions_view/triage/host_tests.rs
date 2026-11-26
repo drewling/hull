@@ -76,14 +76,21 @@ async fn host_seat_held_question_allows_manual_answer_but_not_retry(
             request: snapshot.request,
         })
         .unwrap();
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(
-            &data,
-            hull_runtime::DecisionInboxFilter::WaitingOnYou,
-            window,
-            cx,
-        )
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            DecisionsView::new(
+                &data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                window,
+                cx,
+            )
+        });
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
     window
         .condition(&view, |view, _| {

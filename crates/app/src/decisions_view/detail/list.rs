@@ -2,16 +2,6 @@ use super::*;
 use gpui_component::ElementExt as _;
 
 impl DecisionsView {
-    pub(in crate::decisions_view) fn list_load_message(&self) -> Option<&'static str> {
-        match self.state.status {
-            InboxStatus::Failed | InboxStatus::Disconnected if !self.state.rows.is_empty() => {
-                Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
-            }
-            InboxStatus::Failed | InboxStatus::Disconnected => Some("Couldn’t load the Inbox."),
-            InboxStatus::Loading | InboxStatus::Ready => None,
-        }
-    }
-
     pub(in crate::decisions_view) fn render_decision_row(
         &self,
         id: DecisionId,
@@ -171,7 +161,6 @@ impl DecisionsView {
             .h_full()
             .flex()
             .flex_col();
-        list = self.render_list_status(list, cx);
         if self.state.skeleton_visible(Instant::now()) {
             for _ in 0..3 {
                 list = list.child(
@@ -242,20 +231,6 @@ impl DecisionsView {
         if self.state.filter != InboxTab::NeedsYou {
             return None;
         }
-        if self.state.handling_load.error
-            && self.state.handling_count.is_none_or(|count| count == 0)
-        {
-            return Some(
-                error_state(
-                    "retry-handling-inbox",
-                    "Could not load team questions.",
-                    false,
-                    cx.listener(|this, _, _, cx| this.reload(false, cx)),
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
         let count = self.state.handling_count?;
         if count == 0 {
             return None;
@@ -279,15 +254,6 @@ impl DecisionsView {
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_handling(window, cx))),
             ),
         );
-        if self.state.handling_load.error {
-            group = group.child(error_state(
-                "retry-handling-refresh",
-                "Could not refresh team questions.",
-                false,
-                cx.listener(|this, _, _, cx| this.reload(false, cx)),
-                cx,
-            ));
-        }
         if expanded {
             group = group.children(self.render_handling_rows(cx));
         }
@@ -331,93 +297,5 @@ impl DecisionsView {
             );
         }
         rows
-    }
-
-    fn render_list_status(&self, mut list: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        let theme = cx.hull_theme();
-        #[cfg(feature = "offscreen-capture")]
-        let forced_stale = cx
-            .try_global::<crate::offscreen_capture::CaptureScenario>()
-            .is_some_and(|scenario| scenario.inbox_stale);
-        #[cfg(not(feature = "offscreen-capture"))]
-        let forced_stale = false;
-        let stale = !self.state.rows.is_empty()
-            && (matches!(
-                self.state.status,
-                InboxStatus::Failed | InboxStatus::Disconnected
-            ) || forced_stale);
-        let message = if forced_stale && stale {
-            Some("Couldn’t refresh the Inbox. Showing your last loaded items.")
-        } else {
-            self.list_load_message()
-        };
-        if let Some(message) = message {
-            if stale {
-                let tooltip = inbox_shortcut_label(
-                    cx.try_global::<crate::keymap::KeymapState>(),
-                    crate::keymap::ActionId::RetryInbox,
-                    "R",
-                    "Retry",
-                );
-                return list.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .px_3()
-                        .py_2()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(px(spacing::SM))
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(div().w_full().min_w_0().child(message))
-                        .child(inbox_button_tooltip(
-                            Button::new("retry-inbox-refresh")
-                                .label("Retry")
-                                .w(px(INBOX_REFRESH_RETRY_BUTTON_WIDTH))
-                                .h(px(CONTROL_HEIGHT))
-                                .rounded(px(CONTROL_RADIUS))
-                                .primary()
-                                .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
-                            tooltip,
-                        )),
-                );
-            }
-            let tooltip = inbox_shortcut_label(
-                cx.try_global::<crate::keymap::KeymapState>(),
-                crate::keymap::ActionId::RetryInbox,
-                "R",
-                "Retry",
-            );
-            list = list.child(
-                div()
-                    .w_full()
-                    .mt(px(spacing::SM))
-                    .pt(px(spacing::XL))
-                    .px(px(spacing::XL))
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(spacing::SM))
-                    .child(
-                        div()
-                            .text_size(px(LABEL_SIZE))
-                            .text_color(theme.status_error)
-                            .child(message),
-                    )
-                    .child(inbox_button_tooltip(
-                        Button::new("retry-inbox-load")
-                            .label("Retry")
-                            .w(px(INBOX_LOAD_RETRY_BUTTON_WIDTH))
-                            .h(px(CONTROL_HEIGHT))
-                            .rounded(px(CONTROL_RADIUS))
-                            .primary()
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(false, cx))),
-                        tooltip,
-                    )),
-            );
-        }
-        list
     }
 }

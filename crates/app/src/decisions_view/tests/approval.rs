@@ -11,14 +11,21 @@ async fn action_approval_submits_without_a_second_gate(test_cx: &mut gpui::TestA
         .expect("test host");
     let data = crate::runtime_data::test_support::create_host_project(&host);
     let project = data.project();
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(
-            &data,
-            hull_runtime::DecisionInboxFilter::WaitingOnYou,
-            window,
-            cx,
-        )
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            DecisionsView::new(
+                &data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                window,
+                cx,
+            )
+        });
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -176,9 +183,15 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
         .expect("test host");
     let data = crate::runtime_data::test_support::create_host_project(&host);
     let project = data.project();
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view =
+            cx.new(|cx| DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx));
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
 
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
     let (decision, option) = window.update(|window, cx| {

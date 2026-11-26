@@ -1,12 +1,11 @@
 use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
-use crate::components::{empty_state, error_state, loading_state};
+use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
     CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, INBOX_ANSWER_INPUT_SIZE, INBOX_CHOICE_HEIGHT,
-    INBOX_DETAIL_RADIUS, INBOX_DETAIL_WIDTH, INBOX_LOAD_RETRY_BUTTON_WIDTH, INBOX_QUESTION_SIZE,
-    INBOX_REFRESH_RETRY_BUTTON_WIDTH, INBOX_RETRY_BUTTON_WIDTH, INBOX_RETRY_STATUS_GAP, LABEL_SIZE,
-    STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
+    INBOX_DETAIL_RADIUS, INBOX_DETAIL_WIDTH, INBOX_QUESTION_SIZE, INBOX_RETRY_BUTTON_WIDTH,
+    INBOX_RETRY_STATUS_GAP, LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::IconName;
@@ -326,7 +325,9 @@ impl DecisionsView {
                     )),
             );
         }
-        if let Some(banner) = self.notices.banner() {
+        if !self.state.can_retry_answer()
+            && let Some(banner) = self.notices.banner()
+        {
             content = content.child(
                 div()
                     .w_full()
@@ -342,7 +343,7 @@ impl DecisionsView {
                 .or_else(|| dictation.notice())
                 .map(str::to_owned)
         });
-        if let Some(status) = status {
+        if let Some(status) = status.filter(|_| !self.state.can_retry_answer()) {
             content = content.child(self.render_answer_status(&status, cx));
         }
         content.children(self.render_correction(cx))
@@ -359,12 +360,6 @@ impl DecisionsView {
     fn render_answer_status(&self, status: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let working = self.state.selected_has_pending_answer() && self.state.answer_in_flight;
-        let can_retry = self.state.can_retry_answer();
-        let status_color = if can_retry {
-            theme.status_error
-        } else {
-            theme.text_muted
-        };
         let mut row = div().w_full().flex().items_center().gap_2();
         if working {
             row = row.child(
@@ -387,30 +382,11 @@ impl DecisionsView {
                     .flex_1()
                     .min_w_0()
                     .text_size(px(LABEL_SIZE))
-                    .text_color(status_color)
+                    .text_color(theme.text_muted)
                     .child(status.to_owned()),
             );
         }
-        if can_retry {
-            let tooltip = inbox_shortcut_label(
-                cx.try_global::<crate::keymap::KeymapState>(),
-                crate::keymap::ActionId::RetryInbox,
-                "R",
-                "Retry",
-            );
-            row.child(inbox_button_tooltip(
-                Button::new("retry-inbox-inline")
-                    .label("Retry")
-                    .w(px(INBOX_RETRY_BUTTON_WIDTH))
-                    .h(px(CONTROL_HEIGHT))
-                    .rounded(px(CONTROL_RADIUS))
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-                tooltip,
-            ))
-        } else {
-            row
-        }
+        row
     }
 
     fn render_answers(

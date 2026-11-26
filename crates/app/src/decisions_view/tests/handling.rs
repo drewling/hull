@@ -16,9 +16,15 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
         .expect("test host");
     let data = crate::runtime_data::test_support::create_host_project(&host);
     let project = data.project();
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx)
+    let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let view_for_window = view_slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view =
+            cx.new(|cx| DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx));
+        *view_for_window.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = view_slot.borrow().clone().expect("mounted Inbox view");
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
     window.run_until_parked();
     let decision = window.update(|window, cx| {
@@ -117,7 +123,7 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
             .bounds()
     });
     window.simulate_click(expanded_toggle.center(), gpui::Modifiers::default());
-    window.update(|window, cx| {
+    window.update(|_, cx| {
         view.update(cx, |view, _| {
             assert!(!view.state.handling_expanded);
             assert!(view.state.selected.is_none());
@@ -125,15 +131,7 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
                 view.state.inbox_count,
                 crate::decisions::InboxCountState::Ready(3)
             );
-            view.state.handling_count = None;
-            view.state.handling_load.error = true;
         });
-        window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|snapshot| snapshot.label() == Some("Could not load team questions."))
-        );
     });
     window.update(|window, cx| {
         view.update(cx, |view, _| {
@@ -149,6 +147,33 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
         );
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
+    let cursor = DecisionId::new();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state.handling_next = Some(cursor);
+            view.load_more_handling(cx);
+        })
+    });
+    window
+        .condition(&view, |view, _| view.state.handling_load.error)
+        .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label() == Some("Retry")
+                    && item.bounds().top() >= gpui::px(0.)
+                    && item.bounds().bottom() <= gpui::px(900.)
+            })
+        },
+    )
+    .await;
+    window.update(|window, cx| {
+        use gpui_component::WindowExt as _;
+        assert_eq!(view.read(cx).state.handling_next, Some(cursor));
+        assert_eq!(window.notifications(cx).len(), 1);
+    });
 }
 
 #[gpui::test]

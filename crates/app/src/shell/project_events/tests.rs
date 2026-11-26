@@ -393,7 +393,14 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_loaded_r
         create_routed_decision(&executor, &runtime, &store, project, "First question");
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox events");
     test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *mounted.borrow_mut() = Some(harness.clone());
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let harness = slot.borrow().clone().expect("mounted shell harness");
 
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -628,7 +635,14 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     create_inbox_count_fixture_decision(&store, project, requester, "First question");
     let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
     test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *mounted.borrow_mut() = Some(harness.clone());
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let harness = slot.borrow().clone().expect("mounted shell harness");
 
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -810,7 +824,14 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
     let project = open_test_project(&executor, &runtime, root.path(), "Inbox link");
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox link");
     test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *mounted.borrow_mut() = Some(harness.clone());
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let harness = slot.borrow().clone().expect("mounted shell harness");
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
