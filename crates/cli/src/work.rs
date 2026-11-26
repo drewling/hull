@@ -90,7 +90,6 @@ pub(super) async fn work_create(
             outcome: prompt.to_owned(),
             done_condition: "The requested work is complete and verified.".into(),
             owner: seat,
-            source_revision: None,
         })
         .await?;
     let start_result = if let Some(route) = start_route {

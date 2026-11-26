@@ -87,7 +87,6 @@ fn another_ready(store: &Store, project: ProjectId) -> DecisionId {
             outcome: "Outcome".into(),
             done_condition: "Done".into(),
             owner: seat,
-            source_revision: None,
         })
         .unwrap();
     make_ready(store, project, seat, task)
@@ -811,7 +810,6 @@ fn project_pending(store: &Store, project: ProjectId, id: MessageId) -> PendingM
             outcome: "Outcome".into(),
             done_condition: "Done".into(),
             owner: seat,
-            source_revision: None,
         })
         .unwrap();
     PendingMessage {

@@ -368,7 +368,6 @@ impl ContinuationConflictFixture {
                 outcome: "Initial work".into(),
                 done_condition: "Record the result".into(),
                 owner: self.seat,
-                source_revision: None,
             }))
             .unwrap();
         self.store

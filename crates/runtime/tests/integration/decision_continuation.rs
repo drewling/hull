@@ -49,7 +49,6 @@ fn create_work(store: &Store, project: ProjectId, seat: SeatId) -> (TaskId, Task
             outcome: "The routed decision is answered".into(),
             done_condition: "The obligation can continue".into(),
             owner: seat,
-            source_revision: None,
         })
         .unwrap();
     (task, item, seat)

@@ -197,7 +197,6 @@ fn create_slice_decisions(
             outcome: "Sidebar has durable tree data".to_owned(),
             done_condition: "Projection returns counts".to_owned(),
             owner: seat,
-            source_revision: None,
         })
         .unwrap();
     let request = decision_request(scope, seat, task, item);

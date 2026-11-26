@@ -615,7 +615,6 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
             outcome: "Complete unrelated work".into(),
             done_condition: "The unrelated task is complete".into(),
             owner,
-            source_revision: None,
         })
         .unwrap();
     let request = run_decision_request(project, owner, foreign_task);

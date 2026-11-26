@@ -360,7 +360,6 @@ pub(super) mod tests {
                     outcome: "Continue work".into(),
                     done_condition: "Answer received".into(),
                     owner: seat,
-                    source_revision: None,
                 })
                 .await
                 .unwrap();

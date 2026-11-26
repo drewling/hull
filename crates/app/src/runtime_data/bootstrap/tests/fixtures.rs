@@ -159,7 +159,6 @@ impl ComposerStartFixture {
                 outcome: "A different outcome field that is not the prompt".into(),
                 done_condition: "The requested output is returned".into(),
                 owner: self.owner,
-                source_revision: None,
             },
             explicit_seat: None,
             authored_message: Message::new(

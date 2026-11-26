@@ -36,7 +36,6 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
             outcome: "Feature is usable".to_owned(),
             done_condition: "Public behavior is verified".to_owned(),
             owner,
-            source_revision: None,
         })
         .unwrap();
     task
@@ -122,7 +121,6 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
         outcome: "Outcome".to_owned(),
         done_condition: "Done condition".to_owned(),
         owner,
-        source_revision: None,
     };
 
     let store = Store::open(&path).unwrap();
@@ -193,7 +191,6 @@ fn foreign_scope_and_owner_rejections_leave_no_work() {
         outcome: "Outcome".to_owned(),
         done_condition: "Done".to_owned(),
         owner,
-        source_revision: None,
     });
     assert!(result.is_err());
     assert_eq!(store.project_work_page(project, None, 10).unwrap(), before);
