@@ -65,6 +65,29 @@ fn drain_provisional(
 }
 
 #[tokio::test]
+async fn provisional_sequence_increases_across_provider_responses_in_one_run() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn("list", "list_projects", serde_json::json!({})),
+        text_turn("finished"),
+    ]));
+    let runtime = runtime_with_context_model(root.path(), provider.clone());
+    let mut observer = runtime.subscribe_provisional();
+    generate_hull_response(&runtime, RunId::new(), "List projects")
+        .await
+        .unwrap();
+    let events = drain_provisional(&mut observer);
+    assert_eq!(provider.request_count(), 2);
+    assert!(events.len() >= 4);
+    assert!(
+        events
+            .windows(2)
+            .all(|pair| pair[0].sequence < pair[1].sequence)
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn context_usage_resets_at_response_boundaries_and_stays_unknown_when_usage_is_missing() {
     let root = tempfile::tempdir().unwrap();
     let tokens = TokenUsage {

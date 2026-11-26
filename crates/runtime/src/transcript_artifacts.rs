@@ -165,8 +165,20 @@ impl Runtime {
         message: Message,
     ) -> Result<(), RuntimeError> {
         let changes = self.inner.changes.clone();
+        let active = self
+            .inner
+            .active
+            .lock()
+            .ok()
+            .and_then(|runs| runs.get(&run).cloned());
         self.store_call(move |store| {
             let context = store.append_transcript(run, attempt, &message)?;
+            if message.role() == Role::Assistant
+                && let Some(active) = active
+                && let Ok(mut response) = active.live_response.lock()
+            {
+                *response = None;
+            }
             // Publish inside the tracked worker so a dropped waiter cannot lose the hint.
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
                 project: context.project(),
