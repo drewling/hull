@@ -250,7 +250,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P3-33 Team definitions:** Finish and verify clean-data restoration and invalid-file handling for project, seat, pod and mission definitions; 1 `.hull/team.toml` sync path exists.
 
-**P3-34 Project results and evidence**: follow live FigCraft to make multiple artifacts readable and meaningfully labelled, including unsupported content and continuation; byte-boundary details were hidden in `ca1762ab9`, but raw UTF-8 evidence rendering and 8 App `WorkEvidenceArtifactCursor` occurrences remain, with authorization and stale-response safety to preserve.
+**P3-34 Project results and evidence**: verify multiple named artifacts, conversation text, unsupported content, continuation and stale Retry in the native app against live FigCraft; preserve authorization and stale-response safety.
 
 **P3-36 App-wide polish through a few shared systems**, high, simplify, M-L
 - Remaining: Reproduce any visible expand or scroll jump on the newest main build and compare it with live FigCraft. Retain distinct GPUI scroll calls; do not add a shared layer without a reproduced defect.
