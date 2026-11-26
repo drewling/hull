@@ -605,6 +605,14 @@ fn stored_wake(
     wake: WakeId,
 ) -> (String, Option<String>, i64, i64) {
     let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    let count: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM wake_intents WHERE project_id=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1, "expected exactly one durable wake");
     connection.query_row(
         "SELECT state, stop_reason, revision, attempts FROM wake_intents WHERE project_id=?1 AND id=?2",
         rusqlite::params![project.to_string(), wake.to_string()],
