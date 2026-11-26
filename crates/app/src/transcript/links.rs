@@ -67,12 +67,14 @@ pub(crate) fn confirm_link(
             } else {
                 path
             };
-            let _ = weak.update(cx, |view, cx| {
+            // The transcript may have closed before the click.
+            weak.update(cx, |view, cx| {
                 cx.emit(TranscriptEvent::OpenFileRequested {
                     target: view.target,
                     path,
                 });
-            });
+            })
+            .ok();
             return;
         }
         LinkTarget::Web(url) => url,
