@@ -474,7 +474,7 @@ impl Render for Composer {
                 cx,
             )
             .when(keyboard_ring, |pill| {
-                pill.shadow(vec![crate::hull_row::keyboard_focus_ring(cx)])
+                pill.border_2().border_color(cx.hull_theme().accent)
             })
             // Status above the editor keeps both the editor and toolbar fixed as it changes.
             .when(!status.initial_history_pending, |pill| pill.child(toolbar));

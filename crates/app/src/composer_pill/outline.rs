@@ -108,7 +108,7 @@ impl GlowLevel {
     }
 }
 
-/// Seat and lead composers draw a 1px outline inside the card for keyboard focus only; the Hull chat
+/// Seat and lead composers draw a 2px outline for keyboard focus only; the Hull chat
 /// has no ring because its glow carries focus, and a click gives no ring.
 pub(super) fn keyboard_ring_visible(glow: ComposerGlow, keyboard_focus: bool) -> bool {
     glow == ComposerGlow::Plain && keyboard_focus
