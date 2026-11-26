@@ -28,13 +28,13 @@ mod message_helpers;
 mod portable_instruction_update;
 mod presence;
 mod project_active_work;
-mod project_active_work_from_snapshot;
 mod project_apply_patch;
 mod project_definition;
 mod project_definition_runtime;
 mod project_edit;
 mod project_file_read;
 mod project_file_write;
+mod project_home;
 mod project_output_pages;
 mod provider_dispatch;
 mod wake_backoff;
@@ -122,6 +122,7 @@ pub use project_active_work::{
 pub use project_definition::{
     ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
 };
+pub use project_home::ProjectHomeSnapshot;
 pub use prompt_context::{
     PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
     TokenMeasurement,
