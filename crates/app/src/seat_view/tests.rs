@@ -88,8 +88,8 @@ pub(crate) fn transcript(view: &SeatView) -> Entity<crate::transcript::Transcrip
     view.transcript.clone()
 }
 
-struct SeatViewFocusHarness {
-    view: Entity<SeatView>,
+pub(super) struct SeatViewFocusHarness {
+    pub(super) view: Entity<SeatView>,
 }
 
 impl Render for SeatViewFocusHarness {
@@ -98,7 +98,7 @@ impl Render for SeatViewFocusHarness {
     }
 }
 
-mod catalog;
+pub(super) mod catalog;
 mod commands;
 mod drafts;
 mod file_tree;
