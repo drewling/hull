@@ -89,14 +89,26 @@ async fn streamed_response_stays_visible_until_durable_completion(
         attempt: started.attempt,
     };
     drop(started);
+    let mut early = data.runtime.observe_live_response(run).unwrap();
+    begin.send(()).unwrap();
+    let mut deadline = Box::pin(window.executor().timer(std::time::Duration::from_secs(5)));
+    while data
+        .runtime
+        .live_response(run)
+        .is_none_or(|output| output.text != "streamed answer")
+    {
+        assert!(matches!(
+            futures_util::future::select(Box::pin(early.recv()), deadline.as_mut()).await,
+            futures_util::future::Either::Left((Some(()), _))
+        ));
+    }
+    drop(early);
     let started = data.observe_admitted_run(admitted).unwrap();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.attach_started_run(started, None, cx);
-            view.recover_after_stream_lag(target, run, cx);
         })
     });
-    begin.send(()).unwrap();
     window
         .condition(&view, |view, _| {
             view.provisional_text == "streamed answer" && !view.rows.is_empty()
