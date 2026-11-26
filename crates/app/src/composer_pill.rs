@@ -257,7 +257,10 @@ fn presentation(ask: &str, status: &ComposerStatus, voice_busy: bool) -> Compose
         .sum::<usize>()
         .max(1)
         .clamp(
-            if status.show_open_folder || status.attachment_name.is_some() {
+            if status.show_open_folder
+                || status.attachment_name.is_some()
+                || status.glow == ComposerGlow::Plain
+            {
                 2
             } else {
                 MIN_LINES
@@ -439,6 +442,8 @@ impl Render for Composer {
         let editor_height = px(LINE_HEIGHT * presentation.lines as f32
             + if status.attachment_name.is_some() {
                 20.0
+            } else if status.glow == ComposerGlow::Plain && presentation.lines == 2 {
+                16.0
             } else {
                 12.0
             });
