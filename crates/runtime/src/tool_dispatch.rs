@@ -88,6 +88,9 @@ impl Runtime {
                 | "project.apply_patch"
                 | "project.grep"
                 | "project.glob"
+                | "project.list_missions"
+                | "project.rename_pod"
+                | "project.set_seat_pod"
                 | "shell"
                 | "add_mcp_server"
                 | "remove_mcp_server"
@@ -140,6 +143,27 @@ impl Runtime {
                     crate::tools::tool_error(
                         "project_required",
                         "Select a target project using project_id.",
+                    ),
+                );
+            }
+            None if matches!(
+                call.name(),
+                "project.cancel_own_routine"
+                    | "project.cancel_work"
+                    | "project.complete_work"
+                    | "project.create_own_routine"
+                    | "project.create_routine"
+                    | "project.list_own_routines"
+                    | "project.read_work_outcome"
+                    | "project.set_working_directory"
+                    | "project.update_lead_seat_instructions"
+            ) =>
+            {
+                return not_dispatched(
+                    &call,
+                    crate::tools::tool_error(
+                        "project_required",
+                        "This tool requires an active project seat run.",
                     ),
                 );
             }
@@ -253,6 +277,15 @@ impl Runtime {
                         }
                         "project.glob" => {
                             Some(crate::ToolRegistration::project_glob(project, root))
+                        }
+                        "project.list_missions" => {
+                            Some(crate::ToolRegistration::project_list_missions(project))
+                        }
+                        "project.rename_pod" => {
+                            Some(crate::ToolRegistration::project_rename_pod(project))
+                        }
+                        "project.set_seat_pod" => {
+                            Some(crate::ToolRegistration::project_set_seat_pod(project))
                         }
                         "shell" => Some(crate::ToolRegistration::project_shell(project)),
                         _ => None,

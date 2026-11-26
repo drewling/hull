@@ -69,6 +69,11 @@ pub(super) async fn prepare_tool_schemas(
     };
     let Some(project) = project else {
         let mut schemas = crate::tools::host::tool_schemas();
+        schemas.extend(
+            crate::tools::project_scoped_tool_registrations(ProjectId::new())
+                .into_iter()
+                .map(|tool| tool.schema().clone()),
+        );
         for name in ["project.ask_user", "todo"] {
             if let Some(tool) = runtime.inner.tools.get(&(None, name.to_owned())) {
                 schemas.push(tool.schema().clone());

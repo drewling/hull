@@ -385,6 +385,8 @@ async fn prepare_first_instruction_work(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetSeatPodArguments {
+    #[serde(rename = "project_id")]
+    _project_id: Option<ProjectId>,
     seat: SeatId,
     pod: Option<PodId>,
 }
@@ -392,6 +394,8 @@ struct SetSeatPodArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RenamePodArguments {
+    #[serde(rename = "project_id")]
+    _project_id: Option<ProjectId>,
     pod: PodId,
     name: String,
 }

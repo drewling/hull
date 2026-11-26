@@ -62,7 +62,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
         ToolRegistration::project_shell(project),
         ToolRegistration::project_file_read(project, project_root),
         ToolRegistration::project_file_write(project, project_root),
-        ToolRegistration::project_set_working_directory(project),
         search.unwrap_or_else(|| crate::web_search::registration(data_dir)),
         ToolRegistration::project_edit(project, project_root),
         ToolRegistration::project_grep(project, project_root),
@@ -75,24 +74,29 @@ pub(crate) fn host_tool_registrations_with_user_root(
         user_root,
     ));
     tools.push(fetch.unwrap_or_else(crate::web_fetch::registration));
-    tools.push(ToolRegistration::project_rename_pod(project));
-    tools.push(ToolRegistration::project_set_seat_pod(project));
     tools.push(ToolRegistration::project_send_message(project));
-    tools.push(ToolRegistration::project_complete_work(project));
-    tools.push(ToolRegistration::project_cancel_work(project));
     tools.push(ToolRegistration::project_list_seats(project));
     tools.push(ToolRegistration::project_list_active_work(project));
     tools.push(ToolRegistration::project_read_task_result(project));
-    tools.push(ToolRegistration::project_read_work_outcome(project));
-    tools.push(ToolRegistration::project_list_missions(project));
-    tools.push(ToolRegistration::project_create_routine(project));
-    tools.push(ToolRegistration::project_create_own_routine(project));
-    tools.push(ToolRegistration::project_list_own_routines(project));
-    tools.push(ToolRegistration::project_cancel_own_routine(project));
-    tools.push(ToolRegistration::project_update_lead_seat_instructions(
-        project,
-    ));
+    tools.extend(project_scoped_tool_registrations(project));
     tools
+}
+
+pub(crate) fn project_scoped_tool_registrations(project: ProjectId) -> [ToolRegistration; 12] {
+    [
+        ToolRegistration::project_cancel_own_routine(project),
+        ToolRegistration::project_cancel_work(project),
+        ToolRegistration::project_complete_work(project),
+        ToolRegistration::project_create_own_routine(project),
+        ToolRegistration::project_create_routine(project),
+        ToolRegistration::project_list_missions(project),
+        ToolRegistration::project_list_own_routines(project),
+        ToolRegistration::project_read_work_outcome(project),
+        ToolRegistration::project_rename_pod(project),
+        ToolRegistration::project_set_seat_pod(project),
+        ToolRegistration::project_set_working_directory(project),
+        ToolRegistration::project_update_lead_seat_instructions(project),
+    ]
 }
 
 impl crate::Runtime {
@@ -511,8 +515,12 @@ impl RuntimeTool for SetSeatPodTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let target = call
+            .arguments()
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        context.project() == Some(self.project) || target == Some(self.project)
     }
 
     fn invoke(
@@ -550,8 +558,12 @@ impl RuntimeTool for RenamePodTool {
         Some(self.project)
     }
 
-    fn validate(&self, context: &RunContext, _: &ToolCall) -> bool {
-        context.project() == Some(self.project)
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let target = call
+            .arguments()
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        context.project() == Some(self.project) || target == Some(self.project)
     }
 
     fn invoke(
