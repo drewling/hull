@@ -133,6 +133,98 @@ fn omitted_team_model_keeps_existing_and_pending_routes_during_a_run() {
 }
 
 #[test]
+fn team_model_import_preserves_pending_failure_and_only_changes_on_new_selection() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path().join("store.sqlite")).unwrap();
+    let mut definition = team_definition();
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    let seat = definition.seats[1].id;
+    let task = hull_core::TaskId::new();
+    let run = hull_core::RunId::new();
+    store
+        .create_task(definition.project, task, "active", seat)
+        .unwrap();
+    store
+        .begin_run(&crate::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project {
+                project: definition.project,
+                task,
+            },
+            seat,
+            route_id: "route-a".into(),
+            model: "model".into(),
+        })
+        .unwrap();
+
+    definition.seats[1].model = Some(SeatModelRoute::new("route-b").unwrap());
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    let pending = store
+        .seat_model_selection(definition.project, seat)
+        .unwrap();
+    assert_eq!(
+        pending.current,
+        Some(SeatModelRoute::new("route-a").unwrap())
+    );
+    assert_eq!(pending.pending, definition.seats[1].model);
+    assert_eq!(pending.revision, 1);
+    assert!(!pending.pending_failed);
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    assert_eq!(
+        store
+            .seat_model_selection(definition.project, seat)
+            .unwrap(),
+        pending
+    );
+    assert!(matches!(
+        store.request_seat_model_change(
+            definition.project,
+            seat,
+            0,
+            SeatModelRoute::new("stale-edit").unwrap(),
+        ),
+        Err(StoreError::RevisionConflict)
+    ));
+
+    store
+        .finish_run(run, hull_core::RunState::Completed, seat, None)
+        .unwrap();
+    let failed = store
+        .fail_pending_seat_model_change(definition.project, seat, pending.revision)
+        .unwrap()
+        .unwrap();
+    assert!(failed.pending_failed);
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    assert_eq!(
+        store
+            .seat_model_selection(definition.project, seat)
+            .unwrap(),
+        failed
+    );
+
+    definition.seats[1].model = Some(SeatModelRoute::new("route-c").unwrap());
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    let applied = store
+        .seat_model_selection(definition.project, seat)
+        .unwrap();
+    assert_eq!(applied.current, definition.seats[1].model);
+    assert_eq!(applied.pending, None);
+    assert!(!applied.pending_failed);
+    assert_eq!(applied.revision, failed.revision + 1);
+}
+
+#[test]
 fn folder_definition_without_lead_preserves_runtime_designation() {
     let data = tempfile::tempdir().expect("temporary Store data");
     let project_root = tempfile::tempdir().expect("project folder");
