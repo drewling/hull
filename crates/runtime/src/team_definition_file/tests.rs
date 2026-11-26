@@ -366,8 +366,9 @@ async fn team_file_only_folder_import_creates_the_authored_project() {
     let root = directory.path().join("project");
     fs::create_dir(&root).expect("project root");
     let runtime = open_runtime(&directory);
-    let project = ProjectId::new();
-    write_authored_team_file(&root, project, "Imported team");
+    let definition = definition();
+    let project = definition.project;
+    write_project_team_file(&bound_root(&root), &definition, None).expect("write team file");
 
     let imported = runtime
         .import_project_folder(root.clone())
@@ -380,7 +381,58 @@ async fn team_file_only_folder_import_creates_the_authored_project() {
         .project_roster(project, 10)
         .await
         .expect("read imported roster");
-    assert_eq!(roster.project.name, "Imported team");
+    assert_eq!(roster.project.name, definition.name);
+    assert_eq!(
+        runtime
+            .project_lead_designation(project)
+            .await
+            .unwrap()
+            .seat,
+        definition.project_lead_seat_id
+    );
+    for seat in &definition.seats {
+        assert!(roster.seats.iter().any(|item| item.id == seat.id
+            && item.name == seat.name
+            && item.role == seat.role
+            && item.pod == seat.pod));
+        assert_eq!(
+            runtime
+                .seat_model_selection(project, seat.id)
+                .await
+                .unwrap()
+                .selection
+                .current,
+            seat.model
+        );
+    }
+    for pod in &definition.pods {
+        assert!(
+            roster
+                .pods
+                .iter()
+                .any(|item| item.id == pod.id && item.name == pod.name)
+        );
+    }
+    let missions = runtime.project_mission_snapshot(project).await.unwrap();
+    for mission in &definition.missions {
+        let restored = missions
+            .missions
+            .iter()
+            .find(|item| item.id == mission.id)
+            .unwrap();
+        assert_eq!(
+            (&restored.name, &restored.goal, &restored.done_condition),
+            (&mission.name, &mission.goal, &mission.done_condition)
+        );
+        for slice in &mission.slices {
+            assert!(
+                restored
+                    .slices
+                    .iter()
+                    .any(|item| item.id == slice.id && item.name == slice.name)
+            );
+        }
+    }
     runtime
         .shutdown(ShutdownMode::Drain)
         .await
