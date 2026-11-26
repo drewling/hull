@@ -250,16 +250,18 @@ impl Runtime {
                 || matches!(name.as_str(), "list_projects" | "answer_decision")
                 || matches!(
                     name.as_str(),
-                    "project.list_dir" | "project.create_pod" | "project.rename_seat"
+                    "project.list_dir"
+                        | "project.create_pod"
+                        | "project.rename_seat"
+                        | "project.create_slice"
                 )
                 || (matches!(
                     name.as_str(),
-                    "project.create_seat" | "project.create_mission" | "project.create_slice"
+                    "project.create_seat" | "project.create_mission"
                 ) && !matches!(
                     &tool.backend,
                     ToolBackend::ProjectCreateSeat { .. }
                         | ToolBackend::ProjectCreateMission { .. }
-                        | ToolBackend::ProjectCreateSlice { .. }
                 ))
                 || schema.version == 0
                 || schema.schema_hash != ContentHash::sha256(&schema_bytes)
