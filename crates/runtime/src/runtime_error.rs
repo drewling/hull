@@ -186,7 +186,7 @@ impl RuntimeError {
         let Self::Store(error) = self else {
             return None;
         };
-        if matches!(error, StoreError::InvalidCursor) {
+        if error.is_kind(&StoreError::InvalidCursor) {
             return Some(RuntimeStoreErrorKind::InvalidContinuationCursor);
         }
         if matches!(error, StoreError::RevisionConflict) {
