@@ -8,6 +8,7 @@ use gpui_component::{
     Icon, Sizable,
     button::{Button, ButtonVariants},
     input::{Editor, EditorState},
+    tooltip::Tooltip,
 };
 use gpui_kit::assets::IconName;
 
@@ -134,6 +135,7 @@ impl SeatView {
         let theme = cx.hull_theme();
         let path = viewer.path.clone();
         let label = crate::transcript::without_control_and_bidi(&path.to_string_lossy());
+        let tooltip = label.clone();
         div()
             .id("file-viewer")
             .track_focus(&self.file_panel_focus)
@@ -163,6 +165,12 @@ impl SeatView {
                     .child(Icon::new(IconName::FileText).size(px(ICON_SIZE)))
                     .child(
                         div()
+                            .id("file-viewer-path")
+                            .role(gpui::Role::Label)
+                            .aria_label(label.clone())
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tooltip.clone()).build(window, cx)
+                            })
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
