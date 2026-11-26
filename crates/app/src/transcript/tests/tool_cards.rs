@@ -168,7 +168,10 @@ fn file_tool_card_masks_credential_path_components_and_keeps_safe_parts() {
     )
     .unwrap();
     let details = tool_file_card_details(&call, None).unwrap();
-    assert_eq!(details.title, "Read notes/[credential redacted]/report.txt");
+    assert_eq!(
+        details.title,
+        "Reading notes/[credential redacted]/report.txt"
+    );
 }
 
 #[test]
