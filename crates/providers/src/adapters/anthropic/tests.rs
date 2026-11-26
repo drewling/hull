@@ -44,6 +44,49 @@ fn user_image_is_sent_with_native_base64_source() {
     );
 }
 
+#[test]
+fn files_use_pdf_document_only_when_bytes_are_pdf() {
+    let make_request = |bytes: &[u8]| {
+        let artifact = hull_core::ArtifactRef {
+            path: hull_core::ProjectRelativePath::new("attachments/file").unwrap(),
+            content_hash: hull_core::ContentHash::sha256(bytes),
+            media_type: Some("application/octet-stream".into()),
+            integrity_commitment: None,
+        };
+        let message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::File {
+                artifact: artifact.clone(),
+                name: "document.pdf".into(),
+            }],
+        );
+        let route = Route::new(
+            RouteId::from("test"),
+            ProviderId::from("anthropic"),
+            "https://example.com",
+            "model",
+            None,
+        );
+        ProviderRequest::new(route, vec![message], vec![], None)
+            .with_images(vec![(artifact, bytes.to_vec())])
+    };
+    let body = super::request_body(&make_request(b"%PDF-bytes")).unwrap();
+    assert_eq!(body["messages"][0]["content"][0]["title"], "document.pdf");
+    assert_eq!(
+        body["messages"][0]["content"][0]["source"]["media_type"],
+        "application/pdf"
+    );
+    assert_eq!(
+        body["messages"][0]["content"][0]["source"]["data"],
+        "JVBERi1ieXRlcw=="
+    );
+    assert!(matches!(
+        super::request_body(&make_request(b"not a PDF")),
+        Err(ProviderError::UnsupportedCapability)
+    ));
+}
+
 struct FixtureCredentials;
 
 impl CredentialSource for FixtureCredentials {

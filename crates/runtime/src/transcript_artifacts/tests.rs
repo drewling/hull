@@ -94,6 +94,44 @@ async fn image_attachment_is_verified_before_provider_dispatch() {
     );
 }
 
+#[tokio::test]
+async fn file_attachment_preserves_and_verifies_original_bytes() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = crate::tests::test_runtime(directory.path());
+    let bytes = b"document\0bytes".to_vec();
+    let artifact = runtime.write_file_attachment(bytes.clone()).await.unwrap();
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::File {
+            artifact: artifact.clone(),
+            name: "notes.bin".into(),
+        }],
+    );
+    assert_eq!(
+        runtime
+            .load_image_attachments(std::slice::from_ref(&message))
+            .await
+            .unwrap(),
+        vec![(artifact.clone(), bytes)]
+    );
+    fs::write(
+        directory
+            .path()
+            .join("artifacts")
+            .join(artifact.path.as_str()),
+        b"changed",
+    )
+    .unwrap();
+    assert!(runtime.load_image_attachments(&[message]).await.is_err());
+    assert!(
+        runtime
+            .write_file_attachment(vec![0; 5 * 1024 * 1024 + 1])
+            .await
+            .is_err()
+    );
+}
+
 #[test]
 fn artifact_io_failure_retains_source_and_public_message() {
     let directory = tempfile::tempdir().unwrap();

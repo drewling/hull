@@ -447,6 +447,14 @@ fn build_summary_request(
             .into_iter()
             .map(|artifact| ContentBlock::Image { artifact }),
     );
+    content.extend(
+        older
+            .iter()
+            .filter(|message| message.role() == Role::User)
+            .flat_map(Message::content)
+            .filter(|block| matches!(block, ContentBlock::File { .. }))
+            .cloned(),
+    );
     let source = Message::new(MessageId::new(), Role::User, content);
     Ok(vec![instruction, source])
 }

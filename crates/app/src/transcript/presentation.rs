@@ -1111,6 +1111,7 @@ fn append_content(parts: &mut Vec<String>, content: &[ContentBlock]) {
         match block {
             ContentBlock::Text { text } => parts.push(text.clone()),
             ContentBlock::Image { .. } => parts.push("Image attachment".to_owned()),
+            ContentBlock::File { name, .. } => parts.push(without_control_and_bidi(name)),
             ContentBlock::ToolCall(call) => parts.push(tool_call_label(call)),
             ContentBlock::ToolResult(result) => match result.outcome() {
                 hull_core::ToolOutcome::Success { content } => {

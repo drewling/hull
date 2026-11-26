@@ -299,6 +299,38 @@ fn user_image_is_sent_as_a_data_url() {
 }
 
 #[test]
+fn user_file_keeps_name_and_bytes_in_responses_input() {
+    let bytes = b"original file\0bytes".to_vec();
+    let artifact = hull_core::ArtifactRef {
+        path: hull_core::ProjectRelativePath::new("attachments/test").unwrap(),
+        content_hash: ContentHash::sha256(&bytes),
+        media_type: Some("application/octet-stream".into()),
+        integrity_commitment: None,
+    };
+    let message = Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::File {
+            artifact: artifact.clone(),
+            name: "notes.bin".into(),
+        }],
+    );
+    let request = request("http://127.0.0.1:1".into(), "openai", vec![message])
+        .with_images(vec![(artifact, bytes)]);
+    let body = super::request_body(&request, false).unwrap();
+    assert_eq!(body["input"][0]["content"][0]["type"], "input_file");
+    assert_eq!(body["input"][0]["content"][0]["filename"], "notes.bin");
+    assert_eq!(
+        body["input"][0]["content"][0]["file_data"],
+        "data:application/octet-stream;base64,b3JpZ2luYWwgZmlsZQBieXRlcw=="
+    );
+    assert!(matches!(
+        super::request_body(&request, true),
+        Err(ProviderError::UnsupportedCapability)
+    ));
+}
+
+#[test]
 fn tool_result_reuses_the_native_provider_call_id() {
     let internal_id = ToolCallId::new();
     let native_id = ProviderCallId::new("call_native_123").expect("valid provider call ID");

@@ -92,7 +92,9 @@ impl Runtime {
             || input.message.content().is_empty()
             || input.message.content().iter().any(|block| match block {
                 hull_core::ContentBlock::Text { text } => text.trim().is_empty(),
-                hull_core::ContentBlock::Image { .. } => false,
+                hull_core::ContentBlock::Image { .. } | hull_core::ContentBlock::File { .. } => {
+                    false
+                }
                 _ => true,
             })
         {
