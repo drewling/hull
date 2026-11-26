@@ -308,7 +308,10 @@ async fn set_seat_turn_limit(
 
 fn project_seat_cli_error(error: hull_runtime::RuntimeError) -> CliError {
     match error {
-        hull_runtime::RuntimeError::Store(hull_runtime::StoreError::SeatNotFound) => {
+        error
+            if error.store_error_kind()
+                == Some(hull_runtime::RuntimeStoreErrorKind::SeatNotFound) =>
+        {
             CliError("seat was not found in this project".into())
         }
         error => error.into(),

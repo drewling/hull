@@ -1,6 +1,23 @@
 use hull_runtime::{Runtime, ShutdownMode, Store};
 
 #[tokio::test]
+async fn missing_work_reports_project_specific_error() {
+    let directory = tempfile::tempdir().expect("temporary CLI data directory");
+    let (runtime, project) = crate::open_runtime(directory.path())
+        .await
+        .expect("open CLI Runtime");
+    let task = hull_core::TaskId::new().to_string();
+    let error = super::work_status(&runtime, project, None, &task)
+        .await
+        .expect_err("missing work must fail");
+    assert_eq!(error.to_string(), "work was not found in this project");
+    runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("drain Runtime");
+}
+
+#[tokio::test]
 async fn work_list_continues_beyond_one_run_lookup_batch() {
     let directory = tempfile::tempdir().expect("temporary CLI data directory");
     let (runtime, project) = crate::open_runtime(directory.path())
