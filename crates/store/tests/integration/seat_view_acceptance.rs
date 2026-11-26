@@ -50,7 +50,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     let store = Store::open(&database).unwrap();
     create_roster(&store, directory.path(), project, &[first, second]);
     let before_roster = store.project_roster(project, 10).unwrap();
-    let before_wakes = store.pending_wakes(project).unwrap();
+    let before_wakes = crate::pending_wakes(&store, project).unwrap();
     let connection = rusqlite::Connection::open(&database).unwrap();
     let row_counts = || -> (i64, i64, i64, i64) {
         connection.query_row(
@@ -78,7 +78,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
         assert_eq!(seat.usage.responses, 0);
     }
     assert_eq!(store.project_roster(project, 10).unwrap(), before_roster);
-    assert_eq!(store.pending_wakes(project).unwrap(), before_wakes);
+    assert_eq!(crate::pending_wakes(&store, project).unwrap(), before_wakes);
     assert_eq!(row_counts(), before_counts);
     drop(connection);
     drop(store);

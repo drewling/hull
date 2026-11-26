@@ -442,7 +442,7 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
             .iter()
             .all(|item| item.kind != hull_core::BriefingKind::Waiting)
     );
-    assert_eq!(store.pending_wakes(project).unwrap().len(), 1);
+    assert_eq!(crate::pending_wakes(&store, project).unwrap().len(), 1);
 }
 
 fn cancelled_task_store(database: &std::path::Path) -> (Store, ProjectId, SeatId, TaskId) {
