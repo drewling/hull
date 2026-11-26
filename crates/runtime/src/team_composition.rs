@@ -636,30 +636,27 @@ fn invalid_seat_arguments() -> ToolOutcome {
 
 fn command_failure(error: RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(crate::StoreError::InvalidPodName) => ToolOutcome::Error {
-            code: "invalid_pod_name".into(),
-            message: "pod names must be nonempty, contain no control characters, and be at most 128 characters".into(),
-        },
-        RuntimeError::Store(crate::StoreError::PodNameAlreadyExists) => ToolOutcome::Error {
-            code: "pod_name_already_exists".into(),
-            message: "a pod with that name already exists in this project; choose a different name".into(),
-        },
-        RuntimeError::Store(crate::StoreError::InvalidSeatName) => ToolOutcome::Error {
-            code: "invalid_seat_name".into(),
-            message: "seat names must be nonempty and contain no control characters".into(),
-        },
-        RuntimeError::Store(crate::StoreError::SeatNotFound) => ToolOutcome::Error {
-            code: "seat_not_found".into(),
-            message: "the seat was not found in this project; read the project seat list and use one of its IDs".into(),
-        },
-        RuntimeError::Store(crate::StoreError::PodNotFound) => ToolOutcome::Error {
-            code: "pod_not_found".into(),
-            message: "the pod was not found in this project; read the project roster and use one of its pod IDs".into(),
-        },
-        error => ToolOutcome::Error {
-            code: "team_command_failed".into(),
-            message: error.to_string(),
-        },
+        RuntimeError::Store(crate::StoreError::InvalidPodName) => tool_error(
+            "invalid_pod_name",
+            "pod names must be nonempty, contain no control characters, and be at most 128 characters",
+        ),
+        RuntimeError::Store(crate::StoreError::PodNameAlreadyExists) => tool_error(
+            "pod_name_already_exists",
+            "a pod with that name already exists in this project; choose a different name",
+        ),
+        RuntimeError::Store(crate::StoreError::InvalidSeatName) => tool_error(
+            "invalid_seat_name",
+            "seat names must be nonempty and contain no control characters",
+        ),
+        RuntimeError::Store(crate::StoreError::SeatNotFound) => tool_error(
+            "seat_not_found",
+            "the seat was not found in this project; read the project seat list and use one of its IDs",
+        ),
+        RuntimeError::Store(crate::StoreError::PodNotFound) => tool_error(
+            "pod_not_found",
+            "the pod was not found in this project; read the project roster and use one of its pod IDs",
+        ),
+        error => tool_error("team_command_failed", error.to_string()),
     }
 }
 
@@ -669,14 +666,11 @@ fn invalid_mission_command(message: &str) -> ToolOutcome {
 
 fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(crate::StoreError::ProjectArchived) => ToolOutcome::Error {
-            code: "project_archived".into(),
-            message: "missions cannot be created in an archived project".into(),
-        },
-        error => ToolOutcome::Error {
-            code: "mission_creation_failed".into(),
-            message: error.to_string(),
-        },
+        RuntimeError::Store(crate::StoreError::ProjectArchived) => tool_error(
+            "project_archived",
+            "missions cannot be created in an archived project",
+        ),
+        error => tool_error("mission_creation_failed", error.to_string()),
     }
 }
 
@@ -689,18 +683,15 @@ fn invalid_slice_arguments() -> ToolOutcome {
 
 fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(crate::StoreError::MissionNotFound) => ToolOutcome::Error {
-            code: "mission_not_found".into(),
-            message: "the mission was not found in this project; read the project mission list and use one of its IDs".into(),
-        },
-        RuntimeError::Store(crate::StoreError::ProjectArchived) => ToolOutcome::Error {
-            code: "project_archived".into(),
-            message: "slices cannot be created in an archived project".into(),
-        },
-        error => ToolOutcome::Error {
-            code: "slice_creation_failed".into(),
-            message: error.to_string(),
-        },
+        RuntimeError::Store(crate::StoreError::MissionNotFound) => tool_error(
+            "mission_not_found",
+            "the mission was not found in this project; read the project mission list and use one of its IDs",
+        ),
+        RuntimeError::Store(crate::StoreError::ProjectArchived) => tool_error(
+            "project_archived",
+            "slices cannot be created in an archived project",
+        ),
+        error => tool_error("slice_creation_failed", error.to_string()),
     }
 }
 
