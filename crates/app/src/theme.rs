@@ -58,6 +58,8 @@ pub struct Theme {
     pub text_muted: Rgba,
     pub disabled_text: Rgba,
     pub text_faint: Rgba,
+    pub transcript_agent: Rgba,
+    pub transcript_user: Rgba,
     pub accent: Rgba,
     pub focus: Rgba,
     pub on_accent: Rgba,
@@ -146,6 +148,8 @@ impl Theme {
                 text_muted: rgb(0x00b0_b0b8),
                 disabled_text: rgb(0x00a1_a1aa),
                 text_faint: rgb(0x00a1_a1aa),
+                transcript_agent: rgb(0x00c8_b5e2),
+                transcript_user: rgb(0x008b_c6c9),
                 accent: rgb(0x008a_a0ff),
                 focus: rgb(0x007c_93ff),
                 on_accent: rgb(0x000f_0f10),
@@ -186,6 +190,8 @@ impl Theme {
                 } else {
                     rgb(0x005f_5f68)
                 },
+                transcript_agent: rgb(0x0069_5484),
+                transcript_user: rgb(0x0028_616a),
                 accent: rgb(0x0036_51d4),
                 focus: rgb(0x0036_51d4),
                 on_accent: rgb(0x00ff_ffff),
