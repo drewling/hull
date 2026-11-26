@@ -504,21 +504,12 @@ impl Runtime {
     ) {
         let mut sessions = Vec::new();
         let mut failures = Vec::new();
+        let host_schemas = crate::tools::host::tool_schemas();
         for entry in connected {
             let server = entry.session.key().server().to_owned();
             let collision = entry.catalog.tools.iter().any(|schema| {
-                matches!(
-                    schema.name.as_str(),
-                    "list_projects"
-                        | "answer_decision"
-                        | "github_skill_install"
-                        | "project.list_dir"
-                        | "project.create_pod"
-                        | "project.create_seat"
-                        | "project.create_mission"
-                        | "project.create_slice"
-                        | "project.rename_seat"
-                ) || self.inner.tools.contains_key(&(None, schema.name.clone()))
+                host_schemas.iter().any(|host| host.name == schema.name)
+                    || self.inner.tools.contains_key(&(None, schema.name.clone()))
                     || self
                         .inner
                         .tools
