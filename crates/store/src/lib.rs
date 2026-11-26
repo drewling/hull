@@ -1,5 +1,4 @@
 pub use hull_core::DecisionSnapshot;
-pub use hull_core::SeatModelTarget;
 pub use hull_core::SeatWorkingDirectory;
 pub use hull_core::TranscriptRecord;
 use hull_core::{

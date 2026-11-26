@@ -455,6 +455,34 @@ async fn team_file_only_folder_import_creates_the_authored_project() {
         .expect("shutdown Runtime");
 }
 
+#[tokio::test]
+async fn team_file_without_a_model_imports_an_unselected_seat() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let definition = definition();
+    let seat = definition.seats[1].id;
+    write_project_team_file(&bound_root(&root), &definition, None).unwrap();
+    let path = root.join(TEAM_DEFINITION_FILE_PATH);
+    let contents = fs::read_to_string(&path).unwrap();
+    assert!(contents.contains("model_route = \"route-a\""));
+    fs::write(&path, contents.replace("model_route = \"route-a\"\n", "")).unwrap();
+
+    let runtime = open_runtime(&directory);
+    let imported = runtime.import_project_folder(root).await.unwrap().unwrap();
+    assert_eq!(imported.project, definition.project);
+    assert!(
+        runtime
+            .seat_model_selection(definition.project, seat)
+            .await
+            .unwrap()
+            .selection
+            .current
+            .is_none()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 fn bound_root(root: &std::path::Path) -> BoundProjectRoot {
     BoundProjectRoot::open(fs::canonicalize(root).expect("canonical project root"))
         .expect("bind project root")
@@ -503,16 +531,14 @@ fn definition() -> ProjectTeamDefinition {
                 id: lead,
                 name: "Lead".to_owned(),
                 role: "lead".to_owned(),
-                model: SeatModelTarget::HostDefault,
+                model: None,
                 pod: None,
             },
             ProjectTeamSeat {
                 id: worker,
                 name: "Worker".to_owned(),
                 role: "implementer".to_owned(),
-                model: SeatModelTarget::Explicit(
-                    SeatModelRoute::new("route-a").expect("valid route"),
-                ),
+                model: Some(SeatModelRoute::new("route-a").expect("valid route")),
                 pod: Some(pod),
             },
         ],

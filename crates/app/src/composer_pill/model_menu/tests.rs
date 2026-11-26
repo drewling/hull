@@ -6,15 +6,15 @@ const FIRST_ROUTE_ID: &str = "019a1b2c-0000-7000-8000-000000000001";
 const SECOND_ROUTE_ID: &str = "019a1b2c-0000-7000-8000-000000000002";
 
 fn explicit_target() -> ModelChoiceTarget {
-    ModelChoiceTarget::Configured(SeatModelTarget::Explicit(
+    ModelChoiceTarget::Configured(
         hull_core::SeatModelRoute::new("anthropic:haiku").expect("valid route target"),
-    ))
+    )
 }
 
 fn saved_target() -> ModelChoiceTarget {
-    ModelChoiceTarget::Configured(SeatModelTarget::Explicit(
+    ModelChoiceTarget::Configured(
         hull_core::SeatModelRoute::new("openai:gpt-4.1").expect("valid route target"),
-    ))
+    )
 }
 
 struct ModelMenuHarness {
@@ -687,7 +687,7 @@ fn open_matching_routes(view: &Entity<ModelMenuHarness>, window: &mut VisualTest
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.model_choices[0].target = Some(ModelChoiceTarget::Configured(
-                SeatModelTarget::Explicit(hull_core::SeatModelRoute::new("unavailable").unwrap()),
+                hull_core::SeatModelRoute::new("unavailable").unwrap(),
             ));
             this.props.model_choices[0].selected = true;
             this.props.model_choices[0].disabled = true;

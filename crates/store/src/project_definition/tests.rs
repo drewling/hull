@@ -20,9 +20,7 @@ fn imported_seats_keep_initial_model_when_definition_is_reimported() {
                 .seat_model_selection(input.project, seat.id)
                 .unwrap()
                 .current,
-            hull_core::SeatModelTarget::Explicit(
-                hull_core::SeatModelRoute::new("route-a").unwrap()
-            )
+            Some(hull_core::SeatModelRoute::new("route-a").unwrap())
         );
     }
     input.initial_model = Some(hull_core::SeatModelRoute::new("route-b").unwrap());
@@ -36,9 +34,7 @@ fn imported_seats_keep_initial_model_when_definition_is_reimported() {
                 .seat_model_selection(input.project, seat.id)
                 .unwrap()
                 .current,
-            hull_core::SeatModelTarget::Explicit(
-                hull_core::SeatModelRoute::new("route-a").unwrap()
-            )
+            Some(hull_core::SeatModelRoute::new("route-a").unwrap())
         );
     }
 }

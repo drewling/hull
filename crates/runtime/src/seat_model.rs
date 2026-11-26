@@ -1,8 +1,6 @@
 use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use crate::{HostProviderRouteSettings, RouteRegistry, Runtime, RuntimeError};
-use hull_core::{
-    ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SeatModelTarget, SourceRevision,
-};
+use hull_core::{ProjectId, SeatId, SeatModelRoute, SeatModelSelection, SourceRevision};
 use hull_providers::{ModelListCompleteness, ProviderError, RouteId};
 use tokio_util::sync::CancellationToken;
 
@@ -68,38 +66,14 @@ pub fn catalog_models(provider: &str) -> Vec<&'static hull_providers::ModelInfo>
 }
 
 impl Runtime {
-    pub(crate) fn initial_seat_model(&self) -> Result<Option<SeatModelRoute>, RuntimeError> {
-        Ok(initial_model(&self.route_registry_snapshot()?))
-    }
-
-    pub(crate) async fn load_pinned_seat_model(
+    pub(crate) async fn load_seat_model(
         &self,
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
-        registry: &RouteRegistry,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let project = project.into();
-        let route = initial_model(registry);
-        match (project, route) {
-            (Some(project), Some(route)) => {
-                self.store_change_with_team_definition(
-                    project,
-                    Some(project),
-                    None,
-                    ProjectTeamDefinitionWritePolicy::KeepStoreChangesOnFailure,
-                    move |store| store.pin_default_seat_model(Some(project), seat, &route),
-                )
-                .await
-            }
-            (project, Some(route)) => {
-                self.store_call(move |store| store.pin_default_seat_model(project, seat, &route))
-                    .await
-            }
-            (project, None) => {
-                self.store_call(move |store| store.seat_model_selection(project, seat))
-                    .await
-            }
-        }
+        self.store_call(move |store| store.seat_model_selection(project, seat))
+            .await
     }
 
     /// Lists model identifiers and reports only provider-guaranteed pagination completeness.
@@ -205,9 +179,9 @@ impl Runtime {
             request.project,
             request.seat,
             request.expected_revision,
-            SeatModelTarget::Explicit(SeatModelRoute {
+            SeatModelRoute {
                 route_id: route.as_str().to_owned(),
-            }),
+            },
         )
         .await
     }
@@ -217,7 +191,7 @@ impl Runtime {
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
-        target: &SeatModelTarget,
+        target: &SeatModelRoute,
     ) -> Result<bool, RuntimeError> {
         let target = target.clone();
         let project = project.into();
@@ -240,15 +214,13 @@ impl Runtime {
     ) -> Result<SeatModelSelectionView, RuntimeError> {
         let project = project.into();
         let registry = self.route_registry_snapshot()?;
-        let selection = self
-            .load_pinned_seat_model(project, seat, &registry)
-            .await?;
+        let selection = self.load_seat_model(project, seat).await?;
         let route_settings = registry.host_settings.clone();
-        let current_route = resolve_target_status(&registry, &selection.current);
+        let current_route = resolve_target_status(&registry, selection.current.as_ref());
         let pending_route = selection
             .pending
             .as_ref()
-            .map(|target| resolve_target_status(&registry, target));
+            .map(|target| resolve_target_status(&registry, Some(target)));
         Ok(SeatModelSelectionView {
             selection,
             route_settings,
@@ -267,7 +239,7 @@ impl Runtime {
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
-        target: SeatModelTarget,
+        target: SeatModelRoute,
     ) -> Result<SeatModelSelection, RuntimeError> {
         let _public_operation = self.begin_public_operation()?;
         let project = project.into();
@@ -280,13 +252,10 @@ impl Runtime {
         project: Option<ProjectId>,
         seat: SeatId,
         expected_revision: u64,
-        target: SeatModelTarget,
+        target: SeatModelRoute,
     ) -> Result<SeatModelSelection, RuntimeError> {
-        if matches!(target, SeatModelTarget::HostDefault) {
-            return Err(RuntimeError::SeatModelRouteUnavailable);
-        }
         let registry = self.route_registry_snapshot()?;
-        resolve_target_route(&registry, &target)?;
+        resolve_target_route(&registry, Some(&target))?;
         match project {
             Some(project_id) => {
                 self.store_change_with_team_definition(
@@ -354,37 +323,29 @@ fn revalidate_catalog_source(
         .ok_or(RuntimeError::SeatModelRouteUnavailable)
 }
 
-fn initial_model(registry: &RouteRegistry) -> Option<SeatModelRoute> {
-    registry
-        .host_settings
+pub(crate) fn admission_target(selection: &SeatModelSelection) -> (Option<&SeatModelRoute>, bool) {
+    let pending = selection
+        .pending
         .as_ref()
-        .and_then(|settings| settings.default_route.as_ref())
-        .filter(|route| registry.routes.contains_key(*route))
-        .and_then(|route| SeatModelRoute::new(route.as_str()).ok())
-}
-
-pub(crate) fn admission_target(selection: &SeatModelSelection) -> (&SeatModelTarget, bool) {
-    let apply_pending = selection.pending.is_some() && !selection.pending_failed;
-    let target = if apply_pending {
-        selection.pending.as_ref().unwrap_or(&selection.current)
-    } else {
-        &selection.current
-    };
-    (target, apply_pending)
+        .filter(|_| !selection.pending_failed);
+    (
+        pending.or(selection.current.as_ref()),
+        pending.is_some() || selection.current.is_none(),
+    )
 }
 
 pub(crate) fn resolve_target_route(
     registry: &RouteRegistry,
-    target: &SeatModelTarget,
+    target: Option<&SeatModelRoute>,
 ) -> Result<SeatModelRoute, RuntimeError> {
     let route_id = match target {
-        SeatModelTarget::HostDefault => registry
+        None => registry
             .host_settings
             .as_ref()
             .and_then(|settings| settings.default_route.as_ref())
             .ok_or(RuntimeError::SeatModelRouteUnavailable)?
             .as_str(),
-        SeatModelTarget::Explicit(route) => route.route_id.as_str(),
+        Some(route) => route.route_id.as_str(),
     };
     if registry.host_settings.as_ref().is_some_and(|settings| {
         settings
@@ -407,7 +368,7 @@ pub(crate) fn resolve_target_route(
 
 pub(crate) fn resolve_target_status(
     registry: &RouteRegistry,
-    target: &SeatModelTarget,
+    target: Option<&SeatModelRoute>,
 ) -> SeatModelRouteStatus {
     if registry
         .host_settings
@@ -417,7 +378,7 @@ pub(crate) fn resolve_target_status(
         return unavailable(SeatModelUnavailableReason::ProviderConfigurationUnavailable);
     }
     let route_id = match target {
-        SeatModelTarget::HostDefault => {
+        None => {
             let Some(settings) = registry.host_settings.as_ref() else {
                 return unavailable(SeatModelUnavailableReason::HostRouteSettingsUnavailable);
             };
@@ -426,7 +387,7 @@ pub(crate) fn resolve_target_status(
                 None => return unavailable(SeatModelUnavailableReason::NoHostDefault),
             }
         }
-        SeatModelTarget::Explicit(route) => RouteId::from(route.route_id.as_str()),
+        Some(route) => RouteId::from(route.route_id.as_str()),
     };
     if registry.host_settings.as_ref().is_some_and(|settings| {
         settings

@@ -227,7 +227,6 @@ impl Runtime {
         role: String,
     ) -> Result<(), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        let initial_model = self.initial_seat_model()?;
         self.store_change_with_team_definition(
             project,
             Some(project),
@@ -240,7 +239,7 @@ impl Runtime {
                     name,
                     role,
                     actor: hull_core::Actor::User,
-                    initial_model,
+                    initial_model: None,
                 })
             },
         )

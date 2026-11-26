@@ -1,5 +1,5 @@
 use gpui::Context;
-use hull_core::SeatModelTarget;
+use hull_core::SeatModelRoute;
 use hull_runtime::{HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelectionView};
 
 use super::{MODEL_SELECTION_SAVED_FOR_NEXT_TURN, ModelPicker, choices, has_no_configured_model};
@@ -66,20 +66,21 @@ impl ModelPicker {
         let Some(selection) = &self.selection else {
             return "Model unknown".to_owned();
         };
-        if has_no_configured_model(self.settings.as_ref())
-            && selection.selection.current == SeatModelTarget::HostDefault
-        {
+        if selection.selection.current.is_none() && selection.selection.pending.is_none() {
             return "No model selected".to_owned();
         }
         if matches!(
             &selection.current_route,
             SeatModelRouteStatus::Unavailable { .. }
-        ) && let Some(label) =
-            unavailable_saved_model_label(&selection.selection.current, self.settings.as_ref())
+        ) && let Some(label) = selection
+            .selection
+            .current
+            .as_ref()
+            .and_then(|route| unavailable_saved_model_label(route, self.settings.as_ref()))
         {
             return label;
         }
-        route_label(&selection.selection.current, &selection.current_route)
+        route_label(&selection.current_route)
     }
 
     pub fn notice(&self, _seat_name: Option<&str>) -> Option<String> {
@@ -256,13 +257,13 @@ pub(super) fn selection_notice(selection: &SeatModelSelectionView) -> Option<Str
     if selection.selection.pending_failed {
         return Some(pending_failure_message(selection));
     }
-    let target = selection.selection.pending.as_ref()?;
+    selection.selection.pending.as_ref()?;
     Some(format!(
         "Next: {}",
-        selection.pending_route.as_ref().map_or_else(
-            || "Model unavailable".to_owned(),
-            |route| route_label(target, route),
-        )
+        selection
+            .pending_route
+            .as_ref()
+            .map_or_else(|| "Model unavailable".to_owned(), route_label,)
     ))
 }
 
@@ -274,10 +275,7 @@ pub fn pending_failure_message(selection: &SeatModelSelectionView) -> String {
 fn pending_failure_label(selection: &SeatModelSelectionView) -> Option<String> {
     let target = selection.selection.pending.as_ref()?;
     let settings = selection.route_settings.as_ref()?;
-    let route_id = match target {
-        SeatModelTarget::HostDefault => settings.default_route.as_ref()?.as_str(),
-        SeatModelTarget::Explicit(route) => route.route_id.as_str(),
-    };
+    let route_id = target.route_id.as_str();
     let summary = settings
         .route_summaries
         .iter()
@@ -309,7 +307,7 @@ fn pending_failure_label(selection: &SeatModelSelectionView) -> Option<String> {
     (label.chars().count() <= 26).then_some(label)
 }
 
-fn route_label(_target: &SeatModelTarget, route: &SeatModelRouteStatus) -> String {
+fn route_label(route: &SeatModelRouteStatus) -> String {
     match route {
         SeatModelRouteStatus::Unavailable { .. } => "Model unavailable".to_owned(),
         SeatModelRouteStatus::Configured {
@@ -321,14 +319,11 @@ fn route_label(_target: &SeatModelTarget, route: &SeatModelRouteStatus) -> Strin
 }
 
 pub(super) fn unavailable_saved_model_label(
-    target: &SeatModelTarget,
+    target: &SeatModelRoute,
     settings: Option<&HostProviderRouteSettings>,
 ) -> Option<String> {
     let settings = settings?;
-    let route_id = match target {
-        SeatModelTarget::HostDefault => settings.default_route.as_ref()?.as_str(),
-        SeatModelTarget::Explicit(route) => route.route_id.as_str(),
-    };
+    let route_id = target.route_id.as_str();
     let route = settings
         .route_summaries
         .iter()
