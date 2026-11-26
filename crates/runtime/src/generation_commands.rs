@@ -241,7 +241,6 @@ impl Runtime {
     pub(super) async fn generate_for_seat_message(
         &self,
         input: crate::DeliverSeatMessageInput,
-        use_seat_model_selection: bool,
         pending_message: Option<hull_store::PendingMessage>,
         receipts: SeatMessageGenerationReceipts,
     ) -> Result<(), RuntimeError> {
@@ -263,7 +262,7 @@ impl Runtime {
             effort: None,
             wake_admission: None,
             route_registry: None,
-            use_seat_model_selection,
+            use_seat_model_selection: true,
             seat_model_admission: None,
             persist_user_turn: true,
             pending_message,
