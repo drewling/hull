@@ -341,18 +341,36 @@ fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
 }
 
 #[test]
+fn imported_role_accepts_128_unicode_characters() {
+    let (root, store) = open_store();
+    let mut input = definition(root.path().join("workspace"));
+    input.seats[0].role = "🧭".repeat(128);
+    assert_eq!(
+        store.import_project_definition(input).unwrap(),
+        ProjectDefinitionImportOutcome::Created
+    );
+}
+
+#[test]
 fn malformed_definition_is_rejected_before_existing_project_conflict() {
     let (root, store) = open_store();
     let input = definition(root.path().join("workspace"));
     store.import_project_definition(input.clone()).unwrap();
 
-    let mut invalid = input.clone();
-    invalid.seats[0].role.clear();
-    invalid.root = root.path().join("different-root");
-    assert!(matches!(
-        store.import_project_definition(invalid),
-        Err(StoreError::InvalidProjectDefinition)
-    ));
+    for role in [
+        String::new(),
+        "  ".into(),
+        "role\n".into(),
+        "🧭".repeat(129),
+    ] {
+        let mut invalid = input.clone();
+        invalid.seats[0].role = role;
+        invalid.root = root.path().join("different-root");
+        assert!(matches!(
+            store.import_project_definition(invalid),
+            Err(StoreError::InvalidProjectDefinition)
+        ));
+    }
     let mut duplicate_seat = input.clone();
     duplicate_seat.seats.push(duplicate_seat.seats[0].clone());
     let mut duplicate_pod = input.clone();
