@@ -14,19 +14,22 @@ pub(crate) fn pending_matches_triage_claim(
     transaction: &Transaction<'_>,
     pending: &PendingMessage,
 ) -> Result<bool, StoreError> {
-    let saved: Option<String> = transaction.query_row(
-        "SELECT snapshot_json FROM decisions WHERE (json_extract(snapshot_json, '$.away_triage.state')='claimed' AND json_extract(snapshot_json, '$.away_triage.message')=?1) OR EXISTS(SELECT 1 FROM json_each(snapshot_json, '$.ambiguous_triage_messages') WHERE value=?1) ORDER BY EXISTS(SELECT 1 FROM json_each(snapshot_json, '$.ambiguous_triage_messages') WHERE value=?1) DESC LIMIT 1",
-        [pending.id.to_string()], |row| row.get(0),
+    let saved: Option<(Option<String>, String)> = transaction.query_row(
+        "SELECT away_triage_json,ambiguous_triage_json FROM decisions WHERE (json_extract(away_triage_json, '$.state')='claimed' AND json_extract(away_triage_json, '$.message')=?1) OR EXISTS(SELECT 1 FROM json_each(ambiguous_triage_json) WHERE value=?1) ORDER BY EXISTS(SELECT 1 FROM json_each(ambiguous_triage_json) WHERE value=?1) DESC LIMIT 1",
+        [pending.id.to_string()], |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional()?;
-    let Some(saved) = saved else { return Ok(true) };
-    let snapshot: hull_core::DecisionSnapshot = serde_json::from_str(&saved)?;
-    if snapshot.ambiguous_triage_messages.contains(&pending.id) {
+    let Some((away, ambiguous)) = saved else {
+        return Ok(true);
+    };
+    let ambiguous: Vec<MessageId> = serde_json::from_str(&ambiguous)?;
+    if ambiguous.contains(&pending.id) {
         return Ok(false);
     }
+    let away = away.as_deref().map(serde_json::from_str).transpose()?;
     let Some(hull_core::AwayTriage::Claimed {
         message_fingerprint,
         ..
-    }) = snapshot.away_triage
+    }) = away
     else {
         return Ok(false);
     };

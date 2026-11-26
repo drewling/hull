@@ -1,7 +1,6 @@
 use crate::{Store, StoreError};
 use hull_core::{
-    Actor, DecisionSnapshot, MissionId, ProjectId, ProjectMission, ProjectMissionSnapshot,
-    ProjectSlice, SliceId,
+    Actor, MissionId, ProjectId, ProjectMission, ProjectMissionSnapshot, ProjectSlice, SliceId,
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use std::collections::HashMap;
@@ -124,16 +123,14 @@ fn load_needs_you_counts(
 ) -> Result<NeedsYouCounts, StoreError> {
     let holder = serde_json::to_string(&Actor::User)?;
     let mut statement = transaction.prepare(
-        "SELECT d.snapshot_json FROM decisions d
+        "SELECT d.* FROM decisions d
          WHERE d.project_id=?1 AND d.state='open' AND d.current_holder_json=?2
          ORDER BY d.created_at,d.decision_id",
     )?;
-    let rows = statement.query_map(params![project.to_string(), holder,], |row| {
-        row.get::<_, String>(0)
-    })?;
+    let mut rows = statement.query(params![project.to_string(), holder])?;
     let mut counts = NeedsYouCounts::default();
-    for row in rows {
-        let snapshot: DecisionSnapshot = serde_json::from_str(&row?)?;
+    while let Some(row) = rows.next()? {
+        let snapshot = crate::decision::read_decision_snapshot(row)?;
         let hull_core::DecisionScope::Project(scope) = snapshot.request.scope else {
             return Err(StoreError::MalformedRecord);
         };
