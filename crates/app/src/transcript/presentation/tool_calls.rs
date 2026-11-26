@@ -93,12 +93,7 @@ fn render_tool_call_card(
     let preview = file_details
         .as_ref()
         .and_then(|details| details.preview.as_deref());
-    let collapsed_title = if collapsed_success || message_success {
-        collapsed_success_title(call.name(), &name)
-    } else {
-        None
-    };
-    let display_name = collapsed_title.as_deref().unwrap_or(&name);
+    let display_name = &name;
     let row = if collapsed_success || message_success {
         row::render_collapsed_success_tool_row(
             display_name,
@@ -119,7 +114,7 @@ fn render_tool_call_card(
     let button = Button::new(id.clone())
         .debug_selector(move || id.clone())
         .ghost()
-        .selected(expanded && !failed_or_denied)
+        .selected(expanded && !failed_or_denied && !message_success)
         .accessibility_label(accessibility_label)
         .tooltip(if expanded {
             "Hide tool details"
@@ -157,10 +152,11 @@ fn render_tool_call_card(
             })
     };
     let mut card = div().w_full().py(px(crate::theme::spacing::XS));
-    card = if collapsed_success {
+    card = if collapsed_success || message_success {
         card.px(px(crate::theme::spacing::XS))
             .flex()
-            .justify_center()
+            .flex_col()
+            .items_center()
     } else {
         card.px(px(crate::theme::spacing::MD))
     };
@@ -185,11 +181,7 @@ fn render_tool_call_card(
         {
             let text = clean_tool_output(text);
             if !text.is_empty() {
-                details = if details.is_empty() {
-                    text
-                } else {
-                    format!("{text}\n\n{details}")
-                };
+                details = text;
             }
         }
         if !details.is_empty() {
@@ -203,6 +195,10 @@ fn render_tool_call_card(
             } else {
                 div()
                     .w_full()
+                    .when(message_success, |this| {
+                        this.max_w(px(crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH))
+                            .px(px(crate::theme::spacing::MD))
+                    })
                     .pb(px(crate::theme::spacing::XS))
                     .child(result_block)
             };
@@ -280,11 +276,15 @@ fn render_tool_result_block(
         } else {
             crate::theme::spacing::SM
         }))
-        .py(px(crate::theme::spacing::XS))
+        .py(px(if message {
+            crate::theme::spacing::MD
+        } else {
+            crate::theme::spacing::XS
+        }))
         .text_size(px(crate::theme::META_SIZE))
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text);
-    if failed_or_denied || message {
+    if failed_or_denied {
         content = content.font_family(".AppleSystemUIFont");
     } else {
         content = content.font_family("Menlo");
@@ -389,15 +389,17 @@ fn send_message_summary(
         .and_then(serde_json::Value::as_str)
         .map(|value| clean_tool_text(value, 60))
         .map(|excerpt| format!("\"{excerpt}\""));
+    let title = match state.as_deref() {
+        Some("Queued") => format!("Queued message · {recipient}"),
+        Some("Sent") => format!("Sent message · {recipient}"),
+        _ => format!("Message to {recipient}"),
+    };
     let preview = [state, excerpt]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-    Some((
-        format!("Message to {recipient}"),
-        (!preview.is_empty()).then_some(preview),
-    ))
+    Some((title, (!preview.is_empty()).then_some(preview)))
 }
 
 /// Text from a tool call a person can read: control and bidi characters dropped, URLs redacted,
@@ -576,18 +578,6 @@ fn collapsed_success_preview<'a>(tool_name: &str, preview: Option<&'a str>) -> O
     }
 }
 
-fn collapsed_success_title(tool_name: &str, title: &str) -> Option<String> {
-    if !matches!(
-        decode_provider_tool_name(tool_name).as_deref(),
-        Some("send_message")
-    ) {
-        return None;
-    }
-    title
-        .strip_prefix("Message to ")
-        .map(|recipient| format!("Messaged {recipient}"))
-}
-
 pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<String>) {
     let Some(decoded) = decode_provider_tool_name(name) else {
         return ("Unknown tool".to_owned(), None);
@@ -617,7 +607,7 @@ pub(in crate::transcript) fn tool_name_display(name: &str) -> (String, Option<St
 
 #[cfg(test)]
 mod collapsed_success_display_tests {
-    use super::{clean_tool_output, collapsed_success_preview, collapsed_success_title};
+    use super::{clean_tool_output, collapsed_success_preview};
 
     #[test]
     fn expanded_message_masks_credentials_and_preserves_lines() {
@@ -650,22 +640,6 @@ mod collapsed_success_display_tests {
         );
         assert_eq!(
             collapsed_success_preview("project.read_task_result", Some("Finished")),
-            None
-        );
-    }
-
-    #[test]
-    fn collapsed_success_messages_use_the_approved_past_tense_title() {
-        assert_eq!(
-            collapsed_success_title("send_message", "Message to Hull lead"),
-            Some("Messaged Hull lead".to_owned())
-        );
-        assert_eq!(
-            collapsed_success_title("list_projects", "Listed projects"),
-            None
-        );
-        assert_eq!(
-            collapsed_success_title("send_message", "Message Hull lead"),
             None
         );
     }
