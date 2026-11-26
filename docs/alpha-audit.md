@@ -158,7 +158,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-14 Intent-level Runtime API:** Move orchestration and read admission into Runtime; `crates/app/src/runtime_data` remains 10,598 Rust lines.
 
-**P2-15 Runtime facade:** Remove Store re-exports and app dependence on Store types; `runtime/src/lib.rs` still re-exports 13 Store items.
+**P2-15 Runtime facade:** Move shared command and wake types into Core. Retain `Store` and `StoreError` for App test fixtures and `validate_project_root` for CLI `/init`; remove these exports when those callers are naturally replaced.
 
 **P2-20 StoreError:** Consolidate error variants alongside their callers while preserving public classifications; 66 variants remain.
 
