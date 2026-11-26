@@ -8,6 +8,7 @@ use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, ICON_SIZE, LABEL_SIZE, LIST_ROW_HEIGHT,
     META_SIZE, spacing,
 };
+use gpui::prelude::FluentBuilder;
 use gpui::{
     App, Context, FontWeight, HighlightStyle, InteractiveElement, IntoElement, Keystroke,
     ParentElement, RenderOnce, Styled, StyledText, Task, WeakEntity, Window, div, px,
@@ -218,24 +219,13 @@ impl ListDelegate for PaletteResults {
             return div().into_any_element();
         }
         div()
-            .min_h(px(120.0))
+            .h(px(spacing::XL * 2.0 + spacing::MD))
             .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
+            .px(px(spacing::MD + spacing::XXS))
+            .pt(px(spacing::XL + spacing::XXXS))
             .text_size(px(BODY_SIZE))
-            .text_color(theme.text)
-            .child(format!(
-                "No matches for \"{}\"",
-                crate::format::ellipsize(query, 32)
-            ))
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Try a seat, command, skill or action name."),
-            )
+            .text_color(theme.text_muted)
+            .child("No results found.")
             .into_any_element()
     }
 }
@@ -266,6 +256,7 @@ impl RenderOnce for PaletteRow {
             div()
                 .w_full()
                 .px(px(spacing::XS))
+                .py(px(spacing::XXXS))
                 .child(row.rounded(px(crate::theme::CONTROL_RADIUS)))
                 .into_any_element()
         } else if self.selected {
@@ -482,17 +473,27 @@ fn result_label(result: &PaletteResult, query: &str, cx: &App) -> impl IntoEleme
         .child(StyledText::new(visible_label).with_highlights(highlights))
 }
 
-pub(super) fn footer(cx: &App) -> impl IntoElement + use<> {
+pub(super) fn footer(compact: bool, no_results: bool, cx: &App) -> impl IntoElement + use<> {
     div()
-        .h(px(LIST_ROW_HEIGHT))
+        .h(px(if compact {
+            LIST_ROW_HEIGHT + spacing::LG - spacing::XXXS
+        } else {
+            LIST_ROW_HEIGHT
+        }))
         .flex_shrink_0()
         .w_full()
         .px(px(spacing::MD + spacing::XXS))
         .flex()
         .items_center()
+        .when(compact, |row| row.items_start().pt(px(spacing::LG)))
+        .when(no_results, |row| row.items_start().pt(px(spacing::XXXS)))
         .text_size(px(META_SIZE))
         .text_color(cx.hull_theme().text_faint)
-        .child("↑ ↓ Navigate    ↵ Open    Esc Close")
+        .child(if no_results {
+            "Esc Close"
+        } else {
+            "↑ ↓ Navigate    ↵ Open    Esc Close"
+        })
 }
 
 pub(super) fn notice(notice: &str, cx: &App) -> impl IntoElement + use<> {
