@@ -67,30 +67,26 @@ async fn add_portable_instructions(
     let Some(project) = project else {
         return Ok(());
     };
-    match runtime
+    if let Some((source, text)) = runtime
         .portable_seat_instructions(project, input.owner)
-        .await
+        .await?
     {
-        Ok(Some((source, text))) => {
-            let identity = format!(
-                "{}:{}:{}:{}:{}",
-                project, input.owner, input.run, source.path, source.content_hash,
-            );
-            input.messages.insert(
-                0,
-                Message::new(
-                    stable_synthetic_message_id("portable-seat-instructions", &identity),
-                    Role::System,
-                    vec![ContentBlock::Text {
-                        text: format!("Portable seat instructions ({}):\n{}", source.path, text),
-                    }],
-                ),
-            );
-            Ok(())
-        }
-        Ok(None) => Ok(()),
-        Err(error) => Err(error),
+        let identity = format!(
+            "{}:{}:{}:{}:{}",
+            project, input.owner, input.run, source.path, source.content_hash,
+        );
+        input.messages.insert(
+            0,
+            Message::new(
+                stable_synthetic_message_id("portable-seat-instructions", &identity),
+                Role::System,
+                vec![ContentBlock::Text {
+                    text: format!("Portable seat instructions ({}):\n{}", source.path, text),
+                }],
+            ),
+        );
     }
+    Ok(())
 }
 
 pub(super) async fn prepare(
