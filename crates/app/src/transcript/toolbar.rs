@@ -48,7 +48,11 @@ impl TranscriptView {
     }
 
     pub(super) fn follow_latest_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if self.list.is_following_tail() || self.rows.is_empty() {
+        if self.list.is_following_tail()
+            || self.rows.is_empty()
+            || -self.list.scroll_px_offset_for_scrollbar().y
+                >= self.list.max_offset_for_scrollbar().y
+        {
             return None;
         }
         let theme = cx.hull_theme();
