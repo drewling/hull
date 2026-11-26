@@ -181,13 +181,6 @@ pub(in crate::routines_view) fn render_last_run(
     let theme = cx.hull_theme();
     let failed =
         !queued && last_run.is_some_and(|run| run.state == hull_core::RoutineLastRunState::Failed);
-    let run_label = if queued {
-        Some("Run status")
-    } else if one_off && last_run.is_some() {
-        None
-    } else {
-        Some("Last run")
-    };
     let (label, full_tooltip) = if queued {
         (
             "Waiting".to_owned(),
@@ -196,66 +189,24 @@ pub(in crate::routines_view) fn render_last_run(
     } else {
         last_run_display(last_run, Timestamp::now(), &TimeZone::system(), one_off)
     };
-    let mut element = div()
+    div()
         .id(format!("routine-last-run-{routine_id}"))
         .w_full()
         .min_w_0()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(spacing::XXS + spacing::XXXS));
-    let icon = if queued {
-        None
-    } else {
-        last_run.map(|run| match run.state {
-            hull_core::RoutineLastRunState::Ok => gpui_kit::assets::IconName::CircleCheck,
-            hull_core::RoutineLastRunState::Failed => gpui_kit::assets::IconName::CircleX,
-        })
-    };
-    element = element.child(
-        div()
-            .size(px(crate::theme::INLINE_ICON_SIZE))
-            .flex_shrink_0()
-            .children(icon.map(|icon| {
-                gpui_component::Icon::new(icon)
-                    .size(px(crate::theme::INLINE_ICON_SIZE))
-                    .text_color(if failed {
-                        theme.status_error
-                    } else {
-                        theme.text_muted
-                    })
-            })),
-    );
-    if let Some(run_label) = run_label {
-        element = element.child(
+        .child(
             div()
+                .id(format!("routine-last-run-value-{routine_id}"))
                 .text_size(px(META_SIZE))
-                .text_color(theme.text_faint)
-                .child(run_label),
-        );
-    }
-    if run_label.is_some() {
-        element = element.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_faint)
-                .child("·"),
-        );
-    }
-    element.child(
-        div()
-            .id(format!("routine-last-run-value-{routine_id}"))
-            .text_size(px(META_SIZE))
-            .text_color(if failed {
-                theme.status_error
-            } else if queued {
-                theme.status_waiting
-            } else {
-                theme.text_muted
-            })
-            .child(label)
-            .when_some(full_tooltip, |element, full| {
-                element.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
-            }),
-    )
+                .text_color(if failed {
+                    theme.status_error
+                } else if queued {
+                    theme.status_waiting
+                } else {
+                    theme.text_muted
+                })
+                .child(label)
+                .when_some(full_tooltip, |element, full| {
+                    element.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                }),
+        )
 }
