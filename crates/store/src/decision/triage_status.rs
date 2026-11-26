@@ -16,14 +16,12 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let result = {
-                let mut statement = transaction.prepare(
-                    "SELECT snapshot_json FROM decisions ORDER BY created_at,decision_id",
-                )?;
+                let mut statement = transaction
+                    .prepare("SELECT * FROM decisions ORDER BY created_at,decision_id")?;
                 let mut rows = statement.query([])?;
                 let mut selected = None;
                 while let Some(row) = rows.next()? {
-                    let snapshot: DecisionSnapshot =
-                        serde_json::from_str(&row.get::<_, String>(0)?)?;
+                    let snapshot = super::read_decision_snapshot(row)?;
                     if let Some(AwayTriage::Claimed { message, .. }) = snapshot.away_triage
                         && let Some(pending) = read_hull_pending(&transaction, hull, message)?
                         && pending_matches_triage_claim(&transaction, &pending)?
@@ -57,7 +55,7 @@ impl Store {
             let holder = serde_json::to_string(&Actor::User)?;
             let snapshot = {
                 let mut statement = transaction.prepare(
-                    "SELECT d.snapshot_json FROM decisions d LEFT JOIN projects p ON p.id=d.project_id
+                    "SELECT d.* FROM decisions d LEFT JOIN projects p ON p.id=d.project_id
                      WHERE d.state='open' AND d.current_holder_json=?1
                        AND (d.project_id IS NULL OR (p.id IS NOT NULL AND p.archived_at IS NULL))
                      ORDER BY CASE d.urgency WHEN 'urgent' THEN 0 ELSE 1 END,d.created_at,d.decision_id",
@@ -65,7 +63,7 @@ impl Store {
                 let mut rows = statement.query([holder])?;
                 let mut selected = None;
                 while let Some(row) = rows.next()? {
-                    let snapshot: DecisionSnapshot = serde_json::from_str(&row.get::<_, String>(0)?)?;
+                    let snapshot = super::read_decision_snapshot(row)?;
                     if snapshot.away_triage == Some(AwayTriage::Ready) {
                         selected = Some(snapshot);
                         break;
@@ -83,10 +81,10 @@ pub(super) fn automatic_outstanding(
     transaction: &Transaction<'_>,
     hull: SeatId,
 ) -> Result<bool, StoreError> {
-    let mut statement = transaction.prepare("SELECT snapshot_json FROM decisions")?;
+    let mut statement = transaction.prepare("SELECT * FROM decisions")?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
-        let snapshot: DecisionSnapshot = serde_json::from_str(&row.get::<_, String>(0)?)?;
+        let snapshot = super::read_decision_snapshot(row)?;
         if let Some(AwayTriage::Claimed { message, .. }) = snapshot.away_triage
             && let Some(pending) = read_hull_pending(transaction, hull, message)?
             && pending_matches_triage_claim(transaction, &pending)?
