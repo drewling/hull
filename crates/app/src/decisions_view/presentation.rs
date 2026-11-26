@@ -47,7 +47,7 @@ impl DecisionsView {
     fn render_header() -> gpui::Div {
         div()
             .w_full()
-            .h(px(PAGE_TITLE_LINE + spacing::SM * 2.))
+            .h(px(PAGE_TITLE_LINE + spacing::MD))
             .px(px(spacing::MD))
             .py(px(spacing::SM))
             .flex()
@@ -76,13 +76,14 @@ impl DecisionsView {
     fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let tabs = div()
-            .h(px(LIST_ROW_HEIGHT + spacing::XS))
-            .px_3()
+            .h(px(LIST_ROW_HEIGHT + spacing::MD + spacing::XXXS))
+            .px(px(spacing::MD))
             .flex()
             .items_center()
             .border_b_1()
             .border_color(theme.border);
         let mut segments = div()
+            .w_full()
             .h(px(CONTROL_HEIGHT_SM + spacing::XXS * 2.))
             .p(px(spacing::XXS))
             .flex()
@@ -102,6 +103,7 @@ impl DecisionsView {
                 .label(label)
                 .small()
                 .ghost()
+                .flex_1()
                 .rounded(px(CONTROL_RADIUS))
                 .text_color(if selected {
                     theme.text
@@ -142,8 +144,17 @@ impl Render for DecisionsView {
             return self.render_inline_answer(window, cx).into_any_element();
         }
         let theme = cx.hull_theme();
-        let tabs = self.render_tabs(cx);
-        let list = self.render_list(cx);
+        let list = div()
+            .w(px(INBOX_LIST_WIDTH))
+            .min_w(px(INBOX_LIST_MIN_WIDTH))
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(theme.border)
+            .child(Self::render_header())
+            .child(self.render_tabs(cx))
+            .child(self.render_list(cx).w_full().flex_1().min_h_0());
         let detail = self.render_detail(window, cx);
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let content = if narrow && self.detail_open {
@@ -180,11 +191,9 @@ impl Render for DecisionsView {
             .bg(theme.bg)
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
-            .child(Self::render_header())
             .when(self.submitted_decisions.keys().any(|decision| self.interrupted_decisions.contains(decision)) && self.state.selected.is_none_or(|selected| !self.interrupted_decisions.contains(&selected)), |root| {
                 root.child(div().id("inbox-source-interrupted").debug_selector(|| "inbox-source-interrupted".to_owned()).w_full().px_4().text_color(theme.text_muted).child("An earlier question could not resume. See Answered, then send a message to continue."))
             })
-            .child(tabs)
             .when_some(self.state.answer_confirmation.as_ref(), |root, message| {
                 root.child(render_answer_confirmation(message, cx))
             })
