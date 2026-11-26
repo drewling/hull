@@ -29,7 +29,7 @@ impl Render for AwayView {
                     div()
                         .w_full()
                         .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                        .px(px(spacing::SM))
+                        .px(px(spacing::XXS))
                         .py(px(spacing::XL + spacing::XS - spacing::XXXS))
                         .child(content),
                 ),
@@ -102,7 +102,7 @@ impl AwayView {
             .flex()
             .flex_col()
             .gap(px(spacing::LG + spacing::SM))
-            .pt(px(spacing::LG + spacing::XS - spacing::XXXS));
+            .pt(px(spacing::LG + spacing::XS + spacing::XXXS));
         for (title, waiting) in [("Waiting", true), ("Updates", false)] {
             let items = self
                 .items
@@ -129,7 +129,7 @@ impl AwayView {
                         div()
                             .px(px(spacing::SM))
                             .text_size(px(BODY_SIZE))
-                            .line_height(px(crate::theme::BRIEFING_META_LINE_HEIGHT))
+                            .line_height(px(spacing::MD))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
                     )
@@ -233,7 +233,7 @@ fn briefing_item(
                 .flex_1()
                 .flex()
                 .flex_col()
-                .gap(px(spacing::XXS))
+                .gap(px(spacing::XS))
                 .child(
                     div()
                         .text_size(px(META_SIZE))
@@ -251,13 +251,13 @@ fn briefing_item(
                     )
                 }),
         );
-    if let Some(actions) = briefing_item_actions(item, view, project) {
+    if let Some(actions) = briefing_item_actions(item, view, project, cx) {
         heading = heading.child(actions);
     }
     div()
         .flex()
         .flex_col()
-        .gap(px(spacing::XXS))
+        .gap(px(crate::theme::BRIEFING_ROW_GAP))
         .w_full()
         .p(px(spacing::SM))
         .border_1()
@@ -279,7 +279,7 @@ fn briefing_item(
                     line.child(
                         gpui::svg()
                             .path(path)
-                            .size(px(crate::theme::ICON_SIZE))
+                            .size(px(crate::theme::INLINE_ICON_SIZE))
                             .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
                     )
                 })
@@ -305,7 +305,9 @@ fn briefing_item_actions(
     item: &BriefingItem,
     view: &Entity<AwayView>,
     project: Option<&ProjectListItem>,
+    cx: &gpui::App,
 ) -> Option<gpui::AnyElement> {
+    let theme = cx.hull_theme();
     let mut actions = div()
         .flex()
         .items_center()
@@ -324,6 +326,7 @@ fn briefing_item_actions(
                 .w(px(crate::theme::BRIEFING_ACTION_WIDTH))
                 .small()
                 .outline()
+                .bg(theme.bg)
                 .on_click(move |_, _, cx| {
                     view.update(cx, |_, cx| {
                         cx.emit(AwayEvent::OpenDecision { project, decision });
@@ -347,6 +350,7 @@ fn briefing_item_actions(
                 .w(px(crate::theme::BRIEFING_ACTION_WIDTH))
                 .small()
                 .outline()
+                .bg(theme.bg)
                 .accessibility_label(project_context.clone())
                 .tooltip(project_context)
                 .on_click(move |_, _, cx| {
