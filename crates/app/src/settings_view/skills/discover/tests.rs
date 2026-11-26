@@ -2,7 +2,7 @@ use super::*;
 use crate::test_wait::RealCondition as _;
 use futures_util::FutureExt as _;
 use hull_core::ProjectId;
-use hull_runtime::{HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope, Store};
+use hull_runtime::{HostProviderRouteSettings, Runtime, ShutdownMode, SkillSourceScope};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 #[gpui::test]
@@ -16,12 +16,11 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project = ProjectId::new();
     let data = RuntimeHostData::for_test(
         runtime.clone(),
@@ -240,12 +239,11 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
         .join("/");
     let destination_root = root.path().join(long_parent).join("skills");
     std::fs::create_dir_all(&destination_root).unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let source = executor
         .block_on(runtime.register_skill_source(SkillSourceScope::User, &destination_root))
         .unwrap();
@@ -375,12 +373,11 @@ async fn discover_keeps_partial_refresh_error_after_prior_success(cx: &mut gpui:
     let root = tempfile::tempdir().unwrap();
     let destination_root = root.path().join("skills");
     std::fs::create_dir(&destination_root).unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let source = executor
         .block_on(runtime.register_skill_source(SkillSourceScope::User, &destination_root))
         .unwrap();
