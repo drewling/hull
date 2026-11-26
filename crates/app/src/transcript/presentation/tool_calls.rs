@@ -36,9 +36,10 @@ pub(super) fn render_tool_call_row(
     }
     for call in message.content().iter().filter_map(|block| match block {
         ContentBlock::ToolCall(call) => Some(call),
-        ContentBlock::Text { .. } | ContentBlock::Image { .. } | ContentBlock::ToolResult(_) => {
-            None
-        }
+        ContentBlock::Text { .. }
+        | ContentBlock::Image { .. }
+        | ContentBlock::File { .. }
+        | ContentBlock::ToolResult(_) => None,
     }) {
         row = row.child(render_tool_call_card(call, key, render_context));
     }

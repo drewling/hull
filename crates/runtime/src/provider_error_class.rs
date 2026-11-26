@@ -9,7 +9,9 @@ pub(super) fn provider_error_class(error: &ProviderError) -> &'static str {
         ProviderError::RateLimited { .. } => "rate_limited",
         ProviderError::Transient => "transient",
         ProviderError::InvalidRequest => "invalid_request",
-        ProviderError::UnsupportedCapability => "unsupported_capability",
+        ProviderError::UnsupportedCapability | ProviderError::UnsupportedFile => {
+            "unsupported_capability"
+        }
         ProviderError::Cancelled => "cancelled",
         ProviderError::MaxTokens { .. } => "max_tokens",
         ProviderError::Protocol => "protocol",

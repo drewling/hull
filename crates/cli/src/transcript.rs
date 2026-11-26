@@ -287,7 +287,9 @@ pub(super) async fn pipe_assistant_transcript(
                     "name": call.name(),
                     "arguments": call.arguments(),
                 })),
-                hull_core::ContentBlock::Image { .. } | hull_core::ContentBlock::ToolResult(_) => {}
+                hull_core::ContentBlock::Image { .. }
+                | hull_core::ContentBlock::File { .. }
+                | hull_core::ContentBlock::ToolResult(_) => {}
             }
         }
         if !message_text.is_empty() {

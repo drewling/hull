@@ -246,6 +246,7 @@ fn transcript_tool_pairs(rows: &[TranscriptRow]) -> TranscriptToolPairs {
                 }
                 ContentBlock::Text { .. }
                 | ContentBlock::Image { .. }
+                | ContentBlock::File { .. }
                 | ContentBlock::ToolResult(_) => {}
             }
         }

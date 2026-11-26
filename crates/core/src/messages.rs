@@ -17,6 +17,7 @@ pub enum Role {
 pub enum ContentBlock {
     Text { text: String },
     Image { artifact: ArtifactRef },
+    File { artifact: ArtifactRef, name: String },
     ToolCall(ToolCall),
     ToolResult(ToolResult),
 }

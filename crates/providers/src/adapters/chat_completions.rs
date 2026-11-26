@@ -220,7 +220,7 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
     for message in request.messages() {
         let mut text = Vec::new();
         let mut content = Vec::new();
-        let mut has_image = false;
+        let mut has_media = false;
         let mut tool_calls = Vec::new();
         for block in message.content() {
             match block {
@@ -235,7 +235,19 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
                     let (media_type, bytes) = request.image(artifact)?;
                     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                     content.push(json!({"type":"image_url", "image_url":{"url":format!("data:{media_type};base64,{data}")}}));
-                    has_image = true;
+                    has_media = true;
+                }
+                ContentBlock::File { artifact, name } => {
+                    if message.role() != Role::User {
+                        return Err(ProviderError::UnsupportedFile);
+                    }
+                    let bytes = request.file(artifact)?;
+                    if !bytes.starts_with(b"%PDF-") {
+                        return Err(ProviderError::UnsupportedFile);
+                    }
+                    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                    content.push(json!({"type":"file", "file":{"filename":name, "file_data":format!("data:application/pdf;base64,{data}")}}));
+                    has_media = true;
                 }
                 ContentBlock::ToolCall(call) => {
                     if message.role() != Role::Assistant {
@@ -277,10 +289,10 @@ fn request_body(request: &ProviderRequest) -> Result<Value, ProviderError> {
             Role::Tool if text.is_empty() => continue,
             Role::Tool => return Err(ProviderError::InvalidRequest),
         };
-        if text.is_empty() && tool_calls.is_empty() && !has_image {
+        if text.is_empty() && tool_calls.is_empty() && !has_media {
             continue;
         }
-        let mut wire = json!({ "role": role, "content": if has_image { json!(content) } else { json!(text.join("\n")) } });
+        let mut wire = json!({ "role": role, "content": if has_media { json!(content) } else { json!(text.join("\n")) } });
         if !tool_calls.is_empty() {
             wire["tool_calls"] = Value::Array(tool_calls);
         }
