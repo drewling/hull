@@ -65,7 +65,7 @@ pub(crate) struct RoutinesView {
     window_handle: gpui::AnyWindowHandle,
     selection: ProjectSelection,
     state: RoutinesViewState,
-    seat_names: HashMap<SeatId, String>,
+    seat_names: HashMap<SeatId, (String, Option<String>)>,
     load_task: Option<Task<()>>,
     instruction_load_task: Option<Task<()>>,
     instruction_loaded: bool,
@@ -304,7 +304,7 @@ impl RoutinesView {
 
     pub(crate) fn new(
         data: RuntimeProjectData,
-        seat_names: HashMap<SeatId, String>,
+        seat_names: HashMap<SeatId, (String, Option<String>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -382,7 +382,7 @@ impl RoutinesView {
     pub(crate) fn set_target(
         &mut self,
         data: RuntimeProjectData,
-        seat_names: HashMap<SeatId, String>,
+        seat_names: HashMap<SeatId, (String, Option<String>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

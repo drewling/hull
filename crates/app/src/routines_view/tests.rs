@@ -121,7 +121,7 @@ async fn editing_metadata_preserves_complex_routine_input(test_cx: &mut gpui::Te
         let view = cx.new(|cx| {
             super::RoutinesView::new(
                 data,
-                HashMap::from([(seat, "Worker".to_owned())]),
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
                 window,
                 cx,
             )
@@ -226,7 +226,12 @@ async fn failed_routine_save_allows_editing_and_an_explicit_new_save(
     let capture = slot.clone();
     let (_root, window) = test_cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| {
-            super::RoutinesView::new(data, HashMap::from([(seat, "Worker".into())]), window, cx)
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".into(), None))]),
+                window,
+                cx,
+            )
         });
         *capture.borrow_mut() = Some(view.clone());
         gpui_kit::base::Root::new(view, window, cx)
@@ -426,7 +431,7 @@ async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::Tes
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         super::RoutinesView::new(
             data,
-            HashMap::from([(seat, "Worker".to_owned())]),
+            HashMap::from([(seat, ("Worker".to_owned(), None))]),
             window,
             cx,
         )
@@ -499,7 +504,7 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         super::RoutinesView::new(
             data,
-            HashMap::from([(seat, "Worker".to_owned())]),
+            HashMap::from([(seat, ("Worker".to_owned(), None))]),
             window,
             cx,
         )
@@ -580,7 +585,7 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         super::RoutinesView::new(
             data,
-            HashMap::from([(seat, "Worker".to_owned())]),
+            HashMap::from([(seat, ("Worker".to_owned(), None))]),
             window,
             cx,
         )
@@ -721,7 +726,7 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
         let view = cx.new(|cx| {
             super::RoutinesView::new(
                 data,
-                HashMap::from([(seat, "Worker".to_owned())]),
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
                 window,
                 cx,
             )
@@ -934,7 +939,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
         let view = cx.new(|cx| {
             super::RoutinesView::new(
                 data,
-                HashMap::from([(seat, "Worker".to_owned())]),
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
                 window,
                 cx,
             )
