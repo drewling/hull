@@ -2,7 +2,6 @@ use super::*;
 use hull_core::{ContentHash, ProjectId, ProjectRelativePath, SeatId, SourceRevision};
 use hull_runtime::RouteId;
 
-
 #[test]
 fn disabled_models_are_hidden_unless_saved() {
     let base = RouteId::from("base");
@@ -92,6 +91,7 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
     let settings = HostProviderRouteSettings {
         route_summaries: vec![ConfiguredRouteSummary {
             id: route_id.clone(),
+            enabled: true,
             provider_id: "openai-primary".into(),
             credential_route: None,
             model: "gpt-existing".into(),
@@ -175,6 +175,7 @@ fn configured_summary(
 ) -> ConfiguredRouteSummary {
     ConfiguredRouteSummary {
         id,
+        enabled: true,
         provider_id: provider_id.to_owned(),
         credential_route,
         model: model.to_owned(),
@@ -228,6 +229,7 @@ fn oauth_route_summary(
 ) -> ConfiguredRouteSummary {
     ConfiguredRouteSummary {
         id: RouteId::from(id),
+        enabled: true,
         provider_id: id.to_owned(),
         credential_route: None,
         model: "saved-model".to_owned(),
@@ -469,6 +471,7 @@ fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
     let route_id = RouteId::from("openai:standard");
     let current = ConfiguredRouteSummary {
         id: RouteId::from("openai:current"),
+        enabled: true,
         provider_id: "openai".to_owned(),
         credential_route: None,
         model: "gpt-current".to_owned(),

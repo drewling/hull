@@ -175,6 +175,7 @@ async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
         picker.settings = Some(hull_runtime::HostProviderRouteSettings {
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
                 id: route,
+                enabled: true,
                 provider_id: "openai".to_owned(),
                 credential_route: None,
                 model: "gpt-5".to_owned(),
