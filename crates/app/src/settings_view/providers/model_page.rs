@@ -25,7 +25,6 @@ pub(super) struct ModelPage {
     default_model: Option<String>,
     search: Entity<InputState>,
     pub(super) loading: bool,
-    pub(super) saving: bool,
     load_error: bool,
     pub(super) save_error: bool,
     cancellation: CancellationToken,
@@ -84,7 +83,6 @@ impl ProviderProfiles {
                 .map(|item| item.model.clone()),
             search,
             loading: false,
-            saving: false,
             load_error: false,
             save_error: false,
             cancellation: CancellationToken::new(),
@@ -141,10 +139,6 @@ impl ProviderProfiles {
         let Some(page) = self.model_page.as_mut() else {
             return;
         };
-        if page.saving {
-            return;
-        }
-        page.saving = true;
         page.save_error = false;
         let route = page.route.clone();
         let mut models: Vec<_> = page.selected.iter().cloned().collect();
@@ -173,7 +167,6 @@ impl ProviderProfiles {
                     .as_mut()
                     .filter(|page| page.route == route)
                 {
-                    page.saving = false;
                     page.save_error = result.is_err();
                 } else if result.is_err() {
                     profiles.model_save_retry = Some((route, models));
@@ -228,7 +221,7 @@ impl ModelPage {
                         Checkbox::new(format!("provider-model-{id}"))
                             .accessibility_label(name)
                             .checked(selected)
-                            .disabled(is_default || self.saving)
+                            .disabled(is_default)
                             .on_change(cx.listener(move |view, checked, _, cx| {
                                 if let Some(page) = &mut view.provider_profiles.model_page {
                                     if *checked {
@@ -283,7 +276,7 @@ impl ModelPage {
                                 .label("Find models")
                                 .small()
                                 .outline()
-                                .disabled(self.loading || self.saving)
+                                .disabled(self.loading)
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.provider_profiles.find_models(cx)
                                 })),
@@ -331,14 +324,14 @@ impl ModelPage {
                     .small()
                     .primary()
                     .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
-                    .disabled(self.saving || self.loading)
+                    .disabled(self.loading)
                     .on_click(cx.listener(|view, _, _, cx| view.provider_profiles.save_models(cx))),
             );
         if self.save_error {
             page = page.child(crate::components::error_state(
                 "provider-model-save-retry",
                 "Couldn’t save model selection.",
-                self.saving,
+                false,
                 cx.listener(|view, _, _, cx| view.provider_profiles.save_models(cx)),
                 cx,
             ));
