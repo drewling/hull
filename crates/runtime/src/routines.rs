@@ -519,7 +519,7 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         let (project, item) = self
             .store_call({
-                let routine = input.routine;
+                let routine = input.occurrence.routine;
                 move |store| store.routine_with_project(routine)
             })
             .await?
