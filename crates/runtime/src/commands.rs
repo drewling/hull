@@ -221,22 +221,18 @@ impl CommandRegistry {
         for candidate in candidates {
             let name = candidate.entry.name.clone();
             if let Some(winner) = chosen.get_mut(&name) {
-                if winner.kind == CommandKind::BuiltIn {
-                    if let Some(source) = candidate.entry.source {
-                        winner.shadowed_sources.push(source.clone());
-                        diagnostics.push(CommandDiagnostic {
-                            source,
-                            message: format!("custom command `/{name}` is shadowed by a built-in"),
-                            kind: CommandDiagnosticKind::Definition,
-                        });
-                    }
-                } else if let Some(source) = candidate.entry.source {
+                if let Some(source) = candidate.entry.source {
                     winner.shadowed_sources.push(source.clone());
+                    let message = if winner.kind == CommandKind::BuiltIn {
+                        format!("custom command `/{name}` is shadowed by a built-in")
+                    } else {
+                        format!(
+                            "duplicate command `/{name}` is shadowed by a higher-priority source"
+                        )
+                    };
                     diagnostics.push(CommandDiagnostic {
                         source,
-                        message: format!(
-                            "duplicate command `/{name}` is shadowed by a higher-priority source"
-                        ),
+                        message,
                         kind: CommandDiagnosticKind::Definition,
                     });
                 }
@@ -328,10 +324,8 @@ impl CommandRegistry {
         &self,
         original_message: &str,
     ) -> Result<Option<ExpandedCommand>, CommandError> {
-        let invocation = match self.parse(original_message) {
-            Ok(Some(invocation)) => invocation,
-            Ok(None) => return Ok(None),
-            Err(error) => return Err(error),
+        let Some(invocation) = self.parse(original_message)? else {
+            return Ok(None);
         };
         if invocation.entry.kind == CommandKind::BuiltIn {
             return Err(CommandError::BuiltIn);
