@@ -309,7 +309,7 @@ impl Render for ModelMenu {
                             .hover(|row| row.bg(cx.hull_theme().hover))
                             .cursor_pointer()
                             .child(
-                                Icon::new(gpui_kit::assets::IconName::SlidersHorizontal)
+                                Icon::new(gpui_kit::assets::IconName::Settings2)
                                     .size(px(MODEL_ACTION_ICON_SIZE)),
                             )
                             .child("Manage providers…")
