@@ -5,7 +5,6 @@ use std::{
     sync::Arc,
 };
 
-use hull_core::SourceRevision;
 use hull_providers::{
     CredentialRef, DEFAULT_ANTHROPIC_API_ENDPOINT, DEFAULT_OPENAI_API_ENDPOINT,
     DEFAULT_OPENROUTER_API_ENDPOINT, ModelListCompleteness, ProviderError, ProviderKind, RouteAuth,
@@ -87,10 +86,9 @@ pub enum ProviderRoutePreviewOutcome {
 }
 
 /// Result of explicitly adding a route.
-/// Safe host provider route listing and its exact source revision.
+/// Safe host provider route listing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProviderRouteSnapshot {
-    pub revision: Option<SourceRevision>,
     pub routes: Vec<ProviderRouteSummary>,
 }
 
@@ -159,7 +157,7 @@ impl Runtime {
             .provider_config_writes
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
-        let Some((_, mut document, _)) = read_host_provider_route_document(data_dir)? else {
+        let Some((_, mut document)) = read_host_provider_route_document(data_dir)? else {
             return Err(HostProviderConfigError::Invalid);
         };
         let default = document
@@ -242,13 +240,10 @@ impl Runtime {
         &self,
         data_dir: &Path,
     ) -> Result<ProviderRouteSnapshot, HostProviderConfigError> {
-        let Some((file, revision)) = read_host_provider_route_file(data_dir)? else {
-            return Ok(ProviderRouteSnapshot {
-                revision: None,
-                routes: Vec::new(),
-            });
+        let Some(file) = read_host_provider_route_file(data_dir)? else {
+            return Ok(ProviderRouteSnapshot { routes: Vec::new() });
         };
-        snapshot_from_file(file, Some(revision))
+        snapshot_from_file(file)
     }
 
     /// Explicitly checks models for an unsaved provider draft without persisting its endpoint or key.
@@ -327,7 +322,7 @@ impl Runtime {
             .provider_config_writes
             .lock()
             .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
-        let Some((_file, document, _)) = read_host_provider_route_document(data_dir)? else {
+        let Some((_file, document)) = read_host_provider_route_document(data_dir)? else {
             return Err(HostProviderConfigError::Invalid);
         };
         self.apply_provider_route_add(data_dir, draft, selected_model_id, document)
@@ -364,9 +359,9 @@ impl Runtime {
             return Err(HostProviderConfigError::Read(error));
         }
         self.refresh_host_provider_routes_admitted(data_dir)?;
-        let (file, revision) =
+        let file =
             read_host_provider_route_file(data_dir)?.ok_or(HostProviderConfigError::Invalid)?;
-        let snapshot = snapshot_from_file(file, Some(revision))?;
+        let snapshot = snapshot_from_file(file)?;
         Ok(snapshot)
     }
 }
@@ -509,10 +504,7 @@ fn provider_name(provider: ProviderKind) -> &'static str {
     }
 }
 
-fn snapshot_from_file(
-    file: RouteFile,
-    revision: Option<SourceRevision>,
-) -> Result<ProviderRouteSnapshot, HostProviderConfigError> {
+fn snapshot_from_file(file: RouteFile) -> Result<ProviderRouteSnapshot, HostProviderConfigError> {
     let RouteFile {
         default_route,
         routes: entries,
@@ -541,7 +533,7 @@ fn snapshot_from_file(
             })
         })
         .collect::<Result<Vec<_>, HostProviderConfigError>>()?;
-    Ok(ProviderRouteSnapshot { revision, routes })
+    Ok(ProviderRouteSnapshot { routes })
 }
 
 fn credential_mode(entry: &RouteEntry) -> ProviderRouteCredentialMode {
