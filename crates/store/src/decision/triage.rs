@@ -201,12 +201,12 @@ impl Store {
                             [project.to_string()], |row| row.get(0),
                         )?
                     } else { true };
-                    let outstanding = super::triage_status::pending_away_triage(&transaction, hull)?.is_some();
-                    if outstanding || !active_project || policy.mode != PresenceMode::Away
+                    if !active_project || policy.mode != PresenceMode::Away
                         || snapshot.request.revision != expected_revision
                         || snapshot.request.state != DecisionState::Open
                         || snapshot.request.current_holder() != Some(Actor::User)
                         || snapshot.away_triage != Some(AwayTriage::Ready)
+                        || super::triage_status::pending_away_triage(&transaction, hull)?.is_some()
                     {
                         None
                     } else {
