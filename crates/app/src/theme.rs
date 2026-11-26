@@ -313,8 +313,9 @@ pub(crate) mod tools_settings {
     pub const CONTENT_SHIFT_Y: f32 = -9.0;
 }
 
-pub(crate) const BRIEFING_META_LINE_HEIGHT: f32 = 16.0;
-pub(crate) const BRIEFING_TITLE_LINE_HEIGHT: f32 = 20.0;
+pub(crate) const BRIEFING_META_LINE_HEIGHT: f32 = 14.0;
+pub(crate) const BRIEFING_TITLE_LINE_HEIGHT: f32 = 18.0;
+pub(crate) const BRIEFING_ROW_GAP: f32 = 5.0;
 pub const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
