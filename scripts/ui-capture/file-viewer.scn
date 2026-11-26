@@ -3,6 +3,6 @@ sleep:1200
 click:75,177
 sleep:700
 shot conversation
-click:455,185
+click:455,203
 sleep:800
 shot file-viewer
