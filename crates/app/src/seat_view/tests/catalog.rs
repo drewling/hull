@@ -444,6 +444,7 @@ pub(super) fn scripted_model_fixture(
             configured_routes: vec![route_id.clone(), RouteId::from("alternate-route")],
             route_summaries: vec![
                 hull_runtime::ConfiguredRouteSummary {
+                    enabled: true,
                     id: route_id.clone(),
                     provider_id: provider_id.as_str().to_owned(),
                     credential_route: None,
@@ -454,6 +455,7 @@ pub(super) fn scripted_model_fixture(
                     has_credential_metadata: true,
                 },
                 hull_runtime::ConfiguredRouteSummary {
+                    enabled: true,
                     id: RouteId::from("alternate-route"),
                     provider_id: provider_id.as_str().to_owned(),
                     credential_route: None,

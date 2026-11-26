@@ -1,7 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Context, FocusHandle, ParentElement, Styled, Task, div, px};
+use gpui::{Context, FocusHandle, IntoElement, ParentElement, Styled, Task, div, px};
 use gpui_component::button::Button;
 use gpui_component::{
     Disableable, Sizable, h_flex,
@@ -9,6 +9,7 @@ use gpui_component::{
 };
 
 mod completion;
+mod model_page;
 mod route_management;
 mod rows;
 
@@ -37,6 +38,8 @@ pub(super) struct ProviderProfiles {
     default_retry: Option<hull_runtime::RouteId>,
     default_saving: bool,
     default_task: Option<Task<()>>,
+    model_page: Option<model_page::ModelPage>,
+    model_save_retry: Option<(hull_runtime::RouteId, Vec<String>)>,
 }
 
 struct ProviderProfileRow {
@@ -220,8 +223,9 @@ impl ProviderProfiles {
                 .iter()
                 .find(|route| Some(&route.id) == selected.as_ref())
         });
-        let available = selected_route
-            .is_some_and(|route| route.has_credential_metadata || route.allows_keyless);
+        let available = selected_route.is_some_and(|route| {
+            route.enabled && (route.has_credential_metadata || route.allows_keyless)
+        });
         let label = selected_route.map_or_else(
             || "No models available".to_owned(),
             |route| {
@@ -236,10 +240,9 @@ impl ProviderProfiles {
         let mut groups =
             std::collections::BTreeMap::<&str, Vec<&hull_runtime::ConfiguredRouteSummary>>::new();
         if let Some(routes) = routes {
-            for route in routes
-                .iter()
-                .filter(|route| route.has_credential_metadata || route.allows_keyless)
-            {
+            for route in routes.iter().filter(|route| {
+                route.enabled && (route.has_credential_metadata || route.allows_keyless)
+            }) {
                 groups.entry(route.provider_name).or_default().push(route);
             }
         }
@@ -375,7 +378,16 @@ impl ProviderProfiles {
         &self,
         runtime_starting: bool,
         cx: &mut Context<SettingsView>,
-    ) -> impl gpui::IntoElement {
+    ) -> gpui::AnyElement {
+        if let Some(page) = &self.model_page {
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .children(self.render_model_save_error(cx))
+                .child(page.render(cx))
+                .into_any_element();
+        }
         let theme = cx.hull_theme();
         let add_provider = self.route_management.render_add_dialog(cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
@@ -412,6 +424,7 @@ impl ProviderProfiles {
                 );
             }
             content = content.child(self.render_default_model(cx));
+            content = content.children(self.render_model_save_error(cx));
             if !self.rows.is_empty() || has_route {
                 content = content.child(render_connection_list(&self.rows, routes, cx));
             } else if self.route_management.is_loaded() {
@@ -431,6 +444,24 @@ impl ProviderProfiles {
             content,
             cx,
         )
+        .into_any_element()
+    }
+
+    fn render_model_save_error(&self, cx: &mut Context<SettingsView>) -> Option<gpui::AnyElement> {
+        self.model_save_retry.as_ref().map(|_| {
+            crate::components::error_state(
+                "provider-model-save-retry",
+                "Couldn’t save model selection.",
+                false,
+                cx.listener(|view, _, _, cx| {
+                    if let Some((route, models)) = view.provider_profiles.model_save_retry.clone() {
+                        view.provider_profiles.submit_model_save(route, models, cx);
+                    }
+                }),
+                cx,
+            )
+            .into_any_element()
+        })
     }
 
     fn observe_row(&mut self, index: usize, cx: &mut Context<SettingsView>) {

@@ -49,6 +49,7 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
             default_route: Some(route.clone()),
             configured_routes: vec![route.clone()],
             route_summaries: vec![hull_runtime::ConfiguredRouteSummary {
+                enabled: true,
                 id: route,
                 provider_id: "fixture".into(),
                 credential_route: None,
