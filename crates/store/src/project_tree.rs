@@ -123,30 +123,25 @@ fn load_needs_you_counts(
 ) -> Result<NeedsYouCounts, StoreError> {
     let holder = serde_json::to_string(&Actor::User)?;
     let mut statement = transaction.prepare(
-        "SELECT d.* FROM decisions d
-         WHERE d.project_id=?1 AND d.state='open' AND d.current_holder_json=?2
-         ORDER BY d.created_at,d.decision_id",
+        "SELECT mission_id,slice_id,COUNT(*) FROM decisions
+         WHERE project_id=?1 AND state='open' AND current_holder_json=?2 AND mission_id IS NOT NULL
+         GROUP BY mission_id,slice_id",
     )?;
     let mut rows = statement.query(params![project.to_string(), holder])?;
     let mut counts = NeedsYouCounts::default();
     while let Some(row) = rows.next()? {
-        let snapshot = crate::decision::read_decision_snapshot(row)?;
-        let hull_core::DecisionScope::Project(scope) = snapshot.request.scope else {
-            return Err(StoreError::MalformedRecord);
-        };
-        if scope.project() != project {
-            return Err(StoreError::MalformedRecord);
-        }
-        let Some(mission) = scope.mission() else {
-            continue;
-        };
-        if let Some(slice) = scope.slice() {
-            let value = counts.slice.entry(slice).or_default();
-            *value = value.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+        let mission = crate::parse_id(&row.get::<_, String>(0)?)?;
+        let slice: Option<String> = row.get(1)?;
+        let count =
+            u64::try_from(row.get::<_, i64>(2)?).map_err(|_| StoreError::MalformedRecord)?;
+        let value = if let Some(slice) = slice {
+            counts.slice.entry(crate::parse_id(&slice)?).or_default()
         } else {
-            let value = counts.mission_direct.entry(mission).or_default();
-            *value = value.checked_add(1).ok_or(StoreError::MalformedRecord)?;
-        }
+            counts.mission_direct.entry(mission).or_default()
+        };
+        *value = value
+            .checked_add(count)
+            .ok_or(StoreError::MalformedRecord)?;
     }
     Ok(counts)
 }
