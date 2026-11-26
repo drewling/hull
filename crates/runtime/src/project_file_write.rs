@@ -448,6 +448,24 @@ impl Runtime {
                 message: "file path must be text".into(),
             };
         };
+        let limited_root = match self.project_file_tool_limit_enabled().await {
+            Ok(false) => None,
+            Ok(true) => match self.bound_project_root(project).await {
+                Ok(root) => Some(root),
+                Err(_) => {
+                    return crate::tools::tool_error(
+                        "invalid_path",
+                        "The project folder is unavailable.",
+                    );
+                }
+            },
+            Err(_) => {
+                return crate::tools::tool_error(
+                    "file_limit_unavailable",
+                    "Could not check the file-tool limit. Retry.",
+                );
+            }
+        };
         let raw_path = raw_path.to_owned();
         let file_contents = call.arguments()["content"]
             .as_str()
@@ -465,16 +483,48 @@ impl Runtime {
         };
         let resolve_root = root.clone();
         let resolve_path = raw_path.clone();
+        let resolve_cancellation = cancellation.clone();
         let path = match tokio::task::spawn_blocking(move || {
-            crate::project_file_write::resolve_project_mutation_target(
-                &resolve_root,
-                &resolve_path,
-                true,
-            )
+            if let Some(bound) = limited_root {
+                if resolve_cancellation.is_cancelled() {
+                    return Err(ProjectFileWriteError::InvalidPath);
+                }
+                bound
+                    .verify_current()
+                    .map_err(|_| ProjectFileWriteError::InvalidPath)?;
+                let target = crate::project_root::file_tool_resolved_path(
+                    bound.path(),
+                    Path::new(&resolve_path),
+                )
+                .ok_or(ProjectFileWriteError::InvalidPath)?;
+                let relative = target
+                    .strip_prefix(bound.path())
+                    .map_err(|_| ProjectFileWriteError::InvalidPath)?;
+                let relative = relative
+                    .to_str()
+                    .ok_or(ProjectFileWriteError::InvalidPath)?;
+                let relative = hull_core::ProjectRelativePath::new(relative)
+                    .map_err(|_| ProjectFileWriteError::InvalidPath)?;
+                let (_parent, _name) = bound
+                    .open_parent(&relative, true)
+                    .map_err(|_| ProjectFileWriteError::InvalidPath)?;
+                let target = resolve_project_mutation_target(
+                    bound.path(),
+                    target.to_str().ok_or(ProjectFileWriteError::InvalidPath)?,
+                    false,
+                )?;
+                if !target.absolute_path.starts_with(bound.path()) {
+                    return Err(ProjectFileWriteError::InvalidPath);
+                }
+                Ok(target)
+            } else {
+                resolve_project_mutation_target(&resolve_root, &resolve_path, true)
+            }
         })
         .await
         {
             Ok(Ok(path)) => path,
+            Ok(Err(_)) if cancellation.is_cancelled() => return ToolOutcome::Cancelled,
             Ok(Err(_)) => {
                 return ToolOutcome::Error {
                     code: "invalid_path".into(),

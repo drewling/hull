@@ -84,6 +84,90 @@ impl BoundProjectRoot {
     }
 }
 
+pub(crate) async fn file_tool_path_allowed(
+    runtime: &Runtime,
+    root: &Path,
+    path: &Path,
+) -> Result<bool, RuntimeError> {
+    if !runtime.project_file_tool_limit_enabled().await? {
+        return Ok(true);
+    }
+    let root = root.to_path_buf();
+    let path = path.to_path_buf();
+    runtime
+        .blocking_call(move || Ok(file_tool_path_within_root(&root, &path)))
+        .await
+}
+
+pub(crate) fn file_tool_path_within_root(root: &Path, path: &Path) -> bool {
+    file_tool_resolved_path(root, path).is_some()
+}
+
+pub(crate) fn file_tool_resolved_path(root: &Path, path: &Path) -> Option<PathBuf> {
+    let root = std::fs::canonicalize(root).ok()?;
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    };
+    let mut existing = candidate.as_path();
+    let mut missing = Vec::new();
+    loop {
+        match std::fs::canonicalize(existing) {
+            Ok(mut resolved) if resolved.starts_with(&root) => {
+                for component in missing.iter().rev() {
+                    resolved.push(component);
+                }
+                return Some(resolved);
+            }
+            Ok(_) => return None,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(existing).is_ok() {
+                    return None;
+                }
+                missing.push(existing.file_name()?);
+                existing = existing.parent()?;
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod file_tool_limit_tests {
+    use super::file_tool_path_within_root;
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+
+    #[test]
+    fn canonical_existing_ancestor_must_remain_within_the_project() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("inside")).unwrap();
+        symlink(root.path().join("inside"), root.path().join("internal")).unwrap();
+        symlink(outside.path(), root.path().join("escape")).unwrap();
+        symlink(outside.path().join("missing"), root.path().join("dangling")).unwrap();
+        assert!(file_tool_path_within_root(
+            root.path(),
+            Path::new("internal/new/file")
+        ));
+        assert!(!file_tool_path_within_root(
+            root.path(),
+            Path::new("escape/new/file")
+        ));
+        assert!(!file_tool_path_within_root(
+            root.path(),
+            Path::new("dangling/new/file")
+        ));
+        assert!(!file_tool_path_within_root(root.path(), outside.path()));
+        assert!(!file_tool_path_within_root(
+            root.path(),
+            Path::new("../outside")
+        ));
+        assert!(!outside.path().join("new").exists());
+    }
+}
+
 fn open_directory(parent: &File, name: &CString, create: bool) -> io::Result<File> {
     let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     // SAFETY: parent owns an open descriptor and name is NUL terminated.

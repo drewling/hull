@@ -8,7 +8,7 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     ops::Range,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -142,6 +142,20 @@ pub(super) async fn edit(
     };
     if raw_path.is_empty() || raw_path.as_bytes().contains(&0) {
         return error("invalid_path", "file path is invalid");
+    }
+    match crate::project_root::file_tool_path_allowed(runtime, &root, Path::new(raw_path)).await {
+        Ok(true) => {}
+        Ok(false) => {
+            return ToolOutcome::Denied {
+                reason: "file path is outside the project folder".into(),
+            };
+        }
+        Err(_) => {
+            return error(
+                "file_limit_unavailable",
+                "Could not check the file-tool limit. Retry.",
+            );
+        }
     }
     let raw_path = raw_path.to_owned();
     let old_string = call.arguments()["old_string"].as_str().unwrap_or_default();

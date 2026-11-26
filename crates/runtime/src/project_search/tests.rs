@@ -23,6 +23,7 @@ fn grep_sync(
         context,
         mode,
         limit,
+        false,
         tokio_util::sync::CancellationToken::new(),
     )
 }
@@ -38,12 +39,45 @@ fn glob_sync(
         path,
         pattern,
         limit,
+        false,
         tokio_util::sync::CancellationToken::new(),
     )
 }
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+
+#[test]
+fn limited_search_skips_escaping_symlinks_but_follows_internal_links() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("inside")).unwrap();
+    fs::write(root.path().join("inside/inside.txt"), "needle inside").unwrap();
+    fs::write(outside.path().join("secret.txt"), "needle secret").unwrap();
+    symlink(root.path().join("inside"), root.path().join("internal")).unwrap();
+    symlink(outside.path(), root.path().join("escape")).unwrap();
+    let root = fs::canonicalize(root.path()).unwrap();
+    let token = tokio_util::sync::CancellationToken::new();
+    let grep = super::grep_sync(
+        &root,
+        None,
+        "needle",
+        None,
+        false,
+        0,
+        "content",
+        250,
+        true,
+        token.clone(),
+    )
+    .unwrap();
+    let glob = super::glob_sync(&root, None, "*.txt", 250, true, token).unwrap();
+    assert!(grep.contains("internal/inside.txt"));
+    assert!(glob.contains("internal/inside.txt"));
+    assert!(!grep.contains("secret") && !grep.contains("escape"));
+    assert!(!glob.contains("secret") && !glob.contains("escape"));
+}
 
 #[test]
 fn grep_respects_ignore_files_binary_and_result_modes() {
@@ -122,11 +156,12 @@ fn grep_and_glob_stop_when_scan_cancellation_is_requested() {
             0,
             "files_with_matches",
             250,
+            false,
             cancellation.clone(),
         )
         .is_err()
     );
-    assert!(super::glob_sync(&root, None, "*.txt", 250, cancellation).is_err());
+    assert!(super::glob_sync(&root, None, "*.txt", 250, false, cancellation).is_err());
 }
 
 #[test]

@@ -1169,6 +1169,180 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn enabled_file_limit_confines_all_file_tools_and_keeps_internal_symlinks() {
+    use std::os::unix::fs::symlink;
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("project");
+    let outside = scratch.path().join("outside");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::create_dir(root.join("inside")).unwrap();
+    fs::write(root.join("inside/file.txt"), "needle inside").unwrap();
+    fs::write(outside.join("secret.txt"), "needle secret").unwrap();
+    symlink(root.join("inside"), root.join("internal")).unwrap();
+    symlink(&outside, root.join("escape")).unwrap();
+    let project = ProjectId::new();
+    let owner = SeatId::new();
+    let task = TaskId::new();
+    let run = RunId::new();
+    let route = RouteId::from("limited-file-route");
+    let provider_id = ProviderId::from("limited-file-provider");
+    let calls = vec![
+        (
+            "read-inside",
+            "project.read_file",
+            serde_json::json!({"path":"internal/file.txt"}),
+        ),
+        (
+            "edit-inside",
+            "project.edit",
+            serde_json::json!({"path":"internal/file.txt","old_string":"inside","new_string":"updated"}),
+        ),
+        (
+            "write-inside",
+            "project.write_file",
+            serde_json::json!({"path":"internal/new/file.txt","content":"new", "expected_hash":null}),
+        ),
+        (
+            "read-outside",
+            "project.read_file",
+            serde_json::json!({"path":"escape/secret.txt"}),
+        ),
+        (
+            "write-outside",
+            "project.write_file",
+            serde_json::json!({"path":"escape/new/file.txt","content":"bad", "expected_hash":null}),
+        ),
+        (
+            "edit-outside",
+            "project.edit",
+            serde_json::json!({"path":"escape/secret.txt","old_string":"secret","new_string":"bad"}),
+        ),
+        (
+            "patch-outside",
+            "project.apply_patch",
+            serde_json::json!({"patch":"*** Begin Patch\n*** Add File: escape/new/patch.txt\n+bad\n*** End Patch"}),
+        ),
+        (
+            "grep-outside",
+            "project.grep",
+            serde_json::json!({"path":"escape", "pattern":"needle"}),
+        ),
+        (
+            "glob-outside",
+            "project.glob",
+            serde_json::json!({"path":"escape", "pattern":"*.txt"}),
+        ),
+        (
+            "list-outside",
+            "project.list_dir",
+            serde_json::json!({"path":"escape"}),
+        ),
+        (
+            "grep-root",
+            "project.grep",
+            serde_json::json!({"pattern":"needle", "output_mode":"content"}),
+        ),
+        (
+            "glob-root",
+            "project.glob",
+            serde_json::json!({"pattern":"*.txt"}),
+        ),
+        (
+            "list-root",
+            "project.list_dir",
+            serde_json::json!({"depth":2}),
+        ),
+    ];
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&calls[..1]),
+        tool_calls_turn(&calls[1..]),
+        text_turn("done"),
+    ]));
+    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
+    let observer = store.clone();
+    let tools = hull_runtime::host_tool_registrations(project, &root, scratch.path());
+    let runtime = Runtime::new_with_tools(
+        store,
+        scratch.path().join("artifacts"),
+        vec![file_route(&route, &provider_id)],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "limited file test".into(),
+            adapter: provider,
+        }],
+        tools,
+        None,
+    )
+    .unwrap();
+    create_file_project_and_task(&runtime, project, task, owner, root.clone()).await;
+    runtime
+        .set_project_file_tool_limit_enabled(true)
+        .await
+        .unwrap();
+    runtime
+        .generate(
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run,
+                work: Some((Scope::of_project(project), task)),
+                route,
+                max_output_tokens: Some(256),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "inspect files".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
+    let transcript = observer.transcripts_for_run(run).unwrap();
+    let outcomes = transcript
+        .iter()
+        .flat_map(|record| record.message.content())
+        .filter_map(|block| match block {
+            ContentBlock::ToolResult(result) => Some(result.outcome()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outcomes.len(), calls.len());
+    for outcome in &outcomes[..3] {
+        assert!(
+            matches!(outcome, hull_core::ToolOutcome::Success { .. }),
+            "{outcome:?}"
+        );
+    }
+    for outcome in &outcomes[3..10] {
+        assert!(
+            !matches!(outcome, hull_core::ToolOutcome::Success { .. }),
+            "{outcome:?}"
+        );
+    }
+    for outcome in &outcomes[10..] {
+        let text = format!("{outcome:?}");
+        assert!(
+            !text.contains("secret") && !text.contains("escape"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("inside/file.txt")).unwrap(),
+        "needle updated"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("inside/new/file.txt")).unwrap(),
+        "new"
+    );
+    assert!(!outside.join("new").exists());
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn directory_listing_without_target_uses_the_callers_project() {
     let root = tempfile::tempdir().unwrap();

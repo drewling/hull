@@ -1075,11 +1075,21 @@ impl RuntimeTool for SearchTool {
                 .arguments()
                 .get("project_id")
                 .and_then(|value| serde_json::from_value(value.clone()).ok());
+            let limit = match context.runtime.project_file_tool_limit_enabled().await {
+                Ok(limit) => limit,
+                Err(_) => {
+                    return Ok(tool_error(
+                        "file_limit_unavailable",
+                        "Could not check the file-tool limit. Retry.",
+                    ));
+                }
+            };
             let search = crate::project_search::ProjectSearchContext::from_dispatch(
                 self.project,
                 root,
                 context.run.project(),
                 target,
+                limit,
             );
             Ok(if self.schema.name == "project.grep" {
                 crate::project_search::grep(search, &call, cancellation).await

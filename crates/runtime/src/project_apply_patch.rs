@@ -103,6 +103,27 @@ impl Runtime {
             Ok(operations) => operations,
             Err(error) => return patch_error("invalid_patch", &error.to_string()),
         };
+        for operation in &operations {
+            let path = match operation {
+                Operation::Add { path, .. }
+                | Operation::Update { path, .. }
+                | Operation::Delete { path } => path,
+            };
+            match crate::project_root::file_tool_path_allowed(self, &root, Path::new(path)).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    return ToolOutcome::Denied {
+                        reason: "file path is outside the project folder".into(),
+                    };
+                }
+                Err(_) => {
+                    return patch_error(
+                        "file_limit_unavailable",
+                        "Could not check the file-tool limit. Retry.",
+                    );
+                }
+            }
+        }
         let mut receipts = HashMap::new();
         for operation in &operations {
             let path = match operation {

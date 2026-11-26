@@ -36,6 +36,11 @@ impl Runtime {
             .as_str()
             .unwrap_or_default()
             .to_owned();
+        if !crate::project_root::file_tool_path_allowed(self, &root, Path::new(&path)).await? {
+            return Ok(ToolOutcome::Denied {
+                reason: "file path is outside the project folder".into(),
+            });
+        }
         let resolve_root = root.clone();
         let resolve_path = path.clone();
         let target = tokio::task::spawn_blocking(move || {
