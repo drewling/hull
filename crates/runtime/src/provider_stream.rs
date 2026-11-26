@@ -168,7 +168,6 @@ impl Runtime {
                 }
             }
         }
-        drop(self.inner.provisional.send(output));
     }
 
     pub(super) async fn collect_provider_stream(
