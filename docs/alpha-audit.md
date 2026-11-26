@@ -162,7 +162,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2b. Harness engine
 
-**P2-23 One tool system:** Finish migrating the 14 remaining ToolBackend variants and remove parallel dispatch while preserving hooks, targets, cancellation and read-before-edit; dispatcher is 748 lines.
+**P2-23 One tool system:** Finish file edit, patch, shell and bounded-process migrations, then the seven remaining backends: create seat, rename seat, create mission, create slice, GitHub skill install, MCP and skill. Reuse host dispatch for team commands; preserve hooks, targets, cancellation and read-before-edit. Keep MCP and skill separate until their validation can be preserved.
 
 **P2-57 Provider settings**: simplify the 1 stale-save branch in `settings_view/providers/route_management.rs` to direct Save and one Retry; keep credentials and never retry provider refusals.
 
