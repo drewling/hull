@@ -243,7 +243,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Verify native reduced-motion behavior at launch and window activation; transcript scrolling uses the shared timing set.
 
 **P3-31 File/upload entry in the composer**, medium, build, M
-- Remaining: Verify image sending in Hull and seat chats against FigCraft and a real provider; support other image providers with clear unsupported errors. One shared composer attachment tray exists.
+- Remaining: Verify PNG/JPEG sending in Hull and seat chats against FigCraft and a real provider, including unsupported-file and provider errors. One shared composer attachment tray exists.
 
 **P3-32 Message sender labels name the real sender in every seat chat**, medium, fix, S
 - Remaining: Compare cross-sender labels in Hull, lead and teammate chats against FigCraft and verify single delivery across all directions; 1 shared transcript presentation path remains.
