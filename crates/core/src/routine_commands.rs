@@ -90,7 +90,6 @@ pub struct RunRoutineNowInput {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AdmitScheduledOccurrenceInput {
-    pub expected_revision: RoutineRevision,
     pub expected_due: NextDue,
     pub following_due: Option<NextDue>,
     pub scheduled_at: Timestamp,

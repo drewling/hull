@@ -276,7 +276,6 @@ fn scheduled_input(
     scheduled_at: Timestamp,
 ) -> AdmitScheduledOccurrenceInput {
     AdmitScheduledOccurrenceInput {
-        expected_revision: RoutineRevision::FIRST,
         expected_due: due.clone(),
         following_due: None,
         scheduled_at,

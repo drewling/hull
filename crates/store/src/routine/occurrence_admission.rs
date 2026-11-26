@@ -147,6 +147,7 @@ impl Store {
     ) -> Result<hull_core::Occurrence, StoreError> {
         validate_scheduled_occurrence_input(&input)?;
         let routine = input.occurrence.routine;
+        let expected_revision = input.occurrence.routine_revision;
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -160,7 +161,7 @@ impl Store {
                 return Err(StoreError::RoutineNotFound);
             }
             let definition = &record.definition;
-            if definition.revision != input.expected_revision
+            if definition.revision != expected_revision
                 || !definition.enabled
                 || definition.next_due.as_ref() != Some(&input.expected_due)
             {
@@ -228,7 +229,7 @@ impl Store {
                 "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES(?1,?2,?3,?4,?5,?6,'scheduled:'||?2,?7,?8)",
                 params![project.to_string(), occurrence.id.to_string(), routine.to_string(),
-                    i64::try_from(input.expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                    i64::try_from(expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                     key_json, occurrence_disposition_label(&occurrence.disposition),
                     serde_json::to_string(&occurrence)?, timestamp_text(input.scheduled_at)],
             )?;
@@ -241,7 +242,7 @@ impl Store {
                         project.to_string(),
                         historical.id.to_string(),
                         routine.to_string(),
-                        i64::try_from(input.expected_revision.get())
+                        i64::try_from(expected_revision.get())
                             .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
                         serde_json::to_string(&historical.key)?,
                         occurrence_disposition_label(&historical.disposition),

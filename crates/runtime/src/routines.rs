@@ -201,7 +201,6 @@ fn prepare_scheduled_input(
     );
 
     Some(AdmitScheduledOccurrenceInput {
-        expected_revision: definition.revision,
         expected_due,
         following_due,
         scheduled_at: now,
@@ -282,7 +281,7 @@ impl Runtime {
         if routine_project != project {
             return Err(RuntimeError::Store(hull_store::StoreError::ProjectNotFound));
         }
-        if item.definition.revision == input.expected_revision
+        if item.definition.revision == input.occurrence.routine_revision
             && matches!(input.occurrence.disposition, OccurrenceDisposition::Pending)
         {
             self.verify_routine_payload(project, item.definition.work.payload)
