@@ -121,6 +121,23 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
             .any(|seat| seat.id == extra_seat.id)
     );
 
+    let before = store.project_team_definition(definition.project).unwrap();
+    let mut moved = definition.clone();
+    let slice = moved.missions[0].slices.remove(0);
+    let mut other = moved.missions[0].clone();
+    other.id = MissionId::new();
+    other.name = "Other mission".into();
+    other.slices.push(slice);
+    moved.missions.push(other);
+    assert!(matches!(
+        store.sync_project_team_definition(project_root.path(), &moved),
+        Err(StoreError::ProjectDefinitionConflict)
+    ));
+    assert_eq!(
+        store.project_team_definition(definition.project).unwrap(),
+        before
+    );
+
     let mut another = definition;
     another.project = ProjectId::new();
     assert!(matches!(
