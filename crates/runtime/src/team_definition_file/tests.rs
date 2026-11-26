@@ -339,13 +339,29 @@ async fn invalid_team_file_falls_back_to_store_and_preserves_bytes() {
     fs::create_dir(&root).expect("project root");
     let runtime = open_runtime(&directory);
     let project = ProjectId::new();
+    write_authored_team_file(&root, project, "");
+    let path = root.join(TEAM_DEFINITION_FILE_PATH);
+    let original = fs::read(&path).expect("invalid team file bytes");
+    assert!(
+        runtime
+            .import_project_folder(root.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        runtime
+            .list_projects(0, 10)
+            .await
+            .unwrap()
+            .projects
+            .is_empty()
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
     runtime
         .create_project(project, "Store graph".to_owned(), root.clone())
         .await
         .expect("create project");
-    write_authored_team_file(&root, project, "");
-    let path = root.join(TEAM_DEFINITION_FILE_PATH);
-    let original = fs::read(&path).expect("invalid team file bytes");
 
     let (roster, issue) = runtime
         .project_roster_with_team_definition_issue(project, 10)
