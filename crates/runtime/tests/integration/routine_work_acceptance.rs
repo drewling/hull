@@ -187,7 +187,7 @@ async fn run_now_preserves_long_outcome_and_admits_a_bounded_title()
         vec![],
     )?;
     create_project_and_seat(&runtime, &directory, project, seat).await?;
-    let outcome = "x".repeat(300);
+    let outcome = format!("\n{}\nAdditional detail", "x".repeat(300));
     let (task, wake) = admit_routine_task(&runtime, project, seat, &outcome).await?;
     let snapshot = runtime.work_snapshot(project, task, 8).await?;
     assert_eq!(snapshot.outcome.as_deref(), Some(outcome.as_str()));
