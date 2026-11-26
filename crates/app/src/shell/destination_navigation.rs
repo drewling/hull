@@ -380,7 +380,7 @@ impl AppShell {
             .snapshot
             .seats
             .iter()
-            .map(|seat| (seat.seat, seat.display_name.clone()))
+            .map(|seat| (seat.seat, (seat.display_name.clone(), seat.icon.clone())))
             .collect();
         if let Some(view) = &self.routines_view {
             view.update(cx, |view, cx| view.set_target(data, seat_names, window, cx));
