@@ -90,7 +90,7 @@ struct WebSearchTool {
     providers: Vec<SearchProvider>,
     configuration_error: bool,
     // None means the reported deadline cannot be represented and stays blocked until restart.
-    cooldowns: Arc<Mutex<HashMap<&'static str, Option<tokio::time::Instant>>>>,
+    cooldowns: Mutex<HashMap<&'static str, Option<tokio::time::Instant>>>,
 }
 
 #[derive(Deserialize)]
@@ -611,7 +611,7 @@ pub(crate) fn registration(data_dir: &Path) -> ToolRegistration {
             .build(),
         providers,
         configuration_error,
-        cooldowns: Arc::new(Mutex::new(HashMap::new())),
+        cooldowns: Mutex::new(HashMap::new()),
     }))
 }
 
