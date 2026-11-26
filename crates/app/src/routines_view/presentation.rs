@@ -94,7 +94,7 @@ impl RoutinesView {
         let run_now_blocked_reason = run_now_blocked_reason(command_busy, queued);
         let one_off = matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. });
         let last_run =
-            render_last_run(last_run, routine.id, true, queued, one_off, cx).into_any_element();
+            render_last_run(last_run, routine.id, queued, one_off, cx).into_any_element();
         let expanded = detail.is_some();
         let actions = Self::render_routine_actions(
             routine,
