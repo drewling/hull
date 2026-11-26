@@ -1,7 +1,7 @@
 use super::{RunId, SeatViewTarget, ToolActivityPhase, ToolActivitySnapshot, TranscriptView};
 use crate::runtime_data::RuntimeProjectData;
 use hull_core::{AttemptId, ProjectId, SeatId};
-use hull_runtime::{Runtime, Store};
+use hull_runtime::open_project_free_host_runtime;
 
 #[gpui::test]
 #[expect(
@@ -357,17 +357,17 @@ fn activity_consumer_clears_terminal_unknown_and_mismatched_work(cx: &mut gpui::
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let scratch = tempfile::tempdir().expect("scratch directory");
-    let runtime = Runtime::new(
-        Store::open(scratch.path().join("activity.sqlite")).expect("scratch store"),
-        scratch.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .expect("runtime without providers");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("executor");
+    let environment = executor.block_on(crate::runtime_data::test_support::test_shell_environment(
+        scratch.path(),
+    ));
+    let runtime = executor
+        .block_on(open_project_free_host_runtime(scratch.path(), environment))
+        .expect("runtime without providers")
+        .runtime;
     let project = ProjectId::new();
     let seat_id = SeatId::new();
     executor
