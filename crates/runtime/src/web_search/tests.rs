@@ -1,6 +1,6 @@
 use super::{
     DEFAULT_COOLDOWN, ProviderKind, SearchFailure, SearchProvider, WebSearchTool,
-    provider_rate_limit_delay, retry_after, tool_schema,
+    normalized_result, provider_rate_limit_delay, retry_after, tool_schema,
 };
 use hull_core::{ContentHash, ToolSchema};
 use hull_providers::{
@@ -15,6 +15,15 @@ use std::{
 };
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
+
+#[test]
+fn search_snippets_truncate_at_a_utf8_boundary() {
+    let snippet = format!("{}€", "a".repeat(1_999));
+    let result = normalized_result("title", "https://example.com", &snippet, "test")
+        .expect("valid search result");
+    assert_eq!(result.snippet, "a".repeat(1_999));
+    assert!(result.snippet_truncated);
+}
 
 struct RefusingProvider;
 
