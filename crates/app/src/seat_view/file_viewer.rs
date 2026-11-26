@@ -1,0 +1,367 @@
+use std::{path::PathBuf, sync::Arc};
+
+use gpui::{
+    Context, Entity, Image, ImageFormat, IntoElement, Styled, StyledImage, Window, div, img,
+    prelude::*, px,
+};
+use gpui_component::{
+    Icon, Sizable,
+    button::{Button, ButtonVariants},
+    input::{Editor, EditorState},
+    tooltip::Tooltip,
+};
+use gpui_kit::assets::IconName;
+
+use super::SeatView;
+use crate::theme::{
+    ActiveHullTheme as _, BODY_SIZE, FILE_VIEWER_HEADER_HEIGHT, FILE_VIEWER_WIDTH, ICON_SIZE,
+    META_SIZE, spacing,
+};
+
+enum FileContent {
+    Loading,
+    Markdown(String),
+    Source(Entity<EditorState>),
+    Image(Arc<Image>),
+    Unsupported,
+    Error,
+    ResolutionError,
+}
+
+pub(super) struct FileViewer {
+    path: PathBuf,
+    content: FileContent,
+}
+
+impl SeatView {
+    pub(super) fn request_file(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let data = self.data.clone();
+        let target = self.target;
+        let focus = window.focused(cx);
+        drop(self.file_request_task.take());
+        self.file_request_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = data
+                .resolve_user_file_path(target.project, path.clone())
+                .await;
+            // The seat or window can close while the project root is loading.
+            this.update_in(cx, |this, window, cx| {
+                if this.target != target {
+                    return;
+                }
+                if this.file_viewer.is_none() {
+                    this.file_viewer_focus = focus;
+                }
+                match result {
+                    Ok(resolved)
+                        if resolved.to_str().is_some_and(|label| {
+                            crate::transcript::without_control_and_bidi(label) == label
+                        }) =>
+                    {
+                        this.open_confirmed_file(resolved, window, cx)
+                    }
+                    _ => {
+                        drop(this.file_viewer_task.take());
+                        this.file_viewer = Some(FileViewer {
+                            path,
+                            content: FileContent::ResolutionError,
+                        });
+                        window.focus(&this.file_panel_focus, cx);
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn open_confirmed_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.file_viewer = Some(FileViewer {
+            path: path.clone(),
+            content: FileContent::Loading,
+        });
+        let data = self.data.clone();
+        window.focus(&self.file_panel_focus, cx);
+        self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = data.read_user_confirmed_file(path.clone()).await;
+            // The seat or window may close before the read finishes.
+            this.update_in(cx, |this, window, cx| {
+                if this
+                    .file_viewer
+                    .as_ref()
+                    .is_some_and(|viewer| viewer.path == path)
+                {
+                    let content = result.map_or(FileContent::Error, |bytes| {
+                        file_content(&path, bytes, window, cx)
+                    });
+                    if let Some(viewer) = &mut this.file_viewer {
+                        viewer.content = content;
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn close_file_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        drop(self.file_viewer_task.take());
+        drop(self.file_request_task.take());
+        self.file_viewer = None;
+        if let Some(focus) = self.file_viewer_focus.take() {
+            let target = self.target;
+            cx.on_next_frame(window, move |_, window, cx| {
+                cx.on_next_frame(window, move |this, window, cx| {
+                    if this.target == target && this.file_viewer.is_none() {
+                        focus.focus(window, cx);
+                    }
+                });
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_file_viewer(
+        &self,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let Some(viewer) = &self.file_viewer else {
+            return div().into_any_element();
+        };
+        let theme = cx.hull_theme();
+        let path = viewer.path.clone();
+        let label = crate::transcript::without_control_and_bidi(&path.to_string_lossy());
+        let tooltip = label.clone();
+        div()
+            .id("file-viewer")
+            .track_focus(&self.file_panel_focus)
+            .h_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .when(narrow, |panel| panel.flex_1())
+            .when(!narrow, |panel| {
+                panel
+                    .w(px(FILE_VIEWER_WIDTH))
+                    .flex_shrink_0()
+                    .border_l_1()
+                    .border_color(theme.border)
+            })
+            .bg(theme.bg)
+            .child(
+                div()
+                    .h(px(FILE_VIEWER_HEADER_HEIGHT))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .px(px(spacing::MD))
+                    .gap(px(spacing::XS))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(Icon::new(IconName::FileText).size(px(ICON_SIZE)))
+                    .child(
+                        div()
+                            .id("file-viewer-path")
+                            .role(gpui::Role::Label)
+                            .aria_label(label.clone())
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tooltip.clone()).build(window, cx)
+                            })
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(BODY_SIZE))
+                            .child(label),
+                    )
+                    .child(
+                        Button::new("close-file-viewer")
+                            .icon(IconName::Close)
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Close file")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.close_file_viewer(window, cx)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("file-viewer-content")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(px(spacing::LG))
+                    .child(self.render_file_content(viewer, cx)),
+            )
+            .into_any_element()
+    }
+
+    fn render_file_content(&self, viewer: &FileViewer, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match &viewer.content {
+            FileContent::Loading => div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::XS))
+                .child(crate::hull_spinner::hull_spinner(ICON_SIZE, true, cx))
+                .child("Opening file…")
+                .into_any_element(),
+            FileContent::Error | FileContent::ResolutionError => div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(spacing::XS))
+                .child("Couldn’t open this file.")
+                .child(
+                    Button::new("retry-file-viewer")
+                        .label("Retry")
+                        .small()
+                        .outline()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let Some(viewer) = &this.file_viewer {
+                                let path = viewer.path.clone();
+                                if matches!(viewer.content, FileContent::ResolutionError) {
+                                    this.request_file(path, window, cx);
+                                } else {
+                                    this.open_confirmed_file(path, window, cx);
+                                }
+                            }
+                        })),
+                )
+                .into_any_element(),
+            FileContent::Unsupported => {
+                let open = viewer.path.clone();
+                let reveal = open.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(spacing::XS))
+                    .child("This file can’t be previewed in Hull.")
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(spacing::XS))
+                            .child(
+                                Button::new("open-file-system")
+                                    .label("Open in default app")
+                                    .small()
+                                    .outline()
+                                    .on_click(move |_, _, cx| cx.open_with_system(&open)),
+                            )
+                            .child(
+                                Button::new("reveal-file-finder")
+                                    .label("Reveal in Finder")
+                                    .small()
+                                    .outline()
+                                    .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+                            ),
+                    )
+                    .into_any_element()
+            }
+            FileContent::Image(image) => {
+                let weak = cx.entity().downgrade();
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        img(image.clone())
+                            .max_w_full()
+                            .max_h_full()
+                            .with_fallback(move || {
+                                let weak = weak.clone();
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_start()
+                                    .gap(px(spacing::XS))
+                                    .child("Couldn’t open this file.")
+                                    .child(
+                                        Button::new("retry-file-image")
+                                            .label("Retry")
+                                            .small()
+                                            .outline()
+                                            .on_click(move |_, window, cx| {
+                                                // The seat may have closed before the click.
+                                                weak.update(cx, |this, cx| {
+                                                    if let Some(viewer) = &this.file_viewer {
+                                                        this.open_confirmed_file(
+                                                            viewer.path.clone(),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }
+                                                })
+                                                .ok();
+                                            }),
+                                    )
+                                    .into_any_element()
+                            }),
+                    )
+                    .into_any_element()
+            }
+            FileContent::Source(editor) => Editor::new(editor)
+                .readonly(true)
+                .appearance(false)
+                .bordered(false)
+                .text_size(px(META_SIZE))
+                .size_full()
+                .into_any_element(),
+            FileContent::Markdown(text) => {
+                let weak = self.transcript.downgrade();
+                let base = viewer.path.parent().map(std::path::Path::to_path_buf);
+                gpui_kit::base::text::TextView::markdown("file-viewer-markdown", text.clone())
+                    .image_source(crate::transcript::links::suppress_image)
+                    .on_link_click(move |url, _, window, cx| {
+                        crate::transcript::links::confirm_link(
+                            &weak,
+                            url,
+                            base.as_deref(),
+                            window,
+                            cx,
+                        )
+                    })
+                    .selectable(true)
+                    .text_size(px(crate::theme::COMPOSER_INPUT_SIZE))
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+fn file_content(
+    path: &std::path::Path,
+    bytes: Vec<u8>,
+    window: &mut Window,
+    cx: &mut Context<SeatView>,
+) -> FileContent {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "png" => FileContent::Image(Arc::new(Image::from_bytes(ImageFormat::Png, bytes))),
+        "jpg" | "jpeg" => FileContent::Image(Arc::new(Image::from_bytes(ImageFormat::Jpeg, bytes))),
+        "md" | "markdown" => {
+            String::from_utf8(bytes).map_or(FileContent::Unsupported, FileContent::Markdown)
+        }
+        "" | "txt" | "rs" | "toml" | "json" | "yaml" | "yml" | "js" | "ts" | "tsx" | "jsx"
+        | "py" | "sh" | "css" | "html" | "c" | "h" | "cpp" | "hpp" | "go" | "java" | "swift"
+        | "sql" | "xml" | "csv" | "log" => {
+            String::from_utf8(bytes).map_or(FileContent::Unsupported, |text| {
+                FileContent::Source(cx.new(|cx| EditorState::new(window, cx).default_value(text)))
+            })
+        }
+        _ => FileContent::Unsupported,
+    }
+}
