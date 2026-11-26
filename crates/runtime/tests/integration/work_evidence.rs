@@ -654,6 +654,72 @@ async fn verified_artifact_pages_reassemble_over_one_mebibyte() {
 }
 
 #[tokio::test]
+async fn evidence_text_authenticates_all_pages_and_hides_serialization() {
+    let text = "λ".repeat(600_000);
+    let fixture = completed_evidence_fixture(text.clone()).await;
+    assert_eq!(
+        fixture
+            .runtime
+            .work_evidence_text_for_user(&fixture.context, fixture.selection)
+            .await
+            .unwrap(),
+        (Some("Research seat".into()), text)
+    );
+    let unauthorized = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
+    assert!(matches!(
+        fixture
+            .runtime
+            .work_evidence_text_for_user(&unauthorized, fixture.selection)
+            .await,
+        Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
+    ));
+    let path = fixture
+        .root
+        .path()
+        .join("artifacts")
+        .join(fixture.artifact.path.as_str());
+    let mut tampered = fixture.expected_bytes.clone();
+    let last = tampered.len() - 1;
+    tampered[last] ^= 1;
+    std::fs::write(path, tampered).unwrap();
+    assert!(matches!(
+        fixture
+            .runtime
+            .work_evidence_text_for_user(&fixture.context, fixture.selection)
+            .await,
+        Err(RuntimeError::WorkEvidenceArtifactRead)
+    ));
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn evidence_text_accepts_verified_plain_text_and_rejects_binary() {
+    let fixture = completed_evidence_fixture_with_media("text".into(), Some("text/plain")).await;
+    let expected = String::from_utf8(fixture.expected_bytes.clone()).unwrap();
+    assert_eq!(
+        fixture
+            .runtime
+            .work_evidence_text_for_user(&fixture.context, fixture.selection)
+            .await
+            .unwrap(),
+        (None, expected)
+    );
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+
+    let fixture =
+        completed_evidence_fixture_with_media("binary".into(), Some("application/octet-stream"))
+            .await;
+    assert!(matches!(
+        fixture
+            .runtime
+            .work_evidence_text_for_user(&fixture.context, fixture.selection)
+            .await,
+        Err(RuntimeError::WorkEvidenceArtifactRead)
+    ));
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn artifact_pages_reject_forged_and_unauthorized_reads() {
     let fixture = completed_evidence_fixture("evidence".repeat(20_000)).await;
     let first = fixture
@@ -996,6 +1062,13 @@ fn completion_provider(artifact: Arc<Mutex<Option<ArtifactRef>>>) -> Arc<Scripte
 }
 
 async fn completed_evidence_fixture(text: String) -> CompletedEvidenceFixture {
+    completed_evidence_fixture_with_media(text, None).await
+}
+
+async fn completed_evidence_fixture_with_media(
+    text: String,
+    media_type: Option<&str>,
+) -> CompletedEvidenceFixture {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -1007,12 +1080,16 @@ async fn completed_evidence_fixture(text: String) -> CompletedEvidenceFixture {
         MessageId::new(),
         Role::Assistant,
         vec![ContentBlock::Text { text }],
-    );
+    )
+    .with_sender_label("Research seat".into());
     let expected_bytes = serde_json::to_vec(&message).unwrap();
-    let artifact = runtime
+    let mut artifact = runtime
         .write_work_evidence_artifact(project, RunId::new(), &message)
         .await
         .unwrap();
+    if let Some(media_type) = media_type {
+        artifact.media_type = Some(media_type.to_owned());
+    }
     *artifact_slot.lock().unwrap() = Some(artifact.clone());
     start_turn(runtime.clone(), project, seat, task)
         .await
