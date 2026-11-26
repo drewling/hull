@@ -173,7 +173,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-23 One tool system:** Simplify the remaining `Host`, trusted `BuiltinWeb` and `Mcp` dispatch without weakening their distinct validation. Skill, file, process and team commands use host dispatch; preserve web provenance, MCP project/session/catalog identity, hooks, targets, cancellation, read-before-edit and skill validation.
 
-**P2-51 One seat kind and common tools:** Finish catalog parity with cross-seat acceptance; 0 `requires_project_lead` references remain. The refusal-labelled project-folder file-tool limit (#3283) is outside alpha scope.
+**P2-51 One seat kind and common tools:** Built-in catalog and shared user-skill cross-seat acceptance are covered. Hull direct access to project-scoped MCP remains unobserved and unimplemented; preserve project, session and root guards. Refusal-labelled bound-root MCP and the project-folder file-tool limit (#3283) are outside alpha scope.
 
 **P2-53 Work-size limits:** Outcome declarations and finalization no longer have the former 64 KiB cap. Outcome evidence paging retains only the requested page and one decoded reference, but scans the full array on each page and a single reference remains unbounded. Preserve authorization, continuation and explicit resource errors.
 
