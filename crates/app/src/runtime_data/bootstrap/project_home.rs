@@ -10,7 +10,7 @@ use hull_core::{
 };
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::ProjectActiveWorkSnapshot;
-use hull_runtime::{DecisionInboxFilter, DecisionReadContext, Runtime};
+use hull_runtime::{DecisionReadContext, Runtime};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -271,18 +271,7 @@ async fn load_project_home_sources(
     let mission_tree = runtime.project_mission_snapshot(project);
     let needs_you = async {
         let context = DecisionReadContext::for_local_user(vec![project])?;
-        let mut after = None;
-        let mut count = 0usize;
-        loop {
-            let page = runtime
-                .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, after, 100)
-                .await?;
-            count = count.saturating_add(page.decisions.len());
-            after = page.next_after_id;
-            if after.is_none() {
-                break Ok::<usize, hull_runtime::RuntimeError>(count);
-            }
-        }
+        runtime.decision_inbox_count(&context).await
     };
     let active_work = async {
         match &seat_view {
