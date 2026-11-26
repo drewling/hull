@@ -17,7 +17,7 @@ pub(super) fn validate_tool_backend(
             }
         }
         ToolBackend::Skill { .. } | ToolBackend::GitHubSkillInstall => Ok(()),
-        ToolBackend::Mcp { project, .. } | ToolBackend::ProjectCreateSeat { project } => {
+        ToolBackend::Mcp { project, .. } => {
             if scoped(*project) {
                 Ok(())
             } else {
