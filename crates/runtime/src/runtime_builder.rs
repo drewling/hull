@@ -134,10 +134,12 @@ impl Runtime {
                 failures
             });
         let mut sessions = Vec::with_capacity(connected.len());
+        let host_schemas = super::tools::host::tool_schemas();
         for entry in connected {
             let project = entry.session.key().project();
             let collision = entry.catalog.tools.iter().any(|schema| {
-                schema.name == "project.ask_user"
+                host_schemas.iter().any(|host| host.name == schema.name)
+                    || schema.name == "project.ask_user"
                     || schema.name == "todo"
                     || tools.iter().any(|tool| {
                         tool.schema().name == schema.name
@@ -243,7 +245,6 @@ impl Runtime {
             }
         }
         let mut tool_map = HashMap::new();
-        let host_schemas = super::tools::host::tool_schemas();
         for tool in tools {
             let schema = tool.schema();
             let schema_bytes = serde_json::to_vec(&schema.schema)
@@ -252,7 +253,6 @@ impl Runtime {
             let key = (tool.project_scope(), name.clone());
             let mcp_tool = matches!(&tool.backend, ToolBackend::Mcp { .. });
             if name.trim().is_empty()
-                || (mcp_tool && host_schemas.iter().any(|host| host.name == name))
                 || matches!(
                     name.as_str(),
                     "list_projects" | "answer_decision" | "github_skill_install"
