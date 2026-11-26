@@ -4,6 +4,7 @@ mod activity;
 mod copy_tests;
 mod find;
 mod history;
+pub(crate) mod links;
 mod navigator;
 mod presentation;
 pub(crate) use presentation::without_control_and_bidi;
@@ -95,8 +96,12 @@ pub(crate) struct TranscriptView {
     find: Option<find::FindState>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum TranscriptEvent {
+    OpenFileRequested {
+        target: SeatViewTarget,
+        path: std::path::PathBuf,
+    },
     ContextUsageChanged {
         target: SeatViewTarget,
         usage: hull_runtime::ContextUsageState,

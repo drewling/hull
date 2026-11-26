@@ -241,7 +241,9 @@ impl Render for SeatView {
         let transcript = self.transcript.read(cx);
         let welcome = transcript.is_empty_hull_chat() && !transcript.is_find_open();
         let initial_history_pending = transcript.is_initial_hull_history_pending();
-        div()
+        let viewer_open = self.file_viewer.is_some();
+        let narrow = window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW);
+        let chat = div()
             .key_context("SeatChat")
             .on_action(
                 cx.listener(|this, event: &gpui_component::input::Enter, window, cx| {
@@ -262,7 +264,35 @@ impl Render for SeatView {
                         .update(cx, |transcript, cx| transcript.open_find(window, cx));
                 }),
             )
+            .size_full()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .bg(cx.hull_theme().bg)
+            .when(welcome, |view| view.child(self.render_welcome(window, cx)))
+            .when(!welcome, |view| {
+                view.child(self.render_header(window, cx))
+                    .child(self.transcript.clone())
+                    .child(self.render_composer_area(initial_history_pending, window, cx))
+            });
+        div()
+            .size_full()
+            .flex()
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if this.file_viewer.is_some()
+                    && event.keystroke.key.eq_ignore_ascii_case("escape")
+                    && event.keystroke.modifiers == gpui::Modifiers::default()
+                {
+                    this.close_file_viewer(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if this.file_viewer.is_some()
+                    && window.viewport_size().width < px(crate::theme::FILE_VIEWER_NARROW_WINDOW)
+                {
+                    return;
+                }
                 if cx
                     .try_global::<crate::keymap::KeymapState>()
                     .is_some_and(|state| {
@@ -296,15 +326,9 @@ impl Render for SeatView {
                     cx.stop_propagation();
                 }
             }))
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(cx.hull_theme().bg)
-            .when(welcome, |view| view.child(self.render_welcome(window, cx)))
-            .when(!welcome, |view| {
-                view.child(self.render_header(window, cx))
-                    .child(self.transcript.clone())
-                    .child(self.render_composer_area(initial_history_pending, window, cx))
+            .when(!narrow || !viewer_open, |view| view.child(chat))
+            .when(viewer_open, |view| {
+                view.child(self.render_file_viewer(narrow, cx))
             })
     }
 }

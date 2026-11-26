@@ -170,6 +170,28 @@ impl RuntimeProjectData {
 }
 
 impl RuntimeHostData {
+    pub(crate) async fn resolve_user_file_path(
+        &self,
+        project: Option<ProjectId>,
+        path: PathBuf,
+    ) -> Result<PathBuf, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.resolve_user_file_path(project, path).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
+    pub(crate) async fn read_user_confirmed_file(&self, path: PathBuf) -> Result<Vec<u8>, String> {
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn(async move { runtime.read_user_confirmed_file(None, path).await })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
+    }
+
     pub(crate) async fn builtin_tool_names(&self) -> Result<Vec<String>, String> {
         let runtime = self.runtime.clone();
         self.executor
