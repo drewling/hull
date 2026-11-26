@@ -1,10 +1,10 @@
 use crate::{Runtime, RuntimeError, generation_activation, hooks, latest_user_prompt};
 use hull_core::{ProjectId, ToolSchema};
 
-async fn prepare_session_start(
+pub(super) async fn prepare(
     runtime: &Runtime,
     activation: &mut generation_activation::GenerationActivation,
-) -> Result<(), RuntimeError> {
+) -> Result<(Option<String>, Option<RuntimeError>), RuntimeError> {
     if let Some(paths) = runtime.hook_paths_for_run(activation.context.project()) {
         let hook_messages = runtime
             .run_session_start_hooks(
@@ -21,15 +21,6 @@ async fn prepare_session_start(
         }
         activation.transcript_history.extend(hook_messages);
     }
-
-    Ok(())
-}
-
-pub(super) async fn prepare(
-    runtime: &Runtime,
-    activation: &mut generation_activation::GenerationActivation,
-) -> Result<(Option<String>, Option<RuntimeError>), RuntimeError> {
-    prepare_session_start(runtime, activation).await?;
 
     let mut prompt_veto = None;
     let mut pre_dispatch_error = None;
