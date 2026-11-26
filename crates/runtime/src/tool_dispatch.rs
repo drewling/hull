@@ -447,8 +447,6 @@ impl Runtime {
                 description.map(str::to_owned),
             )
         };
-        let mut tool_execution_context = execution_context.clone();
-        tool_execution_context.project_root = Some(project_root.clone());
         let outcome = match &registration.backend {
             ToolBackend::Mcp {
                 session,
@@ -480,6 +478,8 @@ impl Runtime {
                 ToolOutcome::Cancelled
             }
             ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => {
+                let mut tool_execution_context = execution_context.clone();
+                tool_execution_context.project_root = Some(project_root);
                 invoke_runtime_tool(
                     tool.as_ref(),
                     tool_execution_context,
