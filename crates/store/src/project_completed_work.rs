@@ -98,7 +98,8 @@ fn parse_completed_work_row(
         .ok()
         .filter(|revision| *revision > 0)
         .ok_or(StoreError::MalformedRecord)?;
-    let (title, title_truncated) = read_preview(transaction, row_id, "title", title_bytes)?;
+    let limit = PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT;
+    let (title, title_truncated) = read_preview(transaction, row_id, "title", title_bytes, limit)?;
     let accepted_at = accepted_at
         .map(|value| parse_timestamp(&value))
         .transpose()?;
@@ -108,11 +109,8 @@ fn parse_completed_work_row(
                 .ok()
                 .filter(|revision| *revision > 0)
                 .ok_or(StoreError::MalformedRecord)?;
-            let source_task = source_task
-                .as_deref()
-                .map(parse_id::<TaskId>)
-                .transpose()?
-                .ok_or(StoreError::MalformedRecord)?;
+            let source_task =
+                parse_id::<TaskId>(source_task.as_deref().ok_or(StoreError::MalformedRecord)?)?;
             if source_task != task {
                 return Err(StoreError::MalformedRecord);
             }
@@ -121,6 +119,7 @@ fn parse_completed_work_row(
                 row_id,
                 "outcome_result",
                 result_bytes.ok_or(StoreError::MalformedRecord)?,
+                limit,
             )?;
             (Some(revision), Some(preview), has_more)
         }
@@ -139,17 +138,17 @@ fn parse_completed_work_row(
     })
 }
 
-fn read_preview(
+pub(crate) fn read_preview(
     transaction: &Transaction<'_>,
     row_id: i64,
     column: &str,
     total_bytes: i64,
+    character_limit: usize,
 ) -> Result<(String, bool), StoreError> {
     let total_bytes = u64::try_from(total_bytes).map_err(|_| StoreError::MalformedRecord)?;
-    let length = usize::try_from(
-        total_bytes.min((PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT * 4) as u64),
-    )
-    .map_err(|_| StoreError::LimitExceeded)?;
+    // Every UTF-8 character fits in four bytes, even at the preview boundary.
+    let length = usize::try_from(total_bytes.min((character_limit * 4) as u64))
+        .map_err(|_| StoreError::LimitExceeded)?;
     let blob = transaction.blob_open(rusqlite::MAIN_DB, "tasks", column, row_id, true)?;
     let mut bytes = vec![0; length];
     blob.read_at_exact(&mut bytes, 0)?;
@@ -159,7 +158,7 @@ fn read_preview(
         .next()
         .unwrap_or_default()
         .chars()
-        .take(PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT)
+        .take(character_limit)
         .collect();
     let truncated =
         u64::try_from(preview.len()).map_err(|_| StoreError::LimitExceeded)? < total_bytes;
