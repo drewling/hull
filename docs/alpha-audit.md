@@ -146,6 +146,8 @@ Do these first. Most are small, and several stop real damage now.
 
 These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
+**P1-07 Test-only seams:** Remove or move `AppLaunch.fixture` and `AppShell.capture_mode` without losing mounted-shell behavior coverage; retain deterministic stale-read race coverage.
+
 ### Phase 2: rewrite and collapse
 
 #### 2a. Store hot paths and store replacement
@@ -156,9 +158,15 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-11 Routines:** Replace occurrence/wake ledger and multiple consumers with one Runtime scheduler and atomic due advancement, preserving catch-up and DST skips; 120 `wake_intents|occurrence_` references remain across crates.
 
+**P2-13 Event delivery:** Replace global admission and provisional streams with per-run delivery for background and externally started runs, preserving live output, admission and cancellation; `runtime_data/bootstrap/seat_stream.rs` still subscribes to both broadcasts.
+
 **P2-14 Intent-level Runtime API:** Move orchestration and read admission into Runtime; `crates/app/src/runtime_data` remains 10,598 Rust lines.
 
-**P2-15 Runtime facade:** Move shared command and wake types into Core. Retain `Store` and `StoreError` for App test fixtures and `validate_project_root` for CLI `/init`; remove these exports when those callers are naturally replaced.
+**P2-15 Runtime facade:** Remove remaining `Store` and `StoreError` re-exports and App fixture dependence, and replace the CLI `/init` root-validator export without changing behavior.
+
+**P2-16 Command IDs and revisions:** Remove IDs and revision CAS that do not protect real user-edit or admission races; preserve pending sends, drafts and atomic writes. Main has 239 `CommandId` and 287 `expected_revision` occurrences across crates.
+
+**P2-17 Cancellation and shutdown:** Simplify 44 Runtime `begin_public_operation` occurrences and project single-flight while preserving shutdown drain, rejection of late writes and prevention of duplicate MCP children.
 
 **P2-20 StoreError:** Consolidate error variants alongside their callers while preserving public classifications; 66 variants remain.
 
@@ -169,6 +177,8 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-57 Provider settings**: simplify the 1 stale-save branch in `settings_view/providers/route_management.rs` to direct Save and one Retry; keep credentials and never retry provider refusals.
 
 **P2-51 One seat kind and common tools:** Finish catalog parity and the default-off project-folder file-tool limit with cross-seat acceptance; 0 `requires_project_lead` references remain.
+
+**P2-53 Work-size limits:** Remove or justify the 1,000,000-byte todo plan and 64 KiB work-outcome limits, with continuation or a disclosed resource failure.
 
 **P2-24 One agent loop:** Move run lifecycle and request state out of the facade; `RuntimeInner` and `GenerateInnerInput` remain and `lib.rs` is 491 lines.
 
@@ -184,13 +194,15 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
 - Remaining: Replace remaining custom shortcut dispatch with GPUI actions while preserving editable shortcuts: 25 key-down handler matches and 7 key-context matches in App source.
 
+**P2-45 Generation counters:** Replace the two `seat_view.rs` draft generation fields with simpler existing ownership while preserving failed-draft ordering and the edit-and-restore race; do not lose a newer draft.
+
 **P2-70 Interrupted runs:** Delete remaining unknown-outcome and reconciliation machinery and pinning tests; 30 `unknown.outcome|reconcil` matches remain in non-test-path crate files.
 
 **P2-71 Missions, slices and pods:** Simplify definitions and remove extra state, admission and revision machinery while keeping the team-file UX; 3 separate mission, slice and pod tables remain.
 
 **P2-72 Inbox, Away, Learned and Routines**: preserve the kept features and FigCraft while completing P2-09, P2-11 and P2-13; on main `0f4e2018d`, `wake_intents|occurrence_` has 120 occurrences and decision storage has 12 `snapshot_json` occurrences (including tests), so the ledger and snapshot reduction remain.
 
-**P2-73 Seats, chat, providers, composer and tools**: preserve kept features and FigCraft while completing one tool system and run lifecycle. Retain remaining command IDs and revisions for real operations and edit races, seat draft generation counters for edit-and-restore ordering, and public-operation admission and project single-flight for shutdown and MCP-child safety.
+**P2-73 Seats, chat, providers, composer and tools**: preserve kept features and FigCraft while completing one tool system and run lifecycle; preserve edit-and-restore draft ordering, shutdown drain and MCP-child safety while simplifying the machinery.
 
 **P2-74 Command palette and editable shortcuts: keep, simplify, draw the palette**, medium, simplify, M
 - Remaining: Finish GPUI action migration and compare the editable palette against live FigCraft; `ActionId` appears 89 times in keymap source.
