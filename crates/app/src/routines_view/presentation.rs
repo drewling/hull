@@ -12,13 +12,10 @@ pub(super) use editor::{
 #[cfg(test)]
 pub(super) use editor::{editor_frequency_label, recurrence_zone_name};
 use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run};
-use rows::{
-    RoutineRowContent, compact_routine_row_content, render_schedule_and_seat,
-    wide_routine_row_content,
-};
+use rows::{RoutineRowContent, render_schedule_and_seat, routine_row_content};
 
 impl RoutinesView {
-    fn render_rows(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_rows(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let mut rows = div()
             .flex()
@@ -35,7 +32,7 @@ impl RoutinesView {
                     && detail.routine == routine.id
                     && Some(detail.last_run) == last_run
             });
-            rows = rows.child(self.render_row(routine, detail, index + 1 < row_count, compact, cx));
+            rows = rows.child(self.render_row(routine, detail, index + 1 < row_count, cx));
         }
         rows.mr(px(spacing::XS))
     }
@@ -45,7 +42,6 @@ impl RoutinesView {
         routine: &RoutineDefinition,
         detail: Option<&DeclaredResultDetail>,
         has_bottom_border: bool,
-        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.hull_theme();
@@ -58,15 +54,13 @@ impl RoutinesView {
             .unwrap_or_else(|| "Seat removed".to_owned());
         let title = div()
             .min_w_0()
-            .flex_1()
-            .max_w(px(ROUTINE_TITLE_MAX_WIDTH))
-            .truncate()
-            .font_weight(gpui::FontWeight::MEDIUM)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .when(!routine.enabled, |title| title.text_color(theme.text_muted))
             .child(routine.work.outcome.clone())
             .into_any_element();
         let schedule =
-            render_schedule_and_seat(schedule_label, seat, routine.id, cx).into_any_element();
+            render_schedule_and_seat(schedule_label, seat, routine.target, routine.id, cx)
+                .into_any_element();
         let status = h_flex()
             .flex_shrink_0()
             .items_center()
@@ -100,7 +94,7 @@ impl RoutinesView {
         let run_now_blocked_reason = run_now_blocked_reason(command_busy, queued);
         let one_off = matches!(routine.recurrence, hull_core::Recurrence::OneOff { .. });
         let last_run =
-            render_last_run(last_run, routine.id, compact, queued, one_off, cx).into_any_element();
+            render_last_run(last_run, routine.id, true, queued, one_off, cx).into_any_element();
         let expanded = detail.is_some();
         let actions = Self::render_routine_actions(
             routine,
@@ -119,17 +113,14 @@ impl RoutinesView {
             last_run,
             actions,
         };
-        let content = if compact {
-            compact_routine_row_content(row_content)
-        } else {
-            wide_routine_row_content(row_content)
-        };
+        let content = routine_row_content(row_content);
         let row = crate::hull_row::HullRow::new(format!("routine-row-{}", routine.id))
             .focusable()
             .w_full()
             .min_w_0()
-            .items_center()
-            .px(px(if compact { spacing::SM } else { spacing::MD }))
+            .min_h(px(crate::theme::ROUTINE_CARD_MIN_HEIGHT))
+            .items_start()
+            .px(px(spacing::MD))
             .py(px(spacing::SM));
         let mut item = div()
             .w_full()
@@ -169,7 +160,6 @@ impl RoutinesView {
                 .min_w_0()
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .truncate()
                 .child(next)
                 .when_some(next_run_tooltip(routine), |element, reason| {
                     element
@@ -177,8 +167,7 @@ impl RoutinesView {
                 })
                 .into_any_element();
             h_flex()
-                .max_w(px(ROUTINE_NEXT_RUN_WIDTH))
-                .flex_shrink_0()
+                .min_w_0()
                 .items_center()
                 .gap(px(spacing::XS))
                 .child(label)
@@ -280,7 +269,7 @@ impl RoutinesView {
             )
     }
 
-    fn render_content(&self, compact: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD));
         if self.state.loading && self.state.rows.is_empty() {
             content = content.child(loading_state("Loading routines…", cx));
@@ -307,7 +296,7 @@ impl RoutinesView {
                     )),
             );
         } else if !self.state.rows.is_empty() {
-            content = content.child(self.render_rows(compact, cx));
+            content = content.child(self.render_rows(cx));
         }
         if self.state.next_offset.is_some() {
             let control = if self.state.paging_state == super::RoutinePagingState::Loading {
@@ -522,8 +511,7 @@ impl Render for RoutinesView {
         let content_max_width = (window.bounds().size.width - px(2. * ROUTINES_WINDOW_SIDE_GUTTER))
             .min(px(ROUTINES_MAX_WIDTH));
         let header = self.render_page_header(cx);
-        let compact = window.bounds().size.width < px(1_000.);
-        let content = self.render_content(compact, cx);
+        let content = self.render_content(cx);
         let editor = self.render_editor(cx);
         let delete_confirmation = self.render_delete_confirmation(cx);
 
