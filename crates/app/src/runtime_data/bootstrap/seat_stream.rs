@@ -17,10 +17,6 @@ impl RuntimeHostData {
         self.runtime.subscribe_changes()
     }
 
-    pub(crate) fn subscribe_run_admissions(&self) -> broadcast::Receiver<RunAdmitted> {
-        self.runtime.subscribe_run_admitted()
-    }
-
     pub(crate) fn observe_admitted_run(
         &self,
         admitted: RunAdmitted,
