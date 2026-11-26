@@ -106,7 +106,11 @@ fn completed_new_work_closes_only_its_project_obligation() {
             .expect("the provider run starts");
         fixture.provider_release.notify_one();
         started.completion.await.unwrap().unwrap();
-        let output = started.provisional.recv().await.unwrap();
+        let super::super::RunProvisionalEvent::Delta(output) =
+            started.provisional.recv().await.unwrap()
+        else {
+            panic!("expected direct run output");
+        };
         assert_eq!(output.run, started.run);
         assert_eq!(output.text, "Started reply");
 

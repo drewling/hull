@@ -40,10 +40,14 @@ fn start_selects_its_auto_created_seat_after_roster_refresh() {
             active.seats[0].current_run,
             Ok(Some(run)) if run == started.run
         ));
-        let output = tokio::time::timeout(Duration::from_secs(5), started.provisional.recv())
-            .await
-            .expect("provisional output arrives")
-            .unwrap();
+        let super::super::RunProvisionalEvent::Delta(output) =
+            tokio::time::timeout(Duration::from_secs(5), started.provisional.recv())
+                .await
+                .expect("provisional output arrives")
+                .unwrap()
+        else {
+            panic!("expected direct run output");
+        };
         assert_eq!(output.run, started.run);
         fixture.provider_release.notify_one();
         started.completion.await.unwrap().unwrap();
