@@ -69,8 +69,9 @@ async fn streamed_response_stays_visible_until_durable_completion(
     let (view, window) = test_cx.add_window_view(|window, cx| {
         TranscriptView::new(data.clone(), target, "Hull".into(), None, window, cx)
     });
+    let run = RunId::new();
     let result = data
-        .send_seat_message(target, None, "hello".to_owned(), RunId::new(), None)
+        .send_seat_message(target, None, "hello".to_owned(), run, None)
         .await
         .unwrap();
     let crate::runtime_data::SeatMessageResult::Started(started) = result else {
@@ -82,6 +83,14 @@ async fn streamed_response_stays_visible_until_durable_completion(
             view.provisional_text == "streamed answer" && !view.rows.is_empty()
         })
         .await;
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.provisional_text.clear();
+            view.recover_after_stream_lag(target, run, cx);
+            assert_eq!(view.provisional_text, "streamed answer");
+            assert!(view.provisional_sequence > 0);
+        })
+    });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
