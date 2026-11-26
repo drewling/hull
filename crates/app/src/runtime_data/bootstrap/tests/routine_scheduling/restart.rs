@@ -28,7 +28,7 @@ fn daily_catch_up_runs_once_after_scheduler_restart() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(saved.last_run.unwrap().run, run.run);
+        assert!(matches!(saved.last_run, Some(last) if last.task == task && last.state == RoutineLastRunState::Ok));
         assert!(saved.definition.next_due.unwrap().resolved_at.unwrap() > Timestamp::now());
         assert_eq!(fixture.provider.request_count(), 4);
         stop.send(()).unwrap();
@@ -156,13 +156,14 @@ async fn assert_restart_scans_without_a_second_catch_up(
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(barrier_record.last_run.unwrap().run, barrier_run.run);
+    assert!(
+        matches!(barrier_record.last_run, Some(last) if Some(last.task) == barrier_run.task && last.state == RoutineLastRunState::Ok)
+    );
     stop.send(()).unwrap();
     consumer.await.unwrap();
     reopened.shutdown(ShutdownMode::Drain).await.unwrap();
     // Reopening checks the original durable result, future due time, and absence of owed wakes.
-    assert_routine_result_after_reopen(fixture, routine, original_task, original_run, interval)
-        .await;
+    assert_routine_result_after_reopen(fixture, routine, original_task, interval).await;
     assert_eq!(
         fixture.provider.request_count(),
         5,

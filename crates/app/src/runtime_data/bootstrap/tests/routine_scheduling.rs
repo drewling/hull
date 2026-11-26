@@ -430,7 +430,7 @@ fn scheduled_routine_declared_result_reaches_away_briefing_and_survives_reopen()
         stop.send(()).unwrap();
         consumer.await.unwrap();
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        assert_routine_result_after_reopen(&fixture, routine, task, run.run, interval).await;
+        assert_routine_result_after_reopen(&fixture, routine, task, interval).await;
     });
 }
 
@@ -500,7 +500,6 @@ async fn assert_routine_result_after_reopen(
     fixture: &RoutineProofFixture,
     routine: RoutineId,
     task: hull_core::TaskId,
-    run: RunId,
     interval: AwayIntervalId,
 ) {
     let root = fixture._directory.path();
@@ -535,7 +534,7 @@ async fn assert_routine_result_after_reopen(
         item.definition.id == routine
             && item
                 .last_run
-                .is_some_and(|last| last.task == task && last.run == run)
+                .is_some_and(|last| last.task == task && last.state == RoutineLastRunState::Ok)
     }));
     assert!(
         reopened

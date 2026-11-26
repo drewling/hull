@@ -64,7 +64,6 @@ pub struct RoutineLastRun {
     pub routine: RoutineId,
     pub occurrence: OccurrenceId,
     pub task: TaskId,
-    pub run: RunId,
     pub state: RoutineLastRunState,
     pub at: Timestamp,
 }
