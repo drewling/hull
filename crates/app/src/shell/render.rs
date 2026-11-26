@@ -139,6 +139,17 @@ impl Render for AppShell {
                 this.open_settings(window, cx);
             }),
         )
+        .on_action(cx.listener(
+            |this, _: &crate::seat_view::OpenSkillsSettings, window, cx| {
+                this.open_settings(window, cx);
+                if let Some(view) = &this.settings_view {
+                    view.update(cx, |view, cx| {
+                        view.select_page(crate::settings_view::SettingsPage::Skills, cx);
+                        view.focus_page_entry(window, cx);
+                    });
+                }
+            },
+        ))
         .on_action(
             cx.listener(|this, _: &crate::keymap::OpenVoiceSettings, window, cx| {
                 this.open_voice_settings(window, cx);
