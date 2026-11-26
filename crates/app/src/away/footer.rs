@@ -25,7 +25,6 @@ pub(crate) enum AwayFooterStatus {
 pub(crate) enum AwayBriefingState {
     Hidden,
     Available,
-    Failed,
 }
 
 impl AwayFooterStatus {
@@ -70,8 +69,7 @@ pub(crate) fn render(
         state.busy || !matches!(status, AwayFooterStatus::Present | AwayFooterStatus::Away);
     let label = status.accessible_label();
     let tooltip = status.tooltip();
-    let (briefing_label, briefing_accessibility_label, briefing_tooltip) =
-        briefing_copy(briefing == AwayBriefingState::Failed);
+    let (briefing_label, briefing_accessibility_label, briefing_tooltip) = briefing_copy();
     let icon = away_icon();
     let on_open = std::rc::Rc::new(on_open);
     let switch = Switch::new("away-mode")
@@ -167,18 +165,10 @@ fn away_label(checked: bool, cx: &gpui::App) -> impl IntoElement + use<> {
         .child("I'm away")
 }
 
-pub(crate) fn briefing_copy(failed: bool) -> (&'static str, &'static str, &'static str) {
-    if failed {
-        (
-            "Retry",
-            "Retry latest Away briefing",
-            "The Away briefing could not load. Click to retry.",
-        )
-    } else {
-        (
-            "Briefing",
-            "Open latest Away briefing",
-            "While you were away",
-        )
-    }
+pub(crate) fn briefing_copy() -> (&'static str, &'static str, &'static str) {
+    (
+        "Briefing",
+        "Open latest Away briefing",
+        "While you were away",
+    )
 }

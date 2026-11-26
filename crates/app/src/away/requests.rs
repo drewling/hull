@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(feature = "offscreen-capture")]
-use gpui::BorrowAppContext as _;
 use gpui::{AsyncApp, WeakEntity};
 use hull_core::{Actor, AwayBriefing, SetPresenceInput};
 
@@ -90,7 +88,7 @@ impl AwayView {
         }));
     }
 
-    pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
         self.focus_done_pending = true;
         self.briefing_failed = self.data.is_none();
         if self.data.is_some() {
@@ -128,7 +126,7 @@ impl AwayView {
                         .await
                         .inspect_err(|_| tracing::warn!("could not load the latest Away interval"))
                         .map_err(|_| ());
-                    Self::apply(&this, &data, cx, |view, _| view.apply_interval(latest))
+                    Self::apply(&this, &data, cx, |view, cx| view.apply_interval(latest, cx))
                 }
                 Stage::Briefing(interval, context) => {
                     let briefing = Self::read_briefing(&data, interval, context).await;
@@ -210,7 +208,11 @@ impl AwayView {
         }
     }
 
-    fn apply_interval(&mut self, latest: Result<Option<AwayInterval>, ()>) -> Option<Stage> {
+    fn apply_interval(
+        &mut self,
+        latest: Result<Option<AwayInterval>, ()>,
+        cx: &mut Context<Self>,
+    ) -> Option<Stage> {
         self.returned = Returned::Checked;
         match latest {
             Ok(Some(interval)) => {
@@ -231,6 +233,7 @@ impl AwayView {
                 self.interval = None;
                 self.cancel_return();
                 self.briefing_failed = true;
+                cx.emit(AwayEvent::BriefingFailed);
                 None
             }
         }
@@ -241,6 +244,7 @@ impl AwayView {
         let Some((context, briefing)) = briefing else {
             self.cancel_return();
             self.briefing_failed = true;
+            cx.emit(AwayEvent::BriefingFailed);
             return;
         };
         self.context = Some(context);
@@ -257,6 +261,7 @@ impl AwayView {
                 scenario.away = None
             });
             self.briefing_failed = true;
+            cx.emit(AwayEvent::BriefingFailed);
         }
         self.returning = false;
         if self.open_on_return.take().is_some() && !self.items.is_empty() {

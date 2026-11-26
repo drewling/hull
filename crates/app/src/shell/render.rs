@@ -393,6 +393,15 @@ impl AppShell {
                 cx,
             ));
         }
+        if self.destination != AppDestination::HullConversation && self.away.read(cx).is_away() {
+            main_panel = main_panel.child(
+                div()
+                    .w_full()
+                    .px(px(spacing::MD))
+                    .pt(px(spacing::MD))
+                    .child(crate::away::status_badge(cx)),
+            );
+        }
         main_panel = main_panel.child(content);
         body = body.child(main_panel);
         if layout.narrow && self.ui.roster.sidebar_overlay {

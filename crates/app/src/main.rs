@@ -229,7 +229,7 @@ fn main() {
             };
             #[cfg(feature = "offscreen-capture")]
             if let Some(offscreen) = offscreen.take() {
-                offscreen.run(window.into(), cx);
+                offscreen.run(window, cx);
             }
             let _ = window;
         });
