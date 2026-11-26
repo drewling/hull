@@ -2,7 +2,7 @@
 
 use super::ProjectCommandError;
 use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectData};
-use hull_core::{ArtifactRef, CommandId, RoutineDefinition, RoutineId};
+use hull_core::{ArtifactRef, CommandId, RoutineDefinition, RoutineId, RoutineRevision};
 use hull_core::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, Occurrence, RoutineListItem,
     RoutineListPage, RunRoutineNowInput, SetRoutinePausedInput,
@@ -88,6 +88,17 @@ impl RuntimeProjectData {
             Err(invalid_routine_project())
         };
         RoutineCommandOutcome { selection, result }
+    }
+
+    /// Reads the verified instruction for one routine in this project.
+    pub async fn load_routine_instruction(
+        &self,
+        routine: RoutineId,
+    ) -> Result<(RoutineRevision, Option<String>), ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        self.run_tracked_read(async move { runtime.routine_instruction(project, routine).await })
+            .await
     }
 
     /// Creates a new immutable routine revision.

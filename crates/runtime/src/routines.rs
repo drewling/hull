@@ -336,6 +336,38 @@ impl Runtime {
             .await
     }
 
+    /// Reads the authored instruction of a project-scoped routine.
+    ///
+    /// # Errors
+    /// Returns an error if the routine or its verified instruction cannot be read.
+    pub async fn routine_instruction(
+        &self,
+        project: ProjectId,
+        routine: RoutineId,
+    ) -> Result<(hull_core::RoutineRevision, Option<String>), RuntimeError> {
+        let item = self
+            .routine(project, routine)
+            .await?
+            .filter(|item| item.deleted_at.is_none())
+            .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
+        let revision = item.definition.revision;
+        let artifact = item.definition.work.payload;
+        let root = self.inner.artifact_root.clone();
+        let input = self
+            .blocking_call(move || {
+                crate::workflows::read_work_execution_input(&root, project, &artifact)
+            })
+            .await?;
+        let instruction = match input.messages.as_slice() {
+            [message] if message.role() == Role::User => match message.content() {
+                [ContentBlock::Text { text }] => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        Ok((revision, instruction))
+    }
+
     /// Persists a validated routine after confirming its immutable work payload is present and pinned.
     ///
     /// # Errors

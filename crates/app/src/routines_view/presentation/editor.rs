@@ -157,15 +157,31 @@ impl RoutinesView {
                     .child("Name"),
             )
             .child(Input::new(&self.outcome_input).w_full())
-            .when(self.editing.is_none(), |panel| {
-                panel
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Work instruction"),
-                    )
-                    .child(Textarea::new(&self.instruction_input).w_full().h(px(96.)))
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Work instruction"),
+            )
+            .child(if self.instruction_loaded && !self.instruction_editable {
+                div()
+                    .w_full()
+                    .h(px(crate::theme::ROUTINE_INSTRUCTION_HEIGHT))
+                    .p(px(spacing::SM))
+                    .rounded(px(crate::theme::CONTROL_RADIUS))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("This instruction has multiple parts and can’t be edited here.")
+                    .into_any_element()
+            } else {
+                Textarea::new(&self.instruction_input)
+                    .disabled(!self.instruction_loaded)
+                    .w_full()
+                    .h(px(crate::theme::ROUTINE_INSTRUCTION_HEIGHT))
+                    .into_any_element()
             })
             .child(self.render_editor_schedule(cx))
             .child(
@@ -184,7 +200,9 @@ impl RoutinesView {
                             .small()
                             .outline()
                             .disabled(self.seat_names.is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| this.cycle_target(cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.cycle_target(window, cx)),
+                            ),
                     ),
             )
     }
@@ -226,7 +244,7 @@ impl RoutinesView {
                             .label(frequency_label)
                             .small()
                             .outline()
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_weekly(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_weekly(window, cx))),
                     )
                     .child(
                         div()
@@ -298,7 +316,7 @@ impl RoutinesView {
                     .small()
                     .primary()
                     .disabled(
-                        self.commands_blocked()
+                        self.editor_save_blocked()
                             || self.selected_target.is_none()
                             || self.edit_base_state == super::EditBaseState::Stale,
                     )

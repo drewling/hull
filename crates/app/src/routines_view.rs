@@ -62,10 +62,14 @@ impl gpui::EventEmitter<RoutinesEvent> for RoutinesView {}
 
 pub(crate) struct RoutinesView {
     data: RuntimeProjectData,
+    window_handle: gpui::AnyWindowHandle,
     selection: ProjectSelection,
     state: RoutinesViewState,
     seat_names: HashMap<SeatId, String>,
     load_task: Option<Task<()>>,
+    instruction_load_task: Option<Task<()>>,
+    instruction_loaded: bool,
+    instruction_editable: bool,
     declared_result: Option<DeclaredResultDetail>,
     declared_result_task: Option<Task<()>>,
     pending_command: Option<PendingCommand>,
@@ -250,6 +254,8 @@ struct ConflictDraft {
     frequency_change: FrequencyChange,
     title: String,
     time: String,
+    instruction: String,
+    instruction_editable: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -268,9 +274,8 @@ struct PendingAuthor {
     instruction: String,
     target: SeatId,
     title: String,
-    hour: i8,
-    minute: i8,
-    weekly: bool,
+    recurrence: Recurrence,
+    editing: Option<RoutineDefinition>,
 }
 
 impl RoutinesView {
@@ -278,10 +283,19 @@ impl RoutinesView {
         self.mutation_busy || self.pending_command.is_some() || self.pending_author.is_some()
     }
 
+    fn editor_save_blocked(&self) -> bool {
+        self.mutation_busy
+            || !self.instruction_loaded
+            || self.pending_command.as_ref().is_some_and(|command| {
+                !matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
+            })
+    }
+
     fn can_submit_command(&self, command: &PendingCommand) -> bool {
         command_submission_allowed(
             self.mutation_busy,
-            self.pending_author.is_some(),
+            self.pending_author.is_some()
+                && !matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_)),
             self.pending_command
                 .as_ref()
                 .is_none_or(|pending| pending == command),
@@ -299,28 +313,38 @@ impl RoutinesView {
         let instruction_input =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work to run"));
         let time_input = cx.new(|cx| InputState::new(window, cx).placeholder("09:00"));
-        let outcome_subscription = cx.subscribe(&outcome_input, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        let instruction_subscription = cx.subscribe(&instruction_input, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
-        let time_subscription = cx.subscribe(&time_input, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let outcome_subscription =
+            cx.subscribe_in(&outcome_input, window, |view, _, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.discard_failed_save(window, cx);
+                    cx.notify();
+                }
+            });
+        let instruction_subscription =
+            cx.subscribe_in(&instruction_input, window, |view, _, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.discard_failed_save(window, cx);
+                    cx.notify();
+                }
+            });
+        let time_subscription =
+            cx.subscribe_in(&time_input, window, |view, _, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.discard_failed_save(window, cx);
+                    cx.notify();
+                }
+            });
         let selection = ProjectSelection::new(data.project(), CommandId::new());
         let view = Self {
             data,
+            window_handle: window.window_handle(),
             selection,
             state: RoutinesViewState::default(),
             seat_names,
             load_task: None,
+            instruction_load_task: None,
+            instruction_loaded: true,
+            instruction_editable: true,
             declared_result: None,
             declared_result_task: None,
             pending_command: None,
@@ -359,12 +383,18 @@ impl RoutinesView {
         &mut self,
         data: RuntimeProjectData,
         seat_names: HashMap<SeatId, String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let changed = self.selection.project() != data.project();
         self.data = data;
         self.seat_names = seat_names;
         if changed {
+            use gpui_component::WindowExt as _;
+            window.remove_notification::<Self>(cx);
+            self.editor_open = false;
+            self.editing = None;
+            self.instruction_load_task = None;
             self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
             self.state = RoutinesViewState::default();
             self.pending_command = None;
