@@ -81,7 +81,7 @@ pub(super) fn render_connection_list(
     let theme = cx.hull_theme();
     div()
         .w_full()
-        .mt(px(spacing::XXS))
+        .mt(px(spacing::XXXS))
         .flex()
         .flex_col()
         .rounded(px(SURFACE_RADIUS))
@@ -474,22 +474,28 @@ impl ModelPage {
         let mut page = div()
             .w_full()
             .px(px(spacing::MD))
-            .pt(px(spacing::XS))
+            .pt(px(spacing::XXS))
             .pb(px(spacing::MD))
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
             .child(
                 div()
-                    .text_size(px(crate::theme::PROVIDER_MODEL_HEADING_SIZE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Models"),
-            )
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Choose the models you want to use."),
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XXS))
+                    .child(
+                        div()
+                            .text_size(px(crate::theme::PROVIDER_MODEL_HEADING_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Models"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Choose the models you want to use."),
+                    ),
             )
             .child(
                 h_flex()
