@@ -239,13 +239,6 @@ async fn dispatch_due_wakes(
         let Some(next_cursor) = page.next_cursor else {
             break;
         };
-        if cursor == Some(next_cursor) {
-            tracing::error!(
-                ?project,
-                "wake page cursor did not advance; remaining wakes stay pending"
-            );
-            break;
-        }
         cursor = Some(next_cursor);
     }
     Ok(earliest_retry)
