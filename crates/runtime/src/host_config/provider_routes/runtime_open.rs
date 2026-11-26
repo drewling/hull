@@ -2,7 +2,7 @@
 
 use super::{
     HostProviderRoutes, OpenHostRuntime, OpenHostRuntimeError, load_host_provider_routes,
-    load_project_mcp_servers,
+    load_project_mcp_startup_data,
 };
 use crate::{Runtime, RuntimeError, ToolRegistration};
 use hull_core::ProjectId;
@@ -155,8 +155,8 @@ pub async fn open_host_runtime(
             [None, None],
         );
         let mcp_project_root = project_root.clone();
-        let (servers, config_failures) = tokio::task::spawn_blocking(move || {
-            load_project_mcp_servers(project, &mcp_project_root)
+        let loaded = tokio::task::spawn_blocking(move || {
+            load_project_mcp_startup_data(project, &mcp_project_root)
         })
         .await
         .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
@@ -167,7 +167,7 @@ pub async fn open_host_runtime(
             host_routes.routes,
             host_routes.providers,
             tools,
-            servers,
+            loaded.registrations,
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: runtime_data_dir,
                 user_root: shell_environment.user_root.clone(),
@@ -184,7 +184,7 @@ pub async fn open_host_runtime(
             .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
             .entry(project)
             .or_default()
-            .extend(config_failures);
+            .extend(loaded.failures);
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;
