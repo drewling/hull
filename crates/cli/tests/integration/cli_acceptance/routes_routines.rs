@@ -649,6 +649,15 @@ async fn read_request_body(socket: &mut tokio::net::TcpStream) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn killed_host_chat_wake_reopens_interrupted_without_replay() {
+    killed_chat_wake_reopens_interrupted_without_replay(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn killed_project_chat_wake_reopens_interrupted_without_replay() {
+    killed_chat_wake_reopens_interrupted_without_replay(true).await;
+}
+
+async fn killed_chat_wake_reopens_interrupted_without_replay(project_chat: bool) {
     use hull_core::{
         Actor, AnswerOrigin, AwayIntervalId, CommandId, DecisionAnswer, DecisionResponsePayload,
         DecisionValue, MessageId, PresenceMode, RunId, SetPresenceInput, WakeId,
@@ -702,11 +711,59 @@ async fn killed_host_chat_wake_reopens_interrupted_without_replay() {
         })
         .await
         .unwrap();
+    let chat_project = project_chat.then_some(project);
+    let chat_seat = if let Some(project) = chat_project {
+        runtime.pin_project_roots().await.unwrap();
+        runtime.ensure_default_project_lead(project).await.unwrap();
+        runtime
+            .project_lead_designation(project)
+            .await
+            .unwrap()
+            .seat
+            .unwrap()
+    } else {
+        SeatId::HULL_LEAD
+    };
+    let work = if let Some(project) = chat_project {
+        let task = hull_core::TaskId::new();
+        runtime
+            .create_work(hull_core::CreateWorkInput {
+                task,
+                scope: Scope::of_project(project),
+                title: "Earlier work".into(),
+                outcome: "Finish earlier work".into(),
+                done_condition: "Earlier work is finished".into(),
+                owner: chat_seat,
+            })
+            .await
+            .unwrap();
+        let evidence = runtime
+            .write_work_execution_input_artifact(
+                project,
+                task,
+                vec![Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Earlier evidence".into(),
+                    }],
+                )],
+            )
+            .await
+            .unwrap();
+        runtime
+            .complete_work_with_evidence(project, task, chat_seat, vec![evidence])
+            .await
+            .unwrap();
+        Some((Scope::of_project(project), task))
+    } else {
+        None
+    };
     let source = RunId::new();
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
-                seat: SeatId::HULL_LEAD,
+                seat: chat_seat,
                 message: Message::new(
                     MessageId::new(),
                     Role::User,
@@ -716,7 +773,7 @@ async fn killed_host_chat_wake_reopens_interrupted_without_replay() {
                 ),
                 execution: SeatMessageExecution {
                     run: source,
-                    work: None,
+                    work,
                     route: RouteId::from("route-b"),
                     max_output_tokens: None,
                 },
@@ -728,14 +785,18 @@ async fn killed_host_chat_wake_reopens_interrupted_without_replay() {
         .wait_for_completion()
         .await
         .unwrap();
-    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
+    let context = match chat_project {
+        Some(project) => DecisionReadContext::for_local_user(vec![project]).unwrap(),
+        None => DecisionReadContext::for_local_user_including_host(Vec::new()),
+    };
     let inbox = runtime
         .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
         .await
         .unwrap();
     let [question] = inbox.decisions.as_slice() else {
-        panic!("one host question expected")
+        panic!("one chat question expected")
     };
+    assert_eq!(question.request.origin.task, None);
     let option = &question.request.response_options[0];
     let wake = WakeId::new();
     let answer = AnswerDecisionInput {
@@ -756,6 +817,18 @@ async fn killed_host_chat_wake_reopens_interrupted_without_replay() {
     };
     runtime.answer_decision(answer.clone()).await.unwrap();
     runtime.answer_decision(answer).await.unwrap();
+    if let Some(project) = chat_project {
+        let pending = runtime
+            .pending_wakes_due(project, hull_core::Timestamp::now(), 10)
+            .await
+            .unwrap();
+        assert!(pending.iter().any(|candidate| candidate.id == wake
+            && matches!(
+                candidate.target,
+                hull_core::WakeTarget::ProjectChat { project: target, source_run, seat: owner }
+                    if target == project && source_run == source && owner == chat_seat
+            )));
+    }
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
@@ -787,8 +860,8 @@ async fn killed_host_chat_wake_reopens_interrupted_without_replay() {
     assert_eq!(state, "delivered");
     let run: String = connection
         .query_row(
-            "SELECT id FROM runs WHERE project_id IS NULL AND state='running'",
-            [],
+            "SELECT id FROM runs WHERE project_id IS ?1 AND state='running'",
+            [chat_project.map(|id| id.to_string())],
             |row| row.get(0),
         )
         .unwrap();
@@ -799,7 +872,12 @@ async fn killed_host_chat_wake_reopens_interrupted_without_replay() {
     let runtime = open_test_runtime(&data);
     let run = RunId::from_uuid(uuid::Uuid::parse_str(&run).unwrap());
     assert_eq!(
-        runtime.run_record(None, run).await.unwrap().unwrap().state,
+        runtime
+            .run_record(chat_project, run)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
         hull_core::RunState::Interrupted
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -840,6 +918,31 @@ async fn killed_host_chat_wake_reopens_interrupted_without_replay() {
     );
     restarted.kill().await.unwrap();
     restarted.wait().await.unwrap();
+
+    if project_chat {
+        let mut provider = local_provider().await;
+        write_routes(&data, Some("route-b"), &provider.endpoint);
+        let message = "Continue explicitly after the interrupted project chat";
+        let output = cli_command(
+            &data,
+            &home,
+            &["seat", &chat_seat.to_string(), "send", message],
+        );
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let request =
+            tokio::time::timeout(std::time::Duration::from_secs(5), provider.requests.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        assert_pipe_user_message(&request, message);
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["completed"], true);
+        assert_ne!(result["run"], serde_json::json!(run));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
