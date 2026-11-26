@@ -10,7 +10,7 @@ use gpui_component::{
     text::{RangeHighlight, TextViewState},
 };
 
-use super::{TranscriptMessageKey, TranscriptRowKind, TranscriptView, presentation};
+use super::{TranscriptMessageKey, TranscriptView, presentation};
 use crate::theme::ActiveHullTheme as _;
 
 type SegmentKey = (TranscriptMessageKey, usize);
@@ -103,17 +103,7 @@ impl TranscriptView {
             let Some((role, body)) = presentation::transcript_display_message(message) else {
                 continue;
             };
-            let key = match &row.kind {
-                TranscriptRowKind::Prompt { task, index, .. } => TranscriptMessageKey::Prompt {
-                    run: row.run,
-                    task: *task,
-                    index: *index,
-                },
-                TranscriptRowKind::Block(block) => TranscriptMessageKey::Block {
-                    run: row.run,
-                    sequence: block.sequence,
-                },
-            };
+            let key = row.key();
             let mut code_index = 0;
             for (index, segment) in presentation::transcript_segments(&body)
                 .into_iter()
