@@ -126,12 +126,6 @@ pub enum RoutineError {
     EmptyOutcome,
     #[error("routine done condition must not be empty")]
     EmptyDoneCondition,
-    #[error("routine work payload is required")]
-    MissingWorkPayload,
-    #[error("routine scope is invalid")]
-    InvalidScope,
-    #[error("routine target is not authorized")]
-    TargetNotAuthorized,
     #[error("weekly recurrence must select at least one weekday")]
     EmptyWeekdays,
     #[error("weekly recurrence contains duplicate weekdays")]
@@ -148,18 +142,10 @@ pub enum RoutineError {
     ForbiddenUnknownZone,
     #[error("time zone data is unavailable")]
     MissingTzdata,
-    #[error("one-off recurrence cannot include a time zone")]
-    AmbiguousOneOff,
-    #[error("local time could not be classified")]
-    UnclassifiedLocalTime,
-    #[error("timestamp is outside the supported range")]
-    InvalidTimestampRange,
     #[error("paused range is inconsistent")]
     InvalidPausedRange,
     #[error("next-due projection does not match the routine revision")]
     InvalidNextDue,
-    #[error("routine revision conflicts with stored history")]
-    RevisionConflict,
 }
 
 mod weekday_serde {
