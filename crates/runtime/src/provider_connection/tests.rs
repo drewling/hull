@@ -168,12 +168,14 @@ async fn metadata_retry_saves_the_same_reference_without_sign_in() {
             .is_err()
     );
     assert_eq!(fs::read(&path).unwrap(), saved);
-    let error = auth::AuthError::MetadataSave {
+    let error = ProviderConnectionError::MetadataSave {
         provider: AuthProvider::Anthropic,
         credential,
+        initial_default: Some(RouteId::from("openai_siwc")),
         source: Box::new(auth::AuthError::MetadataIo),
     };
     assert!(!format!("{error:?}").contains("synthetic-private-reference"));
+    assert!(!error.to_string().contains("synthetic-private-reference"));
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
 }
 
