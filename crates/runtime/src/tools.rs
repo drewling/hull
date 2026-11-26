@@ -725,6 +725,61 @@ impl RuntimeTool for FileEditTool {
     }
 }
 
+struct PatchTool {
+    project: ProjectId,
+    schema: ToolSchema,
+}
+
+impl RuntimeTool for PatchTool {
+    fn schema(&self) -> &ToolSchema {
+        &self.schema
+    }
+
+    fn project_scope(&self) -> Option<ProjectId> {
+        Some(self.project)
+    }
+
+    fn validate(&self, context: &RunContext, call: &ToolCall) -> bool {
+        let args = call.arguments();
+        let target = args
+            .get("project_id")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        (context.project() == Some(self.project) || target == Some(self.project))
+            && args
+                .get("patch")
+                .and_then(serde_json::Value::as_str)
+                .is_some()
+    }
+
+    fn invoke(
+        &self,
+        context: ToolExecutionContext,
+        call: ToolCall,
+        cancellation: CancellationToken,
+    ) -> ToolFuture<'_> {
+        Box::pin(async move {
+            let root = context.project_root.clone().ok_or(ToolFailure)?;
+            if !root.is_dir() {
+                return Ok(tool_error(
+                    "invalid_tool_arguments",
+                    "tool arguments are invalid; correct them and try again",
+                ));
+            }
+            Ok(context
+                .runtime
+                .apply_project_patch(
+                    (self.project, call.arguments().get("project_id").is_some()),
+                    root,
+                    &context.run,
+                    context.tool_round,
+                    &call,
+                    cancellation,
+                )
+                .await)
+        })
+    }
+}
+
 struct FileWriteTool {
     project: ProjectId,
     schema: ToolSchema,
@@ -1074,10 +1129,6 @@ pub(crate) enum ToolBackend {
     BuiltinWeb(Arc<dyn RuntimeTool>),
     GitHubSkillInstall,
     ProjectShell,
-    ProjectApplyPatch {
-        project: ProjectId,
-        root: PathBuf,
-    },
     ProjectCreateSeat {
         project: ProjectId,
     },
@@ -1132,8 +1183,7 @@ impl ToolRegistration {
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
             }
-            ToolBackend::ProjectApplyPatch { project, .. }
-            | ToolBackend::ProjectCreateSeat { project }
+            ToolBackend::ProjectCreateSeat { project }
             | ToolBackend::ProjectRenameSeat { project }
             | ToolBackend::ProjectCreateMission { project }
             | ToolBackend::ProjectCreateSlice { project }
@@ -1381,7 +1431,7 @@ fn schema(name: &str, schema: serde_json::Value) -> ToolSchema {
 
 #[cfg(test)]
 mod tests {
-    use super::{ToolBackend, ToolRegistration};
+    use super::ToolRegistration;
     use hull_core::ProjectId;
     use std::path::PathBuf;
 
@@ -1448,13 +1498,6 @@ mod tests {
             serde_json::json!(["patch"])
         );
         assert_eq!(registration.project_scope(), Some(project));
-        assert!(matches!(
-            &registration.backend,
-            ToolBackend::ProjectApplyPatch {
-                project: registered_project,
-                root: registered_root
-            } if *registered_project == project && registered_root == &root
-        ));
     }
 
     #[test]

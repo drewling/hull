@@ -136,7 +136,6 @@ pub(super) async fn run(
                         assistant_message: assistant_message_id,
                     },
                     call.clone(),
-                    tool_round,
                     cancellation.clone(),
                     native_search,
                 )
