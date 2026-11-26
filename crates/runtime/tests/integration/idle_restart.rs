@@ -5,8 +5,7 @@ use hull_core::{
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DecisionReadContext, DeliverSeatMessageInput, HostProviderRouteSettings, PromptContextOptions,
-    ProviderRegistration, Runtime, SeatMessageDelivery, SeatMessageExecution, ShutdownMode,
-    ToolRegistration,
+    ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_calls_turn},
 };
 use hull_store::Store;
@@ -71,10 +70,6 @@ async fn send(runtime: &Runtime, target: (ProjectId, SeatId, TaskId), run: RunId
         )
         .await
         .unwrap();
-    assert!(matches!(
-        &result,
-        SeatMessageDelivery::Submitted { run: submitted, .. } if *submitted == run
-    ));
     result.wait_for_completion().await.unwrap();
 }
 

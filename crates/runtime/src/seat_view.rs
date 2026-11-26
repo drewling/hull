@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 mod message;
 mod run_handle;
-pub use message::{DeliverSeatMessageInput, SeatMessageDelivery, SeatMessageExecution};
+pub use message::{DeliverSeatMessageInput, SeatMessageExecution};
 pub use run_handle::{RunDeltas, RunHandle};
 
 /// Request to reuse or provision the seat for one Start request.
