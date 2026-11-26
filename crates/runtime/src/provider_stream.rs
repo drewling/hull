@@ -28,6 +28,7 @@ pub(super) struct StreamPublication {
     pub(super) context_usage: bool,
     pub(super) provisional_events: Option<mpsc::Sender<ProvisionalOutput>>,
     snapshot: Arc<Mutex<Option<ProvisionalOutput>>>,
+    sequence: Arc<std::sync::atomic::AtomicU64>,
 }
 
 struct StartedToolCall {
@@ -116,6 +117,10 @@ impl Runtime {
                 || Arc::new(Mutex::new(None)),
                 |run| run.live_response.clone(),
             ),
+            sequence: active.as_ref().map_or_else(
+                || Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                |run| run.output_sequence.clone(),
+            ),
         });
         self.collect_provider_stream(
             adapter,
@@ -184,7 +189,9 @@ impl Runtime {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ProvisionalOutput {
             run,
             attempt,
-            sequence: 0,
+            sequence: publication.as_ref().map_or(0, |value| {
+                value.sequence.load(std::sync::atomic::Ordering::Relaxed)
+            }),
             text: String::new(),
             context_usage: None,
         });
@@ -247,7 +254,10 @@ impl Runtime {
         if let Some(publication) = &publication
             && publication.context_usage
         {
-            sequence = 1;
+            sequence = publication
+                .sequence
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                + 1;
             self.publish_provisional(
                 publication,
                 &cancellation,
@@ -288,7 +298,14 @@ impl Runtime {
             };
             match next {
                 Some(Ok(ProviderEvent::TextDelta(delta))) => {
-                    sequence = sequence.saturating_add(1);
+                    sequence = publication
+                        .as_ref()
+                        .map_or(sequence.saturating_add(1), |value| {
+                            value
+                                .sequence
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                                + 1
+                        });
                     turn.activity_started |= !delta.is_empty();
                     {
                         let mut state = snapshot
@@ -486,7 +503,10 @@ impl Runtime {
             if let Some(publication) = &publication
                 && publication.context_usage
             {
-                sequence = sequence.saturating_add(1);
+                sequence = publication
+                    .sequence
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    + 1;
                 let context_usage = turn
                     .tokens
                     .filter(|usage| {
