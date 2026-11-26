@@ -32,8 +32,7 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
 
     definition.name = "Edited project name".to_owned();
     definition.seats[0].name = "Edited seat name".to_owned();
-    definition.seats[0].model =
-        SeatModelTarget::Explicit(SeatModelRoute::new("route-b").expect("valid model route"));
+    definition.seats[0].model = Some(SeatModelRoute::new("route-b").expect("valid model route"));
     definition.missions[0].goal = Some("Edited goal".to_owned());
     assert_eq!(
         store
@@ -64,6 +63,47 @@ fn folder_definitions_update_authored_fields_without_touching_runtime_state() {
             "[\"keep this todo\"]".to_owned(),
             "keep this message".to_owned()
         )
+    );
+}
+
+#[test]
+fn omitted_team_model_keeps_existing_and_pending_routes_during_a_run() {
+    let data = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(data.path().join("store.sqlite")).unwrap();
+    let mut definition = team_definition();
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    let seat = definition.seats[1].id;
+    let task = hull_core::TaskId::new();
+    store
+        .create_task(definition.project, task, "active", seat)
+        .unwrap();
+    store.with_connection(|connection| {
+        connection.execute(
+            "INSERT INTO runs(id,project_id,task_id,seat_id,state,route_id,model,started_at,source_task_id) VALUES(?1,?2,?3,?4,'running','route','model','2026-01-01T00:00:00Z',?3)",
+            params![hull_core::RunId::new().to_string(), definition.project.to_string(), task.to_string(), seat.to_string()],
+        )?;
+        Ok(())
+    }).unwrap();
+    let before = store
+        .request_seat_model_change(
+            definition.project,
+            seat,
+            0,
+            SeatModelRoute::new("pending").unwrap(),
+        )
+        .unwrap();
+    definition.seats[1].model = None;
+    store
+        .sync_project_team_definition(root.path(), &definition)
+        .unwrap();
+    assert_eq!(
+        store
+            .seat_model_selection(definition.project, seat)
+            .unwrap(),
+        before
     );
 }
 
@@ -101,7 +141,7 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
         id: SeatId::new(),
         name: "Retained seat".to_owned(),
         role: "worker".to_owned(),
-        model: SeatModelTarget::HostDefault,
+        model: None,
         pod: None,
     };
     let mut expanded = definition.clone();
@@ -159,16 +199,14 @@ fn team_definition() -> ProjectTeamDefinition {
                 id: lead,
                 name: "Lead".to_owned(),
                 role: "lead".to_owned(),
-                model: SeatModelTarget::HostDefault,
+                model: None,
                 pod: None,
             },
             ProjectTeamSeat {
                 id: worker,
                 name: "Worker".to_owned(),
                 role: "implementer".to_owned(),
-                model: SeatModelTarget::Explicit(
-                    SeatModelRoute::new("route-a").expect("valid model route"),
-                ),
+                model: Some(SeatModelRoute::new("route-a").expect("valid model route")),
                 pod: Some(pod),
             },
         ],

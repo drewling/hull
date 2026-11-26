@@ -28,7 +28,6 @@ fn scheduled_occurrence(
         wake: None,
         run: None,
         created_at: Timestamp::now(),
-        delivered_at: None,
         started_at: None,
         finished_at: None,
         result: None,
@@ -63,7 +62,7 @@ fn skipped_dst_gap_is_recordable_without_fabricated_work_links() {
             local,
             zone_name: "America/New_York".to_owned(),
         },
-        OccurrenceDisposition::Enqueued,
+        OccurrenceDisposition::Pending,
     );
     invalid.task = Some(crate::TaskId::new());
     assert_eq!(invalid.validate(), Err(OccurrenceError::ResolutionBlocked));
@@ -89,7 +88,6 @@ fn pre_dispatch_failure_has_a_reason_without_fabricated_delivery_or_start() {
         wake: None,
         run: None,
         created_at,
-        delivered_at: None,
         started_at: None,
         finished_at: Some(created_at),
         result: None,

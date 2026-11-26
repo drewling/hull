@@ -65,7 +65,6 @@ pub use routine_commands::{
 pub use scope::{Scope, ScopeError};
 pub use seat_model::{
     InvalidSeatModelRoute, MAX_SEAT_MODEL_ROUTE_ID_BYTES, SeatModelRoute, SeatModelSelection,
-    SeatModelTarget,
 };
 pub use seat_view::{
     AttentionReason, ExecutionState, LastActivity, SeatAttention, SeatTaskSummary, SeatTurnLimit,

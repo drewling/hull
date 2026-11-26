@@ -1,5 +1,5 @@
 use hull_core::{BriefingItem, BriefingKind, ProjectId, RunId, TaskId};
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use super::{PageEntry, cursor::AwayBriefingCursor};
 use crate::briefing::{
@@ -235,21 +235,18 @@ fn hydrate_decision(
         .map(parse_id::<ProjectId>)
         .transpose()?;
     let reference = candidate.reference.ok_or(StoreError::MalformedRecord)?;
-    let row = transaction
-        .query_row(
-            "SELECT snapshot_json,answer_command_json FROM decisions
-             WHERE project_id IS ?1 AND decision_id=?2",
-            params![project.map(|id| id.to_string()), reference],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
-        )
-        .optional()?;
-    let (snapshot_json, answer) = row.ok_or(StoreError::MalformedRecord)?;
+    let mut statement = transaction
+        .prepare("SELECT d.* FROM decisions d WHERE d.project_id IS ?1 AND d.decision_id=?2")?;
+    let mut rows = statement.query(params![project.map(|id| id.to_string()), reference])?;
+    let row = rows.next()?.ok_or(StoreError::MalformedRecord)?;
+    let snapshot = crate::decision::read_decision_snapshot(row)?;
+    let answer = row.get("answer_command_json")?;
     Ok(PageEntry::Decision(RawDecisionActivity {
         id: candidate.activity_id.ok_or(StoreError::MalformedRecord)?,
         at: candidate.occurred_at,
         kind: candidate.kind.ok_or(StoreError::MalformedRecord)?,
         reference,
-        snapshot_json,
+        snapshot: Box::new(snapshot),
         answer,
         project,
         start,

@@ -37,7 +37,6 @@ pub struct Occurrence {
     pub wake: Option<WakeId>,
     pub run: Option<RunId>,
     pub created_at: Timestamp,
-    pub delivered_at: Option<Timestamp>,
     pub started_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
     pub result: Option<crate::ArtifactRef>,
@@ -93,8 +92,6 @@ pub enum OccurrenceDisposition {
         covered: NominalRange,
         count: u64,
     },
-    Enqueued,
-    Delivered,
     Running,
     Interrupted,
     Completed,
@@ -276,26 +273,14 @@ impl Occurrence {
             OccurrenceDisposition::Pending
             | OccurrenceDisposition::Held { .. }
             | OccurrenceDisposition::Skipped { .. }
-            | OccurrenceDisposition::Coalesced { .. }
-            | OccurrenceDisposition::Enqueued => {
-                self.delivered_at.is_none()
-                    && self.started_at.is_none()
-                    && self.finished_at.is_none()
-            }
-            OccurrenceDisposition::Delivered => {
-                self.delivered_at.is_some()
-                    && self.started_at.is_none()
-                    && self.finished_at.is_none()
+            | OccurrenceDisposition::Coalesced { .. } => {
+                self.started_at.is_none() && self.finished_at.is_none()
             }
             OccurrenceDisposition::Running | OccurrenceDisposition::Interrupted => {
-                self.delivered_at.is_some()
-                    && self.started_at.is_some()
-                    && self.finished_at.is_none()
+                self.started_at.is_some() && self.finished_at.is_none()
             }
             OccurrenceDisposition::Completed => {
-                self.delivered_at.is_some()
-                    && self.started_at.is_some()
-                    && self.finished_at.is_some()
+                self.started_at.is_some() && self.finished_at.is_some()
             }
             OccurrenceDisposition::Cancelled | OccurrenceDisposition::Failed { .. } => {
                 self.finished_at.is_some()
@@ -303,17 +288,10 @@ impl Occurrence {
         };
         if !observations_valid
             || self
-                .delivered_at
-                .is_some_and(|delivered| delivered < self.created_at)
-            || self.started_at.is_some_and(|started| {
-                self.delivered_at
-                    .is_none_or(|delivered| started < delivered)
-            })
+                .started_at
+                .is_some_and(|started| started < self.created_at)
             || self.finished_at.is_some_and(|finished| {
                 finished < self.created_at
-                    || self
-                        .delivered_at
-                        .is_some_and(|delivered| finished < delivered)
                     || self.started_at.is_some_and(|started| finished < started)
             })
         {

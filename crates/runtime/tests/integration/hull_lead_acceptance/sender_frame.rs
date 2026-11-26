@@ -54,7 +54,7 @@ async fn configure_sender(garden: &Garden, sender: SeatId, name: String) {
             garden.project,
             sender,
             revision,
-            SeatModelTarget::Explicit(SeatModelRoute::new("lead-route").unwrap()),
+            SeatModelRoute::new("lead-route").unwrap(),
         )
         .await
         .unwrap();

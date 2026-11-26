@@ -898,9 +898,7 @@ async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snaps
             project,
             lead,
             0,
-            hull_runtime::SeatModelTarget::Explicit(
-                hull_runtime::SeatModelRoute::new("primary").unwrap(),
-            ),
+            hull_runtime::SeatModelRoute::new("primary").unwrap(),
         )
         .await
         .unwrap();

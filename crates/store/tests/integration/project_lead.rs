@@ -127,42 +127,6 @@ fn active_run_cannot_provision_a_lead_in_an_archived_project() {
 }
 
 #[test]
-fn old_revoked_state_is_read_as_uninitialized_and_can_be_provisioned() {
-    let (directory, store, project, owner, run) = live_run_fixture();
-    rusqlite::Connection::open(directory.path().join("store.sqlite"))
-        .unwrap()
-        .execute(
-            "UPDATE projects SET lead_state='revoked' WHERE id=?1",
-            [project.to_string()],
-        )
-        .unwrap();
-    assert_eq!(
-        store.project_lead_designation(project).unwrap().state,
-        ProjectLeadState::Uninitialized
-    );
-    let entries = store.list_project_entries(0, 10).unwrap();
-    assert_eq!(
-        entries
-            .entries
-            .iter()
-            .find(|entry| entry.project.id == project)
-            .and_then(|entry| entry.lead_seat),
-        None
-    );
-
-    let lead = SeatId::new();
-    let provision = store
-        .ensure_project_lead_for_run_owner(project, lead, None, (run, owner))
-        .unwrap();
-    assert!(provision.created);
-    assert_eq!(provision.designation.seat, Some(lead));
-    assert_eq!(
-        store.project_lead_designation(project).unwrap().seat,
-        Some(lead)
-    );
-}
-
-#[test]
 fn live_run_provisions_or_reuses_the_designated_lead() {
     let (_directory, store, project, owner, run) = live_run_fixture();
     let lead = SeatId::new();

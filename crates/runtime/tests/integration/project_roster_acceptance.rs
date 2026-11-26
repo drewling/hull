@@ -1,6 +1,5 @@
 use hull_core::{
-    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute,
-    SeatModelTarget, TaskId,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -1315,6 +1314,7 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
             serde_json::json!({"name":"Helper", "instructions":"Inspect the issue"}),
         ),
         text_turn("done"),
+        text_turn("Instructions received"),
     ]));
     let provider_id = ProviderId::from("seat-provider");
     let route = RouteId::from("seat-route");
@@ -1384,6 +1384,41 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
         .unwrap();
     assert_eq!(helper.id, SeatId::from_uuid(call.as_uuid()));
     let helper_id = helper.id;
+    assert_eq!(
+        runtime
+            .seat_model_selection(project, helper_id)
+            .await
+            .unwrap()
+            .selection
+            .current,
+        None
+    );
+    let wakes = runtime
+        .pending_wakes_due(project, hull_core::Timestamp::now(), 10)
+        .await
+        .unwrap();
+    assert_eq!(wakes.len(), 1);
+    assert!(matches!(
+        wakes[0].target,
+        hull_core::WakeTarget::Project { seat, .. } if seat == helper_id
+    ));
+    let outcome = runtime
+        .dispatch_wake(hull_runtime::WakeDispatchInput {
+            project: Some(project),
+            wake: wakes[0].clone(),
+            route: None,
+            effort: None,
+            max_output_tokens: Some(128),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        hull_runtime::WakeDispatchOutcome::Dispatched { .. }
+    ));
+    provider.requests(|requests| {
+        assert!(format!("{:?}", requests[2].messages).contains("Inspect the issue"));
+    });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
@@ -1393,7 +1428,7 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
         .unwrap();
     assert_eq!(
         selection.current,
-        SeatModelTarget::Explicit(SeatModelRoute::new("seat-route").unwrap())
+        Some(SeatModelRoute::new("seat-route").unwrap())
     );
     assert_eq!(selection.pending, None);
 }
@@ -1656,9 +1691,7 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
             target,
             recipient,
             revision,
-            hull_core::SeatModelTarget::Explicit(
-                hull_core::SeatModelRoute::new(reply_route.as_str()).unwrap(),
-            ),
+            hull_core::SeatModelRoute::new(reply_route.as_str()).unwrap(),
         )
         .await
         .unwrap();

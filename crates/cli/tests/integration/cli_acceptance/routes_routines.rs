@@ -1,7 +1,7 @@
 use super::*;
 use hull_core::{
     MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition, RoutineRevision, Scope,
-    SeatModelRoute, SeatModelTarget, Timestamp,
+    SeatModelRoute, Timestamp,
 };
 use std::{io::Write as _, process::Stdio};
 use tokio::{
@@ -221,7 +221,7 @@ async fn explicit_cli_route_survives_default_change_and_process_restart() {
             .unwrap()
             .selection
             .current,
-        SeatModelTarget::Explicit(SeatModelRoute::new("route-b").unwrap())
+        Some(SeatModelRoute::new("route-b").unwrap())
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
