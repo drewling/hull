@@ -45,6 +45,38 @@ async fn empty_cli_seat_send_creates_no_task() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn init_rejects_a_project_root_replaced_by_a_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, _) = open_runtime(directory.path()).await.unwrap();
+    let root = directory.path().join("project");
+    let outside = directory.path().join("outside");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("AGENTS.md"), "private instructions").unwrap();
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Preview".into(), root.clone())
+        .await
+        .unwrap();
+    fs::rename(&root, directory.path().join("original")).unwrap();
+    symlink(&outside, &root).unwrap();
+
+    let error = init::dispatch(&runtime, project, None, "/init")
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("read project root"));
+    assert!(!error.to_string().contains("private instructions"));
+    assert_eq!(
+        fs::read_to_string(outside.join("AGENTS.md")).unwrap(),
+        "private instructions"
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
 #[tokio::test]
 async fn cli_reports_when_another_hull_owns_the_store() {
     let directory = tempfile::tempdir().unwrap();
