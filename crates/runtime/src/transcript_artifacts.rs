@@ -31,6 +31,19 @@ impl Runtime {
         if !valid || bytes.len() > 5 * 1024 * 1024 {
             return Err(RuntimeError::ArtifactWrite);
         }
+        let mut artifact = self.write_file_attachment(bytes).await?;
+        artifact.media_type = Some(media_type);
+        Ok(artifact)
+    }
+
+    /// Stores a user-selected file as an opaque attachment.
+    ///
+    /// # Errors
+    /// Returns an error if the file exceeds 5 MiB or cannot be stored.
+    pub async fn write_file_attachment(&self, bytes: Vec<u8>) -> Result<ArtifactRef, RuntimeError> {
+        if bytes.len() > 5 * 1024 * 1024 {
+            return Err(RuntimeError::FileTooLarge);
+        }
         let path = ProjectRelativePath::new(format!("attachments/{}", uuid::Uuid::now_v7()))
             .map_err(artifact_write_cause)?;
         let content_hash = ContentHash::sha256(&bytes);
@@ -40,7 +53,7 @@ impl Runtime {
         Ok(ArtifactRef {
             path,
             content_hash,
-            media_type: Some(media_type),
+            media_type: Some("application/octet-stream".into()),
             integrity_commitment: None,
         })
     }
@@ -49,7 +62,19 @@ impl Runtime {
         &self,
         messages: &[Message],
     ) -> Result<Vec<(ArtifactRef, Vec<u8>)>, RuntimeError> {
-        let artifacts = image_artifacts(messages);
+        let mut artifacts = image_artifacts(messages);
+        for message in messages
+            .iter()
+            .filter(|message| message.role() == Role::User)
+        {
+            for block in message.content() {
+                if let ContentBlock::File { artifact, .. } = block
+                    && !artifacts.contains(artifact)
+                {
+                    artifacts.push(artifact.clone());
+                }
+            }
+        }
         if artifacts.is_empty() {
             return Ok(Vec::new());
         }
@@ -60,7 +85,7 @@ impl Runtime {
                 .map(|artifact| {
                     if !matches!(
                         artifact.media_type.as_deref(),
-                        Some("image/png" | "image/jpeg")
+                        Some("image/png" | "image/jpeg" | "application/octet-stream")
                     ) {
                         return Err(RuntimeError::ArtifactWrite);
                     }
@@ -264,7 +289,9 @@ pub(super) fn image_artifacts(messages: &[Message]) -> Vec<ArtifactRef> {
                     }
                     None
                 }
-                ContentBlock::Text { .. } | ContentBlock::ToolCall(_) => None,
+                ContentBlock::Text { .. }
+                | ContentBlock::File { .. }
+                | ContentBlock::ToolCall(_) => None,
             };
             if let Some(artifact) = artifact
                 && !artifacts.contains(artifact)

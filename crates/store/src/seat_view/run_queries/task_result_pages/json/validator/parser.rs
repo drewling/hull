@@ -369,7 +369,7 @@ impl TaskMessageValidation {
                 let value = frame.value.ok_or(StoreError::MalformedRecord)?;
                 if !matches!(
                     kind.as_str(),
-                    "text" | "image" | "tool_call" | "tool_result"
+                    "text" | "image" | "file" | "tool_call" | "tool_result"
                 ) {
                     return Err(StoreError::MalformedRecord);
                 }

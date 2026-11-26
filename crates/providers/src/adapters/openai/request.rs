@@ -89,6 +89,17 @@ fn request_input(request: &ProviderRequest, siwc: bool) -> Result<Vec<Value>, Pr
                         "content": [{"type": "input_image", "image_url": format!("data:{media_type};base64,{data}")}],
                     }));
                 }
+                ContentBlock::File { artifact, name } => {
+                    if siwc || message.role() != Role::User {
+                        return Err(ProviderError::UnsupportedFile);
+                    }
+                    let data =
+                        base64::engine::general_purpose::STANDARD.encode(request.file(artifact)?);
+                    input.push(json!({
+                        "role": "user",
+                        "content": [{"type": "input_file", "filename": name, "file_data": format!("data:application/octet-stream;base64,{data}")}],
+                    }));
+                }
                 ContentBlock::ToolCall(call) => {
                     if message.role() != Role::Assistant {
                         return Err(ProviderError::InvalidRequest);
