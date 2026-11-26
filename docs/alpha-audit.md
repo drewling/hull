@@ -153,7 +153,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-09 Decisions:** Simplify remaining decision cursor machinery while preserving answers, full override reasons, Away, drafts and transactional continuation.
 
-**P2-10 Seat state:** Simplify remaining model and todo revisions without changing next-turn model behavior, draft safety or edit races; `model_route_revision` and `todo_revision` remain in the seats table.
+**P2-10 Seat state:** Remove only demonstrated redundant work. Retain model and todo CAS and revision-bound cursors that protect concurrent edits, pending promotion and admission; preserve next-turn model behavior and draft safety.
 
 **P2-11 Routines:** Replace occurrence/wake ledger and multiple consumers with one Runtime scheduler and atomic due advancement, preserving catch-up and DST skips; 120 `wake_intents|occurrence_` references remain across crates. Follow up cross-project in-flight save: switching projects discards the form and retry, including the pre-RoutineId authoring stage; the prior save's outcome may be unknown.
 
@@ -163,7 +163,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-15 Runtime facade:** Remove remaining `Store` and `StoreError` re-exports and App fixture dependence. CLI `/init` validates the project root locally (#4231).
 
-**P2-16 Command IDs and revisions:** Remove IDs and revision CAS that do not protect real user-edit or admission races; preserve pending sends, drafts and atomic writes. Main has 239 `CommandId` and 287 `expected_revision` occurrences across crates.
+**P2-16 Command IDs and revisions:** Remove only demonstrably redundant IDs and revision CAS. Preserve Run Now and decision Retry identity, user-edit and admission fences, pending sends, drafts and atomic writes.
 
 **P2-17 Cancellation and shutdown:** Simplify 44 Runtime `begin_public_operation` occurrences and project single-flight while preserving shutdown drain, rejection of late writes and prevention of duplicate MCP children.
 
@@ -191,7 +191,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 **P2-70 Interrupted runs:** Verify the remaining project-chat wake interruption path. Synthetic subprocess tests cover admitted routine and host-chat wakes, a mid-tool kill, explicit continuation and answer Retry after reopen; their no-replay observations are bounded, not long-term proof. Preserve explicit answer Retry with the same `CommandId`; add no recovery machinery.
 
-**P2-71 Missions, slices and pods:** Simplify definitions and remove extra state, admission and revision machinery while keeping the team-file UX; 3 separate mission, slice and pod tables remain.
+**P2-71 Missions, slices and pods:** Simplify team definitions and work admission where redundant. Team-file import still synchronizes current and pending seat models using revisions and active-work checks; preserve next-turn behavior, stable IDs, project ownership, collision checks and the team-file UX.
 
 **P2-72 Inbox, Away, Learned and Routines**: preserve the kept features and FigCraft while completing P2-09, P2-11 and P2-13; the remaining ledger and cursor machinery needs reduction.
 
