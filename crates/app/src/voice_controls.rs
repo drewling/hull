@@ -9,8 +9,8 @@ use gpui::{
     AnyElement, ClickEvent, FocusHandle, KeyDownEvent, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable,
-    button::{Button, ButtonVariants},
+    Colorize as _, Disableable as _, Icon, IconName, Sizable,
+    button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants},
     tooltip::Tooltip,
 };
 
@@ -89,9 +89,8 @@ struct ButtonSpec {
     handler: Option<Listener>,
     focus: Option<FocusHandle>,
     tooltip: String,
-    icon_color: Option<gpui::Rgba>,
     show_shortcut: bool,
-    primary: bool,
+    variant: ButtonVariant,
     pointer_started: Option<Rc<Cell<Option<Instant>>>>,
     hold_click_pending: Option<Rc<Cell<bool>>>,
     hold_press: Option<Listener>,
@@ -227,16 +226,9 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
             }
         });
     }
-    control = if spec.primary {
-        control.primary()
-    } else {
-        control.ghost()
-    };
+    control = control.with_variant(spec.variant);
     if let Some(focus) = spec.focus.as_ref() {
         control = control.track_focus(focus);
-    }
-    if let Some(color) = spec.icon_color {
-        control = control.text_color(color);
     }
     control = control.when(props.interactions_disabled, |button| {
         let theme = props.cx.hull_theme();
@@ -462,9 +454,8 @@ fn render_ready_control(
                 .disabled_reason
                 .clone()
                 .unwrap_or_else(|| "Dictate".into()),
-            icon_color: None,
             show_shortcut: true,
-            primary: false,
+            variant: ButtonVariant::Ghost,
             pointer_started: hold_press.as_ref().map(|_| pointer_started),
             hold_click_pending: hold_press.as_ref().map(|_| hold_click_pending),
             hold_press,
@@ -494,9 +485,8 @@ fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Opti
             } else {
                 "Cancel voice capture (Esc)".into()
             },
-            icon_color: None,
             show_shortcut: false,
-            primary: false,
+            variant: ButtonVariant::Ghost,
             pointer_started: None,
             hold_click_pending: None,
             hold_press: None,
@@ -505,6 +495,9 @@ fn render_cancel_control(props: &VoiceControlProps<'_>, recording: bool) -> Opti
 }
 
 fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
+    let theme = props.cx.hull_theme();
+    let fill: gpui::Hsla = theme.status_error.into();
+    let foreground = theme.on_accent.into();
     render_button(
         props,
         ButtonSpec {
@@ -518,9 +511,14 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
                     .map(|handles| handles.voice_stop.clone())
             }),
             tooltip: "Stop and transcribe".into(),
-            icon_color: Some(props.cx.hull_theme().accent),
             show_shortcut: false,
-            primary: true,
+            variant: ButtonVariant::Custom(
+                ButtonCustomVariant::new(props.cx)
+                    .color(fill)
+                    .foreground(foreground)
+                    .hover(fill.mix_oklab(foreground, 0.08))
+                    .active(fill.mix_oklab(foreground, 0.16)),
+            ),
             pointer_started: None,
             hold_click_pending: None,
             hold_press: None,
