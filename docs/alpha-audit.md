@@ -228,7 +228,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Compare the existing breadcrumb and work-plan popover against all live FigCraft states at 1280 and 760; 1 seat header implementation remains.
 
 **P3-27 Provider sign-in: simplify OAuth, learning from pi-rust and jcode**, high, simplify, M
-- Remaining: Simplify OAuth sign-in without changing provider behavior; `openai_siwc.rs` remains 773 lines. OAuth metadata binding has no save-only Retry after a failed write; preserve credentials and do not automatically repeat sign-in.
+- Remaining: Simplify OAuth sign-in without changing provider behavior; `openai_siwc.rs` remains 773 lines. Preserve credentials and do not automatically repeat sign-in.
 
 **P3-28 Providers screen lists every model from Codex, Claude and any OpenAI-compatible provider**, medium, fix, S
 - Remaining: Complete the Settings provider model-list journey for configured OpenAI, Anthropic and OpenAI-compatible routes; 1 model-list renderer uses the shared latest filter.
