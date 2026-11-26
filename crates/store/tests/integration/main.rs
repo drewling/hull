@@ -9,6 +9,17 @@ use hull_core::{ProjectId, Scope, SeatId};
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
 
+fn pending_wakes(
+    store: &Store,
+    project: ProjectId,
+) -> Result<Vec<hull_core::WakeIntent>, StoreError> {
+    Ok(store
+        .wake_history(project, 10_000)?
+        .into_iter()
+        .filter(|wake| wake.state == hull_core::WakeState::Pending && wake.stop_reason.is_none())
+        .collect())
+}
+
 fn open_store(directory: &TempDir) -> Store {
     Store::open(directory.path().join("hull.sqlite3")).expect("Store opens")
 }

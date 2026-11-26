@@ -122,20 +122,6 @@ impl Store {
         })
     }
 
-    /// Lists undelivered wake intents for a project in insertion order.
-    ///
-    /// # Errors
-    /// Returns an error if the database is unavailable or a persisted wake is malformed.
-    pub fn pending_wakes(&self, project: ProjectId) -> Result<Vec<WakeIntent>, StoreError> {
-        self.with_connection(|connection| {
-            let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL ORDER BY rowid")?;
-            let mut rows = statement.query([project.to_string()])?;
-            let mut wakes = Vec::new();
-            while let Some(row) = rows.next()? { wakes.push(read_wake(row)?); }
-            Ok(wakes)
-        })
-    }
-
     /// Returns pending, delivered, and stopped wake history for a project, bounded by `limit`.
     ///
     /// # Errors

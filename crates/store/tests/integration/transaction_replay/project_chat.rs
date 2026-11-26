@@ -227,7 +227,7 @@ fn answer_project_chat_question(
     };
     store.answer_decision(answer.clone()).unwrap();
     store.answer_decision(answer).unwrap();
-    let wakes = store.pending_wakes(project).unwrap();
+    let wakes = crate::pending_wakes(store, project).unwrap();
     assert_eq!(wakes.len(), 1);
     let wake = wakes[0].clone();
     let context = wake.continuation_context.clone().unwrap();
@@ -315,7 +315,7 @@ fn valid_attempt(fixture: &ProjectChatFixture) -> AdmissionAttempt {
 }
 
 fn assert_rejected_atomically(fixture: &ProjectChatFixture, attempt: &AdmissionAttempt) {
-    let pending_before = fixture.store.pending_wakes(fixture.project).unwrap();
+    let pending_before = crate::pending_wakes(&fixture.store, fixture.project).unwrap();
     assert_eq!(pending_before, vec![fixture.wake.clone()]);
     assert!(matches!(
         fixture.store.admit_generate(
@@ -329,7 +329,7 @@ fn assert_rejected_atomically(fixture: &ProjectChatFixture, attempt: &AdmissionA
         Err(StoreError::WakeNotEligible)
     ));
     assert_eq!(
-        fixture.store.pending_wakes(fixture.project).unwrap(),
+        crate::pending_wakes(&fixture.store, fixture.project).unwrap(),
         pending_before
     );
     let candidate_project = match &attempt.run.target {
@@ -400,7 +400,7 @@ fn answered_source_less_project_question_creates_one_project_chat_wake() {
     assert_eq!(fixture.wake.revision, 0);
     assert!(fixture.wake.continuation_context.is_some());
     assert_eq!(
-        fixture.store.pending_wakes(fixture.project).unwrap(),
+        crate::pending_wakes(&fixture.store, fixture.project).unwrap(),
         vec![fixture.wake]
     );
 }
@@ -592,7 +592,11 @@ fn assert_replay_after_reopen(reopen: ReopenProjectChat) {
             .unwrap()
             .is_none()
     );
-    assert!(store.pending_wakes(reopen.project).unwrap().is_empty());
+    assert!(
+        crate::pending_wakes(&store, reopen.project)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 fn assert_stopped_after_reopen(reopen: &ReopenProjectChat) {
@@ -604,7 +608,11 @@ fn assert_stopped_after_reopen(reopen: &ReopenProjectChat) {
         history[0].stop_reason,
         Some(hull_core::WakeStopReason::SourceInterrupted)
     );
-    assert!(store.pending_wakes(reopen.project).unwrap().is_empty());
+    assert!(
+        crate::pending_wakes(&store, reopen.project)
+            .unwrap()
+            .is_empty()
+    );
     assert_continuation_stopped(&store, reopen.project, reopen.decision);
 }
 
@@ -658,9 +666,7 @@ fn project_chat_wake_is_admitted_once_and_replay_after_reopen_is_rejected() {
         )
         .unwrap();
     assert!(
-        fixture
-            .store
-            .pending_wakes(fixture.project)
+        crate::pending_wakes(&fixture.store, fixture.project)
             .unwrap()
             .is_empty()
     );
@@ -711,7 +717,7 @@ fn assert_forged_stop_snapshots_rejected(fixture: &ProjectChatFixture) {
         assert!(fixture.store.stop_interrupted_chat_wake(&wake).is_err());
     }
     assert_eq!(
-        fixture.store.pending_wakes(fixture.project).unwrap(),
+        crate::pending_wakes(&fixture.store, fixture.project).unwrap(),
         vec![fixture.wake.clone()]
     );
 }
@@ -743,7 +749,7 @@ fn interrupted_project_chat_stop_rejects_forged_fields_and_wrong_source_states()
             .is_err()
     );
     assert_eq!(
-        running.store.pending_wakes(running.project).unwrap(),
+        crate::pending_wakes(&running.store, running.project).unwrap(),
         vec![running.wake]
     );
 
@@ -769,13 +775,11 @@ fn source_interrupted_project_chat_stop_is_revision_fenced_terminal_and_survives
         )
         .unwrap();
     assert!(fixture.store.stop_interrupted_chat_wake(&stale).is_err());
-    let current = fixture.store.pending_wakes(fixture.project).unwrap()[0].clone();
+    let current = crate::pending_wakes(&fixture.store, fixture.project).unwrap()[0].clone();
     assert_eq!(current.revision, stale.revision + 1);
     fixture.store.stop_interrupted_chat_wake(&current).unwrap();
     assert!(
-        fixture
-            .store
-            .pending_wakes(fixture.project)
+        crate::pending_wakes(&fixture.store, fixture.project)
             .unwrap()
             .is_empty()
     );
