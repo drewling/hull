@@ -171,7 +171,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 
 #### 2b. Harness engine
 
-**P2-23 One tool system:** Finish collapsing `Host`, `BuiltinWeb`, `Mcp` and `Skill` dispatch into the shared tool system. File, process and team commands now use host dispatch; preserve hooks, targets, cancellation, read-before-edit and MCP/skill validation.
+**P2-23 One tool system:** Simplify the remaining `Host`, trusted `BuiltinWeb` and `Mcp` dispatch without weakening their distinct validation. Skill, file, process and team commands use host dispatch; preserve web provenance, MCP project/session/catalog identity, hooks, targets, cancellation, read-before-edit and skill validation.
 
 **P2-51 One seat kind and common tools:** Finish catalog parity with cross-seat acceptance; 0 `requires_project_lead` references remain. The refusal-labelled project-folder file-tool limit (#3283) is outside alpha scope.
 
