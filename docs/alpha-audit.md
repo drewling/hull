@@ -194,8 +194,6 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 **P2-44 Keyboard handling on GPUI actions and key contexts**, high, rewrite, L
 - Remaining: Replace remaining custom shortcut dispatch with GPUI actions while preserving editable shortcuts: 25 key-down handler matches and 7 key-context matches in App source.
 
-**P2-45 Generation counters:** Replace the two `seat_view.rs` draft generation fields with simpler existing ownership while preserving failed-draft ordering and the edit-and-restore race; do not lose a newer draft.
-
 **P2-70 Interrupted runs:** Delete remaining unknown-outcome and reconciliation machinery and pinning tests; 30 `unknown.outcome|reconcil` matches remain in non-test-path crate files.
 
 **P2-71 Missions, slices and pods:** Simplify definitions and remove extra state, admission and revision machinery while keeping the team-file UX; 3 separate mission, slice and pod tables remain.

@@ -46,13 +46,13 @@ fn palette_command_preserves_draft_without_sending(test_cx: &mut gpui::TestAppCo
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("existing draft");
     window.update(|window, cx| {
-        let send_generation = view.read(cx).composer_send_generation;
+        let latest_run = view.read(cx).latest_submitted_run;
         view.update(cx, |view, cx| {
             view.insert_palette_command("/review", window, cx)
         });
         let view = view.read(cx);
         assert_eq!(view.editor.read(cx).value(), "/review\nexisting draft");
-        assert_eq!(view.composer_send_generation, send_generation);
+        assert_eq!(view.latest_submitted_run, latest_run);
         assert!(view.pending_sent_drafts.is_empty());
         assert!(!view.composer_sending);
     });
