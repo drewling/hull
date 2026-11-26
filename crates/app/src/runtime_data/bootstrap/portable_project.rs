@@ -48,31 +48,15 @@ fn map_import_error(error: &ProjectFolderImportError) -> PortableProjectFolderOu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime_data::RuntimeProjectData;
     use hull_core::{ProjectId, SeatId};
 
     #[test]
     fn folder_import_adapter_distinguishes_success_conflict_and_invalid_input() {
         let root = tempfile::tempdir().expect("temporary data root");
-        let executor = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("test executor");
-        executor.block_on(async {
-            let runtime = hull_runtime::Runtime::new(
-                hull_runtime::Store::open(root.path().join("store.sqlite")).expect("test Store"),
-                root.path().join("artifacts"),
-                vec![],
-                vec![],
-            )
-            .expect("test Runtime");
-            let data = RuntimeProjectData::for_test(
-                runtime,
-                executor.handle().clone(),
-                ProjectId::new(),
-                "Current project",
-            );
-
+        let mut host = crate::runtime_data::test_support::start_test_host(root.path().to_owned())
+            .expect("test host");
+        let data = crate::runtime_data::test_support::create_host_project(&host);
+        super::super::tests::block_on_without_tokio(async {
             let folder = tempfile::tempdir().expect("portable project folder");
             let project = ProjectId::new();
             let lead = SeatId::new();
@@ -105,6 +89,7 @@ mod tests {
                 PortableProjectFolderOutcome::InvalidDefinition
             ));
         });
+        host.shutdown_and_join();
     }
 
     #[test]
