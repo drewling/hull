@@ -219,9 +219,8 @@ impl Composer {
             })
             .child(
                 Textarea::new(&self.editor)
-                    .when(self.status.attachment_name.is_some(), |input| {
-                        input.xsmall()
-                    })
+                    .xsmall()
+                    .ml(px(-spacing::XXS))
                     .appearance(false)
                     .bordered(false)
                     .disabled(self.status.editor_disabled || voice_busy)

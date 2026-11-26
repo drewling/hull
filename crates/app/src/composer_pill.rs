@@ -444,8 +444,10 @@ impl Render for Composer {
                 20.0
             } else if status.glow == ComposerGlow::Plain && presentation.lines == 2 {
                 16.0
-            } else {
+            } else if status.show_open_folder {
                 12.0
+            } else {
+                0.0
             });
         let dictate_shortcut = cx
             .try_global::<KeymapState>()
