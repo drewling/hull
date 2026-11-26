@@ -7,14 +7,16 @@ use super::{
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::{
-    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
+    AppContext, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable, Icon, IconName, Sizable};
+use gpui_component::{Disableable, Icon, IconName, Sizable, WindowExt};
 use gpui_kit::TestSupportExt;
 use hull_core::{ProjectCompletedWorkItem, WorkEvidenceArtifactSelection};
 
 const EVIDENCE_PAGE_CHARS: usize = 2_000;
+struct EvidenceErrorToast;
 
 #[cfg(test)]
 mod tests;
@@ -24,6 +26,7 @@ impl CompletedResults {
         &mut self,
         item: &ProjectCompletedWorkItem,
         index: u64,
+        window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(outcome_revision) = item.outcome_revision else {
@@ -56,6 +59,15 @@ impl CompletedResults {
         let project_selection = self.selection;
         let task_revision = item.task_revision;
         let data = self.data.clone();
+        let window_handle = window.window_handle();
+        if self
+            .evidence_artifact
+            .as_ref()
+            .is_some_and(|state| state.error.is_some())
+        {
+            window.remove_notification::<EvidenceErrorToast>(cx);
+        }
+        let retry_item = item.clone();
         self.evidence_artifact = Some(EvidenceArtifactContinuation {
             selection: Some(selection),
             loading: true,
@@ -65,46 +77,51 @@ impl CompletedResults {
         if let Some(state) = self.evidence_artifact.as_mut() {
             state.task = Some(cx.spawn(async move |this, cx| {
                 let result = data.work_evidence_text(selection).await;
-                this.update(cx, |view, cx| {
-                    if !view.has_current_item(
-                        project_selection,
-                        selection.task,
-                        task_revision,
-                        Some(outcome_revision),
-                    ) {
-                        return;
-                    }
-                    let Some(state) = view
-                        .evidence_artifact
-                        .as_mut()
-                        .filter(|state| state.selection == Some(selection) && state.loading)
-                    else {
-                        return;
-                    };
-                    state.loading = false;
-                    match result {
-                        Ok((sender, text)) => {
-                            let sender: String = crate::transcript::without_control_and_bidi(
-                                sender.as_deref().unwrap_or_default(),
-                            )
-                            .chars()
-                            .take(40)
-                            .collect();
-                            state.text = Some(if sender.trim().is_empty() {
-                                text
-                            } else {
-                                format!("{}: {text}", sender.trim())
-                            });
+                cx.update_window(window_handle, |_, window, cx| {
+                    this.update(cx, |view, cx| {
+                        if !view.has_current_item(
+                            project_selection,
+                            selection.task,
+                            task_revision,
+                            Some(outcome_revision),
+                        ) {
+                            return;
                         }
-                        Err(error) => {
-                            state.error = Some(if error.is_revision_conflict() {
-                                ContinuationError::Changed
-                            } else {
-                                ContinuationError::Request
-                            });
+                        let Some(state) = view
+                            .evidence_artifact
+                            .as_mut()
+                            .filter(|state| state.selection == Some(selection) && state.loading)
+                        else {
+                            return;
+                        };
+                        state.loading = false;
+                        match result {
+                            Ok((sender, text)) => {
+                                let sender: String = crate::transcript::without_control_and_bidi(
+                                    sender.as_deref().unwrap_or_default(),
+                                )
+                                .chars()
+                                .take(40)
+                                .collect();
+                                state.text = Some(if sender.trim().is_empty() {
+                                    text
+                                } else {
+                                    format!("{}: {text}", sender.trim())
+                                });
+                            }
+                            Err(error) => {
+                                let error = if error.is_revision_conflict() {
+                                    ContinuationError::Changed
+                                } else {
+                                    ContinuationError::Request
+                                };
+                                state.error = Some(error);
+                                Self::show_evidence_error(retry_item, selection, error, window, cx);
+                            }
                         }
-                    }
-                    cx.notify();
+                        cx.notify();
+                    })
+                    .ok();
                 })
                 .ok();
             }));
@@ -112,12 +129,62 @@ impl CompletedResults {
         cx.notify();
     }
 
+    fn show_evidence_error(
+        item: ProjectCompletedWorkItem,
+        selection: WorkEvidenceArtifactSelection,
+        error: ContinuationError,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let weak = cx.weak_entity();
+        window.push_notification(
+            gpui_component::notification::Notification::new()
+                .id::<EvidenceErrorToast>()
+                .placement(gpui::Anchor::BottomRight)
+                .w(px(crate::theme::ERROR_TOAST_WIDTH))
+                .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+                .px(px(crate::theme::spacing::XS))
+                .bg(cx.hull_theme().bg)
+                .content(|_, _, _| {
+                    div()
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .child("Couldn’t load evidence.")
+                        .into_any_element()
+                })
+                .action(move |_, _, _| {
+                    let weak = weak.clone();
+                    let item = item.clone();
+                    Button::new("evidence-retry")
+                        .label("Retry")
+                        .w(px(crate::theme::ERROR_TOAST_RETRY_WIDTH))
+                        .h(px(crate::theme::CONTROL_HEIGHT_SM))
+                        .outline()
+                        .on_click(move |_, window, cx| {
+                            weak.update(cx, |view, cx| {
+                                if !view.evidence_artifact.as_ref().is_some_and(|state| {
+                                    state.selection == Some(selection) && state.error == Some(error)
+                                }) {
+                                    window.remove_notification::<EvidenceErrorToast>(cx);
+                                } else if error == ContinuationError::Changed {
+                                    window.remove_notification::<EvidenceErrorToast>(cx);
+                                    view.refresh(cx);
+                                } else {
+                                    view.load_evidence(&item, selection.evidence_index, window, cx);
+                                }
+                            })
+                            .ok();
+                        })
+                }),
+            cx,
+        );
+    }
+
     fn render_evidence_reference(
         &self,
         item: &ProjectCompletedWorkItem,
         (index, artifact): (u64, &hull_core::ArtifactRef),
         shell: &gpui::WeakEntity<CompletedResults>,
-        cx: &mut gpui::Context<Self>,
+        _cx: &mut gpui::Context<Self>,
     ) -> gpui::AnyElement {
         let Some(outcome_revision) = item.outcome_revision else {
             return div().into_any_element();
@@ -152,7 +219,6 @@ impl CompletedResults {
         let selected = state.is_some();
         let task_item = item.clone();
         let weak = shell.clone();
-        let theme = cx.hull_theme();
         let row = Button::new(format!("completed-result-evidence-{}-{index}", item.task))
             .debug_selector(|| "completed-result-evidence-action".to_owned())
             .accessibility_label(name.clone())
@@ -186,6 +252,13 @@ impl CompletedResults {
                 let task_item = task_item.clone();
                 weak.update(cx, move |results, cx| {
                     results.focus.focus(window, cx);
+                    if results
+                        .evidence_artifact
+                        .as_ref()
+                        .is_some_and(|state| state.error.is_some())
+                    {
+                        window.remove_notification::<EvidenceErrorToast>(cx);
+                    }
                     if selected {
                         results.evidence_artifact = None;
                         cx.notify();
@@ -198,7 +271,7 @@ impl CompletedResults {
                         });
                         cx.notify();
                     } else {
-                        results.load_evidence(&task_item, index, cx);
+                        results.load_evidence(&task_item, index, window, cx);
                     }
                 })
                 .ok();
@@ -208,75 +281,42 @@ impl CompletedResults {
             .flex_col()
             .gap(px(crate::theme::spacing::SM))
             .child(row);
-        if let Some(state) = state {
-            if let Some(text) = &state.text {
-                let visible: String = text.chars().take(state.visible_chars).collect();
-                content = content.child(
-                    div()
-                        .id("completed-result-evidence-content")
-                        .role(gpui::Role::Label)
-                        .aria_label(visible.clone())
-                        .text_size(px(crate::theme::BODY_SIZE))
-                        .child(visible)
-                        .test_support(),
-                );
-                if text.chars().count() > state.visible_chars {
-                    let weak = shell.clone();
-                    content = content.child(
-                        Button::new(format!("evidence-more-{}-{index}", item.task))
-                            .label("Show more text")
-                            .w(px(crate::theme::RESULT_EVIDENCE_MORE_WIDTH))
-                            .h(px(crate::theme::CONTROL_HEIGHT))
-                            .small()
-                            .outline()
-                            .on_click(move |_, _, cx| {
-                                weak.update(cx, |results, cx| {
-                                    if let Some(state) = results
-                                        .evidence_artifact
-                                        .as_mut()
-                                        .filter(|state| state.selection == Some(selection))
-                                    {
-                                        state.visible_chars =
-                                            state.visible_chars.saturating_add(EVIDENCE_PAGE_CHARS);
-                                        cx.notify();
-                                    }
-                                })
-                                .ok();
-                            }),
-                    );
-                }
-            }
-            if let Some(error) = state.error {
+        if let Some(state) = state
+            && let Some(text) = &state.text
+        {
+            let visible: String = text.chars().take(state.visible_chars).collect();
+            content = content.child(
+                div()
+                    .id("completed-result-evidence-content")
+                    .role(gpui::Role::Label)
+                    .aria_label(visible.clone())
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .child(visible)
+                    .test_support(),
+            );
+            if text.chars().count() > state.visible_chars {
                 let weak = shell.clone();
-                let task_item = item.clone();
                 content = content.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(crate::theme::spacing::SM))
-                        .child(
-                            div()
-                                .text_size(px(crate::theme::BODY_SIZE))
-                                .text_color(theme.status_error)
-                                .child("Couldn’t load evidence."),
-                        )
-                        .child(
-                            Button::new(format!("evidence-retry-{}-{index}", item.task))
-                                .label("Retry")
-                                .small()
-                                .outline()
-                                .on_click(move |_, _, cx| {
-                                    let task_item = task_item.clone();
-                                    weak.update(cx, move |results, cx| {
-                                        if error == ContinuationError::Changed {
-                                            results.refresh(cx);
-                                        } else {
-                                            results.load_evidence(&task_item, index, cx);
-                                        }
-                                    })
-                                    .ok();
-                                }),
-                        ),
+                    Button::new(format!("evidence-more-{}-{index}", item.task))
+                        .label("Show more text")
+                        .w(px(crate::theme::RESULT_EVIDENCE_MORE_WIDTH))
+                        .h(px(crate::theme::CONTROL_HEIGHT))
+                        .small()
+                        .outline()
+                        .on_click(move |_, _, cx| {
+                            weak.update(cx, |results, cx| {
+                                if let Some(state) = results
+                                    .evidence_artifact
+                                    .as_mut()
+                                    .filter(|state| state.selection == Some(selection))
+                                {
+                                    state.visible_chars =
+                                        state.visible_chars.saturating_add(EVIDENCE_PAGE_CHARS);
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        }),
                 );
             }
         }
