@@ -1,8 +1,7 @@
 use super::super::{RuntimeHostData, RuntimeProjectData, SeatMessageResult};
 use hull_core::{
-    Actor, AwayIntervalId, BriefingKind, ContentHash, PresenceMode, ProjectId, ProjectRelativePath,
-    Recurrence, RoutineId, RoutineLastRunState, RunId, RunState, SeatId, SetPresenceInput,
-    SourceRevision, Timestamp, WakeIntent,
+    Actor, AwayIntervalId, BriefingKind, PresenceMode, ProjectId, Recurrence, RoutineId,
+    RoutineLastRunState, RunId, RunState, SeatId, SetPresenceInput, Timestamp, WakeIntent,
 };
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
 use hull_runtime::{
@@ -161,10 +160,6 @@ fn runtime_with_routine_tool(
 fn route_settings(route: RouteId) -> HostProviderRouteSettings {
     HostProviderRouteSettings {
         default_route: Some(route.clone()),
-        route_source: Some(SourceRevision::new(
-            ProjectRelativePath::new("routes/routine-proof.toml").expect("route path"),
-            ContentHash::sha256(b"routine proof route"),
-        )),
         request_defaults: Vec::new(),
         configured_routes: vec![route.clone()],
         route_summaries: vec![ConfiguredRouteSummary {

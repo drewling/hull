@@ -259,7 +259,7 @@ async fn completed_save_does_not_replace_a_newer_unavailable_default() {
 #[tokio::test(flavor = "current_thread")]
 async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
     let directory = tempfile::tempdir().unwrap();
-    let (runtime, data_dir, settings, project, seat) = concurrent_fixture(directory.path()).await;
+    let (runtime, data_dir, _, project, seat) = concurrent_fixture(directory.path()).await;
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let holder = runtime.clone();
@@ -287,7 +287,6 @@ async fn concurrent_catalog_and_retry_default_writes_preserve_both_changes() {
                         .unwrap()
                         .id
                         .to_owned(),
-                    route_source: settings.route_source.unwrap(),
                 },
             )
             .await

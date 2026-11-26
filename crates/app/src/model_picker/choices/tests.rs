@@ -1,5 +1,5 @@
 use super::*;
-use hull_core::{ContentHash, ProjectId, ProjectRelativePath, SeatId, SourceRevision};
+use hull_core::{ProjectId, SeatId};
 use hull_runtime::RouteId;
 
 #[test]
@@ -530,10 +530,6 @@ fn configured_and_discovered_choices_stay_in_their_provider_group() {
 }
 
 fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
-    let source = SourceRevision::new(
-        ProjectRelativePath::new("routes/test.toml").expect("valid path"),
-        ContentHash::sha256(b"config-v1"),
-    );
     let route_id = RouteId::from("openai:standard");
     let current = ConfiguredRouteSummary {
         id: RouteId::from("openai:current"),
@@ -548,7 +544,6 @@ fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
     };
     let settings = HostProviderRouteSettings {
         default_route: Some(route_id.clone()),
-        route_source: Some(source.clone()),
         route_summaries: vec![
             current.clone(),
             ConfiguredRouteSummary {
@@ -723,10 +718,7 @@ fn picker_marks_pending_selection_after_route_settings_change() {
     assert_eq!(choices[1].label, "GPT-Test");
 
     let mut changed_settings = settings;
-    changed_settings.route_source = Some(SourceRevision::new(
-        ProjectRelativePath::new("routes/test.toml").expect("valid path"),
-        ContentHash::sha256(b"config-v2"),
-    ));
+    changed_settings.default_route = Some(RouteId::from("openai:current"));
     let changed_choices = super::choices(&changed_settings, Some(&selection), false, &[]);
     assert!(changed_choices[1].selected);
 }

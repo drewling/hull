@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use hull_core::{
-    ContentBlock, ContentHash, Message, MessageId, ProjectId, ProjectRelativePath, Role, RunId,
-    Scope, SeatId, SeatModelRoute, SourceRevision, TaskId,
+    ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, SeatModelRoute, TaskId,
 };
 use hull_providers::{ProviderEvent, ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -42,10 +41,6 @@ fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runt
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("route-a")),
-            route_source: Some(SourceRevision::new(
-                ProjectRelativePath::new("routes.json").unwrap(),
-                ContentHash::sha256(b"routes"),
-            )),
             configured_routes: vec![RouteId::from("route-a"), RouteId::from("route-b")],
             ..HostProviderRouteSettings::default()
         })
@@ -396,18 +391,13 @@ fn open_scripted_catalog_runtime(
     runtime
 }
 
-fn catalog_request(
-    project: ProjectId,
-    seat: SeatId,
-    settings: HostProviderRouteSettings,
-) -> hull_runtime::CatalogModelRequest {
+fn catalog_request(project: ProjectId, seat: SeatId) -> hull_runtime::CatalogModelRequest {
     hull_runtime::CatalogModelRequest {
         project: Some(project),
         seat,
         expected_revision: 0,
         source_route: RouteId::from("base"),
         model: "scripted-model".into(),
-        route_source: settings.route_source.unwrap(),
     }
 }
 
@@ -772,9 +762,9 @@ async fn signed_out_base_cannot_create_catalog_route() {
     let original = br#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna","auth":"openai_siwc"}]}"#;
     std::fs::write(&path, original).unwrap();
     let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
-    let settings = runtime.refresh_host_provider_routes(root.path()).unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
-    let request = catalog_request(project, seat, settings);
+    let request = catalog_request(project, seat);
     assert!(
         runtime
             .request_catalog_model_change(root.path(), request)
@@ -833,8 +823,8 @@ async fn active_turn_keeps_catalog_change_pending() {
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
-    let settings = runtime.refresh_host_provider_routes(root.path()).unwrap();
-    let mut request = catalog_request(project, seat, settings);
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let mut request = catalog_request(project, seat);
     request.expected_revision = runtime
         .seat_model_selection(project, seat)
         .await
@@ -1042,11 +1032,17 @@ async fn runtime_returns_cancellation_when_discovery_token_is_already_cancelled(
 #[tokio::test]
 async fn discovered_model_selection_creates_route_and_survives_restart() {
     let root = tempfile::tempdir().unwrap();
-    std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
-    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
-    let settings = runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let path = root.path().join("provider-routes.json");
+    std::fs::write(&path, r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let runtime = open_runtime(root.path(), provider.clone());
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
-    let request = catalog_request(project, seat, settings);
+    let request = catalog_request(project, seat);
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    document["routes"][0]["endpoint"] = "https://example.com/v1".into();
+    std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
     let saved = runtime
         .request_catalog_model_change(root.path(), request.clone())
         .await
@@ -1064,6 +1060,16 @@ async fn discovered_model_selection_creates_route_and_survives_restart() {
         .find(|route| route.model == "scripted-model")
         .unwrap();
     assert_eq!(created.credential_route, Some(RouteId::from("base")));
+    let document: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let alias = document["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|route| route["id"] == created.id.as_str())
+        .unwrap();
+    assert_eq!(alias["endpoint"], "https://example.com/v1");
+    assert_eq!(provider.request_count(), 0);
     assert_eq!(
         selected,
         Some(SeatModelRoute {
@@ -1075,7 +1081,7 @@ async fn discovered_model_selection_creates_route_and_survives_restart() {
             .request_catalog_model_change(root.path(), request)
             .await
             .is_err(),
-        "stale source cannot overwrite route configuration"
+        "stale seat revision cannot overwrite the selection"
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
