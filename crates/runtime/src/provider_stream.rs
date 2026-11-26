@@ -134,18 +134,6 @@ impl Runtime {
         cancellation: &CancellationToken,
         output: ProvisionalOutput,
     ) {
-        if let Some(events) = &publication.provisional_events {
-            tokio::select! {
-                biased;
-                () = cancellation.cancelled() => {},
-                result = events.send(output.clone()) => {
-                    // Closing the App view drops provisional output without cancelling the run.
-                    if let Err(event) = result {
-                        drop(event.0);
-                    }
-                }
-            }
-        }
         {
             let mut snapshot = publication
                 .snapshot
@@ -155,6 +143,18 @@ impl Runtime {
                 snapshot.sequence = output.sequence;
                 if output.context_usage.is_some() {
                     snapshot.context_usage = output.context_usage;
+                }
+            }
+        }
+        if let Some(events) = &publication.provisional_events {
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled() => {},
+                result = events.send(output.clone()) => {
+                    // Closing the App view drops provisional output without cancelling the run.
+                    if let Err(event) = result {
+                        drop(event.0);
+                    }
                 }
             }
         }
@@ -307,6 +307,7 @@ impl Runtime {
                             ));
                         }
                         state.text.push_str(&delta);
+                        state.sequence = sequence;
                     }
                     if let Some(publication) = &publication {
                         self.publish_provisional(

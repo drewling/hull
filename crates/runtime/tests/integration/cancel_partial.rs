@@ -123,6 +123,66 @@ async fn lagged_observer_reads_live_text_until_it_is_durable() {
 }
 
 #[tokio::test]
+async fn live_text_and_sequence_remain_consistent_when_deltas_are_backpressured() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let events = (0..65)
+        .map(|_| Ok(hull_providers::ProviderEvent::TextDelta("x".into())))
+        .chain(std::iter::once(Ok(
+            hull_providers::ProviderEvent::Completed,
+        )))
+        .collect();
+    let provider =
+        Arc::new(ScriptedProvider::new(vec![events]).with_gate(started, release.clone()));
+    let route = Route::new(
+        RouteId::from("primary"),
+        ProviderId::from("primary"),
+        "https://example.invalid",
+        "scripted",
+        None,
+    );
+    let runtime = Runtime::new(
+        Store::open(root.path().join("store.sqlite")).unwrap(),
+        root.path().join("artifacts"),
+        vec![route],
+        vec![ProviderRegistration {
+            id: ProviderId::from("primary"),
+            name: "primary".into(),
+            adapter: provider,
+        }],
+    )
+    .unwrap();
+    let mut observer = runtime.subscribe_provisional();
+    let run = RunId::new();
+    let delivery = runtime
+        .send_to_seat_with_cancellation(
+            message(runtime.hull_seat_id(), run),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let hull_runtime::RunHandle {
+        admitted,
+        completion,
+        deltas,
+    } = delivery;
+    admitted.await.unwrap().unwrap();
+    let mut last_sequence = 0;
+    for _ in 0..64 {
+        last_sequence = observer.recv().await.unwrap().sequence;
+    }
+    tokio::task::yield_now().await;
+    let snapshot = runtime.live_response(run).unwrap();
+    assert_eq!(snapshot.sequence, last_sequence + 1);
+    assert_eq!(snapshot.text.len() as u64 + 1, snapshot.sequence);
+    drop(deltas);
+    release.notify_one();
+    completion.await.unwrap().unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn waiting_for_completion_releases_unconsumed_bounded_deltas() {
     let root = tempfile::tempdir().unwrap();
     let events = (0..70)
