@@ -1,8 +1,4 @@
-use crate::{
-    ActiveRun, DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route, RunAdmitted, Runtime,
-    generation_admission::PreparedGenerationAdmission, generation_payload::GenerateInnerInput,
-    generation_setup::PreparedGenerationRoutes,
-};
+use crate::{DEFAULT_SEAT_SYSTEM_PROMPT, ProviderRegistration, Route};
 use hull_core::{AttemptId, ContentBlock, Message, MessageId, Role, RunContext, Scope};
 use hull_providers::ProviderEffort;
 use tokio_util::sync::CancellationToken;
@@ -24,82 +20,7 @@ pub(super) struct GenerationActivation {
     pub(super) cancellation: CancellationToken,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Admission, event publication, and active-run handoff must stay ordered."
-)]
-pub(super) fn activate_prepared(
-    runtime: &Runtime,
-    prepared: PreparedGenerationAdmission,
-    active_run: &ActiveRun,
-) -> Box<GenerationActivation> {
-    let PreparedGenerationAdmission {
-        input,
-        routes: prepared_routes,
-        admission,
-        transcript_history,
-        prior_chat_history,
-        prior_transcript_sequence,
-    } = prepared;
-    let GenerateInnerInput {
-        work,
-        messages,
-        max_output_tokens,
-        effort,
-        admission_receipt,
-        ..
-    } = input;
-    let scope = work.map(|(scope, _)| scope);
-    let task = work.map(|(_, task)| task);
-    let PreparedGenerationRoutes {
-        route,
-        provider,
-        fallbacks,
-        ..
-    } = prepared_routes;
-    let context = admission;
-    let run = context.run;
-    let owner = context.owner;
-    let default_system_message = default_system_message(if scope.is_some() {
-        DEFAULT_SEAT_SYSTEM_PROMPT
-    } else {
-        crate::tools::host::HULL_LEAD_PROMPT
-    });
-    let attempt = AttemptId::FIRST;
-    runtime.inner.tool_activity.set_attempt(run, attempt);
-    // A recipient can cancel immediately after this notification.
-    let admitted = RunAdmitted {
-        project: scope.as_ref().map(Scope::project),
-        task,
-        run,
-        attempt,
-        owner,
-    };
-    if let Some(receipt) = admission_receipt {
-        // A dropped observer must not affect the admitted run.
-        let _send_result = receipt.send(admitted);
-    }
-    drop(runtime.inner.admitted.send(admitted));
-
-    Box::new(GenerationActivation {
-        attempt,
-        scope,
-        messages,
-        max_output_tokens,
-        effort,
-        route,
-        provider,
-        fallbacks,
-        context,
-        transcript_history,
-        prior_chat_history,
-        prior_transcript_sequence,
-        default_system_message,
-        cancellation: active_run.cancellation.clone(),
-    })
-}
-
-fn default_system_message(prompt: &str) -> Message {
+pub(super) fn default_system_message(prompt: &str) -> Message {
     Message::new(
         MessageId::new(),
         Role::System,
