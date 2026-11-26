@@ -32,7 +32,7 @@ pub(super) fn choices(
     let selected_discovered =
         selected.and_then(|selected| selected_discovered_identity(settings, selected));
     let route_display_names = route_display_names(settings);
-    let (discovered, discovered_identities) = if include_catalog {
+    let (discovered, mut seen_models) = if include_catalog {
         discovered_choices(
             settings,
             discovered_models,
@@ -49,7 +49,7 @@ pub(super) fn choices(
             selection.and_then(|view| view.selection.current.as_ref()),
         ),
         include_catalog,
-        &discovered_identities,
+        &mut seen_models,
         &route_display_names,
     );
     choices.extend(discovered);
@@ -273,7 +273,7 @@ fn provider_choices(
     settings: &HostProviderRouteSettings,
     (selected, current): (Option<&SeatModelRoute>, Option<&SeatModelRoute>),
     include_catalog: bool,
-    discovered: &HashSet<ModelIdentity>,
+    seen_models: &mut HashSet<ModelIdentity>,
     route_display_names: &HashMap<String, String>,
 ) -> Vec<ModelPickerChoice> {
     if let Some(choice) = disconnected_action(settings, selected, include_catalog) {
@@ -290,7 +290,6 @@ fn provider_choices(
     };
     groups.sort_by_key(|(name, routes)| (signed_out(routes), *name));
     let mut choices = Vec::new();
-    let mut seen_configured = HashSet::new();
     for (provider_name, routes) in groups {
         let disconnected = include_catalog && signed_out(&routes);
         let mut group_index = 0;
@@ -304,10 +303,7 @@ fn provider_choices(
                 continue;
             }
             let identity = model_identity(route, &route.model);
-            if include_catalog
-                && !disconnected
-                && (discovered.contains(&identity) || !seen_configured.insert(identity))
-            {
+            if include_catalog && !disconnected && !seen_models.insert(identity) {
                 continue;
             }
             let target = SeatModelRoute {
