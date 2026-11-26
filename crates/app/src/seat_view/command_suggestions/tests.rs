@@ -397,9 +397,10 @@ async fn escape_from_manage_skills_returns_to_the_unchanged_draft(cx: &mut gpui:
     let (view, window) = mount_chat(cx, &host.data);
     window.simulate_input("/hull-team");
     wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    window.simulate_keystrokes("shift-tab");
     window.update(|window, cx| {
-        view.update(cx, |view, cx| view.command_footer_focus.focus(window, cx));
         window.draw(cx).clear(cx);
+        assert!(view.read(cx).command_footer_focus.is_focused(window));
         assert!(
             !gpui_kit::base::test_support::snapshots(window)
                 .iter()
