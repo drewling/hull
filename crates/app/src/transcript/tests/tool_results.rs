@@ -1,6 +1,11 @@
 use super::*;
 
 #[test]
+fn running_tool_without_output_has_no_result_details() {
+    assert!(tool_result_details_text(None).is_empty());
+}
+
+#[test]
 fn research_transcript_surfaces_hide_queries_and_raw_urls() {
     let call = hull_core::ToolCall::new(
         ToolCallId::new(),

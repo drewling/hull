@@ -294,7 +294,7 @@ fn render_tool_result_block(
 
 pub(in crate::transcript) fn tool_result_details_text(result: Option<&ToolResult>) -> String {
     let Some(result) = result else {
-        return "Still waiting for the tool result.".to_owned();
+        return String::new();
     };
     let details = if let Some(inbox_question) = inbox_question_result_for_tool_result(result) {
         format!("{}\n{}", inbox_question.summary, inbox_question.details)
