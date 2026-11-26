@@ -117,14 +117,10 @@ impl Store {
             }
             let context = super::runs::begin_run_in_transaction(&transaction, run)?;
             if let Some(wake) = wake {
-                let changed = transaction.execute(
-                    "UPDATE wake_intents SET state='delivered', attempts=attempts+1
-                     WHERE id=?1 AND project_id IS ?2 AND state='pending'",
-                    params![wake.wake.to_string(), project_task.map(|(project, _)| project.to_string())],
+                transaction.execute(
+                    "UPDATE wake_intents SET state='delivered', attempts=attempts+1 WHERE id=?1",
+                    [wake.wake.to_string()],
                 )?;
-                if changed != 1 {
-                    return Err(StoreError::WakeNotEligible);
-                }
             }
             if let Some(message) = initial_user_turn {
                 transaction.execute(
