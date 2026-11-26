@@ -251,7 +251,6 @@ impl DecisionsView {
         self.history.clear();
         self.history_for = None;
         self.notices.error = None;
-        self.notices.toast = None;
         self.reload(false, cx);
     }
 
@@ -437,10 +436,7 @@ impl DecisionsView {
                     .await;
                 if this
                     .update(cx, |this, cx| {
-                        let now = Instant::now();
-                        if this.notices.toast.is_some() || this.state.status == InboxStatus::Loading
-                        {
-                            this.notices.tick(now);
+                        if this.state.status == InboxStatus::Loading {
                             cx.notify();
                         }
                     })

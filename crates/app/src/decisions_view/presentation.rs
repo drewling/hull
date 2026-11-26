@@ -17,33 +17,6 @@ pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponse
 }
 
 impl DecisionsView {
-    fn render_toast(&mut self, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
-        let theme = cx.hull_theme();
-        let toast_text = self.notices.toast.as_ref()?.text.clone();
-        let toast_view = div()
-            .id("inbox-toast")
-            .absolute()
-            .bottom(px(spacing::XL + spacing::LG))
-            .right_4()
-            .px_3()
-            .py_2()
-            .flex()
-            .items_center()
-            .gap_3()
-            .bg(theme.raised)
-            .border_1()
-            .border_color(theme.border)
-            .shadow_md()
-            .text_size(px(META_SIZE))
-            .child(toast_text)
-            .on_hover(cx.listener(|this, hovered, _, _cx| {
-                if let Some(toast) = &mut this.notices.toast {
-                    toast.set_hovered(*hovered, Instant::now());
-                }
-            }));
-        Some(toast_view)
-    }
-
     fn render_header() -> gpui::Div {
         div()
             .w_full()
@@ -228,7 +201,7 @@ impl Render for DecisionsView {
         } else {
             div().flex_1().min_h_0().flex().child(list).child(detail)
         };
-        let mut root = div()
+        let root = div()
             .size_full()
             .relative()
             .flex()
@@ -243,9 +216,6 @@ impl Render for DecisionsView {
                 root.child(render_answer_confirmation(message, cx))
             })
             .child(content);
-        if let Some(toast_view) = self.render_toast(cx) {
-            root = root.child(toast_view);
-        }
         root.key_context(if self.detail_open {
             if self.dictation.read(cx).is_active(cx) {
                 "Inbox detail_open = true Input"
