@@ -82,15 +82,27 @@ impl Render for UserModelView {
         }
         div()
             .id("user-profile-view")
+            .key_context("Learned")
+            .on_action(cx.listener(
+                |this, _: &crate::settings_view::FocusNextSettingsControl, window, cx| {
+                    if this.move_evidence_focus(false, window, cx) {
+                        window.prevent_default();
+                    } else {
+                        cx.propagate();
+                    }
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::settings_view::FocusPreviousSettingsControl, window, cx| {
+                    if this.move_evidence_focus(true, window, cx) {
+                        window.prevent_default();
+                    } else {
+                        cx.propagate();
+                    }
+                },
+            ))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key.eq_ignore_ascii_case("tab")
-                    && this.move_evidence_focus(event.keystroke.modifiers.shift, window, cx)
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
                 if !this.busy
                     && !event.is_held
                     && !event.keystroke.modifiers.modified()

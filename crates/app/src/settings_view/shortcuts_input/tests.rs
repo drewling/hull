@@ -62,6 +62,48 @@ async fn conflicting_shortcut_keeps_its_old_chord_and_names_the_actual_action(
 }
 
 #[gpui::test]
+fn tab_stops_shortcut_recording_without_changing_the_binding(test_cx: &mut gpui::TestAppContext) {
+    let keymap_dir = tempfile::tempdir().unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::with_path(
+            keymap_dir.path().join("keymap.json"),
+        ));
+    });
+    let (settings, window) = test_cx.add_window_view(SettingsView::new);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(1000.)));
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| view.select_page(SettingsPage::Shortcuts, cx));
+        window.draw(cx).clear(cx);
+    });
+    let chip = window
+        .debug_bounds("shortcut-chip-open_command_palette")
+        .unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    let before = window.update(|window, cx| {
+        assert_eq!(
+            settings.read(cx).recording,
+            Some(ActionId::OpenCommandPalette)
+        );
+        window.focused(cx)
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        assert_eq!(settings.read(cx).recording, None);
+        assert_eq!(
+            cx.global::<KeymapState>()
+                .chord(ActionId::OpenCommandPalette),
+            Some("secondary-k")
+        );
+        assert_ne!(
+            window.focused(cx),
+            before,
+            "Tab moves focus after recording"
+        );
+    });
+}
+
+#[gpui::test]
 async fn escape_keeps_the_chord_and_delete_clears_it(test_cx: &mut gpui::TestAppContext) {
     let keymap_dir = tempfile::tempdir().expect("temporary keymap directory");
     test_cx.update(|cx| {
