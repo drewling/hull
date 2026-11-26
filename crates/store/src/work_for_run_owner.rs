@@ -45,14 +45,14 @@ fn insert_run_owner_work_rows(
     wake: WakeId,
 ) -> Result<(), StoreError> {
     transaction.execute(
-        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,source_revision_json,execution_input_revision,execution_input_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10)",
+        "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,execution_input_revision,execution_input_json)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,?9)",
         params![
             work.task.to_string(), work.scope.project().to_string(), work.title,
             work.owner.to_string(),
             work.scope.mission().map(|id| id.to_string()),
             work.scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
-            serde_json::to_string(&work.source_revision)?, serde_json::to_string(artifact)?
+            serde_json::to_string(artifact)?
         ],
     )?;
     transaction.execute(
@@ -116,7 +116,6 @@ mod tests {
                 outcome: "A reviewed result".into(),
                 done_condition: "Findings are recorded".into(),
                 owner: worker,
-                source_revision: None,
             },
             execution_input: artifact,
             run,

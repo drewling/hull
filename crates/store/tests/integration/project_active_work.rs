@@ -32,7 +32,6 @@ fn active_work_lists_all_work_for_the_project() {
                 outcome: "Complete the requested work".to_owned(),
                 done_condition: "The result is verified".to_owned(),
                 owner: seat,
-                source_revision: None,
             })
             .unwrap();
     }
@@ -82,7 +81,6 @@ fn active_work_tool_page_authorizes_host_run_for_explicit_target_project() {
             outcome: "Complete it".to_owned(),
             done_condition: "Verified".to_owned(),
             owner: target_seat,
-            source_revision: None,
         })
         .unwrap();
     let run = begin_run(&store, hull_core::RunTarget::Host, owner);

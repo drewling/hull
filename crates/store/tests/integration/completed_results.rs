@@ -30,7 +30,6 @@ fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
                     outcome: "Done".into(),
                     done_condition: "Reviewed".into(),
                     owner,
-                    source_revision: None,
                 })
                 .unwrap();
             let run = RunId::new();
@@ -165,7 +164,6 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
             outcome: "Complete".into(),
             done_condition: "Recorded".into(),
             owner,
-            source_revision: None,
         })
         .unwrap();
     let run = RunId::new();
@@ -321,7 +319,6 @@ fn completed_work_rejects_a_second_outcome_without_changing_the_snapshot() {
             outcome: "Complete".into(),
             done_condition: "Result is recorded".into(),
             owner,
-            source_revision: None,
         })
         .unwrap();
     let run = RunId::new();
@@ -386,7 +383,6 @@ fn completed_result_and_task_title_are_explicitly_paged() {
             outcome: "Done".into(),
             done_condition: "Recorded".into(),
             owner,
-            source_revision: None,
         })
         .unwrap();
     let run = RunId::new();
@@ -667,7 +663,6 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
                 outcome: "Done".into(),
                 done_condition: "Recorded".into(),
                 owner,
-                source_revision: None,
             })
             .unwrap();
     }
@@ -680,7 +675,6 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
             outcome: "Read".into(),
             done_condition: "Outcome is read".into(),
             owner: reader,
-            source_revision: None,
         })
         .unwrap();
     let reader_run = RunId::new();
@@ -783,7 +777,6 @@ fn outcome_and_title_reads_distinguish_authorization_and_missing_tasks() {
                 outcome: "Done".into(),
                 done_condition: "Recorded".into(),
                 owner: seat,
-                source_revision: None,
             })
             .unwrap();
     }

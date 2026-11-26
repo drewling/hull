@@ -269,7 +269,6 @@ async fn seed_legacy_pending(
             outcome: "do work".into(),
             done_condition: "Done".into(),
             owner: garden.lead,
-            source_revision: None,
         })
         .await
         .unwrap();

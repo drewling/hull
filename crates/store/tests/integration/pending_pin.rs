@@ -123,7 +123,6 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
         outcome: "hello".into(),
         done_condition: "Done".into(),
         owner: recipient,
-        source_revision: None,
     };
     let mut forged = pending.clone();
     forged.from_seat = recipient;
@@ -266,7 +265,6 @@ fn pending_work_pin_survives_sender_rename_and_rejects_repin() {
         outcome: "do work".into(),
         done_condition: "Done".into(),
         owner: seat,
-        source_revision: None,
     };
     let initial = Message::new(
         pending.id,

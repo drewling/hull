@@ -35,7 +35,6 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
             outcome: "Done".into(),
             done_condition: "Done".into(),
             owner: seat,
-            source_revision: None,
         }))
         .unwrap();
     let run = RunId::new();

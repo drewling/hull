@@ -72,7 +72,6 @@ fn create_work(store: &Store, project: ProjectId, owner: SeatId) -> TaskId {
             outcome: "completed".to_owned(),
             done_condition: "verified".to_owned(),
             owner,
-            source_revision: None,
         })
         .unwrap();
     task
@@ -280,7 +279,6 @@ fn briefing_includes_evidence_linked_to_the_completed_obligation() {
             outcome: "completed".to_owned(),
             done_condition: "verified".to_owned(),
             owner,
-            source_revision: None,
         })
         .unwrap();
     let evidence = ArtifactRef {
