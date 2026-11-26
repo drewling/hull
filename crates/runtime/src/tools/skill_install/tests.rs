@@ -1,0 +1,218 @@
+use super::{TOOL_NAME, dispatch};
+use crate::skills::discovery::{GitHubSkillCandidate, GitHubSkillRepositoryId};
+use crate::{Runtime, ShutdownMode, SkillSourceScope};
+use hull_core::{
+    ProjectId, RunContext, RunId, RunTarget, TaskId, ToolCall, ToolCallId, ToolOutcome,
+};
+use hull_providers::Route;
+use hull_store::Store;
+use std::fs;
+use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
+
+struct InstallFixture {
+    runtime: Runtime,
+    project: ProjectId,
+    target_root: std::path::PathBuf,
+    source_id: crate::skills::SkillSourceId,
+    candidate: GitHubSkillCandidate,
+}
+
+async fn enabled_install_fixture(scratch: &TempDir) -> InstallFixture {
+    let project_root = scratch.path().join("project");
+    fs::create_dir_all(project_root.join(".agents/skills")).unwrap();
+    let project_root = fs::canonicalize(project_root).unwrap();
+    let target_root = project_root.join(".agents/skills");
+    let runtime = Runtime::new(
+        Store::open(scratch.path().join("hull.sqlite")).unwrap(),
+        scratch.path().join("artifacts"),
+        Vec::<Route>::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Install test".to_owned(), project_root)
+        .await
+        .unwrap();
+    runtime
+        .add_github_skill_repository("owner/repository".to_owned())
+        .await
+        .unwrap();
+    runtime
+        .set_github_skill_agent_install_enabled(true)
+        .await
+        .unwrap();
+    let destination = runtime
+        .skill_management_snapshot(Some(project))
+        .await
+        .unwrap()
+        .sources
+        .into_iter()
+        .find(|source| {
+            source.scope == Some(SkillSourceScope::Project(project))
+                && source.path.as_deref() == Some(target_root.as_path())
+        })
+        .unwrap();
+    InstallFixture {
+        runtime,
+        project,
+        target_root,
+        source_id: destination.id,
+        candidate: GitHubSkillCandidate {
+            repository: GitHubSkillRepositoryId {
+                owner: "owner".to_owned(),
+                repo: "repository".to_owned(),
+            },
+            commit_sha: "a".repeat(40),
+            tree_sha: "b".repeat(40),
+            directory_tree_sha: "c".repeat(40),
+            skill_path: "skills/example".to_owned(),
+            skill_blob_sha: "d".repeat(40),
+            name: "example".to_owned(),
+            description: "A fixture candidate".to_owned(),
+            file_count: 1,
+            total_bytes: 24,
+        },
+    }
+}
+
+fn install_context(fixture: &InstallFixture) -> RunContext {
+    RunContext {
+        run: RunId::new(),
+        owner: fixture.runtime.hull_seat_id(),
+        target: RunTarget::Project {
+            project: fixture.project,
+            task: TaskId::new(),
+        },
+    }
+}
+
+fn install_call(fixture: &InstallFixture) -> ToolCall {
+    ToolCall::new(
+        ToolCallId::new(),
+        TOOL_NAME,
+        serde_json::json!({
+            "candidate": fixture.candidate,
+            "destination_scope": "project",
+            "source_id": fixture.source_id.0
+        }),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn disabled_install_tool_rejects_dispatch_without_emitting_a_request() {
+    let scratch = TempDir::new().unwrap();
+    let runtime = Runtime::new(
+        Store::open(scratch.path().join("hull.sqlite")).unwrap(),
+        scratch.path().join("artifacts"),
+        Vec::<Route>::new(),
+        Vec::new(),
+    )
+    .unwrap();
+    let context = RunContext {
+        run: RunId::new(),
+        owner: runtime.hull_seat_id(),
+        target: RunTarget::Host,
+    };
+    let call = ToolCall::new(ToolCallId::new(), TOOL_NAME, serde_json::json!({})).unwrap();
+    let outcome = dispatch(
+        &runtime,
+        &context,
+        hull_core::AttemptId::FIRST,
+        &call,
+        CancellationToken::new(),
+    )
+    .await;
+    assert!(matches!(
+        outcome,
+        ToolOutcome::Error { ref code, .. } if code == "github_skill_install_disabled"
+    ));
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn install_announces_pinned_destination_before_writing() {
+    let scratch = TempDir::new().unwrap();
+    let fixture = enabled_install_fixture(&scratch).await;
+    let context = install_context(&fixture);
+    let run = context.run;
+    let owner = context.owner;
+    fixture
+        .runtime
+        .store_call(move |store| {
+            store.begin_run(&hull_store::NewRun {
+                id: run,
+                target: RunTarget::Host,
+                seat: owner,
+                route_id: "fixture".into(),
+                model: "fixture".into(),
+            })
+        })
+        .await
+        .unwrap();
+    let call = install_call(&fixture);
+    let mut activity = fixture
+        .runtime
+        .inner
+        .tool_activity
+        .prepare(context.run)
+        .unwrap();
+    let runtime = fixture.runtime.clone();
+    let task = tokio::spawn(async move {
+        dispatch(
+            &runtime,
+            &context,
+            hull_core::AttemptId::FIRST,
+            &call,
+            CancellationToken::new(),
+        )
+        .await
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        activity.receiver_mut().changed(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let expected = fixture.target_root.join("example");
+    assert_eq!(
+        activity.snapshot().description.as_deref(),
+        Some(format!("Installing skill to {}", expected.display()).as_str())
+    );
+    assert!(!expected.exists());
+    let run = activity.snapshot().run;
+    let records = fixture
+        .runtime
+        .store_call(move |store| store.transcripts_for_run(run))
+        .await
+        .unwrap();
+    assert!(records.iter().any(|record| record.message.content().iter().any(|block| matches!(block, hull_core::ContentBlock::Text { text } if text.contains(&expected.to_string_lossy().to_string())))));
+    task.abort();
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelled_install_does_not_write() {
+    let scratch = TempDir::new().unwrap();
+    let fixture = enabled_install_fixture(&scratch).await;
+    let context = install_context(&fixture);
+    let call = install_call(&fixture);
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+    assert!(matches!(
+        dispatch(
+            &fixture.runtime,
+            &context,
+            hull_core::AttemptId::FIRST,
+            &call,
+            cancellation
+        )
+        .await,
+        ToolOutcome::Cancelled
+    ));
+    assert!(!fixture.target_root.join("example").exists());
+    fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
