@@ -153,6 +153,29 @@ fn fixture_registry_uses_stable_seat_ids_and_current_command_shortcuts() {
 }
 
 #[test]
+fn palette_shows_remapped_and_unbound_shortcuts() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut keymap = crate::keymap::KeymapState::with_path(directory.path().join("keymap.json"));
+    keymap
+        .set(ActionId::OpenInbox, Some("secondary-shift-9".to_owned()))
+        .unwrap();
+    keymap.set(ActionId::OpenSettings, None).unwrap();
+    let mut results = app_palette_results(&fixture_snapshot(CaptureState::Populated), None);
+    apply_keymap_shortcuts(&mut results, &keymap);
+    let shortcut = |command| {
+        results
+            .iter()
+            .find(|result| result.id == PaletteResultId::Command(command))
+            .and_then(|result| result.shortcut.as_deref())
+    };
+    assert_eq!(
+        shortcut(PaletteCommandId::OpenInbox),
+        Some("secondary-shift-9")
+    );
+    assert_eq!(shortcut(PaletteCommandId::OpenSettings), None);
+}
+
+#[test]
 fn fresh_store_keeps_open_folder_first_and_explains_project_bound_commands() {
     const REASON: &str = "Open a project folder first.";
 
