@@ -74,7 +74,6 @@ pub(crate) fn host_tool_registrations_with_user_root(
         user_root,
     ));
     tools.push(fetch.unwrap_or_else(crate::web_fetch::registration));
-    tools.push(ToolRegistration::project_create_seat(project));
     tools.push(ToolRegistration::project_rename_pod(project));
     tools.push(ToolRegistration::project_set_seat_pod(project));
     tools.push(ToolRegistration::project_send_message(project));
@@ -1272,9 +1271,6 @@ pub(crate) enum ToolBackend {
     Host(Arc<dyn RuntimeTool>),
     BuiltinWeb(Arc<dyn RuntimeTool>),
     GitHubSkillInstall,
-    ProjectCreateSeat {
-        project: ProjectId,
-    },
     Mcp {
         project: ProjectId,
         session: Arc<McpSession>,
@@ -1308,9 +1304,7 @@ impl ToolRegistration {
             ToolBackend::Skill { project_root, .. } => {
                 project_root.as_ref().map(|(project, _)| *project)
             }
-            ToolBackend::ProjectCreateSeat { project } | ToolBackend::Mcp { project, .. } => {
-                Some(*project)
-            }
+            ToolBackend::Mcp { project, .. } => Some(*project),
         }
     }
 

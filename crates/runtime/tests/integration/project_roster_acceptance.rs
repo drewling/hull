@@ -138,7 +138,7 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![ToolRegistration::project_create_seat(project)],
+        vec![],
         None,
     )
     .unwrap();
@@ -263,7 +263,7 @@ async fn seat_creation_does_not_acknowledge_a_pod_assignment_that_cannot_sync() 
     let (runtime, project, route, store) = drain_fixture_at_with_store(
         &root,
         provider.clone(),
-        |project| vec![ToolRegistration::project_create_seat(project)],
+        |_| vec![],
         (seat, task),
         ProjectId::new(),
     )
@@ -1209,7 +1209,7 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
                 name: "scripted".into(),
                 adapter: provider.clone(),
             }],
-            vec![ToolRegistration::project_create_seat(project)],
+            vec![],
             None,
         )
         .unwrap()
@@ -1333,7 +1333,7 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![ToolRegistration::project_create_seat(project)],
+        vec![],
         None,
     )
     .unwrap();
