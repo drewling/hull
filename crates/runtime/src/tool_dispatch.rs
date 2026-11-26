@@ -350,16 +350,8 @@ impl Runtime {
         }
         if (targetable_tool && call.arguments().get("project_id") != target_argument.as_ref())
             || (targeted_project.is_some()
-                && !(matches!(
-                    call.name(),
-                    "project.glob"
-                        | "project.grep"
-                        | "project.read_file"
-                        | "project.write_file"
-                        | "project.edit"
-                        | "project.apply_patch"
-                        | "shell"
-                ) && matches!(&registration.backend, ToolBackend::Host(tool) if tool.project_scope() == Some(project))))
+                && !(targetable_tool
+                    && matches!(&registration.backend, ToolBackend::Host(tool) if tool.project_scope() == Some(project))))
         {
             return not_dispatched(
                 &call,
@@ -390,19 +382,11 @@ impl Runtime {
         let activity_guard = if cancellation.is_cancelled() || is_mcp {
             None
         } else {
-            let description = if !matches!(
-                call.name(),
-                "project.glob"
-                    | "project.grep"
-                    | "project.read_file"
-                    | "project.write_file"
-                    | "project.edit"
-                    | "project.apply_patch"
-                    | "shell"
-            ) && matches!(
-                &registration.backend,
-                ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_)
-            ) {
+            let description = if !targetable_tool
+                && matches!(
+                    &registration.backend,
+                    ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_)
+                ) {
                 None
             } else {
                 crate::tool_activity::description(call.name())
