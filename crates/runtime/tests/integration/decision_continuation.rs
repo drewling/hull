@@ -365,8 +365,32 @@ async fn competing_answers_commit_once_and_the_winner_retries_exactly() {
     );
     let profile = store.user_profile().unwrap();
     assert_eq!(profile.evidence.len(), 1);
-    runtime.answer_decision(winner).await.unwrap();
+    runtime.answer_decision(winner.clone()).await.unwrap();
     assert_eq!(store.user_profile().unwrap(), profile);
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+    drop(runtime);
+    drop(store);
+
+    let (runtime, store) = make_runtime(
+        &directory,
+        &directory.path().join("competing-answers.sqlite3"),
+    );
+    runtime.answer_decision(winner.clone()).await.unwrap();
+    assert_eq!(store.user_profile().unwrap(), profile);
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let record = runtime
+        .get_decision(&context, project, request.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.answer, Some(winner.answer));
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
