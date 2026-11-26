@@ -45,7 +45,7 @@ pub(super) async fn update(
         bytes: validated.instructions.into_bytes(),
         owner: seat,
     };
-    let result = crate::store_workers::call(
+    crate::store_workers::call(
         &runtime.inner.store_workers,
         runtime.inner.store.clone(),
         move |store| {
@@ -71,9 +71,8 @@ pub(super) async fn update(
             })
         },
     )
-    .await;
-    result
-        .unwrap_or_else(|error| project_edit::error("instruction_update_failed", error.to_string()))
+    .await
+    .unwrap_or_else(|error| project_edit::error("instruction_update_failed", error.to_string()))
 }
 
 async fn validate_update(
@@ -151,19 +150,17 @@ async fn validate_update(
         ));
     }
 
-    let (current_source, before_instructions) =
-        match runtime.portable_seat_instructions(project, seat).await {
-            Ok(Some((current_source, instructions))) if current_source == expected_source => {
-                (current_source, instructions)
-            }
-            _ => {
-                return Err(project_edit::error(
-                    "source_revision_changed",
-                    "seat instruction source changed before the update; read it again",
-                ));
-            }
-        };
-    debug_assert_eq!(current_source, expected_source);
+    let before_instructions = match runtime.portable_seat_instructions(project, seat).await {
+        Ok(Some((current_source, instructions))) if current_source == expected_source => {
+            instructions
+        }
+        _ => {
+            return Err(project_edit::error(
+                "source_revision_changed",
+                "seat instruction source changed before the update; read it again",
+            ));
+        }
+    };
 
     Ok(ValidatedInstructionUpdate {
         instructions: instructions.to_owned(),
