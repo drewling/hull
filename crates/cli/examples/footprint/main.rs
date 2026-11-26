@@ -15,7 +15,7 @@ mod first_frame;
 
 use first_frame::{process_cpu_seconds, sample_process_rss, wait_for_first_usable_frame};
 use hull_core::{ProjectId, SeatId};
-use hull_runtime::{Runtime, ShutdownMode, Store};
+use hull_runtime::{Runtime, ShutdownMode};
 use std::{
     error::Error,
     fs::{self, File},
@@ -285,12 +285,7 @@ async fn seed(data: &Path, seat_count: usize) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(&workspace)?;
     let project = ProjectId::new();
     fs::write(data.join("project-id"), format!("{project}\n"))?;
-    let runtime = Runtime::new(
-        Store::open(data.join("hull.sqlite"))?,
-        data.join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )?;
+    let runtime = Runtime::open_local(data).await?;
     let project = match runtime
         .create_project(project, "Footprint sample".into(), workspace)
         .await?
