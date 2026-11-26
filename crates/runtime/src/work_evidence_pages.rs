@@ -29,7 +29,7 @@ impl Runtime {
         let mut artifact = None;
         loop {
             let (response, page_artifact) = self
-                .work_evidence_artifact_page(context, selection, cursor)
+                .work_evidence_artifact_page_for_user(context, selection, cursor)
                 .await?;
             let (WorkEvidenceArtifactRead::Page(page), Some(page_artifact)) =
                 (response, page_artifact)
@@ -95,22 +95,12 @@ impl Runtime {
     ///
     /// Store authorization and exact evidence-index membership are rechecked for every page.
     /// Artifacts without a supported commitment return a typed unavailable result without file access.
+    /// An authenticated page includes its artifact reference for consistency checks across pages.
     ///
     /// # Errors
     /// Returns a Store error for authorization, cursor, or outcome revision failures, or a generic
     /// evidence-read error when the stored artifact or proof index cannot be authenticated.
     pub async fn work_evidence_artifact_page_for_user(
-        &self,
-        context: &DecisionReadContext,
-        selection: WorkEvidenceArtifactSelection,
-        cursor: Option<WorkEvidenceArtifactCursor>,
-    ) -> Result<WorkEvidenceArtifactRead, RuntimeError> {
-        self.work_evidence_artifact_page(context, selection, cursor)
-            .await
-            .map(|(page, _)| page)
-    }
-
-    async fn work_evidence_artifact_page(
         &self,
         context: &DecisionReadContext,
         selection: WorkEvidenceArtifactSelection,
