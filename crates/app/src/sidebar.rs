@@ -288,7 +288,13 @@ impl Sidebar {
             .flex_shrink_0()
             .px(px(SIDEBAR_ROW_INSET))
             .pt(px(SIDEBAR_ROW_INSET))
-            .bg(theme.surface)
+            .bg(if !props.overlay && crate::sidebar_material_enabled() {
+                theme
+                    .surface
+                    .opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
+            } else {
+                theme.surface
+            })
             .when(props.overlay, |sidebar| {
                 sidebar.border_r_1().border_color(theme.border)
             })
@@ -352,7 +358,13 @@ impl Sidebar {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .bg(theme.surface)
+            .bg(if crate::sidebar_material_enabled() {
+                theme
+                    .surface
+                    .opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
+            } else {
+                theme.surface
+            })
             .pt(px(spacing::XS))
             .border_r_1()
             .border_color(theme.border)
