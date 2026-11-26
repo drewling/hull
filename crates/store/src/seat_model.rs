@@ -87,22 +87,20 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns an error if the target is invalid or the database transaction fails.
+    /// Returns an error if the seat is absent or the database transaction fails.
     pub fn fail_pending_seat_model_change(
         &self,
         project: impl Into<Option<ProjectId>>,
         seat: SeatId,
         expected_revision: u64,
-        target: &SeatModelRoute,
     ) -> Result<Option<SeatModelSelection>, StoreError> {
         let project = project.into();
-        validate_route(target)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut selection = load_selection(&transaction, project, seat)?;
             if selection.revision != expected_revision
-                || selection.pending.as_ref() != Some(target)
+                || selection.pending.is_none()
                 || selection.pending_failed
                 || seat_has_active_work(&transaction, project, seat)?
             {
