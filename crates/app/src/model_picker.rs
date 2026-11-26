@@ -14,11 +14,7 @@ use hull_runtime::{
 #[cfg(test)]
 pub(crate) const LOADING_MODEL_STATUS: &str = "Checking providers…";
 pub(crate) const MODEL_SELECTION_SAVED_FOR_NEXT_TURN: &str = "Saved for the next turn";
-pub(crate) const MODEL_DISCOVERY_FAILED: &str =
-    "Couldn’t load some models. Check provider settings.";
-pub(crate) const MODEL_DISCOVERY_INCOMPLETE: &str = "Some models may be missing.";
-pub(crate) const MODEL_DISCOVERY_TIMED_OUT: &str =
-    "Model lookup timed out. Open the menu again to retry.";
+pub(crate) const MODEL_DISCOVERY_FAILED: &str = "Couldn’t load models.";
 use tokio_util::sync::CancellationToken;
 
 use crate::composer_pill::{ModelChoiceTarget, ModelMenuNotice, ModelMenuState};
@@ -51,6 +47,7 @@ pub(crate) struct ModelPicker {
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<(hull_runtime::RouteId, String)>,
     discovery_cancellation: Option<CancellationToken>,
+    discovery_error: bool,
     reload_task: Option<Task<()>>,
     pub open: bool,
     pub menu: ModelMenuState,
@@ -73,6 +70,7 @@ impl ModelPicker {
             settings: None,
             discovered_models: Vec::new(),
             discovery_cancellation: None,
+            discovery_error: false,
             reload_task: None,
             open: false,
             menu: std::rc::Rc::default(),
@@ -102,6 +100,10 @@ impl ModelPicker {
         if self.retry_choice.is_some() {
             window.remove_notification::<Self>(cx);
         }
+        if self.discovery_error {
+            window.remove_notification::<discovery::DiscoveryToast>(cx);
+            self.discovery_error = false;
+        }
         self.save_cancellation.cancel();
         self.save_cancellation = CancellationToken::new();
         self.data = data;
@@ -117,14 +119,21 @@ impl ModelPicker {
         self.reload(cx);
     }
 
-    pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+    pub fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open == open {
+            return;
+        }
         self.open = open;
         if !open {
             self.cancel_discovery();
             *self.menu.borrow_mut() = None;
         }
         if open && !self.saving {
-            self.reload_selection(true, cx);
+            if self.discovery_error {
+                window.remove_notification::<discovery::DiscoveryToast>(cx);
+                self.discovery_error = false;
+            }
+            self.reload_selection(true, Some(window.window_handle()), cx);
         }
         cx.notify();
     }
@@ -140,7 +149,7 @@ impl ModelPicker {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.reload_selection(false, cx);
+        self.reload_selection(false, None, cx);
     }
 
     pub fn select(
@@ -152,7 +161,7 @@ impl ModelPicker {
         let target = match target {
             ModelChoiceTarget::RefreshSelection => {
                 if !self.loading && !self.saving {
-                    self.reload_selection(false, cx);
+                    self.reload_selection(false, None, cx);
                 }
                 return;
             }
