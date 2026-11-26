@@ -1,5 +1,5 @@
 use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
-use crate::tools::tool_success as success;
+use crate::tools::{tool_error, tool_success as success};
 use crate::{
     Actor, CreateMissionInput, CreatePodInput, CreateSliceInput, CreateWorkInput, PodId, ProjectId,
     RenamePodInput, RenameSeatInput, RunId, Runtime, RuntimeError, SeatId, SetSeatPodInput,
@@ -609,10 +609,7 @@ pub(super) async fn rename_seat(
 }
 
 fn invalid_arguments() -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "invalid_team_command".into(),
-        message: "pod command arguments are invalid".into(),
-    }
+    tool_error("invalid_team_command", "pod command arguments are invalid")
 }
 
 fn parse_create_seat_arguments(
@@ -622,19 +619,19 @@ fn parse_create_seat_arguments(
         .as_object()
         .is_some_and(|object| !object.contains_key("name"))
     {
-        return Err(ToolOutcome::Error {
-            code: "invalid_seat_command".into(),
-            message: "seat creation is missing the required `name` field".into(),
-        });
+        return Err(tool_error(
+            "invalid_seat_command",
+            "seat creation is missing the required `name` field",
+        ));
     }
     serde_json::from_value(arguments.clone()).map_err(|_| invalid_seat_arguments())
 }
 
 fn invalid_seat_arguments() -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "invalid_seat_command".into(),
-        message: "seat creation requires a nonempty name and exactly one nonempty instruction source within the project file limit".into(),
-    }
+    tool_error(
+        "invalid_seat_command",
+        "seat creation requires a nonempty name and exactly one nonempty instruction source within the project file limit",
+    )
 }
 
 fn command_failure(error: RuntimeError) -> ToolOutcome {
@@ -667,10 +664,7 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
 }
 
 fn invalid_mission_command(message: &str) -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "invalid_mission_command".into(),
-        message: message.to_owned(),
-    }
+    tool_error("invalid_mission_command", message)
 }
 
 fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
@@ -687,10 +681,10 @@ fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
 }
 
 fn invalid_slice_arguments() -> ToolOutcome {
-    ToolOutcome::Error {
-        code: "invalid_slice_command".into(),
-        message: "slice creation requires an existing mission ID and a nonempty name".into(),
-    }
+    tool_error(
+        "invalid_slice_command",
+        "slice creation requires an existing mission ID and a nonempty name",
+    )
 }
 
 fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
