@@ -5,7 +5,10 @@ use super::{
     NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext, ToolFailure,
     tool_outcome_class,
 };
-use crate::{tool_schema, tools::ToolBackend};
+use crate::{
+    tool_schema,
+    tools::{RuntimeTool, ToolBackend},
+};
 use hull_core::{McpCall, Timestamp};
 use hull_core::{ProjectId, ToolCall, ToolOutcome};
 use hull_mcp::{McpError, McpSession};
@@ -13,6 +16,25 @@ use hull_providers::ProviderError;
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 use validation::validate_tool_backend;
+
+pub(super) async fn invoke_runtime_tool(
+    tool: &dyn RuntimeTool,
+    context: ToolExecutionContext,
+    call: ToolCall,
+    cancellation: CancellationToken,
+    native_search: Option<NativeSearchContext>,
+) -> ToolOutcome {
+    match tool
+        .invoke_with_native_search(context, call, cancellation, native_search)
+        .await
+    {
+        Ok(outcome) => outcome,
+        Err(ToolFailure) => ToolOutcome::Error {
+            code: "tool_failed".into(),
+            message: "tool execution failed; check state before retrying".into(),
+        },
+    }
+}
 
 fn not_dispatched(
     call: &ToolCall,
@@ -424,21 +446,16 @@ impl Runtime {
             .await?
         } else {
             match &registration.backend {
-                ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => match tool
-                    .invoke_with_native_search(
+                ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => {
+                    invoke_runtime_tool(
+                        tool.as_ref(),
                         tool_execution_context,
                         call.clone(),
                         cancellation,
                         native_search,
                     )
                     .await
-                {
-                    Ok(outcome) => outcome,
-                    Err(ToolFailure) => ToolOutcome::Error {
-                        code: "tool_failed".into(),
-                        message: "tool execution failed; check state before retrying".into(),
-                    },
-                },
+                }
                 _ => ToolOutcome::Error {
                     code: "tool_backend_unavailable".into(),
                     message: "registered tool backend could not be invoked".into(),
