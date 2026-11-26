@@ -165,6 +165,34 @@ impl RoutinesView {
         let Some(recurrence) = self.editor_recurrence(hour, minute, cx) else {
             return;
         };
+        if !self.instruction_editable {
+            let Some(mut original) = self.editing.clone() else {
+                return;
+            };
+            let Some(revision) = original.revision.next() else {
+                self.editor_error = Some("This routine has reached its revision limit.");
+                cx.notify();
+                return;
+            };
+            let expected_revision = original.revision;
+            original.revision = revision;
+            original.target = target;
+            original.work.outcome = title.trim().to_owned();
+            original.recurrence = recurrence;
+            original.next_due = None;
+            self.discard_failed_save(window, cx);
+            self.editor_error = None;
+            self.submit_command(
+                PendingCommand::Edit(EditRoutineInput {
+                    routine: original.id,
+                    expected_revision,
+                    scheduled_at: Timestamp::now(),
+                    definition: original,
+                }),
+                cx,
+            );
+            return;
+        }
         let instruction = self.instruction_input.read(cx).value().to_string();
         if instruction.trim().is_empty() {
             self.editor_error = Some("Describe the work this routine should run.");

@@ -72,6 +72,7 @@ pub(crate) struct RoutinesView {
     load_task: Option<Task<()>>,
     instruction_load_task: Option<Task<()>>,
     instruction_loaded: bool,
+    instruction_editable: bool,
     declared_result: Option<DeclaredResultDetail>,
     declared_result_task: Option<Task<()>>,
     pending_command: Option<PendingCommand>,
@@ -257,6 +258,7 @@ struct ConflictDraft {
     title: String,
     time: String,
     instruction: String,
+    instruction_editable: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -345,6 +347,7 @@ impl RoutinesView {
             load_task: None,
             instruction_load_task: None,
             instruction_loaded: true,
+            instruction_editable: true,
             declared_result: None,
             declared_result_task: None,
             pending_command: None,

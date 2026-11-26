@@ -163,12 +163,26 @@ impl RoutinesView {
                     .text_color(theme.text_muted)
                     .child("Work instruction"),
             )
-            .child(
+            .child(if self.instruction_loaded && !self.instruction_editable {
+                div()
+                    .w_full()
+                    .h(px(crate::theme::ROUTINE_INSTRUCTION_HEIGHT))
+                    .p(px(spacing::SM))
+                    .rounded(px(crate::theme::CONTROL_RADIUS))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("This instruction has multiple parts and can’t be edited here.")
+                    .into_any_element()
+            } else {
                 Textarea::new(&self.instruction_input)
                     .disabled(!self.instruction_loaded)
                     .w_full()
-                    .h(px(96.)),
-            )
+                    .h(px(crate::theme::ROUTINE_INSTRUCTION_HEIGHT))
+                    .into_any_element()
+            })
             .child(self.render_editor_schedule(cx))
             .child(
                 h_flex()

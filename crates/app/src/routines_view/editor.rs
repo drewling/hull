@@ -9,6 +9,7 @@ impl RoutinesView {
     ) {
         self.instruction_load_task = None;
         self.instruction_loaded = routine.is_none();
+        self.instruction_editable = routine.is_none();
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
@@ -72,8 +73,9 @@ impl RoutinesView {
                     match result {
                         Ok((revision, instruction)) if revision == routine.revision => {
                             this.instruction_loaded = true;
+                            this.instruction_editable = instruction.is_some();
                             this.instruction_input.update(cx, |input, cx| {
-                                input.set_value(instruction, window, cx);
+                                input.set_value(instruction.unwrap_or_default(), window, cx);
                             });
                         }
                         _ => {
@@ -158,6 +160,7 @@ impl RoutinesView {
             draft.title = self.outcome_input.read(cx).value().to_string();
             draft.time = self.time_input.read(cx).value().to_string();
             draft.instruction = self.instruction_input.read(cx).value().to_string();
+            draft.instruction_editable = self.instruction_editable;
         }
         self.editor_open = false;
         self.editing = None;

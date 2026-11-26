@@ -310,6 +310,7 @@ pub(crate) mod tools_settings {
     pub const CONTENT_SHIFT_Y: f32 = -9.0;
 }
 
+pub const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub const LABEL_SIZE: f32 = 11.0;
