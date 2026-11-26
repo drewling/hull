@@ -1,7 +1,7 @@
 use crate::{Store, StoreError};
 use hull_core::{
     Actor, AttemptId, ProjectId, ReplaceSeatTodoPlanInput, RunId, SeatId, TODO_PLAN_PAGE_SIZE,
-    TodoItem, TodoPlan, TodoPlanContent, TodoPlanCursor, TodoPlanPage,
+    TodoPlan, TodoPlanContent, TodoPlanCursor, TodoPlanPage,
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -249,17 +249,16 @@ fn load_plan(
     let (revision, items_json) = row.ok_or(StoreError::SeatNotFound)?;
     let revision = u64::try_from(revision)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    let items = serde_json::from_str::<Vec<TodoItem>>(&items_json)?;
-    let plan = TodoPlan {
+    let content = TodoPlanContent {
+        items: serde_json::from_str(&items_json)?,
+    };
+    content
+        .validate()
+        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    Ok(TodoPlan {
         project,
         seat,
         revision,
-        items,
-    };
-    TodoPlanContent {
-        items: plan.items.clone(),
-    }
-    .validate()
-    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    Ok(plan)
+        items: content.items,
+    })
 }
