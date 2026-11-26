@@ -1,3 +1,4 @@
+use super::team_composition::valid_team_name as valid_name;
 use super::{
     ContentHash, MissionId, ProjectId, ProjectRelativePath, SeatId, SliceId, Store, StoreError,
     Timestamp, normalize_project_name, parse_id,
@@ -193,10 +194,6 @@ fn validate_definition(input: &ImportProjectDefinition) -> Result<(), StoreError
         }
     }
     Ok(())
-}
-
-fn valid_name(value: &str) -> bool {
-    !value.trim().is_empty() && value.chars().count() <= 128 && !value.chars().any(char::is_control)
 }
 
 fn project_matches(
