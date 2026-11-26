@@ -1,5 +1,6 @@
 use gpui::{
-    Context, FocusHandle, InteractiveElement, Render, Subscription, Window, div, prelude::*, px,
+    Context, FocusHandle, InteractiveElement, Render, Subscription, Window, actions, div,
+    prelude::*, px,
 };
 use gpui_component::{
     input::{InputEvent, InputState},
@@ -14,6 +15,32 @@ use crate::{
     theme::{BODY_SIZE, META_SIZE, NARROW_WINDOW_BREAKPOINT, learned_layout, spacing},
 };
 use std::collections::HashMap;
+
+actions!(
+    hull_settings,
+    [FocusNextSettingsControl, FocusPreviousSettingsControl]
+);
+
+pub(crate) fn tab_bindings() -> [gpui::KeyBinding; 8] {
+    [
+        gpui::KeyBinding::new("tab", FocusNextSettingsControl, Some("Settings")),
+        gpui::KeyBinding::new("shift-tab", FocusPreviousSettingsControl, Some("Settings")),
+        gpui::KeyBinding::new("tab", FocusNextSettingsControl, Some("Settings > Input")),
+        gpui::KeyBinding::new(
+            "shift-tab",
+            FocusPreviousSettingsControl,
+            Some("Settings > Input"),
+        ),
+        gpui::KeyBinding::new("tab", FocusNextSettingsControl, Some("Learned")),
+        gpui::KeyBinding::new("shift-tab", FocusPreviousSettingsControl, Some("Learned")),
+        gpui::KeyBinding::new("tab", FocusNextSettingsControl, Some("Learned > Input")),
+        gpui::KeyBinding::new(
+            "shift-tab",
+            FocusPreviousSettingsControl,
+            Some("Learned > Input"),
+        ),
+    ]
+}
 
 pub(crate) const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 
@@ -352,6 +379,17 @@ impl Render for SettingsView {
         let page_body = self.render_page_body(window, cx);
         div()
             .id("settings-shortcuts-page")
+            .key_context("Settings")
+            .on_action(
+                cx.listener(|this, _: &FocusNextSettingsControl, window, cx| {
+                    this.move_settings_focus(false, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &FocusPreviousSettingsControl, window, cx| {
+                    this.move_settings_focus(true, window, cx);
+                }),
+            )
             .when(is_mcp_page, |page| {
                 page.role(gpui::Role::Group).aria_label("MCP settings")
             })

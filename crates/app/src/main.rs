@@ -303,6 +303,7 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.bind_keys(shell::overlay_bindings());
     cx.bind_keys(shell::open_folder_bindings());
     cx.bind_keys(decisions_view::tab_bindings());
+    cx.bind_keys(settings_view::tab_bindings());
     cx.bind_keys([KeyBinding::new(
         "escape",
         decisions_view::CloseInboxDetail,
