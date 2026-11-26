@@ -234,7 +234,7 @@ These are small, low-risk PRs. Each one deletes its tests in the same PR.
 - Remaining: Complete the Settings provider model-list journey for configured OpenAI, Anthropic and OpenAI-compatible routes; 1 model-list renderer uses the shared latest filter.
 
 **P3-29 Base agent tools and tool/MCP/code-mode calls, learned from pi-rust and jcode**, medium, simplify, M
-- Add simple pi-rust-style code mode for composing tool and MCP calls through Hull's existing shared dispatch. This is separate from MCP add/remove. Learn callable, code-mode and deferred exposure from pi-rust (`tool_model.rs`, `registry.rs`, `tools/`) and jcode. Preserve Hull authorization, cancellation and tool-call safety; do not add a second registry or dispatch system. Refusal-bound MCP paths stay out of alpha scope.
+- Code mode composes tool and MCP calls through the shared dispatch (#4164). Remaining: address terminal and proposal semantics, including the current rejection of nested `project.ask_user`, `project.complete_work` and `answer_decision`, and simplify without a second registry or dispatch system. Preserve authorization, cancellation and tool-call safety. Refusal-bound MCP paths stay out of alpha scope.
 
 **P3-30 Shared interaction animation from one timing set**, medium, build, M
 - Remaining: Verify native reduced-motion behavior at launch and window activation; transcript scrolling uses the shared timing set.
