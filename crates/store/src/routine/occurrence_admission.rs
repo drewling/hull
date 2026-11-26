@@ -142,7 +142,6 @@ impl Store {
             if project != project_scope {
                 return Err(StoreError::ProjectNotFound);
             }
-            let key_json = serde_json::to_string(&input.occurrence.key)?;
             let record = load_routine(&transaction, project, routine)?;
             if record.deleted_at.is_some() {
                 return Err(StoreError::RoutineNotFound);
@@ -208,32 +207,25 @@ impl Store {
                 ],
             )?;
 
-            transaction.execute(
+            let revision = i64::try_from(expected_revision.get())
+                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+            let mut insert_occurrence = transaction.prepare(
                 "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES(?1,?2,?3,?4,?5,?6,'scheduled:'||?2,?7,?8)",
-                params![project.to_string(), occurrence.id.to_string(), routine.to_string(),
-                    i64::try_from(expected_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                    key_json, occurrence_disposition_label(&occurrence.disposition),
-                    serde_json::to_string(&occurrence)?, timestamp_text(input.occurrence.created_at)],
             )?;
-
-            for historical in &input.history {
-                transaction.execute(
-                    "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
-                     VALUES(?1,?2,?3,?4,?5,?6,'scheduled:'||?2,?7,?8)",
-                    params![
-                        project.to_string(),
-                        historical.id.to_string(),
-                        routine.to_string(),
-                        i64::try_from(expected_revision.get())
-                            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                        serde_json::to_string(&historical.key)?,
-                        occurrence_disposition_label(&historical.disposition),
-                        serde_json::to_string(historical)?,
-                        timestamp_text(input.occurrence.created_at),
-                    ],
-                )?;
+            for row in std::iter::once(&occurrence).chain(&input.history) {
+                insert_occurrence.execute(params![
+                    project.to_string(),
+                    row.id.to_string(),
+                    routine.to_string(),
+                    revision,
+                    serde_json::to_string(&row.key)?,
+                    occurrence_disposition_label(&row.disposition),
+                    serde_json::to_string(row)?,
+                    timestamp_text(input.occurrence.created_at),
+                ])?;
             }
+            drop(insert_occurrence);
 
             if creates_work {
                 let title = routine_task_title(&definition.work.outcome);
