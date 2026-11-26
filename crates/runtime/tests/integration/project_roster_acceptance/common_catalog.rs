@@ -261,6 +261,12 @@ fn assert_catalog_and_results(
         let names = |index: usize| requests[index].tools.iter().map(|tool| tool.name.as_str()).collect::<std::collections::BTreeSet<_>>();
         assert_eq!(names(0), names(16), "Hull and project lead tool catalogs differ");
         assert_eq!(names(0), names(32), "Hull and worker tool catalogs differ");
+        let called = requests[15].messages.iter().flat_map(Message::content).filter_map(|block| match block {
+            ContentBlock::ToolCall(call) => Some(call.name()),
+            _ => None,
+        }).collect::<std::collections::BTreeSet<_>>();
+        assert!(!called.is_empty(), "scripted tool calls must be present");
+        assert!(called.is_subset(&names(0)), "scripted tools must be advertised");
         let schema = |index: usize, name: &str| requests[index].tools.iter().find(|tool| tool.name == name).unwrap().schema.clone();
         for name in names(0) {
             assert_eq!(schema(0, name), schema(16, name));
