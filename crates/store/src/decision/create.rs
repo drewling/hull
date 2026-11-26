@@ -10,24 +10,37 @@ use hull_core::{
 };
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 
-pub(super) fn create_decision(
-    store: &Store,
-    input: &CreateDecisionInput,
-) -> Result<(), StoreError> {
-    create_decision_inner(store, input, None)
-}
+impl Store {
+    /// Persists a validated first decision request and its immutable blocker pin.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid request state, project/work scope, actor/owner, or persistence.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "A decision command is submitted as one owned request at the Store boundary."
+    )]
+    pub fn create_decision(&self, input: CreateDecisionInput) -> Result<(), StoreError> {
+        create_decision_inner(self, &input, None)
+    }
 
-pub(super) fn create_decision_for_run(
-    store: &Store,
-    input: CreateDecisionForRunInput,
-) -> Result<(), StoreError> {
-    let source = input.source;
-    let ordinary = CreateDecisionInput {
-        actor: input.actor,
-        owner: input.owner,
-        request: input.request,
-    };
-    create_decision_inner(store, &ordinary, Some(source))
+    /// Persists a decision only while the exact asking attempt is still active for its owner.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for stale run or owner authority, invalid decision state, or persistence.
+    pub fn create_decision_for_run(
+        &self,
+        input: CreateDecisionForRunInput,
+    ) -> Result<(), StoreError> {
+        let source = input.source;
+        let ordinary = CreateDecisionInput {
+            actor: input.actor,
+            owner: input.owner,
+            request: input.request,
+        };
+        create_decision_inner(self, &ordinary, Some(source))
+    }
 }
 
 fn create_decision_inner(

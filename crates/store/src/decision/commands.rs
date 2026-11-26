@@ -1,7 +1,4 @@
-use super::{
-    AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, latest_decision,
-    save_snapshot,
-};
+use super::{AdvanceDecisionRouteInput, AnswerDecisionInput, latest_decision, save_snapshot};
 use crate::{Store, StoreError};
 use hull_core::{
     Actor, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision, DecisionScope,
@@ -104,31 +101,6 @@ impl Store {
             transaction.commit()?;
             Ok(())
         })
-    }
-
-    /// Persists a validated first decision request and its immutable blocker pin.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for invalid request state, project/work scope, actor/owner, or persistence.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "A decision command is submitted as one owned request at the Store boundary."
-    )]
-    pub fn create_decision(&self, input: CreateDecisionInput) -> Result<(), StoreError> {
-        super::create::create_decision(self, &input)
-    }
-
-    /// Persists a decision only while the exact asking attempt is still active for its owner.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for stale run or owner authority, invalid decision state, or persistence.
-    pub fn create_decision_for_run(
-        &self,
-        input: super::CreateDecisionForRunInput,
-    ) -> Result<(), StoreError> {
-        super::create::create_decision_for_run(self, input)
     }
 
     /// Advances a decision to its next persisted route hop.
