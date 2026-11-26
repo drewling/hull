@@ -4,10 +4,7 @@ mod host_tests;
 #[cfg(test)]
 mod tests;
 use super::{CommandId, Context, DecisionId, DecisionsView};
-use crate::{
-    runtime_data::TriageRetryError,
-    theme::{ActiveHullTheme as _, spacing},
-};
+use crate::{runtime_data::TriageRetryError, theme::spacing};
 use gpui::{div, prelude::*, px};
 use gpui_component::{Disableable, Sizable, button::Button};
 use hull_core::{Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, MessageId};
@@ -23,12 +20,8 @@ impl DecisionsView {
         {
             return None;
         }
-        let theme = cx.hull_theme();
-        let failed = self.triage_error == Some(snapshot.request.id);
         let label = if self.triage_retry_task.is_some() {
             "Asking Hull…"
-        } else if failed {
-            "Retry"
         } else {
             "Ask Hull again"
         };
@@ -41,9 +34,6 @@ impl DecisionsView {
                 .flex_col()
                 .items_start()
                 .gap(px(spacing::SM))
-                .when(failed, |panel| {
-                    panel.child(div().text_color(theme.status_error).child(TRIAGE_ERROR))
-                })
                 .child(
                     Button::new("ask-hull-again")
                         .label(label)
@@ -83,16 +73,33 @@ impl DecisionsView {
             expected,
         };
         let data = self.data.clone();
-        self.triage_error = None;
+        let window_handle = self.window_handle;
         self.triage_retry_task = Some(cx.spawn(async move |this, cx| {
             let result = data
                 .retry_away_triage(projects, project, decision, retry)
                 .await;
+            let failed = result.is_err();
             // The Runtime write continues independently if the view is closed.
             this.update(cx, |this, cx| {
                 this.finish_triage_retry(decision, result, cx)
             })
             .ok();
+            if failed {
+                cx.update_window(window_handle, |_, window, cx| {
+                    super::retry_toast(
+                        window,
+                        cx,
+                        this.clone(),
+                        TRIAGE_ERROR,
+                        move |view, _, cx| {
+                            if view.state.selected == Some(decision) {
+                                view.retry_selected_triage(cx);
+                            }
+                        },
+                    );
+                })
+                .ok();
+            }
         }));
         cx.notify();
     }
@@ -106,7 +113,6 @@ impl DecisionsView {
         self.triage_retry_task = None;
         if let Err(error) = result {
             tracing::warn!(?error, "could not ask Hull again");
-            self.triage_error = Some(decision);
         }
         if self.state.selected == Some(decision) {
             self.reload_after_answer(cx);
