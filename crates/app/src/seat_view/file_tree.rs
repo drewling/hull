@@ -292,6 +292,7 @@ impl SeatView {
         let tree_width = self.file_panel_width(super::file_resize::FileDivider::Tree, window);
         let mut body = div()
             .id("project-file-tree")
+            .bg(theme.surface)
             .w(px(tree_width))
             .h_full()
             .flex_shrink_0()
