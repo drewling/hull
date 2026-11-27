@@ -2,7 +2,9 @@ use super::{
     RunProvisionalReceiver, RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks,
 };
 use hull_core::{Message, MessageId, ProjectId, Role, RunId, ViewError};
-use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution};
+use hull_runtime::{
+    DeliverSeatMessageInput, RuntimeError, RuntimeStoreErrorKind, SeatMessageExecution,
+};
 use tokio::sync::oneshot;
 
 type StartedSeatMessage =
@@ -278,9 +280,27 @@ impl super::RuntimeHostData {
             started,
             completion,
             tool_activity,
+            host_mcp_project.is_some(),
         )
         .await
     }
+}
+
+fn seat_message_admission_error(has_project_scope: bool, error: Option<RuntimeError>) -> String {
+    if has_project_scope && let Some(error) = error {
+        if matches!(
+            error,
+            RuntimeError::ProjectRootChanged | RuntimeError::InvalidProjectRoot
+        ) {
+            return "The selected project folder changed or is unavailable. Reopen the project before sending.".to_owned();
+        }
+        if error.is_project_archived()
+            || error.store_error_kind() == Some(RuntimeStoreErrorKind::ProjectNotFound)
+        {
+            return "The selected project is no longer available. Choose another project or select No project.".to_owned();
+        }
+    }
+    "Couldn't confirm the message. Check the transcript before sending again.".to_owned()
 }
 
 async fn receive_seat_message(
@@ -293,6 +313,7 @@ async fn receive_seat_message(
     mut started: oneshot::Receiver<StartedSeatMessage>,
     mut completion: oneshot::Receiver<SeatMessageCompletion>,
     tool_activity: Option<hull_runtime::ToolActivitySubscription>,
+    has_project_scope: bool,
 ) -> Result<SeatMessageResult, String> {
     let (project, task, owner, run) = expected;
     tokio::select! {
@@ -303,14 +324,15 @@ async fn receive_seat_message(
                 }))
             }
             Ok(Ok(_)) => Err("Hull stopped before the run could be observed.".to_owned()),
-            Ok(Err(_)) => Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned()),
+            Ok(Err(error)) => Err(seat_message_admission_error(has_project_scope, Some(error))),
             Err(_) => Err("Hull stopped before the run could be observed.".to_owned()),
         },
         result = &mut completion => {
             let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
             let (event, provisional) = match started.try_recv() {
                 Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => (event, provisional),
-                _ => return Err("Couldn't confirm the message. Check the transcript before sending again.".to_owned()),
+                Ok(Err(error)) => return Err(seat_message_admission_error(has_project_scope, Some(error))),
+                _ => return Err(seat_message_admission_error(has_project_scope, None)),
             };
             let (sender, completion) = oneshot::channel();
             drop(sender.send(result));
