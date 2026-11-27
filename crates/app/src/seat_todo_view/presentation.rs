@@ -17,6 +17,7 @@ pub(super) fn render_expanded_plan(
     let has_more_steps = max_scroll > px(0.) && view.plan_scroll.offset().y > -max_scroll;
     div()
         .w_full()
+        .min_h_0()
         .max_w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
         .mx_auto()
         .flex()
@@ -38,14 +39,23 @@ fn render_ready_plan(
     plan: &TodoPlanPages,
     cx: &mut Context<SeatTodoView>,
 ) -> gpui::AnyElement {
-    let continuation = render_plan_continuation(plan, cx);
+    let continuation = render_plan_continuation(plan, cx).map(|control| {
+        div()
+            .track_focus(&view.continuation_focus)
+            .tab_stop(false)
+            .child(control)
+    });
     div()
         .id("seat-todo-plan-scroll")
+        .relative()
+        .flex()
+        .flex_col()
+        .min_h_0()
         .max_h(px(super::TODO_PLAN_SCROLL_MAX_HEIGHT))
         .track_scroll(&view.plan_scroll)
         .focusable()
         .tab_stop(true)
-        .overflow_y_scrollbar()
+        .overflow_y_scroll()
         .on_scroll_wheel(cx.listener(|_this, _, window, cx| {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }))
@@ -78,6 +88,7 @@ fn render_ready_plan(
             cx,
         ))
         .children(continuation)
+        .vertical_scrollbar(&view.plan_scroll)
         .into_any_element()
 }
 
@@ -86,17 +97,6 @@ fn render_plan_continuation(
     cx: &mut Context<SeatTodoView>,
 ) -> Option<gpui::AnyElement> {
     let theme = cx.hull_theme();
-    if plan.loading_more {
-        return Some(
-            div()
-                .id("seat-todo-plan-loading-more")
-                .role(gpui::Role::Status)
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Loading more saved steps…")
-                .into_any_element(),
-        );
-    }
     if plan.continuation_error {
         return Some(
             h_flex()
@@ -128,14 +128,22 @@ fn render_plan_continuation(
     plan.next_cursor.as_ref()?;
     Some(
         Button::new("load-more-seat-todo-plan")
-            .label(format!(
-                "Load more steps ({} of {})",
-                plan.items.len(),
-                plan.total_items
-            ))
+            .label(if plan.loading_more {
+                "Loading more saved steps…".to_owned()
+            } else {
+                format!(
+                    "Load more steps ({} of {})",
+                    plan.items.len(),
+                    plan.total_items
+                )
+            })
             .small()
             .ghost()
-            .accessibility_label("Load more saved steps")
+            .accessibility_label(if plan.loading_more {
+                "Loading more saved steps…"
+            } else {
+                "Load more saved steps"
+            })
             .on_click(cx.listener(|this, _, window, cx| {
                 this.load_more(window, cx);
             }))
@@ -149,6 +157,7 @@ fn render_plan(
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let mut content = div()
+        .flex_none()
         .w_full()
         .pt(px(spacing::MD))
         .pb(px(spacing::SM))
