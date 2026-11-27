@@ -507,9 +507,8 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
         .await
         .unwrap();
 
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let first = title_runtime
-        .project_task_title_page_for_user(&context, project, task, None)
+        .project_task_title_page(project, task, None)
         .await
         .unwrap();
     assert_eq!(first.byte_offset, 0);
@@ -520,19 +519,31 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
         u64::try_from(first.title.len()).unwrap()
     );
     let second = title_runtime
-        .project_task_title_page_for_user(&context, project, task, Some(cursor))
+        .project_task_title_page(project, task, Some(cursor.clone()))
         .await
         .unwrap();
     assert!(!second.has_more);
     assert!(second.next_cursor.is_none());
     assert_eq!(format!("{}{}", first.title, second.title), expected);
 
-    let unrelated = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
+    let other_project = ProjectId::new();
+    let other_root = root.path().join("other");
+    std::fs::create_dir(&other_root).unwrap();
+    title_runtime
+        .create_project(other_project, "Other project".into(), other_root)
+        .await
+        .unwrap();
     assert!(matches!(
         title_runtime
-            .project_task_title_page_for_user(&unrelated, project, task, None)
+            .project_task_title_page(other_project, task, None)
             .await,
-        Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
+        Err(RuntimeError::Store(StoreError::ProjectNotFound))
+    ));
+    assert!(matches!(
+        title_runtime
+            .project_task_title_page(other_project, task, Some(cursor))
+            .await,
+        Err(RuntimeError::Store(StoreError::InvalidCursor))
     ));
     title_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
