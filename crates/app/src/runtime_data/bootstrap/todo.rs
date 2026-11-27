@@ -26,10 +26,11 @@ impl RuntimeHostData {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::{generate_saved_plan, scripted_host_runtime};
     use super::super::tests::block_on_without_tokio;
     use super::*;
-    use hull_core::{RunId, RunState, TaskId, TodoItem, TodoItemId, TodoPlanContent, TodoStatus};
-    use hull_runtime::{ReplaceSeatTodoPlanInput, Store};
+    use hull_core::{RunId, TodoItem, TodoItemId, TodoStatus};
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
     use std::{fs, path::PathBuf};
     use uuid::Uuid;
 
@@ -47,24 +48,7 @@ mod tests {
         setup_host.shutdown_and_join();
         drop(setup_host);
         let seat = SeatId::new();
-        let store = Store::open(root.join("hull.sqlite")).unwrap();
-        store
-            .create_seat(project, seat, "Builder", "implementer")
-            .unwrap();
-        let task = TaskId::new();
-        store
-            .create_task(project, task, "Finish the saved plan", seat)
-            .unwrap();
         let run = RunId::new();
-        store
-            .begin_run(&hull_runtime::NewRun {
-                id: run,
-                target: hull_core::RunTarget::Project { project, task },
-                seat,
-                route_id: "route".to_owned(),
-                model: "model".to_owned(),
-            })
-            .unwrap();
         let items = vec![
             TodoItem {
                 id: TodoItemId::new(),
@@ -79,22 +63,28 @@ mod tests {
                 blocked_reason: None,
             },
         ];
-        let saved = store
-            .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-                seat,
-                run,
-                attempt: hull_core::AttemptId::FIRST,
-                owner: seat,
-                expected_revision: 0,
-                content: TodoPlanContent {
-                    items: items.clone(),
-                },
-            })
-            .unwrap();
-        store
-            .finish_run(run, RunState::Completed, seat, None)
-            .unwrap();
-        drop(store);
+        let provider = ScriptedProvider::new(vec![
+            tool_calls_turn(&[(
+                "save-plan",
+                "todo",
+                serde_json::json!({"action": "replace", "expected_revision": 0, "items": items}),
+            )]),
+            text_turn("Plan saved"),
+        ]);
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        executor.block_on(async {
+            let runtime = scripted_host_runtime(&root, std::sync::Arc::new(provider)).await;
+            runtime.pin_project_roots().await.unwrap();
+            runtime
+                .create_seat(project, seat, "Builder".into(), "implementer".into())
+                .await
+                .unwrap();
+            generate_saved_plan(&runtime, project, seat, run).await;
+            runtime
+                .shutdown(hull_runtime::ShutdownMode::Drain)
+                .await
+                .unwrap();
+        });
 
         let mut host = crate::runtime_data::test_support::start_test_host(root.clone())
             .expect("runtime host restarts");
@@ -107,7 +97,7 @@ mod tests {
                 .expect("seat view reads the saved plan page through Runtime");
         assert_eq!(seat_page.project, Some(project));
         assert_eq!(seat_page.seat, seat);
-        assert_eq!(seat_page.revision, saved.revision);
+        assert_eq!(seat_page.revision, 1);
         assert_eq!(seat_page.offset, 0);
         assert_eq!(seat_page.total_items, items.len() as u64);
         assert!(seat_page.next_cursor.is_none());

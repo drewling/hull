@@ -1,9 +1,5 @@
 use super::*;
-use hull_core::{
-    AttemptId, ProjectId, RunId, RunState, SeatId, TaskId, TodoItem, TodoItemId, TodoPlanContent,
-    TodoStatus,
-};
-use hull_runtime::{NewRun, ReplaceSeatTodoPlanInput, Store};
+use hull_core::{ProjectId, RunId, SeatId, TodoItem, TodoItemId, TodoStatus};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -15,89 +11,69 @@ const BUILDER_NAME: &str =
     "Builder responsible for the complete narrow window work plan and review journey";
 
 fn seed_seat_plan(root: &std::path::Path, steps: &[TodoItemId]) -> (ProjectId, SeatId) {
-    let store = Store::open(root.join("hull.sqlite")).unwrap();
+    use crate::runtime_data::test_support::{generate_saved_plan, scripted_host_runtime};
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
+
+    let project_root = root.join("project");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let task = TaskId::new();
-    let run = RunId::new();
-    store.create_project(project, PROJECT_NAME, root).unwrap();
-    store
-        .create_seat(project, seat, BUILDER_NAME, "worker")
-        .unwrap();
-    let pod = hull_core::PodId::new();
-    store
-        .create_pod(hull_core::CreatePodInput {
-            project,
-            pod,
-            name: POD_NAME.into(),
-            actor: hull_core::Actor::User,
-        })
-        .unwrap();
-    store
-        .set_seat_pod(hull_core::SetSeatPodInput {
-            project,
-            seat,
-            pod: Some(pod),
-            actor: hull_core::Actor::User,
-        })
-        .unwrap();
-    for name in ["Reviewer", "Designer", "Researcher", "Lead"] {
-        store
-            .create_seat(project, SeatId::new(), name, "worker")
-            .unwrap();
-    }
-    store.create_task(project, task, "Test task", seat).unwrap();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
-            route_id: "fixture".into(),
-            model: "fixture".into(),
-        })
-        .unwrap();
-    store
-        .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
-            seat,
-            run,
-            attempt: AttemptId::FIRST,
-            owner: seat,
-            expected_revision: 0,
-            content: TodoPlanContent {
-                items: steps
-                    .iter()
-                    .enumerate()
-                    .map(|(index, id)| TodoItem {
-                        id: *id,
-                        title: format!("Saved step {}", index + 1),
-                        status: if index == 0 {
-                            TodoStatus::InProgress
-                        } else {
-                            TodoStatus::Pending
-                        },
-                        blocked_reason: None,
-                    })
-                    .collect(),
+    let lead = SeatId::new();
+    let mut seats = vec![
+        serde_json::json!({"id": seat, "name": BUILDER_NAME, "role": "worker", "instructions": "instructions.md"}),
+        serde_json::json!({"id": lead, "name": "Lead", "role": "worker", "instructions": "instructions.md"}),
+    ];
+    seats.extend(["Reviewer", "Designer", "Researcher"].map(|name| {
+        serde_json::json!({"id": SeatId::new(), "name": name, "role": "worker", "instructions": "instructions.md"})
+    }));
+    let definition = serde_json::json!({
+        "version": 1,
+        "project": {"id": project, "name": PROJECT_NAME},
+        "project_lead_seat_id": lead,
+        "seats": seats,
+        "pods": [{"id": hull_core::PodId::new(), "name": POD_NAME, "members": [seat]}],
+    });
+    std::fs::create_dir_all(project_root.join(".hull")).unwrap();
+    std::fs::write(project_root.join("instructions.md"), "Review this task.").unwrap();
+    std::fs::write(
+        project_root.join(".hull/project.json"),
+        definition.to_string(),
+    )
+    .unwrap();
+    let items: Vec<_> = steps
+        .iter()
+        .enumerate()
+        .map(|(index, id)| TodoItem {
+            id: *id,
+            title: format!("Saved step {}", index + 1),
+            status: if index == 0 {
+                TodoStatus::InProgress
+            } else {
+                TodoStatus::Pending
             },
+            blocked_reason: None,
         })
-        .unwrap();
-    for (role, text) in [
-        (hull_core::Role::User, "Review this task"),
-        (hull_core::Role::Assistant, "I will inspect the workspace."),
-        (hull_core::Role::User, "Then report back."),
-    ] {
-        let message = hull_core::Message::new(
-            hull_core::MessageId::new(),
-            role,
-            vec![hull_core::ContentBlock::Text { text: text.into() }],
-        );
-        store
-            .append_transcript(run, AttemptId::FIRST, &message)
+        .collect();
+    let provider = ScriptedProvider::new(vec![
+        tool_calls_turn(&[(
+            "save-plan",
+            "todo",
+            serde_json::json!({"action": "replace", "expected_revision": 0, "items": items}),
+        )]),
+        text_turn("I will inspect the workspace."),
+    ]);
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let runtime = scripted_host_runtime(root, std::sync::Arc::new(provider)).await;
+        runtime
+            .import_project_folder(project_root)
+            .await
+            .unwrap()
             .unwrap();
-    }
-    store
-        .finish_run(run, RunState::Completed, seat, None)
-        .unwrap();
+        generate_saved_plan(&runtime, project, seat, RunId::new()).await;
+        runtime
+            .shutdown(hull_runtime::ShutdownMode::Drain)
+            .await
+            .unwrap();
+    });
     (project, seat)
 }
 

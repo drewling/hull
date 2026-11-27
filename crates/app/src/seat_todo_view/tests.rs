@@ -1,6 +1,7 @@
 use super::*;
+use crate::runtime_data::test_support::generate_saved_plan;
 use hull_core::RunId;
-use hull_runtime::{Runtime, ShutdownMode};
+use hull_runtime::ShutdownMode;
 
 #[test]
 fn waiting_plan_copy_uses_one_plain_reason() {
@@ -268,7 +269,7 @@ async fn rapid_seat_switch_loads_the_final_seat_plan(test_cx: &mut gpui::TestApp
                 .create_seat(project, seat, name.into(), "worker".into())
                 .await
                 .unwrap();
-            generate_saved_plan(&runtime, project, seat).await;
+            generate_saved_plan(&runtime, project, seat, RunId::new()).await;
         }
     });
     let data = RuntimeProjectData::for_test(
@@ -352,7 +353,7 @@ async fn saved_seat_plan_refresh_shows_new_plan_data(test_cx: &mut gpui::TestApp
             .create_seat(project, target.seat, "Builder".into(), "implementer".into())
             .await
             .unwrap();
-        generate_saved_plan(&runtime, project, target.seat).await;
+        generate_saved_plan(&runtime, project, target.seat, RunId::new()).await;
     });
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
@@ -376,7 +377,12 @@ async fn saved_seat_plan_refresh_shows_new_plan_data(test_cx: &mut gpui::TestApp
         ));
     });
 
-    executor.block_on(generate_saved_plan(&runtime, project, target.seat));
+    executor.block_on(generate_saved_plan(
+        &runtime,
+        project,
+        target.seat,
+        RunId::new(),
+    ));
     window.update(|window, cx| {
         assert!(
             matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan)
@@ -393,57 +399,6 @@ async fn saved_seat_plan_refresh_shows_new_plan_data(test_cx: &mut gpui::TestApp
     });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
-        .unwrap();
-}
-
-async fn generate_saved_plan(
-    runtime: &Runtime,
-    project: hull_core::ProjectId,
-    seat: hull_core::SeatId,
-) {
-    use hull_core::{ContentBlock, CreateWorkInput, Message, MessageId, Role, Scope, TaskId};
-
-    let task = TaskId::new();
-    let scope = Scope::of_project(project);
-    runtime
-        .create_work(CreateWorkInput {
-            task,
-            scope,
-            title: "Saved plan".into(),
-            outcome: "Update plan".into(),
-            done_condition: "Plan persisted".into(),
-            owner: seat,
-        })
-        .await
-        .unwrap();
-    let messages = vec![Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Save the work plan".into(),
-        }],
-    )];
-    let artifact = runtime
-        .write_work_execution_input_artifact(project, task, messages.clone())
-        .await
-        .unwrap();
-    runtime
-        .set_work_execution_input(project, task, 0, artifact)
-        .await
-        .unwrap();
-    runtime
-        .generate(
-            seat,
-            hull_runtime::SeatMessageExecution {
-                run: RunId::new(),
-                work: Some((scope, task)),
-                route: hull_runtime::RouteId::from("host-wake-test"),
-                max_output_tokens: None,
-            },
-            messages,
-            None,
-        )
-        .await
         .unwrap();
 }
 
@@ -513,7 +468,8 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
             .await
             .unwrap();
     });
-    let save_plan = || executor.block_on(generate_saved_plan(&runtime, project, seat));
+    let save_plan =
+        || executor.block_on(generate_saved_plan(&runtime, project, seat, RunId::new()));
     save_plan();
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
