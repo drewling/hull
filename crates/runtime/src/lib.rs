@@ -227,16 +227,24 @@ impl DecisionReadContext {
     ///
     /// # Errors
     /// Returns [`RuntimeError::InvalidDecisionReadContext`] for an empty set.
-    pub fn for_local_user(mut authorized_projects: Vec<ProjectId>) -> Result<Self, RuntimeError> {
-        authorized_projects.sort_unstable();
-        authorized_projects.dedup();
-        if authorized_projects.is_empty() {
+    pub fn for_local_user(authorized_projects: Vec<ProjectId>) -> Result<Self, RuntimeError> {
+        Self::for_local_user_scope(authorized_projects, false)
+    }
+
+    /// Creates a read context for the authorized projects and, when selected, Hull.
+    ///
+    /// # Errors
+    /// Returns an error if neither projects nor Hull are authorized.
+    pub fn for_local_user_scope(
+        authorized_projects: Vec<ProjectId>,
+        include_host: bool,
+    ) -> Result<Self, RuntimeError> {
+        if authorized_projects.is_empty() && !include_host {
             return Err(RuntimeError::InvalidDecisionReadContext);
         }
-        Ok(Self {
-            authorized_projects,
-            include_host: false,
-        })
+        let mut context = Self::for_local_user_including_host(authorized_projects);
+        context.include_host = include_host;
+        Ok(context)
     }
 
     /// Creates a local-user context that also authorizes project-free Hull decisions.
