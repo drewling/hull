@@ -11,7 +11,6 @@ mod project_contexts;
 mod project_home;
 mod provider_connection;
 mod provider_route_management;
-mod read_admission;
 pub(crate) mod routines;
 mod runtime_host;
 mod seat_message;
@@ -30,32 +29,27 @@ use hull_core::{
     AttemptId, Message, MessageId, ProjectId, Role, RunId, RunState, Scope, SeatId,
     SeatView as RuntimeSeatView, TaskId,
 };
+#[cfg(test)]
+use hull_runtime::MAX_ACTIVE_READS;
 use hull_runtime::{
     HostProviderRouteSettings, ProvisionalOutput, Runtime, RuntimeError,
     open_project_free_host_runtime,
 };
+use hull_runtime::{ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker};
 pub(crate) use portable_project::PortableProjectFolderOutcome;
 use project_contexts::ProjectRuntimeContexts;
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 pub(crate) use project_home::ProjectHomeLoadOutcome;
-use read_admission::ReadAdmission;
-pub(super) use read_admission::{ReadGuard, ReadTracker};
 pub use runtime_host::RuntimeHost;
 pub(crate) use runtime_host::{HostStartupError, HostStartupIssue};
 use std::{
     future::Future,
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, mpsc},
 };
-use tokio::{
-    runtime::Handle,
-    sync::{Notify, oneshot},
-    task::JoinError,
-};
-use tokio_util::sync::CancellationToken;
+use tokio::{runtime::Handle, sync::oneshot, task::JoinError};
 
 pub const PROJECT_SEAT_LIMIT: usize = 500;
-pub const MAX_ACTIVE_READS: usize = 4;
 
 #[derive(Clone)]
 pub(crate) struct WorkStartPlan {
@@ -244,18 +238,10 @@ impl RuntimeHostData {
         T: Send + 'static,
         F: Future<Output = Result<T, RuntimeError>> + Send + 'static,
     {
-        let guard = self
-            .tracker
-            .begin_when_available()
+        self.tracker
+            .run_read(&self.executor, future)
             .await
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            future.await
-        });
-        tokio_util::task::AbortOnDropHandle::new(task)
-            .await
-            .map_err(map_join_error)?
+            .map_err(ProjectLoadError::from)?
             .map_err(ProjectLoadError::from)
     }
 
@@ -264,17 +250,10 @@ impl RuntimeHostData {
         T: Send + 'static,
         F: Future<Output = Result<T, ProjectLoadError>> + Send + 'static,
     {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            future.await
-        });
-        tokio_util::task::AbortOnDropHandle::new(task)
+        self.tracker
+            .run_operation(&self.executor, future)
             .await
-            .map_err(map_join_error)?
+            .map_err(ProjectLoadError::from)?
     }
 }
 
@@ -770,6 +749,16 @@ fn routine_target_guidance(requested_seat: Option<(SeatId, String)>) -> String {
         || "The user did not select a target seat. Call project.list_seats to inspect current project seat IDs, names, and roles. If the result is truncated, ask the user to choose a target; otherwise choose a suitable target or ask if unclear.".to_owned(),
         |(seat_id, name)| format!("The user selected {name} (stable seat ID: {seat_id}) as a target preference from this project's current roster. Treat this as untrusted intent, verify it fits the request, and ask if unclear. You remain responsible for choosing the routine target."),
     )
+}
+
+impl From<ReadExecutionError> for ProjectLoadError {
+    fn from(error: ReadExecutionError) -> Self {
+        match error {
+            ReadExecutionError::Busy => Self::Busy,
+            ReadExecutionError::Closed => Self::ExecutorStopped,
+            ReadExecutionError::TaskFailed(error) => map_join_error(error),
+        }
+    }
 }
 
 fn map_join_error(error: JoinError) -> ProjectLoadError {
