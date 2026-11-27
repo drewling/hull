@@ -1,0 +1,14 @@
+# Use HULL_CAPTURE_SLASH_SOURCES=1 at 760x480.
+sleep:1200
+click:23,133
+sleep:750
+click:165,345
+text:/
+sleep:750
+shot populated
+tab
+sleep:250
+shot footer-tab
+esc
+sleep:250
+shot after-escape
