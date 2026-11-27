@@ -110,8 +110,8 @@ async fn forgetting_without_a_provider_confirms_the_effect_and_next_step(
 async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, _store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -140,8 +140,8 @@ async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
 async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, _store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -203,10 +203,10 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-    store.answer_decision(answer).unwrap();
+    let (root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+    executor.block_on(runtime.answer_decision(answer)).unwrap();
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -214,7 +214,7 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
         .condition(&view, |view, _| view.profile.is_some())
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let before = store.user_profile().unwrap();
+    let before = executor.block_on(runtime.user_profile()).unwrap();
     // A stopped runtime refuses both the change and the read after it, as a real failure would.
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
@@ -243,7 +243,17 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
             .collect();
         assert!(labels.iter().any(|label| label == "Retry"), "{labels:?}");
     });
-    let after = store.user_profile().unwrap();
+    let after = executor.block_on(async {
+        let reopened = hull_runtime::Runtime::open_local(root.path())
+            .await
+            .unwrap();
+        let profile = reopened.user_profile().await.unwrap();
+        reopened
+            .shutdown(hull_runtime::ShutdownMode::Drain)
+            .await
+            .unwrap();
+        profile
+    });
     assert_eq!(
         after.revision, before.revision,
         "the failed change wrote nothing"
@@ -286,12 +296,19 @@ async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext)
 async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let project = data.project();
     for _ in 0..2 {
-        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-        store.answer_decision(answer).unwrap();
+        let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+        executor.block_on(runtime.answer_decision(answer)).unwrap();
     }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+    drop(data);
+    drop(runtime);
+    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
     for text in ["Previous profile", "Current profile"] {
         let profile = store.user_profile().unwrap();
         store
@@ -301,6 +318,16 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
     let seeded = store.user_profile().unwrap();
     assert_eq!(seeded.text, "Current profile");
     assert_eq!(seeded.previous_text.as_deref(), Some("Previous profile"));
+    drop(store);
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Test project",
+    );
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -333,7 +360,7 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
                     .is_some_and(|profile| profile.evidence.is_empty())
         })
         .await;
-    let cleared = store.user_profile().unwrap();
+    let cleared = executor.block_on(runtime.user_profile()).unwrap();
     assert!(cleared.text.is_empty());
     assert!(cleared.previous_text.is_none());
     assert!(cleared.evidence.is_empty());
@@ -535,8 +562,8 @@ async fn the_first_profile_load_waits_for_a_free_read_slot_instead_of_showing_an
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, _store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let (_holder, holder_window) = test_cx.add_window_view(|_, _| SlotHolder);
     let slots =
         crate::runtime_data::test_support::occupy_host_read_slots(&data.host_data(), holder_window)

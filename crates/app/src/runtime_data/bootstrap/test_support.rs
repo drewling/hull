@@ -318,6 +318,32 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
     super::tests::block_on_without_tokio(setup).unwrap()
 }
 
+pub(crate) fn local_project_fixture() -> (
+    tempfile::TempDir,
+    Runtime,
+    tokio::runtime::Runtime,
+    RuntimeProjectData,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let project = ProjectId::new();
+    let runtime = executor.block_on(async {
+        let runtime = Runtime::open_local(root.path()).await.unwrap();
+        runtime
+            .create_project(project, "Test project".into(), root.path().to_owned())
+            .await
+            .unwrap();
+        runtime
+    });
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Test project",
+    );
+    (root, runtime, executor, data)
+}
+
 pub(crate) fn decision_runtime_fixture() -> (
     tempfile::TempDir,
     Store,

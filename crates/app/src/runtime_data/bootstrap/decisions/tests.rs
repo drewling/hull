@@ -3,6 +3,43 @@ use super::super::{MAX_ACTIVE_READS, ReadAdmission};
 use super::*;
 use hull_runtime::{AnswerDecisionInput, Store};
 
+#[test]
+fn answer_errors_only_release_command_on_definitive_rejection() {
+    use super::super::test_support::{ask_routed_question, routed_question_runtime_fixture};
+    use hull_core::{DecisionId, DecisionOptionId};
+    use hull_runtime::RuntimeError;
+
+    let (_root, runtime, executor, data) = routed_question_runtime_fixture();
+    let answer = ask_routed_question(&data);
+    let mut unavailable = answer.clone();
+    unavailable.answer.decision = DecisionId::new();
+    assert!(matches!(
+        executor.block_on(data.answer_decision(unavailable)),
+        Err(AnswerSubmissionError::Rejected(
+            AnswerRejection::QuestionUnavailable
+        ))
+    ));
+
+    let mut invalid = answer;
+    invalid.answer.selected_option = DecisionOptionId::new();
+    assert!(matches!(
+        executor.block_on(data.answer_decision(invalid)),
+        Err(AnswerSubmissionError::Rejected(
+            AnswerRejection::InvalidAnswer
+        ))
+    ));
+
+    for error in [RuntimeError::ShuttingDown, RuntimeError::StoreWorkerFailed] {
+        assert!(matches!(
+            AnswerSubmissionError::from(error),
+            AnswerSubmissionError::RetrySameCommand(ProjectLoadError::Runtime(_))
+        ));
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 pub(crate) fn create_routed_question(
     data: &RuntimeProjectData,
     store: &Store,
@@ -149,12 +186,19 @@ fn handling_count_is_exact_beyond_the_first_bounded_page() {
     use hull_core::{Actor, CommandId, Scope, SeatId};
     use hull_runtime::CreateDecisionInput;
 
-    let (_root, store, runtime, executor, data) =
-        super::super::test_support::decision_runtime_fixture();
-    let project = data.project();
+    let root = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
+    store
+        .create_project(
+            project,
+            "Handling Inbox",
+            &root.path().canonicalize().unwrap(),
+        )
+        .unwrap();
     let seat = SeatId::new();
-    executor
-        .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
+    store
+        .create_seat(project, seat, "Worker", "worker")
         .unwrap();
     for _ in 0..101 {
         let (mut snapshot, _) = crate::decisions::test_support::fixture();
@@ -169,6 +213,20 @@ fn handling_count_is_exact_beyond_the_first_bounded_page() {
             })
             .unwrap();
     }
+    drop(store);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Handling Inbox",
+    );
     let (count, first) =
         block_on_without_tokio(data.load_handling_inbox(vec![project], 0)).unwrap();
     assert_eq!(count, 101);

@@ -84,7 +84,8 @@ async fn reopen(fixture: &RoutineProofFixture) -> Runtime {
         fixture.project,
         fixture.route.clone(),
         fixture.provider.clone(),
-    );
+    )
+    .await;
     runtime
         .set_initial_host_provider_route_settings(route_settings(fixture.route.clone()))
         .unwrap();

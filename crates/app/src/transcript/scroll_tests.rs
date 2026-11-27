@@ -146,6 +146,33 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
     });
 }
 
+fn seeded_turn_host(
+    many_turns: bool,
+) -> (
+    tempfile::TempDir,
+    tokio::runtime::Runtime,
+    crate::runtime_data::RuntimeHostData,
+    SeatId,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let seat = store.hull_seat_id();
+    seed_turn_run(&store, seat);
+    if many_turns {
+        seed_many_turns(&store, seat);
+    }
+    drop(store);
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    let host = crate::runtime_data::test_support::host_without_projects(
+        runtime,
+        executor.handle().clone(),
+    );
+    (root, executor, host, seat)
+}
+
 fn seed_turn_run(store: &Store, seat: SeatId) {
     use hull_core::{AttemptId, RunTarget};
     use hull_runtime::NewRun;
@@ -192,16 +219,13 @@ async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
         crate::theme::init_test_app(cx);
         cx.bind_keys(super::navigator_bindings());
     });
-    let (_root, store, runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let seat = runtime.hull_seat_id();
-    seed_turn_run(&store, seat);
+    let (_root, _executor, host, seat) = seeded_turn_host(false);
     let target = SeatViewTarget {
         project: None,
         seat,
     };
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -254,16 +278,13 @@ async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
         crate::theme::init_test_app(cx);
         cx.bind_keys(super::navigator_bindings());
     });
-    let (_root, store, runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let seat = runtime.hull_seat_id();
-    seed_turn_run(&store, seat);
+    let (_root, _executor, host, seat) = seeded_turn_host(false);
     let target = SeatViewTarget {
         project: None,
         seat,
     };
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -318,16 +339,13 @@ async fn reduced_motion_follow_latest_reaches_tail_without_animation(
         crate::theme::init_test_app(cx);
         cx.set_reduce_motion(true);
     });
-    let (_root, store, runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let seat = runtime.hull_seat_id();
-    seed_turn_run(&store, seat);
+    let (_root, _executor, host, seat) = seeded_turn_host(false);
     let target = SeatViewTarget {
         project: None,
         seat,
     };
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -523,14 +541,10 @@ async fn navigator_count_excludes_unloaded_transcript_pages(test_cx: &mut gpui::
         crate::theme::init_test_app(cx);
         cx.bind_keys(super::navigator_bindings());
     });
-    let (_root, store, runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let seat = runtime.hull_seat_id();
-    seed_turn_run(&store, seat);
-    seed_many_turns(&store, seat);
+    let (_root, _executor, host, seat) = seeded_turn_host(true);
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         TranscriptView::new(
-            data.host_data(),
+            host,
             SeatViewTarget {
                 project: None,
                 seat,
