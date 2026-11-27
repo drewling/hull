@@ -163,14 +163,8 @@ pub enum StoreError {
     SeatNotFound,
     #[error("{}", .0.message())]
     ProjectLead(ProjectLeadErrorKind),
-    #[error("pod does not belong to the requested project")]
-    PodNotFound,
-    #[error("pod name already exists in the project")]
-    PodNameAlreadyExists,
-    #[error(
-        "pod name must be non-empty, contain no control characters, and be at most 128 characters"
-    )]
-    InvalidPodName,
+    #[error("{}", .0.message())]
+    Pod(PodErrorKind),
     #[error("{}", .0.message())]
     WorkParentNotFound(WorkParentKind),
     #[error("task does not contain active work")]
@@ -307,6 +301,25 @@ impl WorkParentKind {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PodErrorKind {
+    NotFound,
+    InvalidName,
+    NameAlreadyExists,
+}
+
+impl PodErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::NotFound => "pod does not belong to the requested project",
+            Self::InvalidName => {
+                "pod name must be non-empty, contain no control characters, and be at most 128 characters"
+            }
+            Self::NameAlreadyExists => "pod name already exists in the project",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TodoErrorKind {
     InvalidPlan,
     NotAuthorized,
@@ -386,6 +399,7 @@ impl StoreError {
             (Self::WorkParentNotFound(actual), Self::WorkParentNotFound(expected)) => {
                 actual == expected
             }
+            (Self::Pod(actual), Self::Pod(expected)) => actual == expected,
             (Self::Todo(actual), Self::Todo(expected)) => actual == expected,
             (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
                 actual == expected
