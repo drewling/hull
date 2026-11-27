@@ -19,7 +19,7 @@ impl Store {
         correction: &UserCorrection,
     ) -> Result<UserCorrectionOutcome, StoreError> {
         if correction.text.trim().is_empty() {
-            return Err(StoreError::InvalidTransition);
+            return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
         }
         if correction.text.len() > USER_PROFILE_MAX_BYTES {
             return Ok(UserCorrectionOutcome::InsufficientSpace);
@@ -80,10 +80,10 @@ fn correction_evidence(
             && answer.actor == Actor::System
             && matches!(answer.origin, AnswerOrigin::Automatic { .. })
     }) else {
-        return Err(StoreError::InvalidTransition);
+        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     };
     if request.id != correction.decision || request.state != DecisionState::Answered {
-        return Err(StoreError::InvalidTransition);
+        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     let option = request
         .response_options

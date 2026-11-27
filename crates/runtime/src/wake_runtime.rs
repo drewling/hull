@@ -193,7 +193,9 @@ fn chat_generation_input(
     let context = input
         .wake
         .continuation_context
-        .ok_or(RuntimeError::from(StoreError::WakeNotEligible))?;
+        .ok_or(RuntimeError::from(StoreError::Run(
+            hull_store::RunErrorKind::WakeNotEligible,
+        )))?;
     let mut messages = Vec::new();
     apply_continuation_context(&mut messages, &context);
     let target = if work.is_some() {
@@ -211,7 +213,9 @@ fn chat_generation_input(
         hull_core::WakeTarget::Host { seat, .. }
         | hull_core::WakeTarget::ProjectChat { seat, .. } => seat,
         hull_core::WakeTarget::Project { .. } => {
-            return Err(RuntimeError::from(StoreError::WakeNotEligible));
+            return Err(RuntimeError::from(StoreError::Run(
+                hull_store::RunErrorKind::WakeNotEligible,
+            )));
         }
     };
     Ok(crate::generation_payload::GenerateInnerInput {
@@ -367,7 +371,9 @@ impl Runtime {
             .values()
             .any(|active| active.project == Some(project) && active.owner == seat)
         {
-            return Err(RuntimeError::from(StoreError::OwnerBusy));
+            return Err(RuntimeError::from(StoreError::Run(
+                hull_store::RunErrorKind::OwnerBusy,
+            )));
         }
         let wake_id = input.wake.id;
         if input.project != Some(project) || input.wake.state != WakeState::Pending {
@@ -633,7 +639,9 @@ impl Runtime {
             .values()
             .any(|active| active.project == project && active.owner == seat)
         {
-            return Err(RuntimeError::from(StoreError::OwnerBusy));
+            return Err(RuntimeError::from(StoreError::Run(
+                hull_store::RunErrorKind::OwnerBusy,
+            )));
         }
         Ok(None)
     }
@@ -701,7 +709,9 @@ impl Runtime {
             seat,
         } = input.wake.target
         else {
-            return Err(RuntimeError::from(StoreError::WakeNotEligible));
+            return Err(RuntimeError::from(StoreError::Run(
+                hull_store::RunErrorKind::WakeNotEligible,
+            )));
         };
         let wake = input.wake.id;
         let unavailable = |reason| WakeDispatchOutcome::Unavailable { wake, reason };

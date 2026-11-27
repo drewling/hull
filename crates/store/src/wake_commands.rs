@@ -7,7 +7,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::WakeNotEligible`] for a missing/terminal wake,
+    /// Returns [`StoreError::Run(crate::RunErrorKind::WakeNotEligible)`] for a missing/terminal wake,
     /// [`StoreError::RevisionConflict`] for a stale retry revision, or a database error.
     #[expect(
         clippy::too_many_arguments,
@@ -32,13 +32,13 @@ impl Store {
                 )
                 .optional()?;
             let Some((wake_project, target_seat, stored_revision, state, stop_reason)) = row else {
-                return Err(StoreError::WakeNotEligible);
+                return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             };
             if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
                 return Err(StoreError::ProjectNotFound);
             }
             if state != "pending" || stop_reason.is_some() {
-                return Err(StoreError::WakeNotEligible);
+                return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             }
             if parse_id::<SeatId>(&target_seat)? != seat {
                 return Err(StoreError::WrongOwner);
@@ -71,7 +71,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::RevisionConflict`] for a stale wake revision,
-    /// [`StoreError::WakeNotEligible`] for a missing or non-pending wake, or a database/record error.
+    /// [`StoreError::Run(crate::RunErrorKind::WakeNotEligible)`] for a missing or non-pending wake, or a database/record error.
     #[expect(
         clippy::too_many_arguments,
         reason = "Stopping atomically validates wake ownership and revision while preserving its history."
@@ -85,7 +85,7 @@ impl Store {
         reason: WakeStopReason,
     ) -> Result<(), StoreError> {
         if reason == WakeStopReason::SourceInterrupted {
-            return Err(StoreError::WakeNotEligible);
+            return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -97,7 +97,7 @@ impl Store {
                 )
                 .optional()?;
             let Some((wake_project, target_seat, stored_revision, state, stop_reason)) = row else {
-                return Err(StoreError::WakeNotEligible);
+                return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             };
             if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
                 return Err(StoreError::ProjectNotFound);
@@ -112,7 +112,7 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             if state != "pending" || stop_reason.is_some() {
-                return Err(StoreError::WakeNotEligible);
+                return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             }
             let next_revision = expected_revision
                 .checked_add(1)
@@ -142,9 +142,13 @@ impl Store {
                 seat,
             } => (Some(project), source_run, seat),
             hull_core::WakeTarget::Host { source_run, seat } => (None, source_run, seat),
-            hull_core::WakeTarget::Project { .. } => return Err(StoreError::WakeNotEligible),
+            hull_core::WakeTarget::Project { .. } => {
+                return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
+            }
         };
-        let decision = wake.decision.ok_or(StoreError::WakeNotEligible)?;
+        let decision = wake
+            .decision
+            .ok_or(StoreError::Run(crate::RunErrorKind::WakeNotEligible))?;
         let revision = i64::try_from(wake.revision).map_err(|source| {
             StoreError::caused(
                 StoreError::Persistence(crate::PersistenceError::MalformedRecord),
@@ -163,7 +167,7 @@ impl Store {
                 params![wake.id.to_string(), project.map(|id| id.to_string()), seat.to_string(), source_run.to_string(), decision.to_string(), revision],
             )?;
             if changed != 1 {
-                return Err(StoreError::WakeNotEligible);
+                return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             }
             transaction.commit()?;
             Ok(())

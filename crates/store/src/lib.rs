@@ -156,13 +156,7 @@ pub enum StoreError {
     #[error("project is archived")]
     ProjectArchived,
     #[error("{}", .0.message())]
-    InvalidSeatInput(SeatInputKind),
-    #[error("seat does not belong to the requested project")]
-    SeatNotFound,
-    #[error("{}", .0.message())]
-    ProjectLead(ProjectLeadErrorKind),
-    #[error("{}", .0.message())]
-    Pod(PodErrorKind),
+    Team(TeamErrorKind),
     #[error("{}", .0.message())]
     WorkParentNotFound(WorkParentKind),
     #[error("task does not contain active work")]
@@ -193,8 +187,6 @@ pub enum StoreError {
     TaskNotActive,
     #[error("task owner does not match the command")]
     WrongOwner,
-    #[error("seat already has an active owner")]
-    OwnerBusy,
     #[error("snapshot or event query exceeded the configured limit")]
     LimitExceeded,
     #[error("{context}")]
@@ -203,12 +195,8 @@ pub enum StoreError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync + 'static>,
     },
-    #[error("run does not exist")]
-    RunNotFound,
-    #[error("run or attempt is not in a state that permits this operation")]
-    InvalidTransition,
-    #[error("wake intent does not exist or is not eligible")]
-    WakeNotEligible,
+    #[error("{}", .0.message())]
+    Run(RunErrorKind),
     #[error("stored revision does not match the caller's expected revision")]
     RevisionConflict,
     #[error("{}", .0.message())]
@@ -262,6 +250,27 @@ impl std::error::Error for StoreOpenError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RunErrorKind {
+    NotFound,
+    InvalidTransition,
+    WakeNotEligible,
+    OwnerBusy,
+}
+
+impl RunErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::NotFound => "run does not exist",
+            Self::InvalidTransition => {
+                "run or attempt is not in a state that permits this operation"
+            }
+            Self::WakeNotEligible => "wake intent does not exist or is not eligible",
+            Self::OwnerBusy => "seat already has an active owner",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DecisionErrorKind {
     InvalidState,
     NotFound,
@@ -297,6 +306,25 @@ impl AwayBriefingErrorKind {
             Self::ScopeChanged => {
                 "Away briefing authorization scope changed; restart from the first page"
             }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TeamErrorKind {
+    InvalidSeatInput(SeatInputKind),
+    SeatNotFound,
+    ProjectLead(ProjectLeadErrorKind),
+    Pod(PodErrorKind),
+}
+
+impl TeamErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidSeatInput(kind) => kind.message(),
+            Self::SeatNotFound => "seat does not belong to the requested project",
+            Self::ProjectLead(kind) => kind.message(),
+            Self::Pod(kind) => kind.message(),
         }
     }
 }
@@ -468,21 +496,18 @@ impl StoreError {
                 std::mem::discriminant(actual) == std::mem::discriminant(expected)
             }
             (Self::AwayBriefing(actual), Self::AwayBriefing(expected)) => actual == expected,
-            (Self::ProjectLead(actual), Self::ProjectLead(expected)) => actual == expected,
+            (Self::Team(actual), Self::Team(expected)) => actual == expected,
             (Self::WorkParentNotFound(actual), Self::WorkParentNotFound(expected)) => {
                 actual == expected
             }
-            (Self::Pod(actual), Self::Pod(expected)) => actual == expected,
             (Self::Todo(actual), Self::Todo(expected)) => actual == expected,
             (Self::Decision(actual), Self::Decision(expected)) => actual == expected,
             (Self::Routine(actual), Self::Routine(expected)) => actual == expected,
+            (Self::Run(actual), Self::Run(expected)) => actual == expected,
             (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
                 actual == expected
             }
             (Self::InvalidWorkInput(actual), Self::InvalidWorkInput(expected)) => {
-                actual == expected
-            }
-            (Self::InvalidSeatInput(actual), Self::InvalidSeatInput(expected)) => {
                 actual == expected
             }
             (Self::Open(actual), Self::Open(expected)) => {

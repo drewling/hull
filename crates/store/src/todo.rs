@@ -170,13 +170,15 @@ fn load_run_target_plan(
          WHERE s.id=?1 AND (s.project_id IS NULL OR p.archived_at IS NULL AND p.id IS NOT NULL)",
     )?;
     let mut rows = statement.query([seat.to_string()])?;
-    let row = rows.next()?.ok_or(StoreError::SeatNotFound)?;
+    let row = rows
+        .next()?
+        .ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))?;
     let saved_project: Option<String> = row.get(2)?;
     let project: Option<ProjectId> = saved_project.as_deref().map(crate::parse_id).transpose()?;
     validate_cursor_scope(cursor, project, seat)?;
     // Match the ordinary plan lookup, which binds the canonical project ID.
     if saved_project != project.map(|id| id.to_string()) {
-        return Err(StoreError::SeatNotFound);
+        return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
     }
     decode_plan(row, project, seat)
 }
@@ -261,7 +263,12 @@ fn load_plan(
         "SELECT todo_revision,todo_items_json FROM seats WHERE project_id IS ?1 AND id=?2",
     )?;
     let mut rows = statement.query(params![project.map(|id| id.to_string()), seat.to_string()])?;
-    decode_plan(rows.next()?.ok_or(StoreError::SeatNotFound)?, project, seat)
+    decode_plan(
+        rows.next()?
+            .ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))?,
+        project,
+        seat,
+    )
 }
 
 fn decode_plan(

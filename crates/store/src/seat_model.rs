@@ -146,7 +146,7 @@ fn load_selection(
         )
         .optional()?;
     let Some((current, pending, revision, outcome)) = row else {
-        return Err(StoreError::SeatNotFound);
+        return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
     };
     let current: Option<SeatModelRoute> = current
         .map(|json| serde_json::from_str(&json))
@@ -239,7 +239,11 @@ pub(super) fn validate_and_apply_admission(
 fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
     SeatModelRoute::new(route.route_id.clone())
         .map(|_| ())
-        .map_err(|_| StoreError::InvalidSeatInput(crate::SeatInputKind::ModelRoute))
+        .map_err(|_| {
+            StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+                crate::SeatInputKind::ModelRoute,
+            ))
+        })
 }
 
 pub(super) fn seat_has_active_work(

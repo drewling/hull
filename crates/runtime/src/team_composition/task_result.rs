@@ -149,8 +149,8 @@ async fn read_task_result_page(
         Err(RuntimeError::Store(RuntimeStoreFailure(
             StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized)
             | StoreError::WrongOwner
-            | StoreError::RunNotFound
-            | StoreError::InvalidTransition,
+            | StoreError::Run(hull_store::RunErrorKind::NotFound)
+            | StoreError::Run(hull_store::RunErrorKind::InvalidTransition),
         ))) => {
             return ToolOutcome::Error {
                 code: "not_authorized".into(),

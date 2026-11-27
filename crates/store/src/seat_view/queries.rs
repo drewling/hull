@@ -94,7 +94,7 @@ impl Store {
                 )
                 .optional()?;
             let Some((run_project, seat)) = membership else {
-                return Err(StoreError::RunNotFound);
+                return Err(StoreError::Run(crate::RunErrorKind::NotFound));
             };
             if run_project
                 .as_deref()

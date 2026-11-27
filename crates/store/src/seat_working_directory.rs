@@ -67,7 +67,7 @@ impl Store {
                 ],
             )?;
             if changed != 1 {
-                return Err(StoreError::SeatNotFound);
+                return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
             }
             let working_directory = SeatWorkingDirectory {
                 project: input.project,
@@ -93,7 +93,7 @@ fn load_working_directory(
         )
         .optional()?;
     let Some(path) = row else {
-        return Err(StoreError::SeatNotFound);
+        return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
     };
     let path = path
         .map(ProjectRelativePath::new)

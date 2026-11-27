@@ -34,7 +34,10 @@ fn admission_preserves_a_preexisting_task_when_its_seat_is_unavailable() {
         route_id: "route".into(),
         model: "model".into(),
     });
-    assert!(matches!(result, Err(StoreError::SeatNotFound)));
+    assert!(matches!(
+        result,
+        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
+    ));
     assert_eq!(store.project_work_page(project, None, 10).unwrap(), before);
     drop(store);
     assert_eq!(

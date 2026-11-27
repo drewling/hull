@@ -95,7 +95,7 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
             fixture.target,
             (RunId::new(), AttemptId::FIRST, fixture.owner)
         ),
-        Err(StoreError::RunNotFound)
+        Err(StoreError::Run(crate::RunErrorKind::NotFound))
     ));
     assert!(matches!(
         validate(ProjectId::new(), fixture.caller()),
@@ -124,7 +124,7 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
         .unwrap();
     assert!(matches!(
         validate(fixture.target, fixture.caller()),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
 }
 
@@ -197,7 +197,7 @@ fn active_work_requires_a_live_source_owner_and_active_target() {
         fixture
             .store
             .active_project_work_page(fixture.target, None, 1, fixture.caller()),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
 }
 
@@ -281,7 +281,7 @@ fn active_work_rejects_source_seat_that_left_its_run_project() {
         fixture
             .store
             .active_project_work_page(fixture.target, None, 1, fixture.caller()),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
 }
 
@@ -381,7 +381,7 @@ fn target_validation_observes_source_and_project_in_one_snapshot() {
         fixture
             .store
             .validate_project_target_for_run_owner(fixture.target, fixture.caller()),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
 }
 
@@ -406,6 +406,6 @@ fn active_work_authority_and_target_visibility_share_one_snapshot() {
         fixture
             .store
             .active_project_work_page(fixture.target, None, 1, fixture.caller()),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
 }

@@ -59,7 +59,7 @@ fn validate_declaration(
 ) -> Result<(), StoreError> {
     let (completed, cancelled) = validate_active_declaration(transaction, declaration, project)?;
     if completed || cancelled {
-        return Err(StoreError::InvalidTransition);
+        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     crate::work_validation::persist_work_evidence(
         transaction,

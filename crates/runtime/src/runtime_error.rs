@@ -76,17 +76,25 @@ impl RuntimeStoreFailure {
     #[must_use]
     pub fn direct_kind(&self) -> RuntimeStoreErrorKind {
         match self.0 {
-            StoreError::OwnerBusy => RuntimeStoreErrorKind::OwnerBusy,
-            StoreError::WakeNotEligible => RuntimeStoreErrorKind::WakeNotEligible,
+            StoreError::Run(hull_store::RunErrorKind::OwnerBusy) => {
+                RuntimeStoreErrorKind::OwnerBusy
+            }
+            StoreError::Run(hull_store::RunErrorKind::WakeNotEligible) => {
+                RuntimeStoreErrorKind::WakeNotEligible
+            }
             StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
             StoreError::CoordinatorAlreadyRunning => RuntimeStoreErrorKind::CoordinatorBusy,
             StoreError::ProjectNotFound => RuntimeStoreErrorKind::ProjectNotFound,
-            StoreError::SeatNotFound => RuntimeStoreErrorKind::SeatNotFound,
+            StoreError::Team(hull_store::TeamErrorKind::SeatNotFound) => {
+                RuntimeStoreErrorKind::SeatNotFound
+            }
             StoreError::WorkNotFound => RuntimeStoreErrorKind::WorkNotFound,
             StoreError::InvalidCursor => RuntimeStoreErrorKind::InvalidContinuationCursor,
             StoreError::RevisionConflict => RuntimeStoreErrorKind::RevisionConflict,
             StoreError::ProjectArchived => RuntimeStoreErrorKind::ProjectArchived,
-            StoreError::InvalidTransition => RuntimeStoreErrorKind::InvalidTransition,
+            StoreError::Run(hull_store::RunErrorKind::InvalidTransition) => {
+                RuntimeStoreErrorKind::InvalidTransition
+            }
             StoreError::LimitExceeded => RuntimeStoreErrorKind::LimitExceeded,
             StoreError::WorkNotAuthorized => RuntimeStoreErrorKind::WorkNotAuthorized,
             StoreError::WorkEvidenceMismatch => RuntimeStoreErrorKind::WorkEvidenceMismatch,
