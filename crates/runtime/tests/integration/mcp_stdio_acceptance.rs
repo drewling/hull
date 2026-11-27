@@ -541,14 +541,14 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     .unwrap();
 
     let project = ProjectId::new();
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         Vec::new(),
         Vec::new(),
         Vec::new(),
         Some(shell_environment(root.path()).await),
     )
+    .await
     .unwrap();
     runtime
         .create_project(
