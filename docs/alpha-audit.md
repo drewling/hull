@@ -22,13 +22,33 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 ## 3. Remaining work
 
 - **P2-15 · Review:** Hide `Store` and `StoreError` from the Runtime public API: make `Runtime::new`/`new_with_tools` crate-private, remove the `lib.rs` re-export and the public `From<StoreError>`. Callers already moved (#4672–#4801); #4802 removes the last App history fixture. Done: no crate outside `hull-runtime` names `hull_runtime::Store` or `StoreError`, CI green.
-- **P5-01 · Cleanup:** Finish the shared token vocabulary: land #4804 (screen-specific theme values private to their screens, aliases removed; `theme.rs` 622→457 lines, 202→56 public items). Done: `theme.rs` exposes only shared type, spacing, control, treatment, palette and accessibility roles; no view defines a one-off size or colour that duplicates a shared token.
 - **P5-02 · Cleanup:** Composer Dictate control is a circle: ready Dictate (`562640737708`, 28×28 R14) uses the shared circular control in `crates/app/src/voice_controls.rs:209–216` (now R6). Keep the mic, missing-model Settings path, hold-to-talk and opaque fallback. Done: idle Dictate is circular with the same keyboard and pointer actions; only recording is red.
 - **P5-03 · Cleanup:** Composer dropdowns share one geometry: the Effort menu (`90194376617`, R14, 28 pt rows) and other composer menus use the shared menu shell and rows instead of the pinned toolkit `PopupMenu` defaults (`composer_pill/effort.rs:61–72`, 26 pt rows), keeping focus, checked state and route-scoped behavior. If the toolkit has no supported row/radius seam, move Effort onto the shared Hull menu shell used by the model menu. Done: Effort and model menus render with the same shell and row geometry.
 - **P5-04 · Store:** Monthly routines: add a Monthly recurrence to `crates/core/src/workflows/routine.rs:29` and the Store scheduler (due advancement, catch-up once, DST rules from DECISIONS), matching FigCraft `90194314700`. Done: a monthly routine persists, fires on its day while Hull runs and catches up once on launch.
 - **P5-05 · FigCraft:** Routine editor scheduling follows FigCraft (`90194313324` choices, `90194317765` date picker, `94489280513` short window): replace the Daily/Weekdays toggle in `routines_view/presentation/editor.rs:250–331` with shared frequency and date controls for one-off date, daily, weekdays, weekly and monthly (after P5-04). Done: each choice creates and edits a routine that runs; one-off dates are editable; the date picker stays reachable in a short window; the old toggle is deleted.
 - **P5-06 · App:** Startup failure uses the shared durable error toast (`85899347185` / `85899347447`, message `562640732805` + Retry): replace the inline error column and 144 pt Retry in `crates/app/src/shell/render.rs:651–735` with the keyed toast lane, keep the existing retry handler and safe diagnostics (Details), retire the toast on recovery or restart. Done: one keyboard-accessible Retry, no duplicate presentation.
 - **P5-07 · QA:** Configured-provider journeys with the existing authorized accounts (no new credentials): Settings catalog save and reopen for OpenAI, Anthropic and an OpenAI-compatible route with an older selected model still visible, and image sends (Hull JPEG, seat-chat PNG and JPEG). Fix any defect found. Done: each journey observed working on a current build, or the PR records which journey had no authorized account available.
-- **P5-08 · Design + FigCraft:** Finish the FigCraft parity pass for the families not yet checked: Welcome, seat chat and Work Plan, Learned profile, Skills, MCP, Shortcuts, Voice settings beyond install, Away briefing, and Hull chat delegation rows. Use the canonical figcraft-ui-ux skill and the component-sheet baseline; add each concrete gap here as its own item with frame refs, file lines and a done condition. Done: every live frame family is either covered by a landed item, marked reference-only in FigCraft with the reason, or listed here.
 
-Parity status: checked on `b49cbe83a` with no remaining source gap: Shell sidebar and header, Transcript Follow latest and terminal states, viewer samples, Settings Appearance, provider recovery and Voice install, Inbox page failure and tabs, Project Home task-first layouts. Away partial-result and page-failure frames (`158913794159`, `158913794464`, `98784248422`) are reference-only: `7724706da` replaced Away paging with one Runtime read, and Design ruled to keep the whole-briefing failure and Retry. The Hull chat project selector frames are retired by the owner's ruling (thread `128849038356`).
+- **P6 · page parity.** One item per live FigCraft page (`15 · References` holds specimens only). The owner compares the page with source on the current main, links an existing item for each gap or adds a new one here, and keeps one status comment per page on #4805 labelled source-checked, rendered or interaction-observed, or open/unobserved, with frame refs. Shared components are checked once on `00`; screen pages check composition and flow. Done: every frame is matched by landed source, marked reference-only in FigCraft with the reason, or has an item here.
+  - **P6-00 · Cleanup:** Design system (`64424514014`): component sheet; each shared component checked once.
+  - **P6-01 · Design:** Shell & navigation (`1`): sidebar and header source-checked.
+  - **P6-01a · FigCraft:** Project home (`90194326061`): task-first layouts source-checked.
+  - **P6-01b · Store:** Project lifecycle (`90194326062`): open.
+  - **P6-01c · FigCraft:** Away & briefing (`90194326063`): partial and page-failure frames reference-only (7724706da single read).
+  - **P6-02 · Design:** Chat & transcript (`68719480651`): Follow latest, terminal and delegation rows source-checked.
+  - **P6-02a · Design:** File viewer (`128849023456`): samples source-checked; gutter and code-block inset are toolkit limits.
+  - **P6-03 · Design:** Seat header & work plan (`77309427660`): loading wired; failure toast frame reference-only (inline Retry kept).
+  - **P6-04 · Design:** Composer (`68719480652`): P5-02, P5-03.
+  - **P6-05 · FigCraft:** Models & skill commands (`64424514012`): open.
+  - **P6-06 · FigCraft:** Settings / Providers (`64424514013`): provider recovery source-checked; journeys are P5-07.
+  - **P6-07 · Runtime:** Settings / Provider forms (`77309420719`): open.
+  - **P6-09 · QA:** Settings / Learned (`68719480614`): open.
+  - **P6-10 · QA:** Settings / Skills (`68719480617`): open.
+  - **P6-10a · QA:** Settings / Tools (`85899356348`): open.
+  - **P6-11 · Runtime:** Settings / MCP targets (`68719480618`): open.
+  - **P6-12 · FigCraft:** Settings / Voice & shortcuts (`68719480619`): Voice install source-checked.
+  - **P6-13 · FigCraft:** Inbox (`55834574999`): page-failure Retry and tabs source-checked.
+  - **P6-13a · FigCraft:** Routines (`85899390739`): P5-04, P5-05.
+  - **P6-14 · Design:** Onboarding (`55834574910`): Welcome source-checked; startup failure is P5-06.
+
+Retired by ruling: the Hull chat project selector (thread `128849038356`).
