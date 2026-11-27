@@ -792,7 +792,6 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
             h.project,
             h.decision,
             None,
-            8,
         )
         .await
         .unwrap();

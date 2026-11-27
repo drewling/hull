@@ -42,7 +42,7 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
         .unwrap();
     let initial_revision = executor.block_on(runtime.user_profile()).unwrap().revision;
     let history = executor
-        .block_on(runtime.decision_history_page(&context, Some(project), decision, None, 100))
+        .block_on(runtime.decision_history_page(&context, Some(project), decision, None))
         .unwrap();
     let wakes = executor
         .block_on(runtime.pending_wakes_due(project, hull_core::Timestamp::now(), 100))
@@ -263,7 +263,7 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
     );
     assert_eq!(
         executor
-            .block_on(runtime.decision_history_page(&context, Some(project), decision, None, 100))
+            .block_on(runtime.decision_history_page(&context, Some(project), decision, None))
             .unwrap(),
         history
     );
