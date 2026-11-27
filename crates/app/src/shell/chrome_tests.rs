@@ -279,8 +279,6 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
                     state: hull_core::ProjectLeadState::Uninitialized,
                     seat: None,
                 });
-            // Capture fixtures suppress project loads; exercise the live navigation path.
-            shell.capture_mode = false;
             shell.set_destination(AppDestination::ProjectHome, cx);
             shell.focus_handle.focus(window, cx);
         });
