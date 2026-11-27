@@ -100,8 +100,9 @@ async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
 #[tokio::test]
 async fn pausing_learning_during_rewrite_rejects_stale_publication() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     super::profile_cadence::seed_profile(&store, root.path(), "Prefer careful releases");
+    drop(store);
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
@@ -113,9 +114,8 @@ async fn pausing_learning_during_rewrite_rejects_stale_publication() {
     );
     let route_id = RouteId::from("profile");
     let provider_id = ProviderId::from("profile-test");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -129,6 +129,7 @@ async fn pausing_learning_during_rewrite_rejects_stale_publication() {
             adapter: provider,
         }],
     )
+    .await
     .unwrap();
     let running = runtime.clone();
     let task = tokio::spawn(async move {
@@ -139,8 +140,8 @@ async fn pausing_learning_during_rewrite_rejects_stale_publication() {
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
         .await
         .unwrap();
-    let revision = store.user_profile().unwrap().revision;
-    store.set_profile_learning(revision, false).unwrap();
+    let revision = runtime.user_profile().await.unwrap().revision;
+    runtime.set_profile_learning(revision, false).await.unwrap();
     release.notify_one();
     assert!(task.await.unwrap().is_err());
     let profile = runtime.user_profile().await.unwrap();
