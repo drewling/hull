@@ -29,4 +29,6 @@ When changing offscreen-capture Rust code or fixtures, compile with `cargo check
 
 For the Away briefing, set `HULL_AWAY_CAPTURE=rows|long|empty|partial|loading|failed` and use `away-briefing.scn`; it clicks the sidebar Briefing row.
 
+For completed-result evidence, set `HULL_CAPTURE_COMPLETED_RESULTS=1` and use `completed-results-evidence.scn` at 1280x1000. It restores scratch Project Home, opens the completed result, expands its conversation evidence and selects an unsupported ZIP.
+
 Set `HULL_CAPTURE_CONFIGURED_MODEL=1` with `dev.sh shot` to give the Hull chat composer a model chip and a Message box instead of the Connect prompt; use `2` for two synthetic keyless routes when checking provider grouping. Seat composers still show "Checking providers...". For the discovery failure with Retry, use `HULL_CAPTURE_CONFIGURED_MODEL=discovery-error` with `model-picker-discovery-error.scn` at 760x480. The scratch provider points to a reserved, non-listening loopback port; no provider credentials or external server are used.
