@@ -7,8 +7,12 @@ use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId
 use hull_providers::{ProviderId, Route, RouteId};
 use std::{path::Path, sync::Arc};
 
-async fn open_sender_runtime(root: &Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    let runtime = Runtime::open_with_providers(
+async fn open_sender_runtime(
+    root: &Path,
+    provider: Arc<ScriptedProvider>,
+    tools: Vec<crate::ToolRegistration>,
+) -> Runtime {
+    let runtime = Runtime::open_with_tools(
         root,
         vec![Route::new(
             RouteId::from("lead-route"),
@@ -22,6 +26,8 @@ async fn open_sender_runtime(root: &Path, provider: Arc<ScriptedProvider>) -> Ru
             name: "scripted".into(),
             adapter: provider,
         }],
+        tools,
+        None,
     )
     .await
     .unwrap();
@@ -200,7 +206,7 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         ScriptedProvider::new(vec![text_turn("handled")])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = open_sender_runtime(root.path(), lead_provider.clone()).await;
+    let runtime = open_sender_runtime(root.path(), lead_provider.clone(), vec![]).await;
     let (project, lead) = create_lead(&runtime, root.path(), ProjectId::new()).await;
     let sender = SeatId::new();
     runtime
@@ -302,7 +308,7 @@ async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
         ScriptedProvider::new(vec![text_turn("handled")])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = open_sender_runtime(root.path(), provider.clone()).await;
+    let runtime = open_sender_runtime(root.path(), provider.clone(), vec![]).await;
     let (project, lead) = create_lead(&runtime, root.path(), ProjectId::new()).await;
     let sender = SeatId::new();
     runtime
@@ -319,7 +325,7 @@ async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
     let pin_path = root.path().join("artifacts").join(pin.path.as_str());
     let bytes = std::fs::read(&pin_path).unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let runtime = open_sender_runtime(root.path(), provider.clone()).await;
+    let runtime = open_sender_runtime(root.path(), provider.clone(), vec![]).await;
     start_pinned_delivery(&runtime, root.path(), (project, lead), &started).await;
     assert_replay_rejected(&runtime, pending, frame.clone()).await;
     assert_eq!(provider.request_count(), 1);
@@ -357,7 +363,12 @@ async fn escaped_same_project_sender_frame_matches_the_pinned_delivery() {
         text_turn("Reported"),
         text_turn("Handled"),
     ]));
-    let runtime = open_sender_runtime(root.path(), provider).await;
+    let runtime = open_sender_runtime(
+        root.path(),
+        provider,
+        vec![crate::ToolRegistration::project_send_message(project)],
+    )
+    .await;
     let (_, lead) = create_lead(&runtime, root.path(), project).await;
     let canonical = "Worker\n\u{7}Name";
     runtime
