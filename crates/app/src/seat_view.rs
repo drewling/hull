@@ -65,7 +65,7 @@ fn load_seat_composer_draft(
 fn composer_config(show_model_chip: bool) -> ComposerConfig {
     ComposerConfig {
         id_prefix: "seat-chat",
-        input_size: crate::theme::COMPOSER_INPUT_SIZE,
+        input_size: crate::theme::LARGE_BODY_SIZE,
         send_label: "Send message",
         empty_send_label: "Send message unavailable: Write a message",
         max_width: crate::components::CHAT_COLUMN_MAX_WIDTH,
