@@ -19,6 +19,41 @@ pub enum ScanOutcome {
 }
 
 impl Runtime {
+    /// Reads one bounded project-discovery page for the wake supervisor.
+    ///
+    /// # Errors
+    /// Returns the project-list read error so the supervisor can restart the sweep.
+    pub async fn wake_discovery_page(
+        &self,
+        offset: usize,
+    ) -> Result<hull_core::ProjectListPage, RuntimeError> {
+        let mut page = self.list_projects(offset, 100).await?;
+        if page.next_offset.is_some_and(|next| next <= offset) {
+            tracing::error!(
+                offset,
+                "project discovery pagination stalled; restarting the sweep"
+            );
+            page.next_offset = None;
+        }
+        Ok(page)
+    }
+
+    /// Checks one selected project's due work at the supervisor's scan cutoff.
+    pub async fn project_has_due_wakes(&self, project: ProjectId, cutoff: Timestamp) -> bool {
+        match self.pending_wakes_due_page(project, cutoff, None, 1).await {
+            Ok(page) => !page.wakes.is_empty(),
+            Err(error) => {
+                report_runtime_error(
+                    Severity::Warning,
+                    Some(project),
+                    "project_wake_due_query",
+                    &error,
+                );
+                false
+            }
+        }
+    }
+
     /// Runs a due-wake scan with a fixed cutoff, using the active route when available.
     /// Returns true when the caller requested a stop. An admitted dispatch is never interrupted
     /// by the stop receipt.

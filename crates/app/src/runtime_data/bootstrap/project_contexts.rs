@@ -72,6 +72,7 @@ pub(super) struct ProjectRuntimeContexts {
 }
 
 impl ProjectRuntimeContexts {
+    #[cfg(test)]
     const PROJECT_DISCOVERY_PAGE_SIZE: usize = 100;
 
     pub fn new(
@@ -263,11 +264,7 @@ impl ProjectRuntimeContexts {
         paused.extend(self.recovery_issues.read().await.keys().copied());
         let now = hull_core::Timestamp::now();
         let offset = self.discovery_offset.load(Ordering::Relaxed);
-        let page = match self
-            .root_runtime
-            .list_projects(offset, Self::PROJECT_DISCOVERY_PAGE_SIZE)
-            .await
-        {
+        let page = match self.root_runtime.wake_discovery_page(offset).await {
             Ok(page) => page,
             Err(error) => {
                 hull_runtime::wake_diagnostics::report_runtime_error(
@@ -280,14 +277,8 @@ impl ProjectRuntimeContexts {
                 return paused;
             }
         };
-        let next_offset = page.next_offset.filter(|next| *next > offset).unwrap_or(0);
-        if page.next_offset.is_some() && next_offset == 0 {
-            tracing::error!(
-                offset,
-                "project discovery pagination stalled; restarting the sweep"
-            );
-        }
-        self.discovery_offset.store(next_offset, Ordering::Relaxed);
+        self.discovery_offset
+            .store(page.next_offset.unwrap_or(0), Ordering::Relaxed);
         {
             let mut archived = self.archived_projects.write().await;
             for project in &page.projects {
@@ -305,22 +296,10 @@ impl ProjectRuntimeContexts {
                 paused.insert(project.id);
                 continue;
             }
-            let due = match self
+            let due = self
                 .root_runtime
-                .pending_wakes_due_page(project.id, now, None, 1)
-                .await
-            {
-                Ok(page) => !page.wakes.is_empty(),
-                Err(error) => {
-                    hull_runtime::wake_diagnostics::report_runtime_error(
-                        hull_runtime::wake_diagnostics::Severity::Warning,
-                        Some(project.id),
-                        "project_wake_due_query",
-                        &error,
-                    );
-                    false
-                }
-            };
+                .project_has_due_wakes(project.id, now)
+                .await;
             let recovery_pending = self.recovery_issues.read().await.contains_key(&project.id);
             if due || recovery_pending {
                 match self.ensure(project.id).await {
