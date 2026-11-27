@@ -3736,13 +3736,17 @@ fn configured_delayed_host(
         }],
     )
     .unwrap();
+    configure_delayed_host_route(&runtime, name);
+    runtime
+}
+
+fn configure_delayed_host_route(runtime: &Runtime, name: &str) {
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from(name)),
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
-    runtime
 }
 
 async fn set_present_after_away(runtime: &Runtime) {
@@ -4057,10 +4061,15 @@ fn create_ambiguous_pending(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Verify both pending rows through retry, startup delivery and drain."
+)]
 async fn startup_after_retry_preserves_ambiguous_row_and_delivers_unrelated_work() {
     let root = tempfile::tempdir().unwrap();
     let (store, project, decision, _) = ready_project_question(root.path()).await;
     let (ambiguous, revision) = create_ambiguous_pending(&store, project, decision);
+    drop(store);
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let host = Arc::new(
@@ -4071,7 +4080,19 @@ async fn startup_after_retry_preserves_ambiguous_row_and_delivers_unrelated_work
         ])
         .with_gate(started.clone(), release.clone()),
     );
-    let runtime = configured_delayed_host(root.path(), store.clone(), host.clone(), "recovery");
+    let (recovery_route, provider_id) = route("recovery");
+    let runtime = Runtime::open_with_providers(
+        root.path(),
+        vec![recovery_route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "host".into(),
+            adapter: host.clone(),
+        }],
+    )
+    .await
+    .unwrap();
+    configure_delayed_host_route(&runtime, "recovery");
     let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
     let retry = hull_core::AwayTriageRetry {
         command: CommandId::new(),
@@ -4110,7 +4131,8 @@ async fn startup_after_retry_preserves_ambiguous_row_and_delivers_unrelated_work
     .unwrap();
     assert_eq!(host.request_count(), 2);
     assert!(
-        store
+        Store::open(root.path().join("hull.sqlite"))
+            .unwrap()
             .pending_messages(None)
             .unwrap()
             .iter()
