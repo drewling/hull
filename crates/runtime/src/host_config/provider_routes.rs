@@ -182,9 +182,11 @@ impl OpenHostRuntimeError {
                 direct,
                 source: Box::new(error),
             }
-        } else if error.is_kind(&hull_store::StoreError::SqliteTooOld {
-            found: String::new(),
-        }) {
+        } else if error.is_kind(&hull_store::StoreError::Open(
+            hull_store::StoreOpenError::SqliteTooOld {
+                found: String::new(),
+            },
+        )) {
             Self::SqliteTooOld {
                 source: Box::new(error),
             }
@@ -197,7 +199,10 @@ impl OpenHostRuntimeError {
 
     fn from_store_open(error: hull_store::StoreError) -> Self {
         match error {
-            hull_store::StoreError::DataReset { backup, source } => Self::DataReset {
+            hull_store::StoreError::Open(hull_store::StoreOpenError::DataReset {
+                backup,
+                source,
+            }) => Self::DataReset {
                 backup,
                 source: Box::new(Self::data_open(*source)),
             },
