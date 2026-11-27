@@ -480,7 +480,7 @@ impl ModelPage {
                                         theme.border_strong
                                     })
                                     .bg(if is_default {
-                                        theme.selected
+                                        theme.disabled_surface
                                     } else if selected {
                                         theme.accent
                                     } else {
@@ -492,7 +492,7 @@ impl ModelPage {
                                     .when(selected || is_default, |indicator| {
                                         indicator.child(
                                             Icon::new(IconName::Check)
-                                                .size(px(crate::theme::ICON_SIZE_SM))
+                                                .size(px(crate::theme::INLINE_ICON_SIZE))
                                                 .text_color(if is_default {
                                                     theme.text_muted
                                                 } else {
