@@ -1907,6 +1907,18 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
             !view.failed_sent_drafts.is_empty() && !view.composer_sending
         })
         .await;
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            snapshots.iter().any(|item| {
+                item.visible()
+                    && item.label()
+                        == Some("The selected model does not support this action. Choose a model that does, then try again.")
+            })
+        },
+    )
+    .await;
     let newer_path = fixture.root.path().join("newer.png");
     let newer_image = b"\x89PNG\r\n\x1a\nnewer";
     std::fs::write(&newer_path, newer_image).unwrap();
