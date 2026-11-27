@@ -47,8 +47,23 @@ pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     }
 }
 
-pub(super) fn new_work_started_notice(notice: &str, cx: &gpui::App) -> impl IntoElement + use<> {
+pub(super) fn new_work_started_notice(
+    notice: &str,
+    preserved_backup: Option<&str>,
+    cx: &gpui::App,
+) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
+    let backup_message = preserved_backup
+        .map(|backup| format!("Hull moved the unreadable file in its data folder:\n{backup}"));
+    let label = if let Some(backup_message) = &backup_message {
+        if notice.is_empty() {
+            format!("Previous screen file preserved. {backup_message}")
+        } else {
+            format!("Previous screen file preserved. {backup_message}\n{notice}")
+        }
+    } else {
+        notice.to_owned()
+    };
     div()
         .id("new-work-notice")
         .absolute()
@@ -64,8 +79,23 @@ pub(super) fn new_work_started_notice(notice: &str, cx: &gpui::App) -> impl Into
         .text_size(px(LABEL_SIZE))
         .shadow_md()
         .role(gpui::Role::Label)
-        .aria_label(notice.to_owned())
-        .child(notice.to_owned())
+        .aria_label(label)
+        .when_some(backup_message, |notice, message| {
+            notice
+                .max_w(px(500.0))
+                .flex()
+                .flex_col()
+                .gap(px(spacing::SM))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("Previous screen file preserved"),
+                )
+                .child(message)
+        })
+        .when(!notice.is_empty(), |element| {
+            element.child(notice.to_owned())
+        })
         .test_support()
 }
 

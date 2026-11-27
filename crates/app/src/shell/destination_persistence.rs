@@ -40,12 +40,7 @@ pub(super) fn read_destination(
             let backup = format!("last-destination.invalid-{}.json", uuid::Uuid::now_v7());
             std::fs::rename(path, root.join(&backup))
                 .map_err(|_| "The invalid last-screen file could not be preserved.".to_owned())?;
-            Ok((
-                None,
-                Some(format!(
-                    "The previous last-screen file was preserved as {backup}."
-                )),
-            ))
+            Ok((None, Some(backup)))
         }
     }
 }
@@ -93,10 +88,8 @@ impl AppShell {
                     drop(shell.destination_restore_task.take());
                     shell.destination_restore_finished = true;
                     match outcome {
-                        Ok((restored, notice)) => {
-                            if let Some(notice) = notice {
-                                shell.new_work_notice = Some(notice);
-                            }
+                        Ok((restored, backup)) => {
+                            shell.preserved_screen_backup = backup;
                             if !shell.destination_restore_overridden
                                 && let Some(restored) = restored
                             {
