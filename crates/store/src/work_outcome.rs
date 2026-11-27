@@ -1,4 +1,5 @@
 mod cancellation;
+mod evidence_index;
 mod paging;
 pub use paging::WorkEvidenceArtifactPageAuthorization;
 pub(crate) use paging::decode_text_page;
@@ -137,15 +138,17 @@ fn persist_declaration(
 ) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
+    let (evidence, index) = evidence_index::encode(&declaration.evidence)?;
     transaction.execute(
-        "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,outcome_evidence_json=?6,state='completed' WHERE id=?1",
+        "UPDATE tasks SET outcome_revision=?2,outcome_source_task_id=?1,outcome_result=?3,outcome_actor_json=?4,outcome_declared_at=?5,outcome_evidence_json=?6,outcome_evidence_index=?7,state='completed' WHERE id=?1",
         params![
             declaration.task.to_string(),
             i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
             declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),
-            serde_json::to_string(&declaration.evidence)?,
+            evidence,
+            index,
         ],
     )?;
     crate::work_activity::append_work_activity(

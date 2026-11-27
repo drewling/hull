@@ -1,11 +1,10 @@
+use super::super::evidence_index;
 use crate::{ProjectId, StoreError, TaskId};
 use hull_core::{
     ArtifactRef, WORK_OUTCOME_EVIDENCE_PAGE_SIZE, WORK_OUTCOME_TEXT_PAGE_BYTES,
     WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde::de::{DeserializeSeed, SeqAccess, Visitor};
-use std::{fmt, io::BufReader};
 
 struct OutcomeHeader {
     project: String,
@@ -231,20 +230,20 @@ fn declaration_for(
     task: TaskId,
     page: EvidencePage,
 ) -> Result<Declaration, StoreError> {
-    let (revision, source, text_bytes, complete, column) = match kind {
+    let (revision, source, text_bytes, complete, columns) = match kind {
         WorkOutcomeKind::Completion => (
             header.completion_revision,
             header.completion_source_task.as_deref(),
             header.completion_text_bytes,
             header.completion_flags.is_complete,
-            "outcome_evidence_json",
+            ("outcome_evidence_json", "outcome_evidence_index"),
         ),
         WorkOutcomeKind::Cancellation => (
             header.cancellation_revision,
             header.cancellation_source_task.as_deref(),
             header.cancellation_text_bytes,
             header.cancellation_flags.is_complete,
-            "cancellation_evidence_json",
+            ("cancellation_evidence_json", "cancellation_evidence_index"),
         ),
     };
     if !complete {
@@ -262,15 +261,8 @@ fn declaration_for(
         return Err(StoreError::MalformedRecord);
     }
     let text_bytes = nonnegative_count(text_bytes)?;
-    let blob = transaction.blob_open(rusqlite::MAIN_DB, "tasks", column, header.row_id, true)?;
-    let mut deserializer = serde_json::Deserializer::from_reader(BufReader::new(blob));
-    let (evidence, total_evidence) = page
-        .deserialize(&mut deserializer)
-        .and_then(|page| {
-            deserializer.end()?;
-            Ok(page)
-        })
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let (evidence, total_evidence) =
+        evidence_index::read_page(transaction, header.row_id, columns, page.offset, page.limit)?;
     Ok(Declaration {
         row_id: header.row_id,
         kind,
@@ -285,39 +277,6 @@ fn declaration_for(
 struct EvidencePage {
     offset: u64,
     limit: usize,
-}
-
-impl<'de> DeserializeSeed<'de> for EvidencePage {
-    type Value = (Vec<ArtifactRef>, u64);
-
-    fn deserialize<D: serde::Deserializer<'de>>(
-        self,
-        deserializer: D,
-    ) -> Result<Self::Value, D::Error> {
-        deserializer.deserialize_seq(self)
-    }
-}
-
-impl<'de> Visitor<'de> for EvidencePage {
-    type Value = (Vec<ArtifactRef>, u64);
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("an array of work evidence")
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
-        let mut evidence = Vec::new();
-        let mut count = 0_u64;
-        while let Some(artifact) = sequence.next_element::<ArtifactRef>()? {
-            if count >= self.offset && evidence.len() < self.limit {
-                evidence.push(artifact);
-            }
-            count = count
-                .checked_add(1)
-                .ok_or_else(|| serde::de::Error::custom("too many evidence items"))?;
-        }
-        Ok((evidence, count))
-    }
 }
 
 fn validate_cursor_scope(
