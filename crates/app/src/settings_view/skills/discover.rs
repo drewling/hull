@@ -58,6 +58,7 @@ mod tests;
 
 mod install;
 mod render;
+mod scan_feedback;
 
 pub(super) struct DiscoverSkillsView {
     data: Option<RuntimeHostData>,
@@ -228,7 +229,7 @@ impl DiscoverSkillsView {
         self.task = Some(task);
     }
 
-    fn add_and_scan(&mut self, input: String, cx: &mut Context<Self>) {
+    fn add_and_scan(&mut self, input: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.repositories.is_none() {
             return;
         }
@@ -237,7 +238,7 @@ impl DiscoverSkillsView {
         };
         self.busy = true;
         self.error = None;
-        let task = cx.spawn(async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
                     runtime.add_github_skill_repository(input).await
@@ -261,7 +262,7 @@ impl DiscoverSkillsView {
                 ),
                 Err(error) => (None, None, Some(error.to_string())),
             };
-            this.update(cx, |view, cx| {
+            this.update_in(cx, |view, window, cx| {
                 view.busy = false;
                 view.task = None;
                 if let Some(repository) = repository {
@@ -269,7 +270,7 @@ impl DiscoverSkillsView {
                 }
                 if let Some(scan_result) = scan_result {
                     match scan_result {
-                        Ok(scan) => view.upsert_scan(scan),
+                        Ok(scan) => view.apply_scan(scan, window, cx),
                         Err(error) => view.error = Some(error.to_string()),
                     }
                 }
@@ -328,7 +329,12 @@ impl DiscoverSkillsView {
         cx.notify();
     }
 
-    fn scan_repository(&mut self, repository: GitHubSkillRepositoryId, cx: &mut Context<Self>) {
+    fn scan_repository(
+        &mut self,
+        repository: GitHubSkillRepositoryId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy
             || !self.repositories.as_ref().is_some_and(|repositories| {
                 repositories
@@ -344,17 +350,17 @@ impl DiscoverSkillsView {
         };
         self.busy = true;
         self.error = None;
-        let task = cx.spawn(async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
                     runtime.scan_github_skill_repository(repository).await
                 })
                 .await;
-            this.update(cx, |view, cx| {
+            this.update_in(cx, |view, window, cx| {
                 view.busy = false;
                 view.task = None;
                 match result {
-                    Ok(scan) => view.upsert_scan(scan),
+                    Ok(scan) => view.apply_scan(scan, window, cx),
                     Err(error) => view.error = Some(error.to_string()),
                 }
                 cx.notify();
@@ -554,8 +560,17 @@ impl DiscoverSkillsView {
         cx.notify();
     }
 
-    fn add_suggestion(&mut self, repository: &GitHubSkillRepositoryId, cx: &mut Context<Self>) {
-        self.add_and_scan(format!("{}/{}", repository.owner, repository.repo), cx);
+    fn add_suggestion(
+        &mut self,
+        repository: &GitHubSkillRepositoryId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_and_scan(
+            format!("{}/{}", repository.owner, repository.repo),
+            window,
+            cx,
+        );
     }
 
     fn filtered_candidates(&self, query: &str) -> Vec<GitHubSkillCandidate> {
