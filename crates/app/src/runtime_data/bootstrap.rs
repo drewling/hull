@@ -438,10 +438,16 @@ impl RuntimeProjectData {
         authored_message: Message,
         run: RunId,
     ) -> Result<SeatMessageResult, String> {
-        let text = if text.is_empty() {
-            "File attachment".to_owned()
-        } else {
+        let text = if !text.is_empty() {
             text
+        } else if authored_message
+            .content()
+            .iter()
+            .any(|block| matches!(block, hull_core::ContentBlock::Image { .. }))
+        {
+            "Image attachment".to_owned()
+        } else {
+            "File attachment".to_owned()
         };
         let task = TaskId::new();
         let scope = Scope::new(self.project, None, None)
