@@ -155,7 +155,7 @@ fn project_files_button(
 
 impl AppShell {
     fn open_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = &self.seat_view {
+        if let Some(view) = self.active_seat_view(cx) {
             self.project_files_focus.focus(window, cx);
             view.update(cx, |view, cx| view.open_project_files(window, cx));
         }
