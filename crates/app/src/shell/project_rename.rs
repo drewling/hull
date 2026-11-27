@@ -70,7 +70,7 @@ pub(super) fn project_rename_overlay(
                                 })
                                 .primary()
                                 .when(error == Some(PROJECT_RENAME_SAVE_ERROR), |button| {
-                                    button.w(px(PROJECT_RENAME_RETRY_WIDTH))
+                                    button.w(px(crate::theme::WIDE_RETRY_WIDTH))
                                 })
                                 .disabled(saving)
                                 .on_click(move |_, _, cx| {

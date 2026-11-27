@@ -13,8 +13,7 @@ pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::but
 }
 pub(crate) const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 pub(crate) const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
-pub(crate) const PROJECT_RENAME_RETRY_WIDTH: f32 = 144.0;
-pub(crate) const PROJECT_FOLDER_RETRY_WIDTH: f32 = 144.0;
+pub(crate) const WIDE_RETRY_WIDTH: f32 = 144.0;
 pub(crate) const PROJECT_FOLDER_RECOVERY_LINE_HEIGHT: f32 = 18.0;
 
 use crate::view_model::AppSeatStatus;
@@ -461,7 +460,6 @@ pub const FILE_TREE_WIDTH: f32 = 184.0;
 pub const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
 pub const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
 pub const BRIEFING_ACTION_WIDTH: f32 = 64.0;
-pub const BRIEFING_RETRY_WIDTH: f32 = 144.0;
 pub(crate) const AWAY_BADGE_WIDTH: f32 = 112.0;
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
