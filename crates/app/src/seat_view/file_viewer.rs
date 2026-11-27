@@ -12,15 +12,15 @@ use gpui_component::{
 };
 use gpui_kit::assets::IconName;
 
-use super::SeatView;
+use super::{SeatView, file_resize::FileDivider};
 
 #[cfg(test)]
 mod tests;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, FILE_VIEWER_HEADER_HEIGHT,
     FILE_VIEWER_HEADER_ICON_GAP, FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_RETRY_GAP,
-    FILE_VIEWER_RETRY_WIDTH, FILE_VIEWER_STATUS_ICON_SIZE, FILE_VIEWER_STATUS_TEXT_SIZE,
-    FILE_VIEWER_WIDTH, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing,
+    FILE_VIEWER_RETRY_WIDTH, FILE_VIEWER_STATUS_ICON_SIZE, FILE_VIEWER_STATUS_TEXT_SIZE, ICON_SIZE,
+    INLINE_ICON_SIZE, META_SIZE, spacing,
 };
 
 pub(super) enum FileContent {
@@ -140,6 +140,7 @@ impl SeatView {
     pub(super) fn render_file_viewer(
         &self,
         narrow: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let Some(viewer) = &self.file_viewer else {
@@ -170,10 +171,8 @@ impl SeatView {
             .when(narrow, |panel| panel.w_full().min_w_0())
             .when(!narrow, |panel| {
                 panel
-                    .w(px(FILE_VIEWER_WIDTH))
+                    .w(px(self.file_panel_width(FileDivider::Viewer, window)))
                     .flex_shrink_0()
-                    .border_l_1()
-                    .border_color(theme.border)
             })
             .bg(theme.bg)
             .child(
@@ -285,7 +284,10 @@ impl SeatView {
                     .flex()
                     .when(
                         self.file_tree.as_ref().is_some_and(|tree| tree.visible),
-                        |body| body.child(self.render_file_tree(cx)),
+                        |body| {
+                            body.child(self.render_file_tree(window, cx))
+                                .child(self.file_divider(FileDivider::Tree, window, cx))
+                        },
                     )
                     .child(
                         div()

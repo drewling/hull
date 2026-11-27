@@ -462,6 +462,10 @@ pub const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 pub const COMPOSER_DISCLOSURE_LINE_HEIGHT: f32 = 13.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
 pub const FILE_VIEWER_WIDTH: f32 = 440.0;
+pub const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
+pub const FILE_TREE_MIN_WIDTH: f32 = 96.0;
+pub const FILE_DIVIDER_HIT_WIDTH: f32 = 8.0;
+pub const FILE_DIVIDER_LINE_WIDTH: f32 = 1.0;
 pub const FILE_VIEWER_NARROW_WINDOW: f32 = 840.0;
 pub const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
 pub const FILE_VIEWER_HEADER_ICON_RADIUS: f32 = 7.0;
