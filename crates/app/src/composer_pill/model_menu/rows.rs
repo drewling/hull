@@ -7,13 +7,13 @@ use gpui_kit::TestSupportExt;
 
 use super::{
     MODEL_ACTION_ICON_SIZE, MODEL_HEADING_INSET, MODEL_ICON_SIZE, MODEL_NOT_CONNECTED_HEIGHT,
-    MODEL_NOT_CONNECTED_LABEL_SIZE, MODEL_ROW_HEIGHT, MODEL_ROW_INSET_LEFT, MODEL_ROW_INSET_RIGHT,
-    MODEL_TAG_HEIGHT, MODEL_TAG_PADDING, ModelMenu, enabled, is_model,
+    MODEL_NOT_CONNECTED_LABEL_SIZE, MODEL_ROW_INSET_LEFT, MODEL_ROW_INSET_RIGHT, MODEL_TAG_HEIGHT,
+    MODEL_TAG_PADDING, ModelMenu, enabled, is_model,
 };
 use crate::composer_pill::{
     ModelChoiceTarget, ModelPickerChoice, ModelPickerChoiceStyle, ModelTag,
 };
-use crate::theme::{CONTROL_HEIGHT_SM, LABEL_SIZE, META_SIZE, spacing};
+use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, LABEL_SIZE, META_SIZE, spacing};
 
 const MODEL_LOOKUP_RETRY_WIDTH: f32 = 72.0;
 
@@ -105,7 +105,7 @@ impl ModelMenu {
             route_suffix
         };
         div()
-            .h(px(MODEL_ROW_HEIGHT))
+            .h(px(CONTROL_HEIGHT))
             .w_full()
             .flex()
             .items_center()
@@ -182,7 +182,7 @@ impl ModelMenu {
         let highlighted = self.selected == index;
         let row = div()
             .id(("model-choice", index))
-            .h(px(MODEL_ROW_HEIGHT))
+            .h(px(CONTROL_HEIGHT))
             .w_full()
             .flex()
             .items_center()
@@ -221,7 +221,7 @@ impl ModelMenu {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(MODEL_ROW_HEIGHT / 2.))
+                                    .rounded(px(CONTROL_HEIGHT / 2.))
                                     .bg(theme.accent)
                                     .text_color(theme.on_accent)
                             },
@@ -246,7 +246,7 @@ impl ModelMenu {
         let theme = cx.hull_theme();
         let highlighted = self.selected == index;
         div()
-            .min_h(px(MODEL_ROW_HEIGHT))
+            .min_h(px(CONTROL_HEIGHT))
             .w_full()
             .flex()
             .items_start()

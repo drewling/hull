@@ -1,5 +1,4 @@
 use super::*;
-use crate::composer_pill::COMPOSER_ACTION_SIZE;
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
@@ -339,7 +338,7 @@ impl Composer {
                     })
                     .into_any_element()
             })
-            .size(px(COMPOSER_ACTION_SIZE))
+            .size(px(CONTROL_HEIGHT))
             .rounded_full()
             .bg(send_fill)
             .text_color(send_text)
@@ -354,7 +353,7 @@ impl Composer {
             let ring = if status.stop_active || status.sending {
                 crate::theme::focus_ring(send_button, focus, window, cx)
             } else {
-                crate::theme::round_focus_ring(send_button, focus, window, cx, COMPOSER_ACTION_SIZE)
+                crate::theme::round_focus_ring(send_button, focus, window, cx, CONTROL_HEIGHT)
             };
             Self::focusable_control(ring, &handler).into_any_element()
         };
@@ -367,7 +366,7 @@ impl Composer {
         let control = control.when(glass, |control| {
             control.child(super::control_glass::backplate(
                 format!("{}.send-glass", config.id_prefix),
-                COMPOSER_ACTION_SIZE / 2.0,
+                CONTROL_HEIGHT / 2.0,
             ))
         });
         control.into_any_element()
@@ -412,7 +411,7 @@ impl Composer {
         };
         #[cfg(target_os = "macos")]
         let ready_backplate = (!missing && super::control_glass::enabled(window)).then(|| {
-            super::control_glass::backplate(id("dictate-glass"), COMPOSER_ACTION_SIZE / 2.)
+            super::control_glass::backplate(id("dictate-glass"), CONTROL_HEIGHT / 2.)
                 .into_any_element()
         });
         #[cfg(not(target_os = "macos"))]

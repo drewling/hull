@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::{
-    COMPOSER_ATTACHMENT_CHIP_WIDTH, COMPOSER_RADIUS, CONTROL_RADIUS, INLINE_ICON_SIZE, LABEL_SIZE,
-    META_SIZE, SURFACE_RADIUS, spacing,
+    COMPOSER_ATTACHMENT_CHIP_WIDTH, COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_RADIUS,
+    INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::AnyElement;
 use gpui_component::{
@@ -134,7 +134,7 @@ impl Composer {
             .accessibility_label("Remove attachment")
             .tooltip("Remove file")
             .icon(IconName::Close)
-            .size(px(super::COMPOSER_ACTION_SIZE))
+            .size(px(CONTROL_HEIGHT))
             .rounded_full()
             .ghost()
             .disabled(self.status.attachment_busy || self.status.sending)
@@ -147,7 +147,7 @@ impl Composer {
                 &self.focus.remove_attachment,
                 window,
                 cx,
-                super::COMPOSER_ACTION_SIZE,
+                CONTROL_HEIGHT,
             ),
             &listener,
         );
@@ -173,7 +173,7 @@ impl Composer {
             .id(format!("{}.attachment-chip", self.config.id_prefix))
             .relative()
             .w(px(COMPOSER_ATTACHMENT_CHIP_WIDTH))
-            .h(px(super::COMPOSER_ACTION_SIZE))
+            .h(px(CONTROL_HEIGHT))
             .flex()
             .items_center()
             .gap(px(spacing::ICON_GAP))

@@ -1,4 +1,4 @@
-use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, META_SIZE, spacing};
 use gpui::{Context, DismissEvent, Render, Window, div, prelude::*, px};
 use gpui_component::{
     Icon, IconName, Sizable,
@@ -11,8 +11,8 @@ use gpui_kit::TestSupportExt;
 use super::rows::{self, choice_accessible_label, provider_mark};
 use super::{
     MODEL_DIVIDER_HEIGHT, MODEL_HEADING_HEIGHT, MODEL_HEADING_INSET, MODEL_ICON_SIZE,
-    MODEL_MENU_MAX_WIDTH, MODEL_ROW_GAP, MODEL_ROW_HEIGHT, MODEL_ROW_INSET_RIGHT,
-    MODEL_TAG_PADDING, ModelMenu, ModelMenuNotice, is_model, is_removed, model_warning,
+    MODEL_MENU_MAX_WIDTH, MODEL_ROW_GAP, MODEL_ROW_INSET_RIGHT, MODEL_TAG_PADDING, ModelMenu,
+    ModelMenuNotice, is_model, is_removed, model_warning,
 };
 
 impl Render for ModelMenu {
@@ -97,7 +97,7 @@ impl Render for ModelMenu {
             .when(!no_search, |menu| {
                 menu.child(
                     div()
-                        .h(px(MODEL_ROW_HEIGHT + MODEL_ROW_GAP + MODEL_DIVIDER_HEIGHT))
+                        .h(px(CONTROL_HEIGHT + MODEL_ROW_GAP + MODEL_DIVIDER_HEIGHT))
                         .flex_shrink_0()
                         .pb(px(MODEL_ROW_GAP))
                         .border_b_1()
@@ -206,7 +206,7 @@ impl Render for ModelMenu {
                                 .text_color(cx.hull_theme().text)
                                 .child(
                                     div()
-                                        .h(px(MODEL_ROW_HEIGHT))
+                                        .h(px(CONTROL_HEIGHT))
                                         .px(px(MODEL_ROW_INSET_RIGHT))
                                         .flex()
                                         .items_center()
@@ -216,7 +216,7 @@ impl Render for ModelMenu {
                                     Button::new("model-search-clear")
                                         .accessibility_label("Clear search")
                                         .w_full()
-                                        .h(px(MODEL_ROW_HEIGHT))
+                                        .h(px(CONTROL_HEIGHT))
                                         .px(px(MODEL_ROW_INSET_RIGHT))
                                         .rounded(px(crate::theme::CONTROL_RADIUS))
                                         .ghost()
@@ -292,7 +292,7 @@ impl Render for ModelMenu {
                             .id("model-settings")
                             .role(gpui::Role::MenuItem)
                             .aria_label("Manage providers…")
-                            .h(px(MODEL_ROW_HEIGHT))
+                            .h(px(CONTROL_HEIGHT))
                             .flex()
                             .items_center()
                             .gap(px(spacing::ICON_GAP))
