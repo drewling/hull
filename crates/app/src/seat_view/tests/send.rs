@@ -1089,6 +1089,7 @@ impl HullChatResponseFixture {
                 model: "claude-haiku-5-5".into(),
                 provider_name: "Anthropic",
                 oauth_provider: None,
+                supports_effort: true,
                 allows_keyless: false,
                 has_credential_metadata: true,
             }],
