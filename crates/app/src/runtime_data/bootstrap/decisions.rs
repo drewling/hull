@@ -51,15 +51,12 @@ impl RuntimeHostData {
             projects,
             include_host,
         } = query.into();
-        if projects.is_empty() && !include_host {
+        let Some(context) = DecisionReadContext::for_local_inbox(projects, include_host) else {
             return Ok(0);
-        }
+        };
         let runtime = self.runtime.clone();
-        self.run_tracked_read(async move {
-            let context = DecisionReadContext::for_local_user_scope(projects, include_host)?;
-            runtime.decision_inbox_count(&context).await
-        })
-        .await
+        self.run_tracked_read(async move { runtime.decision_inbox_count(&context).await })
+            .await
     }
 
     pub async fn load_handling_inbox(
@@ -71,7 +68,7 @@ impl RuntimeHostData {
             projects,
             include_host,
         } = query.into();
-        if projects.is_empty() && !include_host {
+        let Some(context) = DecisionReadContext::for_local_inbox(projects, include_host) else {
             return Ok((
                 0,
                 DecisionInboxPage {
@@ -79,10 +76,9 @@ impl RuntimeHostData {
                     next_after_id: None,
                 },
             ));
-        }
+        };
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move {
-            let context = DecisionReadContext::for_local_user_scope(projects, include_host)?;
             runtime
                 .decision_handling_inbox(&context, previously_loaded)
                 .await
@@ -101,7 +97,7 @@ impl RuntimeHostData {
             projects,
             include_host,
         } = query.into();
-        if projects.is_empty() && !include_host {
+        let Some(context) = DecisionReadContext::for_local_inbox(projects, include_host) else {
             return InboxLoadOutcome {
                 request,
                 result: Ok(DecisionInboxPage {
@@ -109,13 +105,12 @@ impl RuntimeHostData {
                     next_after_id: None,
                 }),
             };
-        }
+        };
         let runtime = self.runtime.clone();
         let result = self
             .run_tracked_read(async move {
-                let context = DecisionReadContext::for_local_user_scope(projects, include_host)?;
                 runtime
-                    .decision_inbox_page(&context, filter, after_id, 100)
+                    .decision_inbox_feed_page(&context, filter, after_id)
                     .await
             })
             .await;
@@ -152,7 +147,7 @@ impl RuntimeHostData {
         self.run_tracked_read(async move {
             let context = DecisionReadContext::for_local_decision(projects, project)?;
             runtime
-                .decision_history_page(&context, project, decision, before_id, 100)
+                .decision_history_page(&context, project, decision, before_id)
                 .await
         })
         .await

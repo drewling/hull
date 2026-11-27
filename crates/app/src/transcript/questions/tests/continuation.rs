@@ -272,7 +272,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     assert_eq!(wakes.len(), 1);
     // Model an unknown response after commit: resend the identical durable command and wake.
     let history = executor
-        .block_on(runtime.decision_history_page(&context, project, decision, None, 10))
+        .block_on(runtime.decision_history_page(&context, project, decision, None))
         .unwrap();
     assert!(
         history
