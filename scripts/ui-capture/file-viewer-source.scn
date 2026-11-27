@@ -1,0 +1,14 @@
+# Use HULL_CAPTURE_VIEWER=source at 760x480.
+sleep:1200
+click:23,133
+sleep:700
+click:165,100
+sleep:800
+shot source-start
+click:300,120
+cmd+right
+sleep:250
+shot source-right
+pagedown pagedown
+sleep:250
+shot source-right-down

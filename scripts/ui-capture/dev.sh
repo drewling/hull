@@ -175,7 +175,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (plan,))
 PYTHON
     fi
-    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error ]]; then
+    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error || ${HULL_CAPTURE_VIEWER:-} == source ]]; then
       python3 - "$DATA" "$HULL_CAPTURE_VIEWER" <<'PYTHON'
 import json, sqlite3, sys
 from pathlib import Path
@@ -183,6 +183,12 @@ root = Path(sys.argv[1])
 if sys.argv[2] == "unsupported":
     filename = "project-archive.zip"
     (root / filename).write_bytes(bytes.fromhex("504b0506") + bytes(18))
+elif sys.argv[2] == "source":
+    filename = "viewer-source.rs"
+    (root / filename).write_text("".join(
+        f'const ROW_{row:03}: &str = "' + " ".join(f"row-{row:03}-col-{col:02}" for col in range(1, 18)) + '";\n'
+        for row in range(1, 121)
+    ))
 else:
     filename = "viewer-preview.md"
     if sys.argv[2] != "read-error":
