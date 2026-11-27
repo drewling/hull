@@ -1,6 +1,10 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
-use gpui_component::h_flex;
+use gpui_component::{
+    Colorize, FocusableExt as _, Sizable,
+    button::{Button, ButtonCustomVariant, ButtonVariants},
+    h_flex,
+};
 
 /// Shared maximum width for chat-aligned surfaces.
 pub(crate) const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
@@ -14,6 +18,45 @@ pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
     empty_state, empty_state_note, error_state, error_state_with_button, loading_state,
 };
+
+pub(crate) fn primary_inline_retry(
+    button: Button,
+    checking: bool,
+    width: f32,
+    cx: &gpui::App,
+) -> Button {
+    use crate::theme::{CONTROL_HEIGHT, META_SIZE, spacing};
+
+    let theme = cx.hull_theme();
+    let accent: gpui::Hsla = theme.accent.into();
+    let label = if checking { "Checking…" } else { "Retry" };
+    button
+        .accessibility_label(label)
+        .child(
+            div()
+                .text_size(px(META_SIZE))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+        )
+        .small()
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(accent)
+                .foreground(theme.on_accent.into())
+                .hover(accent.mix_oklab(theme.text.into(), 0.08))
+                .active(accent.mix_oklab(theme.text.into(), 0.16)),
+        )
+        // GPUI's custom resting fill blends with transparency by default.
+        .when(!checking, |button| button.bg(theme.accent))
+        .rounded(px(CONTROL_HEIGHT / 2.0))
+        .w(px(width))
+        .h(px(CONTROL_HEIGHT))
+        .px(px(spacing::SM))
+        .border_1()
+        .border_color(theme.accent)
+        .focus_ring(false)
+        .focus(|style| style.border_2().border_color(theme.text))
+}
 
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
     div()
