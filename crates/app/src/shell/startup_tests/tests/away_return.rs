@@ -217,8 +217,9 @@ async fn returning_with_a_pending_hull_question_opens_the_briefing(cx: &mut gpui
     release.send(()).unwrap();
     server.join().unwrap();
     window
-        .condition(&shell, |shell, _| {
-            shell.inbox_count == crate::decisions::InboxCountState::Ready(1)
+        .condition(&shell, |shell, cx| {
+            shell.workspace_inbox_count.read(cx).state
+                == crate::decisions::InboxCountState::Ready(1)
         })
         .await;
     let guards = crate::runtime_data::test_support::occupy_read_slots(&pressure_data, window).await;

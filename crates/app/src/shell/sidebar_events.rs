@@ -1,11 +1,7 @@
 use super::{AppDestination, AppShell, ProjectCommandOutcome, WideFocusTarget};
-use crate::decisions::InboxCountState;
 use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
 use crate::runtime_data::ProjectRecoveryIssue;
-use crate::sidebar::{
-    Active, SeatList, Sidebar, SidebarEvent, SidebarProps, WideFocus,
-    load_consistent_project_window,
-};
+use crate::sidebar::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps, WideFocus};
 use gpui::{Context, Entity, Window};
 use hull_core::ProjectId;
 
@@ -66,8 +62,8 @@ impl AppShell {
             }
             SidebarEvent::ProjectListLoaded => self.refresh_inbox_count(cx),
             SidebarEvent::ProjectListFailed => {
-                self.inbox_count = InboxCountState::Failed;
-                cx.notify();
+                self.workspace_inbox_count
+                    .update(cx, |count, cx| count.fail(cx));
             }
             SidebarEvent::ProjectsChanged(projects) => {
                 if let Some(inbox) = &self.inbox {
@@ -98,36 +94,12 @@ impl AppShell {
     }
 
     pub(super) fn refresh_inbox_count(&mut self, cx: &mut Context<Self>) {
-        drop(self.inbox_count_task.take());
-        self.inbox_count = InboxCountState::Loading;
-        let Some(data) = self.host_runtime_data() else {
-            self.inbox_count = InboxCountState::Failed;
-            cx.notify();
-            return;
-        };
-        self.inbox_count_task = Some(cx.spawn(async move |this, cx| {
-            let result = match load_consistent_project_window(&data, None).await {
-                Ok(window) => Some(
-                    data.load_inbox_count(crate::runtime_data::InboxQuery {
-                        projects: window.projects.iter().map(|project| project.id).collect(),
-                        include_host: true,
-                    })
-                    .await,
-                ),
-                Err(_) => None,
-            };
-            // The view or window may already be closed.
-            this.update(cx, |shell, cx| {
-                drop(shell.inbox_count_task.take());
-                shell.inbox_count = match result {
-                    Some(Ok(count)) => InboxCountState::Ready(count),
-                    Some(Err(_)) | None => InboxCountState::Failed,
-                };
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
+        let data = self.host_runtime_data();
+        self.workspace_inbox_count
+            .update(cx, |count, cx| match data {
+                Some(data) => count.refresh(data, cx),
+                None => count.fail(cx),
+            });
     }
 
     /// Hands the sidebar what it draws; runs after every shell state change.
@@ -215,7 +187,7 @@ impl AppShell {
                 })
                 .and_then(root_issue_copy),
             needs_you: home.and_then(ProjectHomeModel::exact_visible_needs_you_count),
-            inbox: self.inbox_count,
+            inbox: self.workspace_inbox_count.read(cx).state,
             chat_unread: self
                 .hull_conversation
                 .as_ref()
