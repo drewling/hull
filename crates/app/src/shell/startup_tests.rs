@@ -1339,4 +1339,9 @@ async fn reopening_settings_in_one_session_shows_the_page_last_used(
         shortcuts_page,
     )
     .await;
+    assert_eq!(window.window_title().as_deref(), Some("Settings"));
+    window.update(|window, cx| {
+        assert!(shell.update(cx, |shell, cx| shell.return_from_settings(window, cx)));
+    });
+    assert_eq!(window.window_title().as_deref(), Some("Hull"));
 }
