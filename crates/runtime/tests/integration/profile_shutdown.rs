@@ -11,11 +11,14 @@ use tokio::sync::Notify;
 #[tokio::test]
 async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let database = root.path().join("hull.sqlite");
+    let store = Store::open(&database).unwrap();
     let (project, seat, first) =
         super::profile_cadence::seed_profile(&store, root.path(), "Original");
     let revision = store.user_profile().unwrap().revision;
-    // A decision-created evidence row is added by the shared cadence fixture.
+    let answer = super::profile_cadence::create_question(&store, project, seat);
+    let later_answer = super::profile_cadence::create_question(&store, project, seat);
+    drop(store);
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let dropped = Arc::new(Notify::new());
@@ -26,9 +29,8 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
     );
     let provider_id = ProviderId::from("shutdown-profile-provider");
     let route = RouteId::from("shutdown-profile-route");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -42,6 +44,7 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
             adapter: provider,
         }],
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -49,15 +52,13 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
-    let answer = super::profile_cadence::create_question(&store, project, seat);
     runtime.answer_decision(answer).await.unwrap();
-    let profile = store.user_profile().unwrap();
+    let profile = runtime.user_profile().await.unwrap();
     assert!(profile.revision > revision);
     runtime
         .forget_profile_evidence(profile.revision, first)
         .await
         .unwrap();
-    let later_answer = super::profile_cadence::create_question(&store, project, seat);
     runtime.answer_decision(later_answer).await.unwrap();
     let pending = runtime.user_profile().await.unwrap();
     assert!(pending.forget_rebuild_required);
@@ -76,7 +77,8 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
     tokio::time::timeout(Duration::from_secs(5), dropped.notified())
         .await
         .unwrap();
-    let profile = store.user_profile().unwrap();
+    drop(runtime);
+    let profile = Store::open(&database).unwrap().user_profile().unwrap();
     assert!(profile.text.is_empty());
     assert!(profile.rewrite_required);
     assert!(profile.forget_rebuild_required);
