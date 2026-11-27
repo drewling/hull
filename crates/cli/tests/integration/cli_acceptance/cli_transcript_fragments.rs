@@ -1,19 +1,12 @@
 use super::*;
 use hull_core::{AttemptId, MessageId, RunId, RunState, RunTarget, TaskId, TranscriptCursor};
 
-async fn completed_large_message(
-    runtime: &Runtime,
-    store: &Store,
-    root: &Path,
-) -> (ProjectId, SeatId, Message) {
+fn completed_large_message(store: &Store, root: &Path) -> (ProjectId, SeatId, Message) {
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
-    runtime
-        .create_project(project, "Work".into(), root.into())
-        .await
-        .unwrap();
-    runtime
-        .create_seat(project, seat, "Builder".into(), "worker".into())
-        .await
+    let root = root.canonicalize().unwrap();
+    store.create_project(project, "Work", &root).unwrap();
+    store
+        .create_seat(project, seat, "Builder", "worker")
         .unwrap();
     store.create_task(project, task, "Work", seat).unwrap();
     store
@@ -46,9 +39,9 @@ async fn cli_transcript_exposes_resumable_unverified_fragments() {
     let directory = TempDir::new().unwrap();
     let artifacts = directory.path().join("artifacts");
     let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-    let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![]).unwrap();
-    let (project, seat, expected) =
-        completed_large_message(&runtime, &store, directory.path()).await;
+    let (project, seat, expected) = completed_large_message(&store, directory.path());
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let mut cursor: Option<TranscriptCursor> = None;
     let mut json = String::new();
     loop {
@@ -96,19 +89,12 @@ const HOOK_WARNINGS: [&str; 4] = [
     "Hook diagnostic from project hooks.json: hook configuration is not valid JSON",
 ];
 
-async fn completed_hook_warnings(
-    runtime: &Runtime,
-    store: &Store,
-    root: &Path,
-) -> (ProjectId, SeatId) {
+fn completed_hook_warnings(store: &Store, root: &Path) -> (ProjectId, SeatId) {
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
-    runtime
-        .create_project(project, "Work".into(), root.into())
-        .await
-        .unwrap();
-    runtime
-        .create_seat(project, seat, "Builder".into(), "worker".into())
-        .await
+    let root = root.canonicalize().unwrap();
+    store.create_project(project, "Work", &root).unwrap();
+    store
+        .create_seat(project, seat, "Builder", "worker")
         .unwrap();
     store.create_task(project, task, "Work", seat).unwrap();
     store
@@ -146,8 +132,9 @@ async fn cli_transcript_preserves_recorded_hook_warning_transitions() {
     let directory = TempDir::new().unwrap();
     let artifacts = directory.path().join("artifacts");
     let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-    let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![]).unwrap();
-    let (project, seat) = completed_hook_warnings(&runtime, &store, directory.path()).await;
+    let (project, seat) = completed_hook_warnings(&store, directory.path());
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let response = cli::execute(
         &runtime,
         project,

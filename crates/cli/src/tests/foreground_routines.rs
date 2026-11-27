@@ -5,7 +5,7 @@ use hull_core::{
 };
 use hull_runtime::{
     HostProviderRouteSettings, HostProviderRoutes, Provider, ProviderId, ProviderRegistration,
-    Route, RouteId, Runtime, ShutdownMode, Store,
+    Route, RouteId, Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 struct ForegroundFixture {
@@ -35,13 +35,9 @@ async fn foreground_fixture(directory: &Path) -> ForegroundFixture {
         name: "foreground-test-provider".into(),
         adapter: adapter.clone(),
     };
-    let runtime = Runtime::new(
-        Store::open(directory.join("hull.sqlite")).expect("open test Store"),
-        directory.join("artifacts"),
-        vec![route.clone()],
-        vec![provider],
-    )
-    .expect("construct fake-provider Runtime");
+    let runtime = Runtime::open_with_providers(directory, vec![route.clone()], vec![provider])
+        .await
+        .expect("construct fake-provider Runtime");
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
@@ -265,13 +261,9 @@ async fn foreground_route_load_failure_is_reported_before_lifecycle_startup() {
     let directory = tempfile::tempdir().expect("temporary CLI data directory");
     fs::write(directory.path().join("provider-routes.json"), "{")
         .expect("write malformed route configuration");
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite")).expect("open test Store"),
-        directory.path().join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .expect("construct test Runtime");
+    let runtime = Runtime::open_local(directory.path())
+        .await
+        .expect("construct test Runtime");
 
     let error = crate::run_foreground(
         &runtime,

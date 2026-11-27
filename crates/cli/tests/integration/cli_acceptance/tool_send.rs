@@ -31,18 +31,16 @@ async fn plain_seat_send_completes_a_project_tool_call() {
         ),
         text_turn("directory listed"),
     ]));
-    let runtime = Runtime::new_with_tools(
-        Store::open(directory.path().join("hull.sqlite")).unwrap(),
-        directory.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        directory.path(),
         vec![tool_send_route()],
         vec![ProviderRegistration {
             id: ProviderId::from("cli-tool-send-provider"),
             name: "CLI tool-send provider".into(),
             adapter: provider.clone(),
         }],
-        vec![],
-        None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Plain send tool call".into(), project_root)
