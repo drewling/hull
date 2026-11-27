@@ -329,6 +329,20 @@ impl Runtime {
         .await
     }
 
+    /// Reads the next 100-entry inbox page for the authorized scope.
+    ///
+    /// # Errors
+    /// Returns an error on an invalid cursor, a missing project, or failed read admission.
+    pub async fn decision_inbox_feed_page(
+        &self,
+        context: &DecisionReadContext,
+        filter: DecisionInboxFilter,
+        after_id: Option<DecisionId>,
+    ) -> Result<DecisionInboxPage, RuntimeError> {
+        self.decision_inbox_page(context, filter, after_id, 100)
+            .await
+    }
+
     /// Counts decisions waiting on the user in the authorized scope.
     /// # Errors
     /// Returns an error if any inbox page cannot be read.
@@ -373,7 +387,7 @@ impl Runtime {
         };
         loop {
             let page = self
-                .decision_inbox_page(context, filter, after_id, 100)
+                .decision_inbox_feed_page(context, filter, after_id)
                 .await?;
             count = count.saturating_add(page.decisions.len());
             after_id = page.next_after_id;
