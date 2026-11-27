@@ -10,7 +10,6 @@ use hull_runtime::{
     ToolExecutionContext, ToolFuture, ToolRegistration, host_tool_registrations,
     testing::{ScriptedProvider, tool_turn},
 };
-use hull_store::Store;
 use tokio_util::sync::CancellationToken;
 
 struct SignalTool {
@@ -58,9 +57,8 @@ async fn cancelling_code_mode_interrupts_javascript_and_drains_worker() {
             "code":"await tools.signal({}); while (true) {}"
         }),
     )]));
-    let runtime = Runtime::new_with_tools(
-        Store::open(scratch.path().join("hull.sqlite")).unwrap(),
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -80,6 +78,7 @@ async fn cancelling_code_mode_interrupts_javascript_and_drains_worker() {
         }))],
         None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Project".into(), scratch.path().to_path_buf())

@@ -9,7 +9,6 @@ use hull_runtime::{
     ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_store::Store;
 
 #[tokio::test]
 #[expect(
@@ -29,9 +28,8 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
         ),
         text_turn("SYN-PROV-SELF-SEND-REJECTED-01"),
     ]));
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -47,6 +45,7 @@ async fn project_send_message_rejects_self_target_without_saving_work() {
         vec![ToolRegistration::project_send_message(project)],
         None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Provenance fixture".into(), root.path().into())
