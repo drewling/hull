@@ -106,6 +106,27 @@ async fn check_present_triage(
     release.notify_one();
 }
 
+fn seed_private_profile(store: &Store, root: &std::path::Path) -> (ProjectId, SeatId) {
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    store
+        .create_project(project, "Profile fixture", root)
+        .unwrap();
+    store
+        .create_seat(project, seat, "Requester", "worker")
+        .unwrap();
+    store
+        .answer_decision(create_question(store, project, seat))
+        .unwrap();
+    store
+        .commit_profile_rewrite(
+            store.user_profile().unwrap().revision,
+            "Private profile preference",
+        )
+        .unwrap();
+    (project, seat)
+}
+
 fn create_question(store: &Store, project: ProjectId, seat: SeatId) -> AnswerDecisionInput {
     let now = Timestamp::now();
     let decision = DecisionId::new();
@@ -193,23 +214,7 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     let root = tempfile::tempdir().unwrap();
     let database = root.path().join("hull.sqlite");
     let store = Store::open(&database).unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    store
-        .create_project(project, "Profile fixture", root.path())
-        .unwrap();
-    store
-        .create_seat(project, seat, "Requester", "worker")
-        .unwrap();
-    store
-        .answer_decision(create_question(&store, project, seat))
-        .unwrap();
-    store
-        .commit_profile_rewrite(
-            store.user_profile().unwrap().revision,
-            "Private profile preference",
-        )
-        .unwrap();
+    let (project, seat) = seed_private_profile(&store, root.path());
     let input = create_question(&store, project, seat);
     drop(store);
     let decision = input.answer.decision;
@@ -348,23 +353,7 @@ async fn ready_project_question(
     )]));
     let database = root.join("hull.sqlite");
     let store = Store::open(&database).unwrap();
-    let profile_project = ProjectId::new();
-    let requester = SeatId::new();
-    store
-        .create_project(profile_project, "Profile fixture", root)
-        .unwrap();
-    store
-        .create_seat(profile_project, requester, "Requester", "worker")
-        .unwrap();
-    store
-        .answer_decision(create_question(&store, profile_project, requester))
-        .unwrap();
-    store
-        .commit_profile_rewrite(
-            store.user_profile().unwrap().revision,
-            "Private profile preference",
-        )
-        .unwrap();
+    seed_private_profile(&store, root);
     drop(store);
 
     let (lead_route, provider_id) = route("lead-route");
