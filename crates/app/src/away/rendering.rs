@@ -247,7 +247,7 @@ fn briefing_item(
                     column.child(
                         div()
                             .text_size(px(crate::theme::TITLE_SIZE))
-                            .line_height(px(crate::theme::BRIEFING_TITLE_LINE_HEIGHT))
+                            .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(summary),
                     )
