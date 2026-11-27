@@ -159,6 +159,7 @@ impl SeatView {
                 picker.set_target(data, Some(self.target.seat), window, cx)
             });
         }
+        self.sync_provider_check_toast(window, cx);
         let recovery_notice = self.recovery_notice(cx);
         let has_recovery_notice = recovery_notice.is_some();
         let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
@@ -379,6 +380,7 @@ impl SeatView {
     fn recovery_notice(&self, cx: &Context<Self>) -> Option<ComposerRecoveryNotice> {
         self.provider_recovery
             .as_ref()
+            .filter(|recovery| recovery.actions != [super::provider_recovery::Action::Recheck])
             .filter(|_| {
                 self.model_picker.as_ref().is_none_or(|picker| {
                     super::provider_recovery::ready(&self.data, picker.read(cx))
@@ -401,7 +403,6 @@ impl SeatView {
                     })
                     .collect(),
                 busy: self.provider_recovery_busy,
-                provider_recheck: recovery.actions == [super::provider_recovery::Action::Recheck],
                 inline: matches!(
                     self.data.provider_recovery_status(),
                     hull_runtime::ProviderRecoveryStatus::NoRoute
