@@ -4,7 +4,6 @@ use hull_runtime::{
     ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_store::Store;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -72,9 +71,8 @@ async fn fixture() -> Fixture {
     .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let runtime = Runtime::new_with_tools(
-        Store::open(data.join("store.sqlite")).unwrap(),
-        data.join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        &data,
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -90,6 +88,7 @@ async fn fixture() -> Fixture {
         vec![ToolRegistration::project_file_read(project, &project_root)],
         Some(environment),
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Project".into(), project_root)

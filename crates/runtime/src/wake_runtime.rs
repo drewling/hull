@@ -3,6 +3,7 @@ use super::{
     RuntimeError, StoreError, Timestamp, WakeFailure, WakeId, WakeIntent, WakeRetryDecision,
     WakeState, WakeStopReason, wake_backoff, workflows,
 };
+use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::TaskState;
 use hull_core::{ContentBlock, Message, MessageId, Role};
 use tokio_util::task::task_tracker::TaskTrackerToken;
@@ -192,7 +193,7 @@ fn chat_generation_input(
     let context = input
         .wake
         .continuation_context
-        .ok_or(RuntimeError::Store(StoreError::WakeNotEligible))?;
+        .ok_or(RuntimeError::from(StoreError::WakeNotEligible))?;
     let mut messages = Vec::new();
     apply_continuation_context(&mut messages, &context);
     let target = if work.is_some() {
@@ -210,7 +211,7 @@ fn chat_generation_input(
         hull_core::WakeTarget::Host { seat, .. }
         | hull_core::WakeTarget::ProjectChat { seat, .. } => seat,
         hull_core::WakeTarget::Project { .. } => {
-            return Err(RuntimeError::Store(StoreError::WakeNotEligible));
+            return Err(RuntimeError::from(StoreError::WakeNotEligible));
         }
     };
     Ok(crate::generation_payload::GenerateInnerInput {
@@ -366,7 +367,7 @@ impl Runtime {
             .values()
             .any(|active| active.project == Some(project) && active.owner == seat)
         {
-            return Err(RuntimeError::Store(StoreError::OwnerBusy));
+            return Err(RuntimeError::from(StoreError::OwnerBusy));
         }
         let wake_id = input.wake.id;
         if input.project != Some(project) || input.wake.state != WakeState::Pending {
@@ -430,7 +431,7 @@ impl Runtime {
                 };
                 (snapshot.scope, pin, Some(task))
             }
-            Err(RuntimeError::Store(StoreError::WorkNotFound))
+            Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::WorkNotFound)))
                 if input.wake.continuation_context.is_some() =>
             {
                 let input_project = project;
@@ -443,9 +444,9 @@ impl Runtime {
                 {
                     Ok(Some(pin)) => pin,
                     Ok(None)
-                    | Err(RuntimeError::Store(
+                    | Err(RuntimeError::Store(RuntimeStoreFailure(
                         StoreError::TaskNotFound | StoreError::ProjectNotFound,
-                    )) => {
+                    ))) => {
                         return Ok(WakeDispatchExecution::Finished(
                             WakeDispatchOutcome::Unavailable {
                                 wake: wake_id,
@@ -456,7 +457,7 @@ impl Runtime {
                     Err(error) => return Err(error),
                 };
                 let scope = hull_core::Scope::new(project, None, None).map_err(|source| {
-                    RuntimeError::Store(StoreError::caused(StoreError::MalformedRecord, source))
+                    RuntimeError::from(StoreError::caused(StoreError::MalformedRecord, source))
                 })?;
                 (scope, pin, None)
             }
@@ -629,7 +630,7 @@ impl Runtime {
             .values()
             .any(|active| active.project == project && active.owner == seat)
         {
-            return Err(RuntimeError::Store(StoreError::OwnerBusy));
+            return Err(RuntimeError::from(StoreError::OwnerBusy));
         }
         Ok(None)
     }
@@ -697,7 +698,7 @@ impl Runtime {
             seat,
         } = input.wake.target
         else {
-            return Err(RuntimeError::Store(StoreError::WakeNotEligible));
+            return Err(RuntimeError::from(StoreError::WakeNotEligible));
         };
         let wake = input.wake.id;
         let unavailable = |reason| WakeDispatchOutcome::Unavailable { wake, reason };

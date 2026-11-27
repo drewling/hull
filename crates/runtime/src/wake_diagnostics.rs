@@ -143,9 +143,8 @@ mod tests {
             .with_writer(writer.clone())
             .finish();
         let project = ProjectId::new();
-        let error =
-            RuntimeError::Store(StoreError::Io(io::Error::other("sensitive-path-sentinel")));
-        let secondary_error = RuntimeError::Store(StoreError::caused(
+        let error = RuntimeError::from(StoreError::Io(io::Error::other("sensitive-path-sentinel")));
+        let secondary_error = RuntimeError::from(StoreError::caused(
             StoreError::Io(io::Error::other("secondary-path-sentinel")),
             io::Error::other("secondary outer source"),
         ));

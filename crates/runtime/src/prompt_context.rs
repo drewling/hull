@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError};
 use hull_core::ProjectRecord;
 use hull_core::{
@@ -88,7 +89,7 @@ impl Runtime {
             .store_call(move |store| store.project_seat(project, seat))
             .await
             .map_err(|error| match error {
-                RuntimeError::Store(hull_store::StoreError::SeatNotFound) => {
+                RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::SeatNotFound)) => {
                     RuntimeError::PromptContextSeatUnavailable
                 }
                 error => error,

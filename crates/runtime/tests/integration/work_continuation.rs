@@ -277,9 +277,7 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
         .await;
     assert!(matches!(
         unauthorized,
-        Err(RuntimeError::Store(StoreError::Todo(
-            hull_store::TodoErrorKind::NotAuthorized
-        )))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::TodoNotAuthorized
     ));
     revise_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -375,7 +373,7 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         complete_runtime
             .work_outcome_page(project, target_task, Some(forged.clone()))
             .await,
-        Err(RuntimeError::Store(StoreError::InvalidCursor))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor
     ));
     let other_project = ProjectId::new();
     let other_root = root.path().join("other-outcomes");
@@ -388,7 +386,7 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         complete_runtime
             .work_outcome_page(other_project, target_task, None)
             .await,
-        Err(RuntimeError::Store(StoreError::ProjectNotFound))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
     ));
     complete_runtime
         .shutdown(ShutdownMode::Drain)
@@ -544,25 +542,25 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
         title_runtime
             .project_task_title_page(other_project, task, None)
             .await,
-        Err(RuntimeError::Store(StoreError::ProjectNotFound))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
     ));
     assert!(matches!(
         title_runtime
             .project_task_title_page(other_project, task, Some(cursor))
             .await,
-        Err(RuntimeError::Store(StoreError::InvalidCursor))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor
     ));
     title_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[test]
 fn runtime_store_error_kind_distinguishes_cursor_and_revision_failures() {
-    let invalid = RuntimeError::Store(StoreError::InvalidCursor);
-    let wrapped = RuntimeError::Store(StoreError::caused(
+    let invalid = RuntimeError::from(StoreError::InvalidCursor);
+    let wrapped = RuntimeError::from(StoreError::caused(
         StoreError::InvalidCursor,
         std::io::Error::other("cursor context"),
     ));
-    let revision = RuntimeError::Store(StoreError::RevisionConflict);
+    let revision = RuntimeError::from(StoreError::RevisionConflict);
     assert_eq!(
         wrapped.store_error_kind(),
         Some(RuntimeStoreErrorKind::InvalidContinuationCursor)

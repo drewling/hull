@@ -273,9 +273,9 @@ impl Runtime {
                 move |store| store.routine_with_project(routine)
             })
             .await?
-            .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
+            .ok_or(RuntimeError::from(hull_store::StoreError::RoutineNotFound))?;
         if routine_project != project {
-            return Err(RuntimeError::Store(hull_store::StoreError::ProjectNotFound));
+            return Err(RuntimeError::from(hull_store::StoreError::ProjectNotFound));
         }
         if item.definition.revision == input.occurrence.routine_revision
             && matches!(input.occurrence.disposition, OccurrenceDisposition::Pending)
@@ -338,7 +338,7 @@ impl Runtime {
             .routine(project, routine)
             .await?
             .filter(|item| item.deleted_at.is_none())
-            .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
+            .ok_or(RuntimeError::from(hull_store::StoreError::RoutineNotFound))?;
         let revision = item.definition.revision;
         let artifact = item.definition.work.payload;
         let root = self.inner.artifact_root.clone();
@@ -529,7 +529,7 @@ impl Runtime {
                 move |store| store.routine_with_project(routine)
             })
             .await?
-            .ok_or(RuntimeError::Store(hull_store::StoreError::RoutineNotFound))?;
+            .ok_or(RuntimeError::from(hull_store::StoreError::RoutineNotFound))?;
         if item.definition.revision == occurrence.routine_revision && item.deleted_at.is_none() {
             self.verify_routine_payload(project, item.definition.work.payload)
                 .await?;

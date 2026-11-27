@@ -1,5 +1,6 @@
 use super::OpenHostRuntimeError;
 use crate::project_mcp_config::load_project_mcp_startup_data;
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError, ToolRegistration};
 use hull_core::{ContentHash, ProjectId};
 use std::{collections::HashMap, path::Path, sync::Arc};
@@ -77,7 +78,9 @@ impl Runtime {
                 RuntimeError::ProjectRootChanged => {
                     OpenHostRuntimeError::ProjectRoot(std::io::Error::other(error))
                 }
-                RuntimeError::Store(error) => OpenHostRuntimeError::data_open(error),
+                RuntimeError::Store(RuntimeStoreFailure(error)) => {
+                    OpenHostRuntimeError::data_open(error)
+                }
                 error => OpenHostRuntimeError::Runtime(error),
             })?
             .path()

@@ -93,10 +93,32 @@ impl Runtime {
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
     ) -> Result<Self, RuntimeError> {
+        Self::open_with_tools(data_dir, routes, providers, Vec::new(), None).await
+    }
+
+    /// Opens local data with host-registered tools behind Runtime's dispatch broker.
+    /// Call [`Self::pin_project_roots`] before accepting work on saved projects.
+    ///
+    /// # Errors
+    /// Returns an error if the data cannot be opened or registrations are invalid.
+    pub async fn open_with_tools(
+        data_dir: &std::path::Path,
+        routes: Vec<Route>,
+        providers: Vec<ProviderRegistration>,
+        tools: Vec<ToolRegistration>,
+        shell_environment: Option<crate::ShellEnvironment>,
+    ) -> Result<Self, RuntimeError> {
         let data_dir = data_dir.to_path_buf();
         tokio::task::spawn_blocking(move || {
             let store = Store::open(data_dir.join("hull.sqlite"))?;
-            Self::new(store, data_dir.join("artifacts"), routes, providers)
+            Self::new_with_tools(
+                store,
+                data_dir.join("artifacts"),
+                routes,
+                providers,
+                tools,
+                shell_environment,
+            )
         })
         .await
         .map_err(RuntimeError::StoreWorkerFailedCause)?

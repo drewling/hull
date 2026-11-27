@@ -39,7 +39,7 @@ pub enum AnswerRejection {
     InvalidAnswer,
 }
 
-/// Store failure categories the application needs to distinguish.
+/// Persistence failure categories exposed by the Runtime facade.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum RuntimeStoreErrorKind {
@@ -52,10 +52,61 @@ pub enum RuntimeStoreErrorKind {
     WorkNotFound,
     InvalidContinuationCursor,
     RevisionConflict,
+    ProjectArchived,
+    InvalidTransition,
+    LimitExceeded,
+    WorkNotAuthorized,
+    WorkEvidenceMismatch,
+    TodoNotAuthorized,
+    DecisionNotFound,
+    CommandPayloadConflict,
     Database,
     Filesystem,
     Serialization,
     Other,
+}
+
+/// A persistence failure. Callers use Runtime classifications for recovery rather than Store variants.
+#[derive(Debug, Error)]
+#[error(transparent)]
+pub struct RuntimeStoreFailure(pub(crate) StoreError);
+
+impl RuntimeStoreFailure {
+    /// Classifies the direct failure only. Returns `Other` for wrapped failures.
+    #[must_use]
+    pub fn direct_kind(&self) -> RuntimeStoreErrorKind {
+        match self.0 {
+            StoreError::OwnerBusy => RuntimeStoreErrorKind::OwnerBusy,
+            StoreError::WakeNotEligible => RuntimeStoreErrorKind::WakeNotEligible,
+            StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
+            StoreError::CoordinatorAlreadyRunning => RuntimeStoreErrorKind::CoordinatorBusy,
+            StoreError::ProjectNotFound => RuntimeStoreErrorKind::ProjectNotFound,
+            StoreError::SeatNotFound => RuntimeStoreErrorKind::SeatNotFound,
+            StoreError::WorkNotFound => RuntimeStoreErrorKind::WorkNotFound,
+            StoreError::InvalidCursor => RuntimeStoreErrorKind::InvalidContinuationCursor,
+            StoreError::RevisionConflict => RuntimeStoreErrorKind::RevisionConflict,
+            StoreError::ProjectArchived => RuntimeStoreErrorKind::ProjectArchived,
+            StoreError::InvalidTransition => RuntimeStoreErrorKind::InvalidTransition,
+            StoreError::LimitExceeded => RuntimeStoreErrorKind::LimitExceeded,
+            StoreError::WorkNotAuthorized => RuntimeStoreErrorKind::WorkNotAuthorized,
+            StoreError::WorkEvidenceMismatch => RuntimeStoreErrorKind::WorkEvidenceMismatch,
+            StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized) => {
+                RuntimeStoreErrorKind::TodoNotAuthorized
+            }
+            StoreError::DecisionNotFound => RuntimeStoreErrorKind::DecisionNotFound,
+            StoreError::CommandPayloadConflict => RuntimeStoreErrorKind::CommandPayloadConflict,
+            StoreError::Sqlite(_) => RuntimeStoreErrorKind::Database,
+            StoreError::Io(_) => RuntimeStoreErrorKind::Filesystem,
+            StoreError::Serialization(_) => RuntimeStoreErrorKind::Serialization,
+            _ => RuntimeStoreErrorKind::Other,
+        }
+    }
+}
+
+impl From<StoreError> for RuntimeError {
+    fn from(error: StoreError) -> Self {
+        Self::Store(RuntimeStoreFailure(error))
+    }
 }
 
 /// Runtime facade errors intentionally avoid provider wire detail, request content, and credentials.
@@ -63,7 +114,7 @@ pub enum RuntimeStoreErrorKind {
 #[non_exhaustive]
 pub enum RuntimeError {
     #[error(transparent)]
-    Store(#[from] StoreError),
+    Store(RuntimeStoreFailure),
     #[error("provider operation failed: {0}")]
     Provider(#[from] ProviderError),
     #[error("saved work plan could not be read before provider dispatch")]
@@ -189,14 +240,11 @@ impl RuntimeError {
     /// Control-flow kinds stay direct-only; cursor and diagnostics inspect causes.
     #[must_use]
     pub fn store_error_kind(&self) -> Option<RuntimeStoreErrorKind> {
-        let Self::Store(error) = self else {
+        let Self::Store(failure @ RuntimeStoreFailure(error)) = self else {
             return None;
         };
         if error.is_kind(&StoreError::InvalidCursor) {
             return Some(RuntimeStoreErrorKind::InvalidContinuationCursor);
-        }
-        if matches!(error, StoreError::RevisionConflict) {
-            return Some(RuntimeStoreErrorKind::RevisionConflict);
         }
         let mut cause = error;
         while let StoreError::Caused { context, .. } = cause {
@@ -211,23 +259,14 @@ impl RuntimeError {
         if let Some(kind) = diagnostic_kind {
             return Some(kind);
         }
-        Some(match error {
-            StoreError::OwnerBusy => RuntimeStoreErrorKind::OwnerBusy,
-            StoreError::WakeNotEligible => RuntimeStoreErrorKind::WakeNotEligible,
-            StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
-            StoreError::CoordinatorAlreadyRunning => RuntimeStoreErrorKind::CoordinatorBusy,
-            StoreError::ProjectNotFound => RuntimeStoreErrorKind::ProjectNotFound,
-            StoreError::SeatNotFound => RuntimeStoreErrorKind::SeatNotFound,
-            StoreError::WorkNotFound => RuntimeStoreErrorKind::WorkNotFound,
-            _ => RuntimeStoreErrorKind::Other,
-        })
+        Some(failure.direct_kind())
     }
 
     /// Classifies answer failures known to have occurred before the command committed.
     /// All other failures may have an unknown outcome and must retain the same command for retry.
     #[must_use]
     pub fn answer_rejection(&self) -> Option<AnswerRejection> {
-        let Self::Store(error) = self else {
+        let Self::Store(RuntimeStoreFailure(error)) = self else {
             return None;
         };
         if error.is_kind(&StoreError::InvalidDecision) {
@@ -247,12 +286,12 @@ impl RuntimeError {
     /// This lets callers present a recovery action without depending on Store internals.
     #[must_use]
     pub fn is_project_archived(&self) -> bool {
-        matches!(self, Self::Store(StoreError::ProjectArchived))
+        matches!(self, Self::Store(failure) if failure.direct_kind() == RuntimeStoreErrorKind::ProjectArchived)
     }
 
     /// Returns whether Store rejected an optimistic revision update as stale.
     #[must_use]
     pub fn is_revision_conflict(&self) -> bool {
-        matches!(self, Self::Store(StoreError::RevisionConflict))
+        matches!(self, Self::Store(failure) if failure.direct_kind() == RuntimeStoreErrorKind::RevisionConflict)
     }
 }

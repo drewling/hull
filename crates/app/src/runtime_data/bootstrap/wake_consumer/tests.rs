@@ -349,7 +349,7 @@ async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
     defer_host_dispatch_error(
         &runtime,
         &wake,
-        &RuntimeError::Store(StoreError::WakeNotEligible),
+        &RuntimeError::from(StoreError::WakeNotEligible),
     )
     .await;
     let pending = runtime
@@ -358,7 +358,7 @@ async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
         .unwrap();
     assert_eq!(pending.wakes[0].attempts, 0);
 
-    let wrapped = RuntimeError::Store(StoreError::caused(
+    let wrapped = RuntimeError::from(StoreError::caused(
         StoreError::WakeNotEligible,
         std::io::Error::other("wrapped wake error"),
     ));
@@ -389,7 +389,7 @@ async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
         &runtime,
         project,
         &wake,
-        &RuntimeError::Store(StoreError::WorkBlocked),
+        &RuntimeError::from(StoreError::WorkBlocked),
     )
     .await;
     let pending = runtime
@@ -398,7 +398,7 @@ async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
         .unwrap();
     assert_eq!(pending.wakes[0].attempts, 0);
 
-    let wrapped = RuntimeError::Store(StoreError::caused(
+    let wrapped = RuntimeError::from(StoreError::caused(
         StoreError::WorkBlocked,
         std::io::Error::other("wrapped blocked work"),
     ));

@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext, ToolOutcome};
 use hull_core::{
     ArtifactRef, CreateRoutineInput, MessageId, MissedRunPolicy, NextDue,
@@ -183,10 +184,10 @@ pub(crate) async fn cancel_own_routine(
     };
     match runtime.delete_own_routine(input).await {
         Ok(()) => cancelled_routine(arguments.routine_id, false),
-        Err(crate::RuntimeError::Store(hull_store::StoreError::RoutineNotFound)) => {
+        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::RoutineNotFound))) => {
             own_routine_not_found()
         }
-        Err(crate::RuntimeError::Store(hull_store::StoreError::RevisionConflict)) => {
+        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::RevisionConflict))) => {
             ToolOutcome::Error {
                 code: "routine_changed".into(),
                 message: "routine changed before cancellation; no change was applied; list your routines and retry".into(),

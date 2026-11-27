@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError, StoreError, tools::tool_error as error};
 use hull_core::{AttemptId, ContentBlock, ProjectRelativePath, RunContext, ToolCall, ToolOutcome};
 use hull_store::SetSeatWorkingDirectoryForRunInput;
@@ -114,12 +115,12 @@ async fn validate_directory(
 
 fn store_error(store_error: &RuntimeError) -> ToolOutcome {
     match store_error {
-        RuntimeError::Store(
+        RuntimeError::Store(RuntimeStoreFailure(
             StoreError::WrongOwner
             | StoreError::ProjectNotFound
             | StoreError::RunNotFound
             | StoreError::InvalidTransition,
-        ) => error(
+        )) => error(
             "working_directory_not_authorized",
             "not authorized to update this working directory",
         ),
