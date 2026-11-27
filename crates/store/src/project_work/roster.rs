@@ -56,7 +56,7 @@ fn insert_seat(
             |row| row.get(0),
         )?;
         if !valid {
-            return Err(StoreError::PodNotFound);
+            return Err(StoreError::Pod(crate::PodErrorKind::NotFound));
         }
     }
     let seat_exists: bool = transaction.query_row(

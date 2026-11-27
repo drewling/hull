@@ -91,7 +91,7 @@ fn seat_todo_plan_survives_reopen() {
     };
     assert!(matches!(
         replace(saved.revision, vec![item(TodoStatus::Pending)]),
-        Err(error) if error.is_kind(&StoreError::InvalidTodoPlan)
+        Err(error) if error.is_kind(&StoreError::Todo(hull_store::TodoErrorKind::InvalidPlan))
     ));
     assert!(matches!(
         replace(0, vec![item(TodoStatus::InProgress)]),
@@ -459,7 +459,7 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
     assert!(third.next_cursor.is_none());
     assert!(matches!(
         store.get_seat_todo_plan_page(Actor::User, &[], Some(project), seat, Some(cursor.clone())),
-        Err(StoreError::TodoNotAuthorized)
+        Err(StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized))
     ));
     let mut invalid = cursor.clone();
     invalid.offset = 9;
