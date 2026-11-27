@@ -239,7 +239,7 @@ fn briefing_item(
                 .child(
                     div()
                         .text_size(px(META_SIZE))
-                        .line_height(px(crate::theme::BRIEFING_META_LINE_HEIGHT))
+                        .line_height(px(crate::theme::META_LINE_HEIGHT))
                         .text_color(theme.text_muted)
                         .child(kind),
                 )
@@ -274,7 +274,7 @@ fn briefing_item(
                 .items_center()
                 .gap(px(spacing::XS))
                 .text_size(px(META_SIZE))
-                .line_height(px(crate::theme::BRIEFING_META_LINE_HEIGHT))
+                .line_height(px(crate::theme::META_LINE_HEIGHT))
                 .text_color(theme.text_muted)
                 .when_some(item.seat.as_ref(), |line, seat| {
                     let (path, tone) = crate::seat_symbol::seat_icon(seat.id, seat.icon.as_deref());

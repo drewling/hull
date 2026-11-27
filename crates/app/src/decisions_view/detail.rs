@@ -792,7 +792,7 @@ impl DecisionsView {
                         div()
                             .w_full()
                             .text_size(px(META_SIZE))
-                            .line_height(px(crate::theme::INBOX_HISTORY_LINE_HEIGHT))
+                            .line_height(px(crate::theme::META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child(event.clone())
                     })),
