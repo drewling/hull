@@ -6,7 +6,10 @@ use crate::{
     },
 };
 use hull_core::{ProjectId, Timestamp, WakeFailure, WakeId, WakeIntent};
+use std::time::Duration;
 use tokio::sync::oneshot;
+
+pub const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Default)]
 pub struct ScanReport {
@@ -50,6 +53,27 @@ impl Runtime {
                     &error,
                 );
                 false
+            }
+        }
+    }
+
+    /// Polls host wakes independently of project discovery. On stop, any admitted
+    /// dispatch drains before this future returns.
+    pub async fn run_host_wakes(
+        &self,
+        fallback_route: Option<RouteId>,
+        mut stop: oneshot::Receiver<()>,
+    ) {
+        loop {
+            if self
+                .scan_scheduled_wakes(None, fallback_route.clone(), &mut stop)
+                .await
+            {
+                return;
+            }
+            tokio::select! {
+                _ = &mut stop => return,
+                () = tokio::time::sleep_until(tokio::time::Instant::now() + WAKE_POLL_INTERVAL) => {},
             }
         }
     }

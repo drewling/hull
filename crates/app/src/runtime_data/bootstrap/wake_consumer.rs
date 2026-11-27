@@ -1,10 +1,8 @@
 use super::{Runtime, project_contexts::ProjectRuntimeContexts};
-use std::time::Duration;
+use hull_runtime::WAKE_POLL_INTERVAL;
 use tokio::sync::oneshot;
 #[cfg(test)]
 mod tests;
-
-const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) async fn run(
     contexts: std::sync::Arc<ProjectRuntimeContexts>,
@@ -13,36 +11,16 @@ pub(super) async fn run(
     mut stop: oneshot::Receiver<()>,
 ) {
     let (host_stop, host_receiver) = oneshot::channel();
-    let host_task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(run_host_wakes(
-        host_runtime.clone(),
-        host_route,
-        host_receiver,
-    )));
+    let host_task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn({
+        let runtime = host_runtime.clone();
+        async move { runtime.run_host_wakes(host_route, host_receiver).await }
+    }));
     run_project_wakes(contexts, &host_runtime, &mut stop).await;
     if host_stop.send(()).is_err() {
         tracing::debug!("host wake consumer already stopped");
     }
     if let Err(error) = host_task.await {
         tracing::error!(%error, "host wake consumer failed");
-    }
-}
-
-async fn run_host_wakes(
-    runtime: Runtime,
-    route: Option<hull_runtime::RouteId>,
-    mut stop: oneshot::Receiver<()>,
-) {
-    loop {
-        if runtime
-            .scan_scheduled_wakes(None, route.clone(), &mut stop)
-            .await
-        {
-            return;
-        }
-        tokio::select! {
-            _ = &mut stop => return,
-            () = tokio::time::sleep_until(tokio::time::Instant::now() + WAKE_POLL_INTERVAL) => {},
-        }
     }
 }
 
