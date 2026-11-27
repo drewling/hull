@@ -6,7 +6,7 @@ use hull_core::{
 use hull_runtime::{Runtime, ShutdownMode, Store};
 
 #[gpui::test]
-async fn conversation_evidence_shows_text_and_continues_without_json(
+async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -167,10 +167,14 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
     window.simulate_click(more.center(), gpui::Modifiers::default());
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
+        let expanded = format!("Reviewer: {text}");
+        assert_eq!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some(format!("Reviewer: {text}").as_str()))
+                .filter(|item| item.label() == Some(expanded.as_str()))
+                .count(),
+            1,
+            "Show more renders exactly one full evidence label"
         );
     });
     let archive = window.update(|window, cx| {
@@ -210,7 +214,7 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
                 .is_some_and(|state| state.error == Some(ContinuationError::Request))
         })
         .await;
-    std::fs::write(&path, original).unwrap();
+    std::fs::write(&path, &original).unwrap();
     let height = window.update(|window, _| window.bounds().size.height);
     crate::notification_test_support::wait_for_rendered_view(
         window,
@@ -239,6 +243,79 @@ async fn conversation_evidence_shows_text_and_continues_without_json(
                 .as_ref()
                 .is_some_and(|state| state.text.is_some() && state.error.is_none())
         })
+        .await;
+
+    // Leave a rendered Retry tied to the old revision while persistence advances.
+    window.simulate_click(conversation.center(), gpui::Modifiers::default());
+    window
+        .condition(&results, |results, _| results.evidence_artifact.is_none())
+        .await;
+    std::fs::write(&path, b"damaged").unwrap();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(conversation.center(), gpui::Modifiers::default());
+    window
+        .condition(&results, |results, _| {
+            results.evidence_artifact.as_ref().is_some_and(|state| {
+                state.error == Some(ContinuationError::Request) && !state.loading
+            })
+        })
+        .await;
+    let clickable_retry = |item: &gpui_kit::base::test_support::ElementSnapshot| {
+        item.label() == Some("Retry") && item.visible() && item.bounds().bottom() <= height
+    };
+    let retry = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |items| items.iter().any(clickable_retry),
+    )
+    .await
+    .into_iter()
+    .find(clickable_retry)
+    .unwrap()
+    .bounds();
+    std::fs::write(&path, original).unwrap();
+    let database = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    assert_eq!(
+        database
+            .execute(
+                "UPDATE tasks SET outcome_revision=outcome_revision+1 WHERE id=?1",
+                [task.to_string()],
+            )
+            .unwrap(),
+        1
+    );
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&results, |results, _| {
+            results.evidence_artifact.as_ref().is_some_and(|state| {
+                state.error == Some(ContinuationError::Changed) && state.text.is_none()
+            })
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label()
+                        .is_some_and(|label| label.starts_with("Reviewer: Start "))
+                })
+        );
+    });
+    let changed_retry = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |items| items.iter().any(clickable_retry),
+    )
+    .await
+    .into_iter()
+    .find(clickable_retry)
+    .unwrap()
+    .bounds();
+    window.simulate_click(changed_retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&results, |results, _| results.evidence_artifact.is_none())
         .await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
