@@ -162,9 +162,8 @@ async fn coalesced_wake_retains_commit_before_next_response() {
         ScriptedProvider::new(vec![first, text_turn("second answer")])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![Route::new(
             RouteId::from("primary"),
             ProviderId::from("primary"),
@@ -180,6 +179,7 @@ async fn coalesced_wake_retains_commit_before_next_response() {
         vec![hull_runtime::ToolRegistration::skill(root.path())],
         None,
     )
+    .await
     .unwrap();
     let run = RunId::new();
     let delivery = runtime
