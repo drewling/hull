@@ -89,10 +89,8 @@ impl RuntimeProjectData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                let context = DecisionReadContext::for_local_user(vec![project])
-                    .map_err(ProjectLoadError::from)?;
                 runtime
-                    .project_task_title_page_for_user(&context, project, task, cursor)
+                    .project_task_title_page(project, task, cursor)
                     .await
                     .map_err(ProjectLoadError::from)
             })
