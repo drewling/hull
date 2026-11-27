@@ -126,7 +126,7 @@ impl RuntimeHostData {
         let project = project.into();
         let runtime = self.runtime.clone();
         self.run_on_executor(async move {
-            let context = DecisionReadContext::for_local_decision(projects, project)?;
+            let context = DecisionReadContext::for_local_detail(projects, project)?;
             runtime
                 .get_decision(&context, project, decision)
                 .await
@@ -145,7 +145,7 @@ impl RuntimeHostData {
         let project = project.into();
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move {
-            let context = DecisionReadContext::for_local_decision(projects, project)?;
+            let context = DecisionReadContext::for_local_detail(projects, project)?;
             runtime
                 .decision_history_page(&context, project, decision, before_id)
                 .await
