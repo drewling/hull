@@ -76,7 +76,7 @@ impl Composer {
                 .mt(px(spacing::MD))
                 .flex()
                 .flex_col()
-                .gap(px(crate::theme::WELCOME_CARD_GAP))
+                .gap(px(spacing::SM))
                 .child(
                     div()
                         .text_size(px(META_SIZE))
@@ -87,7 +87,7 @@ impl Composer {
                     div()
                         .w_full()
                         .flex()
-                        .gap(px(crate::theme::WELCOME_CARD_GAP))
+                        .gap(px(spacing::SM))
                         .children(connect)
                         .child(folder),
                 )
