@@ -297,7 +297,7 @@ fn model_tag(tag: &ModelTag, cx: &Context<ModelMenu>) -> impl IntoElement {
         .flex()
         .items_center()
         .when(matches!(tag, ModelTag::Pending), |badge| {
-            badge.bg(theme.surface)
+            badge.bg(theme.hover)
         })
         .when(!matches!(tag, ModelTag::Pending), |badge| {
             badge.border_1().border_color(theme.border)

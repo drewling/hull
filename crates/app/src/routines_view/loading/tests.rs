@@ -68,15 +68,11 @@ fn page_request(
     routine: RoutineId,
     last_run: hull_core::RoutineLastRun,
     cursor: WorkOutcomeCursor,
-    text_offset: u64,
 ) -> DeclaredResultPageRequest {
     DeclaredResultPageRequest {
         selection,
         routine,
         last_run,
-        outcome_revision: cursor.outcome_revision,
-        text_offset,
-        evidence_offset: 0,
         cursor,
     }
 }
@@ -102,7 +98,7 @@ fn partial_declared_result() -> (DeclaredResultDetail, DeclaredResultPageRequest
             Some(cursor.clone()),
         )),
     );
-    let request = page_request(selection, routine, last_run, cursor, 8_192);
+    let request = page_request(selection, routine, last_run, cursor);
     pages.loading_more = true;
     (
         DeclaredResultDetail {
@@ -138,7 +134,7 @@ fn routine_outcome_pages_preserve_exact_text_across_explicit_continuation() {
             Some(cursor.clone()),
         )),
     );
-    let request = page_request(selection, routine, last_run, cursor, 8_192);
+    let request = page_request(selection, routine, last_run, cursor);
     append_declared_result_page(
         &mut pages,
         &request,
@@ -171,7 +167,7 @@ fn routine_outcome_revision_change_discards_accumulated_pages() {
         last_run,
         Some(outcome_page(binding, 0, first_text, Some(cursor.clone()))),
     );
-    let request = page_request(selection, routine, last_run, cursor, 8_192);
+    let request = page_request(selection, routine, last_run, cursor);
     let changed = PageBinding {
         revision: binding.revision + 1,
         ..binding

@@ -274,7 +274,14 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
         .unwrap();
     let (runtime, data, seat) = seat_fixture(root.path(), &executor);
     let project = seat.project;
-    let (shell, window) = test_cx.add_window_view(fixture);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| fixture(window, cx));
+        *mounted.borrow_mut() = Some(shell.clone());
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let shell = slot.borrow().clone().expect("mounted shell");
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             mount_seat_project(shell, data, seat, window, cx);
@@ -289,11 +296,9 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
         window.draw(cx).clear(cx);
     });
     window.simulate_keystrokes("cmd-n");
-    window.update(|_, cx| {
-        assert_eq!(
-            shell.read(cx).new_work_notice.as_deref(),
-            Some("The project lead is starting. Try again after the project loads.")
-        )
+    window.update(|window, cx| {
+        use gpui_component::WindowExt as _;
+        assert_eq!(window.notifications(cx).len(), 1);
     });
     window
         .condition(&shell, |shell, _| {

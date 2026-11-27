@@ -110,7 +110,7 @@ pub(crate) use work_validation::{
 const SQLITE_MIN_VERSION: i32 = 3_051_003;
 const MAX_PROJECT_LIST_LIMIT: usize = 500;
 /// Current SQLite schema version used by the Store.
-pub const CURRENT_SCHEMA_VERSION: i64 = 94;
+pub const CURRENT_SCHEMA_VERSION: i64 = 95;
 /// SQLite `application_id` stamped on every Hull database ("HULL" in ASCII).
 const HULL_APPLICATION_ID: i64 = 0x4855_4C4C;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -149,26 +149,16 @@ pub enum StoreError {
     CommandPayloadConflict,
     #[error("project does not exist")]
     ProjectNotFound,
-    #[error(
-        "project name must be non-empty, contain no control characters, and be at most 128 characters"
-    )]
-    InvalidProjectName,
-    #[error("project root must be an absolute UTF-8 path")]
-    InvalidProjectRoot,
+    #[error("{}", .0.message())]
+    InvalidProjectInput(ProjectInputKind),
     #[error("portable project definition conflicts with the local project or existing IDs")]
     ProjectDefinitionConflict,
     #[error("portable source reference changed since it was read")]
     SourceRevisionChanged,
-    #[error("portable project definition contains invalid or duplicate graph data")]
-    InvalidProjectDefinition,
     #[error("project is archived")]
     ProjectArchived,
-    #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
-    InvalidSeatRole,
-    #[error("seat icon or role instructions are invalid")]
-    InvalidSeatIdentity,
-    #[error("seat name must be non-empty and contain no control characters")]
-    InvalidSeatName,
+    #[error("{}", .0.message())]
+    InvalidSeatInput(SeatInputKind),
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
     #[error("project lead designation is malformed or points outside its project")]
@@ -274,6 +264,27 @@ pub enum StoreError {
 struct PoisonedStoreMutex(String);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectInputKind {
+    Name,
+    Root,
+    Definition,
+}
+
+impl ProjectInputKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Name => {
+                "project name must be non-empty, contain no control characters, and be at most 128 characters"
+            }
+            Self::Root => "project root must be an absolute UTF-8 path",
+            Self::Definition => {
+                "portable project definition contains invalid or duplicate graph data"
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkInputKind {
     Execution,
     Outcome,
@@ -284,6 +295,25 @@ impl WorkInputKind {
         match self {
             Self::Execution => "work execution input is invalid for the requested project",
             Self::Outcome => "work outcome needs bounded nonblank text and valid evidence",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SeatInputKind {
+    Name,
+    Role,
+    Identity,
+}
+
+impl SeatInputKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Name => "seat name must be non-empty and contain no control characters",
+            Self::Role => {
+                "seat role must be a non-empty descriptive value of at most 128 characters"
+            }
+            Self::Identity => "seat icon or role instructions are invalid",
         }
     }
 }
@@ -311,7 +341,13 @@ impl StoreError {
         }
 
         match (base(self), base(expected)) {
+            (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
+                actual == expected
+            }
             (Self::InvalidWorkInput(actual), Self::InvalidWorkInput(expected)) => {
+                actual == expected
+            }
+            (Self::InvalidSeatInput(actual), Self::InvalidSeatInput(expected)) => {
                 actual == expected
             }
             (actual, expected) => {
@@ -407,7 +443,9 @@ fn valid_team_text(text: &str) -> bool {
 fn normalize_project_name(name: &str) -> Result<String, StoreError> {
     let name = name.trim();
     if !valid_team_text(name) {
-        return Err(StoreError::InvalidProjectName);
+        return Err(StoreError::InvalidProjectInput(
+            crate::ProjectInputKind::Name,
+        ));
     }
     Ok(name.to_owned())
 }

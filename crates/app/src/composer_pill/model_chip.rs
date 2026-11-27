@@ -27,6 +27,8 @@ fn model_trigger(
     let theme = cx.hull_theme();
     let no_model = label == crate::model_picker::NO_MODEL_SELECTED;
     let provider = composer.status.model_provider.filter(|_| !no_model);
+    let configured = !no_model
+        && (composer.status.model_chip_state == ModelChipState::Ready || provider.is_some());
     Button::new(id.clone())
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
@@ -44,9 +46,13 @@ fn model_trigger(
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
         .small()
         .ghost()
-        .rounded(px(CONTROL_RADIUS))
+        .rounded(px(if no_model {
+            CONTROL_HEIGHT_SM / 2.0
+        } else {
+            CONTROL_RADIUS
+        }))
         .h(px(CONTROL_HEIGHT_SM))
-        .when(provider.is_some(), |button| {
+        .when(configured, |button| {
             button.rounded(px(CONTROL_HEIGHT_SM / 2.0))
         })
         .max_w(px(CHIP_MAX_WIDTH))
@@ -62,7 +68,7 @@ fn model_trigger(
         }))
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
-        .text_color(if no_model || provider.is_some() {
+        .text_color(if no_model || configured {
             theme.text
         } else {
             theme.text_muted

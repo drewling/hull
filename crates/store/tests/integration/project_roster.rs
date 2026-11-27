@@ -56,11 +56,15 @@ fn roster_rejects_invalid_role_and_missing_project_without_seats() {
     );
     assert!(matches!(
         store.create_seat(project, SeatId::new(), "Invalid", &"r".repeat(129)),
-        Err(StoreError::InvalidSeatRole)
+        Err(StoreError::InvalidSeatInput(
+            hull_store::SeatInputKind::Role
+        ))
     ));
     assert!(matches!(
         store.create_seat(project, SeatId::new(), "Invalid", "bad\nrole"),
-        Err(StoreError::InvalidSeatRole)
+        Err(StoreError::InvalidSeatInput(
+            hull_store::SeatInputKind::Role
+        ))
     ));
     assert!(matches!(
         store.create_seat(ProjectId::new(), SeatId::new(), "Orphan", "implementer"),
@@ -184,7 +188,9 @@ fn project_list_persists_roots_and_mutations() {
     store.rename_project(first, "\n  Renamed  \t").unwrap();
     assert!(matches!(
         store.rename_project(first, "bad\nname"),
-        Err(StoreError::InvalidProjectName)
+        Err(StoreError::InvalidProjectInput(
+            hull_store::ProjectInputKind::Name
+        ))
     ));
     store.set_project_archived(second, true).unwrap();
 

@@ -22,6 +22,8 @@ mod model_chip;
 mod model_menu;
 mod model_warning;
 mod outline;
+#[cfg(target_os = "macos")]
+mod send_glass;
 mod status;
 mod surface;
 

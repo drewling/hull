@@ -409,7 +409,7 @@ impl AppShell {
             let outcome = data.load_project(selection).await;
             cx.update_window(window_handle, |_, window, app| {
                 this.update(app, |shell, cx| {
-                    shell.finish_project_load(outcome, cx);
+                    shell.finish_project_load(outcome, window, cx);
                     shell.sync_seat_view(window, cx);
                 })
             })
@@ -422,6 +422,7 @@ impl AppShell {
     pub(super) fn finish_project_load(
         &mut self,
         outcome: ProjectLoadOutcome,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.load_in_flight = false;
@@ -465,7 +466,7 @@ impl AppShell {
                     self.selected_index = Some(index);
                     self.set_destination(AppDestination::Seats, cx);
                 } else {
-                    self.show_lead_notice("The requesting seat is unavailable.", cx);
+                    Self::show_seat_notice("The requesting seat is unavailable.", window, cx);
                 }
             }
             self.rail_index = self

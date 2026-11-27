@@ -56,7 +56,7 @@ pub(crate) fn focus_ring(
         .child(child)
 }
 
-/// Inset focus ring for circular composer controls.
+/// Inset keyboard-focus ring for circular composer controls.
 pub(crate) fn round_focus_ring(
     child: impl IntoElement,
     focus: &FocusHandle,
@@ -69,16 +69,19 @@ pub(crate) fn round_focus_ring(
         .rounded_full()
         .border_0()
         .relative()
-        .when(focus.is_focused(window), |ring| {
-            ring.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded_full()
-                    .border_2()
-                    .border_color(cx.hull_theme().focus),
-            )
-        })
+        .when(
+            focus.is_focused(window) && window.last_input_was_keyboard(),
+            |ring| {
+                ring.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_full()
+                        .border_2()
+                        .border_color(cx.hull_theme().focus),
+                )
+            },
+        )
 }
 
 /// Inset keyboard-focus ring for sidebar rows that are buttons.
@@ -462,6 +465,7 @@ pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
 /// The single-file chip shown in a composer draft.
 pub const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 pub const COMPOSER_DISCLOSURE_LINE_HEIGHT: f32 = 13.0;
+pub(crate) const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
 pub const FILE_VIEWER_WIDTH: f32 = 440.0;
 pub const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
@@ -616,6 +620,7 @@ pub(crate) fn init_test_app(cx: &mut gpui::App) {
     cx.bind_keys(crate::decisions_view::tab_bindings());
     cx.bind_keys(crate::settings_view::tab_bindings());
     cx.bind_keys(crate::seat_view::command_footer_bindings());
+    cx.bind_keys(crate::seat_view::file_divider_bindings());
     Theme::set_active(WindowAppearance::Light, false, cx);
 }
 
