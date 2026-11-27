@@ -88,10 +88,9 @@ impl Store {
         root: &Path,
         definition: &ProjectTeamDefinition,
     ) -> Result<ProjectTeamDefinitionSyncOutcome, StoreError> {
-        validate_definition(root, definition)?;
+        let name = validate_definition(root, definition)?;
         let root = super::project_paths::canonical_project_root(root)?;
         let root_text = root.to_str().ok_or(StoreError::InvalidProjectRoot)?;
-        let name = normalize_project_name(&definition.name)?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -115,11 +114,14 @@ impl Store {
     }
 }
 
-fn validate_definition(root: &Path, definition: &ProjectTeamDefinition) -> Result<(), StoreError> {
+fn validate_definition(
+    root: &Path,
+    definition: &ProjectTeamDefinition,
+) -> Result<String, StoreError> {
     if !root.is_absolute() || root.to_str().is_none() {
         return Err(StoreError::InvalidProjectRoot);
     }
-    normalize_project_name(&definition.name)?;
+    let name = normalize_project_name(&definition.name)?;
     let mut seat_ids = HashSet::new();
     for seat in &definition.seats {
         if !seat_ids.insert(seat.id) || !valid_team_text(&seat.name) || !valid_team_text(&seat.role)
@@ -164,7 +166,7 @@ fn validate_definition(root: &Path, definition: &ProjectTeamDefinition) -> Resul
             }
         }
     }
-    Ok(())
+    Ok(name)
 }
 
 fn ensure_project(
