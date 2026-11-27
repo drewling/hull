@@ -2,7 +2,7 @@ use super::{
     ArtifactRef, Message, NewRun, RunContext, SeatId, Store, StoreError, TaskId, Timestamp,
     TransactionBehavior, WakeId, params, parse_id, seat_view,
 };
-use hull_core::{ProjectId, RunTarget};
+use hull_core::RunTarget;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
@@ -51,21 +51,6 @@ impl Store {
         run: &NewRun,
         options: GenerateAdmissionOptions<'_>,
     ) -> Result<RunContext, StoreError> {
-        self.admit_generate_with_host_mcp_scope(run, options, None)
-            .map(|(context, _)| context)
-    }
-
-    /// Admits a user turn with an optional, turn-local project MCP scope. The
-    /// scope does not change the Hull transcript or grant project task ownership.
-    ///
-    /// # Errors
-    /// Returns an error if the run, turn, or selected project cannot be admitted.
-    pub fn admit_generate_with_host_mcp_scope(
-        &self,
-        run: &NewRun,
-        options: GenerateAdmissionOptions<'_>,
-        host_mcp_project: Option<ProjectId>,
-    ) -> Result<(RunContext, Option<ProjectId>), StoreError> {
         let GenerateAdmissionOptions {
             selection,
             wake,
@@ -81,23 +66,6 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(project) = host_mcp_project {
-                if project_task.is_some()
-                    || wake.is_some()
-                    || pending_message.is_some()
-                    || !initial_user_turn.is_some_and(|message| message.role() == hull_core::Role::User)
-                {
-                    return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
-                }
-                let active: bool = transaction.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
-                    [project.to_string()],
-                    |row| row.get(0),
-                )?;
-                if !active {
-                    return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
-                }
-            }
             if let Some(pending) = pending_message {
                 let has_pin = if let Some((project, task)) = pending.work {
                     let pin: Option<(Option<i64>, Option<String>)> = transaction.query_row(
@@ -167,7 +135,7 @@ impl Store {
                 )?;
             }
             transaction.commit()?;
-            Ok((context, host_mcp_project))
+            Ok(context)
         })
     }
 }

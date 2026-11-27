@@ -55,27 +55,9 @@ pub(super) async fn prepare(
     Ok((prompt_veto, pre_dispatch_error))
 }
 
-pub(super) async fn host_mcp_tools(
-    runtime: &Runtime,
-    project: Option<ProjectId>,
-) -> Result<Vec<crate::ToolRegistration>, RuntimeError> {
-    let Some(project) = project else {
-        return Ok(Vec::new());
-    };
-    runtime.bound_project_root(project).await?;
-    let contexts =
-        runtime.inner.project_host_contexts.read().map_err(|_| {
-            hull_store::StoreError::Persistence(hull_store::PersistenceError::Poisoned)
-        })?;
-    Ok(contexts.get(&project).into_iter().flat_map(|context| context.tools.values()).filter(|registration| {
-        matches!(&registration.backend, crate::ToolBackend::Mcp { project: bound, .. } if *bound == project)
-    }).cloned().collect())
-}
-
 pub(super) async fn prepare_tool_schemas(
     runtime: &Runtime,
     project: Option<ProjectId>,
-    host_mcp_tools: &[crate::ToolRegistration],
     dispatch_ready: bool,
 ) -> Result<Vec<ToolSchema>, RuntimeError> {
     let github_skill_install_enabled = match runtime.github_skill_agent_install_enabled().await {
@@ -112,13 +94,6 @@ pub(super) async fn prepare_tool_schemas(
         }
         if github_skill_install_enabled {
             schemas.push(crate::tools::skill_install::schema());
-        }
-        if dispatch_ready {
-            schemas.extend(
-                host_mcp_tools
-                    .iter()
-                    .map(|registration| registration.schema().clone()),
-            );
         }
         return Ok(schemas);
     };
@@ -207,9 +182,7 @@ mod tests {
         let project = ProjectId::new();
 
         for scope in [None, Some(project)] {
-            let schemas = prepare_tool_schemas(&runtime, scope, &[], false)
-                .await
-                .unwrap();
+            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
             assert!(
                 !schemas
                     .iter()
@@ -222,9 +195,7 @@ mod tests {
             .await
             .unwrap();
         for scope in [None, Some(project)] {
-            let schemas = prepare_tool_schemas(&runtime, scope, &[], false)
-                .await
-                .unwrap();
+            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
             assert!(
                 schemas
                     .iter()
@@ -237,9 +208,7 @@ mod tests {
             .await
             .unwrap();
         for scope in [None, Some(project)] {
-            let schemas = prepare_tool_schemas(&runtime, scope, &[], false)
-                .await
-                .unwrap();
+            let schemas = prepare_tool_schemas(&runtime, scope, false).await.unwrap();
             assert!(
                 !schemas
                     .iter()
