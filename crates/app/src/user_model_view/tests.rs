@@ -296,12 +296,19 @@ async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext)
 async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let project = data.project();
     for _ in 0..2 {
-        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-        store.answer_decision(answer).unwrap();
+        let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+        executor.block_on(runtime.answer_decision(answer)).unwrap();
     }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+    drop(data);
+    drop(runtime);
+    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
     for text in ["Previous profile", "Current profile"] {
         let profile = store.user_profile().unwrap();
         store
@@ -311,6 +318,16 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
     let seeded = store.user_profile().unwrap();
     assert_eq!(seeded.text, "Current profile");
     assert_eq!(seeded.previous_text.as_deref(), Some("Previous profile"));
+    drop(store);
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Test project",
+    );
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -343,7 +360,7 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
                     .is_some_and(|profile| profile.evidence.is_empty())
         })
         .await;
-    let cleared = store.user_profile().unwrap();
+    let cleared = executor.block_on(runtime.user_profile()).unwrap();
     assert!(cleared.text.is_empty());
     assert!(cleared.previous_text.is_none());
     assert!(cleared.evidence.is_empty());
