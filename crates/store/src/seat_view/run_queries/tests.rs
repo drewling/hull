@@ -286,7 +286,7 @@ fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
             task,
             TaskResultPageRequest::Start,
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     assert!(matches!(
         store.latest_task_result_page_for_hull_owner(
@@ -296,6 +296,6 @@ fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
             task,
             TaskResultPageRequest::Start,
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
 }

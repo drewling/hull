@@ -46,7 +46,9 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
             "Work is no longer needed".to_owned(),
             Vec::new(),
         ),
-        Err(hull_store::StoreError::WrongOwner)
+        Err(hull_store::StoreError::Work(
+            hull_store::WorkErrorKind::WrongOwner
+        ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     store

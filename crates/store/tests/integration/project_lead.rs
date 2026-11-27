@@ -87,7 +87,7 @@ fn stopped_host_run_cannot_provision_a_lead() {
         .unwrap();
     assert!(matches!(
         store.ensure_project_lead_for_run_owner(project, SeatId::new(), None, (run, owner)),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     assert_eq!(
         store.project_lead_designation(project).unwrap().state,
@@ -101,7 +101,7 @@ fn wrong_run_owner_cannot_provision_a_lead() {
     let before = store.project_roster(project, 10).unwrap();
     assert!(matches!(
         store.ensure_project_lead_for_run_owner(project, SeatId::new(), None, (run, SeatId::new())),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     assert_eq!(store.project_roster(project, 10).unwrap(), before);
     assert_eq!(

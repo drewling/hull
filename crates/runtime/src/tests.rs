@@ -687,9 +687,9 @@ fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
             RuntimeStoreErrorKind::WakeNotEligible,
         ),
         (
-            StoreError::WorkBlocked,
+            StoreError::Work(hull_store::WorkErrorKind::Blocked),
             StoreError::caused(
-                StoreError::WorkBlocked,
+                StoreError::Work(hull_store::WorkErrorKind::Blocked),
                 std::io::Error::other("wrapped blocked work"),
             ),
             RuntimeStoreErrorKind::WorkBlocked,

@@ -437,9 +437,9 @@ impl Runtime {
                 };
                 (snapshot.scope, pin, Some(task))
             }
-            Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::WorkNotFound)))
-                if input.wake.continuation_context.is_some() =>
-            {
+            Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Work(
+                hull_store::WorkErrorKind::NotFound,
+            )))) if input.wake.continuation_context.is_some() => {
                 let input_project = project;
                 let input_task = task;
                 let pin = match self
@@ -451,7 +451,7 @@ impl Runtime {
                     Ok(Some(pin)) => pin,
                     Ok(None)
                     | Err(RuntimeError::Store(RuntimeStoreFailure(
-                        StoreError::TaskNotFound
+                        StoreError::Work(hull_store::WorkErrorKind::TaskNotFound)
                         | StoreError::Project(hull_store::ProjectErrorKind::NotFound),
                     ))) => {
                         return Ok(WakeDispatchExecution::Finished(

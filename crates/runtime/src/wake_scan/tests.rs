@@ -74,7 +74,7 @@ async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
         &runtime,
         project,
         &wake,
-        &RuntimeError::from(StoreError::WorkBlocked),
+        &RuntimeError::from(StoreError::Work(hull_store::WorkErrorKind::Blocked)),
     )
     .await;
     let pending = runtime
@@ -84,7 +84,7 @@ async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
     assert_eq!(pending.wakes[0].attempts, 0);
 
     let wrapped = RuntimeError::from(StoreError::caused(
-        StoreError::WorkBlocked,
+        StoreError::Work(hull_store::WorkErrorKind::Blocked),
         std::io::Error::other("wrapped blocked work"),
     ));
     handle_dispatch_error(&runtime, project, &wake, &wrapped).await;

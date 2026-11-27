@@ -97,9 +97,9 @@ fn read_failure(error: &RuntimeError) -> ToolOutcome {
             "The work outcome changed. Read its first page again before continuing.",
         ),
         RuntimeError::Store(RuntimeStoreFailure(
-            StoreError::WorkNotAuthorized
+            StoreError::Work(hull_store::WorkErrorKind::NotAuthorized)
             | StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized)
-            | StoreError::WrongOwner
+            | StoreError::Work(hull_store::WorkErrorKind::WrongOwner)
             | StoreError::Run(hull_store::RunErrorKind::NotFound)
             | StoreError::Run(hull_store::RunErrorKind::InvalidTransition),
         )) => tool_error(

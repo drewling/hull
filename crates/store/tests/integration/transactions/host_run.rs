@@ -143,7 +143,7 @@ fn project_free_run_requires_an_existing_project_free_owner() {
     };
     assert!(matches!(
         store.begin_run(&host_run(SeatId::new())),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
 
     let run = host_run(SeatId::HULL_LEAD);

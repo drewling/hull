@@ -136,7 +136,9 @@ pub(crate) fn begin_run_in_transaction(
         RunTarget::Host => {
             crate::seat_view::validate_seat_scope(transaction, None, new.seat).map_err(
                 |error| match error {
-                    StoreError::Team(crate::TeamErrorKind::SeatNotFound) => StoreError::WrongOwner,
+                    StoreError::Team(crate::TeamErrorKind::SeatNotFound) => {
+                        StoreError::Work(crate::WorkErrorKind::WrongOwner)
+                    }
                     other => other,
                 },
             )?;
@@ -279,7 +281,7 @@ pub(crate) fn validate_live_run(
         return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     if record.context.owner != owner {
-        return Err(StoreError::WrongOwner);
+        return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     let Some(task) = record.context.task() else {
         return Ok(());
@@ -309,11 +311,13 @@ pub(crate) fn validate_live_message_sender(
         crate::work_validation::validate_seat_membership(transaction, project, owner)
     } else {
         if record.context.owner != owner || record.state != RunState::Running {
-            return Err(StoreError::WrongOwner);
+            return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
         }
         crate::seat_view::validate_seat_scope(transaction, None, owner).map_err(|error| match error
         {
-            StoreError::Team(crate::TeamErrorKind::SeatNotFound) => StoreError::WrongOwner,
+            StoreError::Team(crate::TeamErrorKind::SeatNotFound) => {
+                StoreError::Work(crate::WorkErrorKind::WrongOwner)
+            }
             other => other,
         })
     }
@@ -345,7 +349,7 @@ pub(crate) fn validate_run_attempt_owner(
         .ok_or(StoreError::Project(crate::ProjectErrorKind::NotFound))?;
     validate_live_run(transaction, &record, owner)?;
     if record.attempt != attempt {
-        return Err(StoreError::WrongOwner);
+        return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     Ok(project)
 }
@@ -362,12 +366,12 @@ fn validate_run_terminal_owner(
         return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     if record.context.owner != owner {
-        return Err(StoreError::WrongOwner);
+        return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     if let Some(task) = record.context.task() {
         let source = record.source_task_id.map(|item| item.to_string());
         match validate_source_lineage(transaction, task, source.as_deref(), owner) {
-            Err(StoreError::WrongOwner) => {
+            Err(StoreError::Work(crate::WorkErrorKind::WrongOwner)) => {
                 let closed = match source.as_deref() {
                     Some(source) => {
                         completed_outcome_matches_source(transaction, task, source, owner)?
@@ -375,7 +379,7 @@ fn validate_run_terminal_owner(
                     None => false,
                 };
                 if !closed {
-                    return Err(StoreError::WrongOwner);
+                    return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
                 }
             }
             other => other?,
@@ -393,7 +397,9 @@ pub(crate) fn execution_source_task_id(
     let mut statement = transaction
         .prepare("SELECT project_id,owner,state,blocked_reason FROM tasks WHERE id=?1")?;
     let mut rows = statement.query([task.to_string()])?;
-    let row = rows.next()?.ok_or(StoreError::TaskNotFound)?;
+    let row = rows
+        .next()?
+        .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotFound))?;
     if let Some(project) = project {
         let task_project: String = row.get(0)?;
         if parse_id::<ProjectId>(&task_project)? != project {
@@ -404,10 +410,12 @@ pub(crate) fn execution_source_task_id(
     let state: String = row.get(2)?;
     let blocked_reason: Option<String> = row.get(3)?;
     if parse_id::<SeatId>(&task_owner)? != owner {
-        return Err(StoreError::WrongOwner);
+        return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     match state.as_str() {
-        "pending" if blocked_reason.is_some() => Err(StoreError::WorkBlocked),
+        "pending" if blocked_reason.is_some() => {
+            Err(StoreError::Work(crate::WorkErrorKind::Blocked))
+        }
         "pending" => Ok(Some(task)),
         "completed" | "cancelled" => Ok(None),
         _ => Err(StoreError::Persistence(
@@ -459,7 +467,7 @@ fn validate_source_lineage(
     if matches_source {
         Ok(())
     } else {
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     }
 }
 

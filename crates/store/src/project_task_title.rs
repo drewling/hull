@@ -17,7 +17,7 @@ impl Store {
         cursor: Option<ProjectTaskTitleCursor>,
     ) -> Result<ProjectTaskTitlePage, StoreError> {
         if !authorized_projects.contains(&project) {
-            return Err(StoreError::WorkNotAuthorized);
+            return Err(StoreError::Work(crate::WorkErrorKind::NotAuthorized));
         }
         self.with_connection(move |connection| {
             let transaction =
@@ -59,7 +59,7 @@ fn load_title_row(
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?
-        .ok_or(StoreError::TaskNotFound)
+        .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotFound))
 }
 
 fn build_title_page(

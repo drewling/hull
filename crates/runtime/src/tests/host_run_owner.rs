@@ -39,7 +39,7 @@ async fn host_rename_rejects_a_forged_run_owner_without_mutation() {
                     run,
                     wrong_owner
                 ),
-                Err(StoreError::WrongOwner)
+                Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
             ))
         })
         .await

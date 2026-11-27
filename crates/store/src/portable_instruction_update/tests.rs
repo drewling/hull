@@ -193,7 +193,10 @@ fn wrong_owner_cannot_replace_pinned_instructions() {
         .store
         .replace_lead_seat_instruction(request(&fixture, SeatId::new()));
 
-    assert!(matches!(result, Err(StoreError::WrongOwner)));
+    assert!(matches!(
+        result,
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
+    ));
     assert_eq!(std::fs::read(&fixture.file_path).unwrap(), BEFORE);
     assert_source_unchanged(&fixture);
 }

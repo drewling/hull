@@ -82,7 +82,9 @@ impl RuntimeStoreFailure {
             StoreError::Run(hull_store::RunErrorKind::WakeNotEligible) => {
                 RuntimeStoreErrorKind::WakeNotEligible
             }
-            StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
+            StoreError::Work(hull_store::WorkErrorKind::Blocked) => {
+                RuntimeStoreErrorKind::WorkBlocked
+            }
             StoreError::CoordinatorAlreadyRunning => RuntimeStoreErrorKind::CoordinatorBusy,
             StoreError::Project(hull_store::ProjectErrorKind::NotFound) => {
                 RuntimeStoreErrorKind::ProjectNotFound
@@ -90,7 +92,9 @@ impl RuntimeStoreFailure {
             StoreError::Team(hull_store::TeamErrorKind::SeatNotFound) => {
                 RuntimeStoreErrorKind::SeatNotFound
             }
-            StoreError::WorkNotFound => RuntimeStoreErrorKind::WorkNotFound,
+            StoreError::Work(hull_store::WorkErrorKind::NotFound) => {
+                RuntimeStoreErrorKind::WorkNotFound
+            }
             StoreError::Read(hull_store::ReadErrorKind::InvalidCursor) => {
                 RuntimeStoreErrorKind::InvalidContinuationCursor
             }
@@ -106,8 +110,12 @@ impl RuntimeStoreFailure {
             StoreError::Read(hull_store::ReadErrorKind::LimitExceeded) => {
                 RuntimeStoreErrorKind::LimitExceeded
             }
-            StoreError::WorkNotAuthorized => RuntimeStoreErrorKind::WorkNotAuthorized,
-            StoreError::WorkEvidenceMismatch => RuntimeStoreErrorKind::WorkEvidenceMismatch,
+            StoreError::Work(hull_store::WorkErrorKind::NotAuthorized) => {
+                RuntimeStoreErrorKind::WorkNotAuthorized
+            }
+            StoreError::Work(hull_store::WorkErrorKind::EvidenceMismatch) => {
+                RuntimeStoreErrorKind::WorkEvidenceMismatch
+            }
             StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized) => {
                 RuntimeStoreErrorKind::TodoNotAuthorized
             }

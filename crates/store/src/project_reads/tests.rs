@@ -81,14 +81,14 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
             fixture.target,
             (fixture.run, AttemptId::FIRST, SeatId::new())
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     assert!(matches!(
         validate(
             fixture.target,
             (fixture.run, AttemptId::FIRST.next().unwrap(), fixture.owner)
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     assert!(matches!(
         validate(
@@ -166,7 +166,7 @@ fn active_work_requires_a_live_source_owner_and_active_target() {
             1,
             (fixture.run, AttemptId::FIRST, SeatId::new())
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     assert!(matches!(
         fixture.store.active_project_work_page(
@@ -175,7 +175,7 @@ fn active_work_requires_a_live_source_owner_and_active_target() {
             1,
             (fixture.run, AttemptId::FIRST.next().unwrap(), fixture.owner)
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     assert!(matches!(
         fixture

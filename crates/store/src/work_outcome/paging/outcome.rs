@@ -72,7 +72,7 @@ pub(super) fn selected_evidence_artifact(
         return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     let Some((kind, revision)) = declaration_identity(&header)? else {
-        return Err(StoreError::WorkEvidenceMismatch);
+        return Err(StoreError::Work(crate::WorkErrorKind::EvidenceMismatch));
     };
     if revision != selection.outcome_revision {
         return Err(StoreError::Command(
@@ -93,7 +93,7 @@ pub(super) fn selected_evidence_artifact(
         .evidence
         .into_iter()
         .next()
-        .ok_or(StoreError::WorkEvidenceMismatch)
+        .ok_or(StoreError::Work(crate::WorkErrorKind::EvidenceMismatch))
 }
 
 fn build_page(
@@ -185,7 +185,7 @@ fn load_header(transaction: &Transaction<'_>, task: TaskId) -> Result<OutcomeHea
             },
         )
         .optional()?
-        .ok_or(StoreError::TaskNotFound)
+        .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotFound))
 }
 
 fn declaration_identity(

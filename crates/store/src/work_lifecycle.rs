@@ -12,7 +12,7 @@ impl Store {
     /// Returns an error when a non-user actor attempts acceptance or the task is incomplete.
     pub fn accept_task(&self, task: TaskId, actor: Actor) -> Result<(), StoreError> {
         if actor != Actor::User {
-            return Err(StoreError::WorkNotAuthorized);
+            return Err(StoreError::Work(crate::WorkErrorKind::NotAuthorized));
         }
         self.with_connection(|connection| {
             let transaction =
@@ -25,10 +25,10 @@ impl Store {
                 )
                 .optional()?;
             let Some((state, accepted_at)) = state else {
-                return Err(StoreError::TaskNotFound);
+                return Err(StoreError::Work(crate::WorkErrorKind::TaskNotFound));
             };
             if state != "completed" {
-                return Err(StoreError::WorkIncomplete);
+                return Err(StoreError::Work(crate::WorkErrorKind::Incomplete));
             }
             if accepted_at.is_none() {
                 transaction.execute(
@@ -67,13 +67,13 @@ impl Store {
                 )
                 .optional()?;
             let Some((owner_text, state, old_reason)) = row else {
-                return Err(StoreError::TaskNotFound);
+                return Err(StoreError::Work(crate::WorkErrorKind::TaskNotFound));
             };
             if parse_id::<SeatId>(&owner_text)? != owner {
-                return Err(StoreError::WrongOwner);
+                return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
             }
             if state != "pending" {
-                return Err(StoreError::TaskNotFound);
+                return Err(StoreError::Work(crate::WorkErrorKind::TaskNotFound));
             }
             if old_reason != reason {
                 transaction.execute(
@@ -113,7 +113,7 @@ impl Store {
         evidence: Vec<ArtifactRef>,
     ) -> Result<(), StoreError> {
         if evidence.is_empty() {
-            return Err(StoreError::WorkEvidenceMismatch);
+            return Err(StoreError::Work(crate::WorkErrorKind::EvidenceMismatch));
         }
         self.with_connection(|connection| {
             let transaction =
@@ -215,13 +215,13 @@ impl Store {
                 )
                 .optional()?;
             let Some((task_project, has_work_intent)) = task_project else {
-                return Err(StoreError::TaskNotFound);
+                return Err(StoreError::Work(crate::WorkErrorKind::TaskNotFound));
             };
             if parse_id::<ProjectId>(&task_project)? != project {
                 return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             if !has_work_intent {
-                return Err(StoreError::WorkNotFound);
+                return Err(StoreError::Work(crate::WorkErrorKind::NotFound));
             }
             let current: Option<i64> = transaction
                 .query_row(

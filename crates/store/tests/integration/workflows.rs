@@ -150,20 +150,16 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
     invalid.scope = Scope::new(project, Some(MissionId::new()), Some(slice)).unwrap();
     assert!(matches!(
         store.create_work(invalid.clone()),
-        Err(StoreError::WorkParentNotFound(
-            hull_store::WorkParentKind::Mission
-        ))
+        Err(StoreError::Work(hull_store::WorkErrorKind::MissionNotFound))
     ));
     invalid.scope = Scope::new(project, Some(mission), Some(SliceId::new())).unwrap();
     assert!(matches!(
         store.create_work(invalid),
-        Err(StoreError::WorkParentNotFound(
-            hull_store::WorkParentKind::Slice
-        ))
+        Err(StoreError::Work(hull_store::WorkErrorKind::SliceNotFound))
     ));
     assert!(matches!(
         store.work_snapshot(project, task, 10),
-        Err(StoreError::WorkNotFound)
+        Err(StoreError::Work(hull_store::WorkErrorKind::NotFound))
     ));
     store.create_work(create_work.clone()).unwrap();
     let snapshot = store.work_snapshot(project, task, 10).unwrap();
@@ -240,12 +236,15 @@ fn blocker_gates_run_admission() {
     };
     assert!(matches!(
         store.begin_run(&new_run),
-        Err(StoreError::WorkBlocked)
+        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
     ));
 
     let blocked_before_admission = store.work_snapshot(project, task, 10).unwrap();
     let generated = store.admit_generate(&new_run, hull_store::GenerateAdmissionOptions::default());
-    assert!(matches!(generated, Err(StoreError::WorkBlocked)));
+    assert!(matches!(
+        generated,
+        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
+    ));
     assert_eq!(
         store.work_snapshot(project, task, 10).unwrap(),
         blocked_before_admission
@@ -278,7 +277,7 @@ fn blocker_gates_run_admission() {
                 vec![]
             )
         ),
-        Err(StoreError::WorkBlocked)
+        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
     ));
     store.set_task_blocked(task, owner, None).unwrap();
 }

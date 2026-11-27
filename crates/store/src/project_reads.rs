@@ -138,7 +138,7 @@ fn validate_project_target(
     let source = crate::runs::load_run(transaction, run)?;
     crate::runs::validate_live_run(transaction, &source, owner)?;
     if source.attempt != attempt {
-        return Err(StoreError::WrongOwner);
+        return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     crate::seat_view::validate_seat_scope(transaction, source.context.project(), owner)?;
     let visible: bool = transaction.query_row(
