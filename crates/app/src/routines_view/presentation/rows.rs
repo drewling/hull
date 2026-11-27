@@ -6,6 +6,8 @@ use gpui::{
 use gpui_component::{h_flex, tooltip::Tooltip};
 use hull_core::{RoutineId, SeatId};
 
+const ROUTINE_METADATA_CONTENT_MAX_WIDTH: f32 = 190.0;
+
 pub(super) struct RoutineRowContent {
     pub(super) title: gpui::AnyElement,
     pub(super) seat: gpui::AnyElement,
@@ -106,7 +108,7 @@ fn metadata_column(
         .child(
             h_flex()
                 .items_center()
-                .max_w(px(crate::theme::ROUTINE_METADATA_CONTENT_MAX_WIDTH))
+                .max_w(px(ROUTINE_METADATA_CONTENT_MAX_WIDTH))
                 .gap(px(spacing::XXS))
                 .text_size(px(crate::theme::LABEL_SIZE))
                 .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
@@ -122,7 +124,7 @@ fn metadata_column(
         .child(
             div()
                 .min_w_0()
-                .max_w(px(crate::theme::ROUTINE_METADATA_CONTENT_MAX_WIDTH))
+                .max_w(px(ROUTINE_METADATA_CONTENT_MAX_WIDTH))
                 .child(value),
         )
 }

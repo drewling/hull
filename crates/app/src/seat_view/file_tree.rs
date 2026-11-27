@@ -18,9 +18,11 @@ use super::{
     file_viewer::{FileContent, FileViewer},
 };
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, FILE_TREE_HEADER_HEIGHT, FILE_TREE_ROW_HEIGHT, ICON_SIZE,
-    ICON_SIZE_SM, INLINE_ICON_SIZE, spacing,
+    ActiveHullTheme as _, BODY_SIZE, ICON_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing,
 };
+
+const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
+const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
 
 #[derive(Clone, Copy, PartialEq, gpui::Action)]
 #[action(namespace = hull_file_tree, no_json)]

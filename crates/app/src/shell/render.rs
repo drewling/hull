@@ -9,6 +9,12 @@ use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
 
+const STARTUP_DETAILS_ROW_WIDTH: f32 = 320.0;
+const STARTUP_DETAILS_WIDTH: f32 = 480.0;
+const SETTINGS_FONT_FAMILY: &str = "Inter";
+const NARROW_SETTINGS_SIDEBAR_MIN_WIDTH: f32 = 760.0;
+const NARROW_SETTINGS_SIDEBAR_WIDTH: f32 = 200.0;
+
 const RUNTIME_STARTUP_SUMMARY: &str = "Hull couldn’t start its agents.";
 
 impl AppShell {
@@ -233,7 +239,7 @@ impl AppShell {
             .text_color(theme.text)
             .text_size(px(BODY_SIZE))
             .font_family(if self.destination == AppDestination::Settings {
-                crate::theme::SETTINGS_FONT_FAMILY
+                SETTINGS_FONT_FAMILY
             } else {
                 ".AppleSystemUIFont"
             })
@@ -245,8 +251,7 @@ impl AppShell {
             && layout.sidebar_visible
             && !layout.sidebar_collapsed
             && (!layout.narrow
-                || window.bounds().size.width
-                    >= px(crate::theme::learned_layout::NARROW_SETTINGS_SIDEBAR_MIN_WIDTH));
+                || window.bounds().size.width >= px(NARROW_SETTINGS_SIDEBAR_MIN_WIDTH));
         if let Some(settings) = self.settings_view.clone() {
             settings.update(cx, |view, cx| {
                 view.set_inline_nav(
@@ -257,7 +262,7 @@ impl AppShell {
         }
         if settings_sidebar && let Some(settings) = self.settings_view.clone() {
             let width = if layout.narrow {
-                crate::theme::learned_layout::NARROW_SETTINGS_SIDEBAR_WIDTH
+                NARROW_SETTINGS_SIDEBAR_WIDTH
             } else {
                 self.sidebar.read(cx).width()
             };
@@ -698,7 +703,7 @@ impl AppShell {
                 Button::new("runtime-bootstrap-error-details-toggle")
                     .accessibility_label("Details")
                     .ghost()
-                    .w(px(crate::theme::STARTUP_DETAILS_ROW_WIDTH))
+                    .w(px(STARTUP_DETAILS_ROW_WIDTH))
                     .max_w_full()
                     .h(px(crate::theme::LIST_ROW_HEIGHT))
                     .px_2()
@@ -737,7 +742,7 @@ impl AppShell {
                     div()
                         .id("runtime-bootstrap-error-detail")
                         .role(gpui::Role::Label)
-                        .w(px(crate::theme::STARTUP_DETAILS_WIDTH))
+                        .w(px(STARTUP_DETAILS_WIDTH))
                         .max_w_full()
                         .ml(px(spacing::XS))
                         .mt(px(spacing::XS))

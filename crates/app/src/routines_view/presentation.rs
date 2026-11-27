@@ -14,6 +14,10 @@ pub(super) use editor::{editor_frequency_label, recurrence_zone_name};
 use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run};
 use rows::{RoutineRowContent, render_schedule, render_seat, routine_row_content};
 
+const ROUTINE_NEW_BUTTON_WIDTH: f32 = 112.0;
+const ROUTINE_RUN_BUTTON_WIDTH: f32 = 76.0;
+const ROUTINE_CARD_MIN_HEIGHT: f32 = 126.0;
+
 impl RoutinesView {
     fn render_rows(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
@@ -120,7 +124,7 @@ impl RoutinesView {
             .focusable()
             .w_full()
             .min_w_0()
-            .min_h(px(crate::theme::ROUTINE_CARD_MIN_HEIGHT))
+            .min_h(px(ROUTINE_CARD_MIN_HEIGHT))
             .items_start()
             .px(px(spacing::MD))
             .py(px(spacing::SM));
@@ -210,7 +214,7 @@ impl RoutinesView {
                 Button::new(format!("routine-run-{}", routine.id))
                     .label("Run now")
                     .small()
-                    .w(px(crate::theme::ROUTINE_RUN_BUTTON_WIDTH))
+                    .w(px(ROUTINE_RUN_BUTTON_WIDTH))
                     .h(px(crate::theme::CONTROL_HEIGHT))
                     .outline()
                     .bg(cx.hull_theme().bg)
@@ -468,7 +472,7 @@ impl RoutinesView {
                     .child(
                         Button::new("routines-new")
                             .label("New routine")
-                            .w(px(crate::theme::ROUTINE_NEW_BUTTON_WIDTH))
+                            .w(px(ROUTINE_NEW_BUTTON_WIDTH))
                             .primary()
                             .bg(theme.accent)
                             .text_color(theme.on_accent)

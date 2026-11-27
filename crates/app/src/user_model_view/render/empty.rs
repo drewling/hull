@@ -3,7 +3,13 @@ use gpui_component::Icon;
 
 use super::super::UserModelView;
 use super::heading;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, learned_layout, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, spacing};
+
+const EMPTY_ICON_TOP_INSET: f32 = 70.0;
+const EMPTY_ICON_TITLE_GAP: f32 = 20.0;
+const EMPTY_TITLE_LEFT_SHIFT: f32 = 1.0;
+const EMPTY_COPY_TEXT_TOP_SHIFT: f32 = 1.0;
+const EMPTY_COPY_LINE_HEIGHT: f32 = 21.0;
 
 /// The empty-state explanation wraps to centred lines of about this width.
 const EMPTY_TEXT_MAX_WIDTH: f32 = 300.0;
@@ -23,13 +29,13 @@ pub(super) fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::
         .child(
             heading("Nothing learned yet")
                 .relative()
-                .left(px(learned_layout::EMPTY_TITLE_LEFT_SHIFT)),
+                .left(px(EMPTY_TITLE_LEFT_SHIFT)),
         )
         .child(
             div()
                 .relative()
-                .top(px(-learned_layout::EMPTY_COPY_TEXT_TOP_SHIFT))
-                .line_height(px(learned_layout::EMPTY_COPY_LINE_HEIGHT))
+                .top(px(-EMPTY_COPY_TEXT_TOP_SHIFT))
+                .line_height(px(EMPTY_COPY_LINE_HEIGHT))
                 .text_size(px(BODY_SIZE))
                 .text_color(theme.text_muted)
                 .text_center()
@@ -41,8 +47,8 @@ pub(super) fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(learned_layout::EMPTY_ICON_TITLE_GAP))
-        .pt(px(learned_layout::EMPTY_ICON_TOP_INSET))
+        .gap(px(EMPTY_ICON_TITLE_GAP))
+        .pt(px(EMPTY_ICON_TOP_INSET))
         .pb(px(spacing::XXXL))
         .child(
             div()

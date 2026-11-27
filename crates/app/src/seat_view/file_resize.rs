@@ -7,9 +7,12 @@ use gpui::{
 
 use super::SeatView;
 use crate::theme::{
-    ActiveHullTheme as _, FILE_DIVIDER_HIT_WIDTH, FILE_DIVIDER_LINE_WIDTH, FILE_TREE_MIN_WIDTH,
-    FILE_VIEWER_MIN_WIDTH, FILE_VIEWER_NARROW_WINDOW, spacing,
+    ActiveHullTheme as _, FILE_DIVIDER_HIT_WIDTH, FILE_VIEWER_NARROW_WINDOW, spacing,
 };
+
+const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
+const FILE_TREE_MIN_WIDTH: f32 = 96.0;
+const FILE_DIVIDER_LINE_WIDTH: f32 = 1.0;
 
 gpui::actions!(hull_file_divider, [ResizeLeft, ResizeRight]);
 

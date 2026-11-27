@@ -8,6 +8,9 @@ use gpui::{Entity, FontWeight, IntoElement, Render, Window, div, px};
 use gpui_component::{Icon, IconName, Sizable, button::Button};
 use hull_core::BriefingKind;
 
+const BRIEFING_ROW_GAP: f32 = 5.0;
+const BRIEFING_ACTION_WIDTH: f32 = 64.0;
+
 impl Render for AwayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
@@ -68,7 +71,7 @@ impl AwayView {
                     Button::new("away-briefing-dismiss")
                         .label("Done")
                         .h(px(crate::theme::CONTROL_HEIGHT))
-                        .w(px(crate::theme::BRIEFING_ACTION_WIDTH))
+                        .w(px(BRIEFING_ACTION_WIDTH))
                         .small()
                         .outline()
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(AwayEvent::Dismissed))),
@@ -259,7 +262,7 @@ fn briefing_item(
     div()
         .flex()
         .flex_col()
-        .gap(px(crate::theme::BRIEFING_ROW_GAP))
+        .gap(px(BRIEFING_ROW_GAP))
         .w_full()
         .p(px(spacing::SM))
         .border_1()
@@ -325,7 +328,7 @@ fn briefing_item_actions(
                 .h(px(crate::theme::CONTROL_HEIGHT))
                 .label("Open")
                 .accessibility_label("Open decision")
-                .w(px(crate::theme::BRIEFING_ACTION_WIDTH))
+                .w(px(BRIEFING_ACTION_WIDTH))
                 .small()
                 .outline()
                 .bg(theme.bg)
@@ -349,7 +352,7 @@ fn briefing_item_actions(
             Button::new(format!("away-open-project-{item_id}"))
                 .h(px(crate::theme::CONTROL_HEIGHT))
                 .label("Open")
-                .w(px(crate::theme::BRIEFING_ACTION_WIDTH))
+                .w(px(BRIEFING_ACTION_WIDTH))
                 .small()
                 .outline()
                 .bg(theme.bg)

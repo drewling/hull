@@ -19,6 +19,8 @@ use crate::{
 
 use super::{AddDialogDisplay, RouteManagement};
 
+const PROVIDER_ADD_WIDTH: f32 = 120.0;
+
 pub(super) fn render_add_dialog(
     route_management: &RouteManagement,
     _glass: bool,
@@ -42,7 +44,7 @@ pub(super) fn render_add_dialog(
                 .bg(cx.hull_theme().accent)
                 .text_color(cx.hull_theme().on_accent)
         })
-        .w(px(crate::theme::PROVIDER_ADD_WIDTH))
+        .w(px(PROVIDER_ADD_WIDTH))
         .disabled(!enabled)
         .on_click(move |event, window, app| {
             if !matches!(event, gpui::ClickEvent::Keyboard(_))

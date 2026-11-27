@@ -1,6 +1,9 @@
 use super::*;
-use crate::theme::{INBOX_ROW_MIN_HEIGHT, INBOX_ROW_QUESTION_LINE_HEIGHT};
 use gpui_component::ElementExt as _;
+
+const INBOX_ROW_MIN_HEIGHT: f32 = 64.0;
+const INBOX_ROW_QUESTION_LINE_HEIGHT: f32 = 15.0;
+const INBOX_SELECTED_BORDER_OPACITY: f32 = 0.4;
 
 impl DecisionsView {
     pub(in crate::decisions_view) fn render_decision_row(
@@ -46,9 +49,7 @@ impl DecisionsView {
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(if selected {
-                theme
-                    .focus
-                    .opacity(crate::theme::INBOX_SELECTED_BORDER_OPACITY)
+                theme.focus.opacity(INBOX_SELECTED_BORDER_OPACITY)
             } else {
                 theme.border
             })

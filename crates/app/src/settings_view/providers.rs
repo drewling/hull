@@ -31,6 +31,10 @@ use hull_runtime::{
     auth::{AuthProvider, OAuthCredentialObservationState, OAuthProfileCredentialObservation},
 };
 
+const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
+const SETTINGS_DEFAULT_MENU_WIDTH: f32 = 280.0;
+const SETTINGS_DEFAULT_MENU_HEIGHT: f32 = 314.0;
+
 struct DefaultModelToast;
 
 #[derive(Default)]
@@ -299,14 +303,14 @@ impl ProviderProfiles {
             .dropdown_caret(true)
             .small()
             .outline()
-            .w(px(crate::theme::SETTINGS_DEFAULT_MODEL_WIDTH))
+            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
             .h(px(crate::theme::CONTROL_HEIGHT))
             .disabled(options.is_empty() || self.default_saving)
             .dropdown_menu(move |menu, _, _| {
                 let mut menu = menu
-                    .min_w(px(crate::theme::SETTINGS_DEFAULT_MENU_WIDTH))
-                    .max_w(px(crate::theme::SETTINGS_DEFAULT_MENU_WIDTH))
-                    .max_h(px(crate::theme::SETTINGS_DEFAULT_MENU_HEIGHT))
+                    .min_w(px(SETTINGS_DEFAULT_MENU_WIDTH))
+                    .max_w(px(SETTINGS_DEFAULT_MENU_WIDTH))
+                    .max_h(px(SETTINGS_DEFAULT_MENU_HEIGHT))
                     .scrollable(true);
                 let mut group = String::new();
                 for (provider, id, model) in options.clone() {

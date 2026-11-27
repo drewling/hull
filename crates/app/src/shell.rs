@@ -20,7 +20,7 @@ use crate::{
     palette::CommandPalette,
     theme::{
         BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE,
-        META_SIZE, PROJECT_RENAME_DIALOG_WIDTH, SURFACE_RADIUS, TITLE_SIZE, spacing,
+        META_SIZE, SURFACE_RADIUS, TITLE_SIZE, spacing,
     },
     view_model::{AppSeatStatus, SeatRoster},
 };
