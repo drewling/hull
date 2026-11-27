@@ -1,4 +1,4 @@
-use crate::{DecisionReadContext, Runtime, RuntimeError};
+use crate::{Runtime, RuntimeError};
 use hull_core::{
     ProjectId, ProjectTaskTitleCursor, ProjectTaskTitlePage, TaskId, WorkOutcomeCursor,
     WorkOutcomePage,
@@ -19,17 +19,16 @@ impl Runtime {
         .await
     }
 
-    /// Reads one authorized, revision-bound page of a completed or cancelled work outcome.
-    pub async fn work_outcome_page_for_user(
+    /// Reads a revision-bound outcome page in the trusted local host's open project.
+    /// Neither the task nor the cursor can select the authorization scope.
+    pub async fn work_outcome_page(
         &self,
-        context: &DecisionReadContext,
         project: ProjectId,
         task: TaskId,
         cursor: Option<WorkOutcomeCursor>,
     ) -> Result<Option<WorkOutcomePage>, RuntimeError> {
-        let authorized_projects = context.authorized_projects.clone();
         self.store_call(move |store| {
-            store.get_work_outcome_page_for_user(&authorized_projects, project, task, cursor)
+            store.get_work_outcome_page_for_user(&[project], project, task, cursor)
         })
         .await
     }

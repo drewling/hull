@@ -10,7 +10,7 @@ use hull_core::{
 };
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::ProjectActiveWorkSnapshot;
-use hull_runtime::{DecisionReadContext, ProjectCompletedWorkPage, ProjectHomeSnapshot, Runtime};
+use hull_runtime::{ProjectCompletedWorkPage, ProjectHomeSnapshot, Runtime};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -113,10 +113,8 @@ impl RuntimeProjectData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                let context = DecisionReadContext::for_local_user(vec![project])
-                    .map_err(ProjectLoadError::from)?;
                 runtime
-                    .work_outcome_page_for_user(&context, project, task, cursor)
+                    .work_outcome_page(project, task, cursor)
                     .await
                     .map_err(ProjectLoadError::from)
             })
