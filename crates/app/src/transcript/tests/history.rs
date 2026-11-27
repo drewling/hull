@@ -606,32 +606,32 @@ async fn held_descriptor_read_reloads_new_run(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("race.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![Route::new(
-            RouteId::from("local"),
-            ProviderId::from("fixture"),
-            "https://example.invalid",
-            "fixture",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: ProviderId::from("fixture"),
-            name: "fixture".into(),
-            adapter: Arc::new(ScriptedProvider::new(if with_prior_run {
-                vec![text_turn("earlier result"), text_turn("late result")]
-            } else {
-                vec![text_turn("late result")]
-            })),
-        }],
-    )
-    .unwrap();
-    let mut prior_changes = runtime.subscribe_changes();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
+    let runtime = executor
+        .block_on(Runtime::open_with_providers(
+            root.path(),
+            vec![Route::new(
+                RouteId::from("local"),
+                ProviderId::from("fixture"),
+                "https://example.invalid",
+                "fixture",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: ProviderId::from("fixture"),
+                name: "fixture".into(),
+                adapter: Arc::new(ScriptedProvider::new(if with_prior_run {
+                    vec![text_turn("earlier result"), text_turn("late result")]
+                } else {
+                    vec![text_turn("late result")]
+                })),
+            }],
+        ))
+        .unwrap();
+    let mut prior_changes = runtime.subscribe_changes();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = hull_core::TaskId::new();
@@ -1130,8 +1130,7 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("scroll-history.sqlite");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let hull_seat = store.hull_seat_id();
     let mut ids = Vec::new();
     for index in 0..3 {
@@ -1167,12 +1166,11 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
         ids.push(run);
     }
     drop(store);
-    let store = Store::open(path).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project = ProjectId::new();
     executor
         .block_on(runtime.create_project(project, "Test".into(), root.path().to_owned()))
@@ -1233,7 +1231,7 @@ async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::Tes
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("history.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     store
         .begin_run(&NewRun {
@@ -1257,11 +1255,12 @@ async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::Tes
             ),
         )
         .unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    drop(store);
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project = ProjectId::new();
     executor
         .block_on(runtime.create_project(project, "Test".into(), root.path().to_owned()))
