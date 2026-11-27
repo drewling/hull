@@ -266,18 +266,20 @@ impl Runtime {
         limit: usize,
     ) -> Result<(ProjectRoster, Option<crate::ProjectTeamDefinitionIssueKind>), RuntimeError> {
         let _operation = self.begin_public_operation()?;
-        match self.prepare_project_team_definition(project).await {
-            Ok(_) | Err(RuntimeError::ProjectRootChanged) => {}
+        let issue = match self.prepare_project_team_definition(project).await {
+            Ok(_) => self
+                .inner
+                .project_team_definition_issues
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&project)
+                .copied(),
+            Err(RuntimeError::ProjectRootChanged) => {
+                Some(crate::ProjectTeamDefinitionIssueKind::SyncWriteFailed)
+            }
             Err(error) => return Err(error),
-        }
+        };
         let roster = self.project_roster_internal(project, limit).await?;
-        let issue = self
-            .inner
-            .project_team_definition_issues
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&project)
-            .copied();
         Ok((roster, issue))
     }
 

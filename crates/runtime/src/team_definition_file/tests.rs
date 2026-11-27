@@ -376,6 +376,13 @@ async fn invalid_team_file_falls_back_to_store_and_preserves_bytes() {
     assert_eq!(home.team_file_rejected, Some(true));
     assert_eq!(home.roster.unwrap().project.name, "Store graph");
 
+    let moved_root = directory.path().join("moved-project");
+    fs::rename(&root, &moved_root).expect("move project root out of reach");
+    let home = runtime.project_home_snapshot(project, 10, false).await;
+    assert_eq!(home.team_file_rejected, Some(false));
+    assert_eq!(home.roster.unwrap().project.name, "Store graph");
+    fs::rename(&moved_root, &root).expect("restore the bound project root");
+
     write_authored_team_file(&root, project, "Updated team");
     let home = runtime.project_home_snapshot(project, 10, false).await;
     assert_eq!(home.team_file_rejected, Some(false));
