@@ -139,7 +139,7 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 - **P2-16 · Store:** Remove demonstrably redundant CommandId and CAS checks, starting in `generation_admission.rs`. Preserve Run Now and decision Retry identity, edit and admission fences, pending sends, drafts and atomic writes.
 - **P2-71 · Store:** Simplify remaining team-definition and work-admission reads and writes in `team_definition.rs` and `work_validation.rs`. Preserve next-turn model behavior, stable IDs, project ownership, collision and active-work checks, and the team-file UX.
 - **P1-07 · Cleanup:** Remove remaining `AppShell.capture_mode` branches only where normal mounted behavior and deterministic stale-read coverage survive. #4444 removed `AppLaunch.fixture`; #4460 removed capture-only destination restore branches.
-- **P3-23 · Cleanup (picker), App (composer):** Collapse duplicate picker projections in `model_picker/choices.rs`. Preserve the selected provider/model route and cached rows during refresh; unify configured/discovered rows and match picker and slash-skill states to live FigCraft.
+- **P3-23 · Cleanup (picker), App (composer):** #4478 unified configured/discovered provider grouping in `model_picker/choices.rs`. Compare remaining picker and slash-skill states with live FigCraft; preserve the selected provider/model route and cached rows during refresh.
 
 ### Remaining harness and store work
 
