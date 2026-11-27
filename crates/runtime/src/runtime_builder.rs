@@ -1,15 +1,59 @@
 use super::tools::{close_logged, connect_mcp_servers};
 use super::{
-    ContentHash, McpServerRegistration, McpSession, ProviderRegistration, Route, Runtime,
-    RuntimeError, RuntimeInner, Store, ToolBackend, ToolRegistration, ask_user, hooks,
-    project_edit, shell, todo,
+    ActiveRun, ContentHash, McpServerFailure, McpServerRegistration, McpSession,
+    ProjectHostContext, ProjectId, ProjectTeamDefinitionIssueKind, ProviderRegistration,
+    QueuedSeatMessages, Route, RouteId, RouteRegistry, RunId, Runtime, RuntimeChange, RuntimeError,
+    SeatId, SeatKey, ShellEnvironment, Store, ToolBackend, ToolRegistration, ask_user, hooks,
+    project_edit, project_root, shell, todo, tool_activity,
 };
+use hull_providers::ProviderRateLimitWindow;
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, RwLock},
 };
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
+use tokio_util::sync::CancellationToken;
+
+pub(super) struct RuntimeInner {
+    pub(super) hull_seat: SeatId,
+    pub(super) store: Arc<Mutex<Option<Store>>>,
+    pub(super) artifact_root: PathBuf,
+    pub(super) shell_environment: Option<ShellEnvironment>,
+    pub(super) hook_config_paths: Option<hooks::HookConfigPaths>,
+    pub(super) host_project: Mutex<Option<ProjectId>>,
+    pub(super) route_registry: RwLock<RouteRegistry>,
+    pub(super) provider_config_writes: Mutex<()>,
+    pub(super) skill_config_lock: Arc<Mutex<()>>,
+    pub(super) provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
+    pub(super) tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
+    pub(super) project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
+    pub(super) mcp_failures: RwLock<HashMap<ProjectId, Vec<McpServerFailure>>>,
+    pub(super) project_context_registration_gates:
+        AsyncMutex<HashMap<ProjectId, std::sync::Weak<tokio::sync::Semaphore>>>,
+    pub(super) project_mutation_lock: Arc<Mutex<()>>,
+    pub(super) project_roots:
+        Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
+    pub(super) project_team_definition_issues:
+        Mutex<HashMap<ProjectId, ProjectTeamDefinitionIssueKind>>,
+    pub(super) project_file_reads: Mutex<project_edit::ReadLedger>,
+    pub(super) mcp_sessions: Vec<Arc<McpSession>>,
+    pub(super) store_workers: tokio_util::task::TaskTracker,
+    pub(super) active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
+    pub(super) queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
+    pub(super) changes: broadcast::Sender<RuntimeChange>,
+    pub(super) tool_activity: Arc<tool_activity::ToolActivityRegistry>,
+    /// Wakes `shutdown` when a run registers, so a cancelling shutdown can cancel it too.
+    pub(super) run_registered: tokio::sync::Notify,
+    pub(super) routine_scheduler_changed: Arc<tokio::sync::Notify>,
+    pub(super) routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Cancelled once by shutdown; the scheduler and its profile rewrite stop on it.
+    pub(super) routine_scheduler_stop: CancellationToken,
+    /// Admission closes under this lock; the tracker holds every admitted operation and turn.
+    pub(super) shutting_down: Mutex<bool>,
+    pub(super) operations: tokio_util::task::TaskTracker,
+    pub(super) shell_tasks: Arc<shell::ShellTasks>,
+}
 
 fn ensure_project_tool_names_do_not_collide(
     tool_map: &HashMap<(Option<super::ProjectId>, String), ToolRegistration>,
