@@ -57,7 +57,8 @@ impl SeatView {
         let target = self.target;
         self.effort_task = Some(cx.spawn_in(window, async move |view, cx| {
             let result = data.save_provider_route_effort(route.clone(), effort).await;
-            let _ = view.update_in(cx, |view, window, cx| {
+            // The seat or window may close while the save finishes.
+            drop(view.update_in(cx, |view, window, cx| {
                 view.effort_task = None;
                 if result.is_err() && view.target == target {
                     let weak = cx.weak_entity();
@@ -71,9 +72,10 @@ impl SeatView {
                                 crate::theme::toast_retry("retry-effort-save").on_click(
                                     move |_, window, cx| {
                                         let route = route.clone();
-                                        let _ = weak.update(cx, |view, cx| {
+                                        // The toast can outlive the seat that created it.
+                                        drop(weak.update(cx, |view, cx| {
                                             view.save_effort(route, effort, window, cx);
-                                        });
+                                        }));
                                     },
                                 )
                             }),
@@ -81,7 +83,7 @@ impl SeatView {
                     );
                 }
                 cx.notify();
-            });
+            }));
         }));
         cx.notify();
     }

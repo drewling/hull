@@ -70,11 +70,12 @@ impl Composer {
                                         .checked(choice == effort)
                                         .on_click(move |_, _, cx| {
                                             let route = route.clone();
-                                            let _ = composer.update(cx, |_, cx| {
+                                            // The composer can close before an open menu is activated.
+                                            drop(composer.update(cx, |_, cx| {
                                                 cx.emit(ComposerEvent::EffortChanged(
                                                     route, choice,
                                                 ));
-                                            });
+                                            }));
                                         }),
                                 )
                             })
@@ -86,8 +87,12 @@ impl Composer {
                         window
                             .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
                                 let focus = return_focus.clone();
-                                let _ = popover.update(cx, |state, cx| state.dismiss(window, cx));
-                                focus.focus(window, cx);
+                                if popover
+                                    .update(cx, |state, cx| state.dismiss(window, cx))
+                                    .is_ok()
+                                {
+                                    focus.focus(window, cx);
+                                }
                             })
                             .detach();
                         menu
