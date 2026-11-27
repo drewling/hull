@@ -79,16 +79,48 @@ pub(crate) fn confirm_link(
         }
         LinkTarget::Web(url) => url,
     };
+    confirm_open("Open this link in your browser?", &url, window, cx, {
+        let url = url.clone();
+        move |cx| cx.open_url(&url)
+    });
+}
+
+pub(crate) fn confirm_external_file(path: PathBuf, window: &mut Window, cx: &mut App) {
+    let Some(label) = path.to_str() else {
+        return;
+    };
+    if !path.is_absolute() || without_control_and_bidi(label) != label {
+        return;
+    }
+    let label = label.to_owned();
+    confirm_open(
+        "Open this file in its default app?",
+        &label,
+        window,
+        cx,
+        move |cx| {
+            cx.open_with_system(&path);
+        },
+    );
+}
+
+fn confirm_open(
+    question: &str,
+    destination: &str,
+    window: &mut Window,
+    cx: &mut App,
+    open: impl FnOnce(&mut App) + 'static,
+) {
     let response = window.prompt(
         PromptLevel::Info,
-        "Open this link in your browser?",
-        Some(&url),
+        question,
+        Some(destination),
         &[PromptButton::cancel("Cancel"), PromptButton::new("Open")],
         cx,
     );
     cx.spawn(async move |cx| {
         if response.await == Ok(1) {
-            cx.update(|cx| cx.open_url(&url));
+            cx.update(open);
         }
     })
     .detach();
