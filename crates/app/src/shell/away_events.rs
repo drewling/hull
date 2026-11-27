@@ -14,16 +14,13 @@ impl AppShell {
             AwayEvent::ShowBriefing => self.open_away_briefing(window, cx),
             AwayEvent::Dismissed => self.dismiss_away_briefing(window, cx),
             AwayEvent::BriefingFailed => {
-                use crate::theme::ActiveHullTheme as _;
-                use gpui::Styled as _;
-                use gpui_component::WindowExt as _;
+                use crate::toast_stack::ToastWindowExt as _;
                 let away = self.away.downgrade();
-                window.push_notification(
-                    crate::theme::toast(true)
+                window.push_toast(
+                    crate::toast_stack::Notice::default()
                         .id::<crate::away::AwayView>()
                         .message("Couldn’t load the briefing.")
-                        .bg(cx.hull_theme().bg)
-                        .action(move |_, _, cx| {
+                        .action(move |_, cx| {
                             let away = away.clone();
                             let notification = cx.weak_entity();
                             crate::theme::toast_retry("retry-away-briefing").on_click(

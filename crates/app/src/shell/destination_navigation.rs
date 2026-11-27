@@ -1,7 +1,4 @@
-use gpui::{AppContext, Context, Styled as _, Window};
-use gpui_component::WindowExt as _;
-
-use crate::theme::ActiveHullTheme as _;
+use gpui::{AppContext, Context, Window};
 use hull_core::{ProjectId, Scope};
 
 use crate::routines_view::RoutinesView;
@@ -141,14 +138,9 @@ impl AppShell {
     }
 
     pub(super) fn show_seat_notice(message: &'static str, window: &mut Window, cx: &mut gpui::App) {
+        use crate::toast_stack::{Notice, ToastWindowExt as _};
         struct SeatNotice;
-        window.push_notification(
-            crate::theme::toast(false)
-                .id::<SeatNotice>()
-                .message(message)
-                .bg(cx.hull_theme().bg),
-            cx,
-        );
+        window.push_toast(Notice::default().id::<SeatNotice>().message(message), cx);
     }
 
     pub(super) fn open_lead_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {

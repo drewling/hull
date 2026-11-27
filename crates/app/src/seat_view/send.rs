@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use gpui::{Context, Styled as _, Window, div, prelude::*};
-use gpui_component::WindowExt as _;
+use crate::toast_stack::ToastWindowExt as _;
+use gpui::{Context, Window, div, prelude::*};
 use gpui_kit::TestSupportExt as _;
 use hull_core::RunId;
 
 use crate::runtime_data::{AttachmentContent, PendingAttachment};
-use crate::theme::ActiveHullTheme as _;
 
 use super::{MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget};
 
@@ -212,12 +211,11 @@ impl SeatView {
             Ok(crate::runtime_data::SeatMessageResult::Cleared) => {
                 self.complete_pending_sent_draft(run, cx);
                 let message = "Context cleared. Transcript history and work are unchanged.";
-                window.push_notification(
-                    crate::theme::toast(false)
+                window.push_toast(
+                    crate::toast_stack::Notice::default()
                         .id1::<Self>("context-cleared")
-                        .placement(gpui::Anchor::TopCenter)
-                        .bg(cx.hull_theme().bg)
-                        .content(move |_, _, _| {
+                        .top()
+                        .content(move || {
                             div()
                                 .id("context-cleared-message")
                                 .role(gpui::Role::Status)
