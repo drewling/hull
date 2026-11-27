@@ -327,15 +327,14 @@ struct HostQuestionFixture {
     snapshot: DecisionSnapshot,
 }
 
-fn host_question_runtime(
+async fn host_question_runtime(
     root: &std::path::Path,
     provider: Arc<ScriptedProvider>,
     id: &str,
 ) -> Runtime {
     let (route, provider_id) = route(id);
-    Runtime::new(
-        Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
+    Runtime::open_with_providers(
+        root,
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -343,6 +342,7 @@ fn host_question_runtime(
             adapter: provider,
         }],
     )
+    .await
     .unwrap()
 }
 
@@ -354,7 +354,7 @@ async fn hull_prompt_is_sent_but_not_saved_across_restart() {
         text_turn("Second answer"),
     ]));
     for (index, text) in ["First question", "Continue"].iter().enumerate() {
-        let runtime = host_question_runtime(root.path(), provider.clone(), "prompt-test");
+        let runtime = host_question_runtime(root.path(), provider.clone(), "prompt-test").await;
         let run = RunId::new();
         runtime
             .send_to_seat_with_cancellation(
@@ -445,7 +445,7 @@ fn host_question_provider() -> Arc<ScriptedProvider> {
 async fn host_question_fixture() -> HostQuestionFixture {
     let root = tempfile::tempdir().unwrap();
     let provider = host_question_provider();
-    let runtime = host_question_runtime(root.path(), provider.clone(), "host-question");
+    let runtime = host_question_runtime(root.path(), provider.clone(), "host-question").await;
     let interval = AwayIntervalId::new();
     set_host_presence(&runtime, interval, PresenceMode::Away).await;
     let changes = runtime.subscribe_changes();
@@ -726,7 +726,7 @@ async fn project_free_question_rejects_project_file_references() {
         ),
         text_turn("The reference was rejected"),
     ]));
-    let runtime = host_question_runtime(root.path(), provider, "host-invalid-reference");
+    let runtime = host_question_runtime(root.path(), provider, "host-invalid-reference").await;
     let run = RunId::new();
     runtime
         .send_to_seat_with_cancellation(
