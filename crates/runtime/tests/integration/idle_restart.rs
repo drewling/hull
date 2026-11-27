@@ -8,10 +8,9 @@ use hull_runtime::{
     ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_calls_turn},
 };
-use hull_store::Store;
 use std::{path::Path, sync::Arc};
 
-fn open_runtime(root: &Path, project: ProjectId, provider: Arc<ScriptedProvider>) -> Runtime {
+async fn open_runtime(root: &Path, project: ProjectId, provider: Arc<ScriptedProvider>) -> Runtime {
     let provider_id = ProviderId::from("idle-restart");
     let routes = ["route-a", "route-b"]
         .into_iter()
@@ -25,9 +24,8 @@ fn open_runtime(root: &Path, project: ProjectId, provider: Arc<ScriptedProvider>
             )
         })
         .collect();
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root,
         routes,
         vec![ProviderRegistration {
             id: provider_id,
@@ -37,6 +35,7 @@ fn open_runtime(root: &Path, project: ProjectId, provider: Arc<ScriptedProvider>
         vec![ToolRegistration::project_set_working_directory(project)],
         None,
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -115,7 +114,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
         ]),
         text_turn("First turn completed."),
     ]));
-    let runtime = open_runtime(root.path(), project, provider);
+    let runtime = open_runtime(root.path(), project, provider).await;
     runtime
         .create_project(project, "Idle restart".into(), root.path().to_owned())
         .await
@@ -154,7 +153,7 @@ async fn idle_seat_wakes_after_restart_with_saved_context_and_route() {
     let resumed_provider = Arc::new(ScriptedProvider::new(vec![text_turn(
         "Resumed after restart.",
     )]));
-    let reopened = open_runtime(root.path(), project, resumed_provider.clone());
+    let reopened = open_runtime(root.path(), project, resumed_provider.clone()).await;
     assert_eq!(
         reopened
             .seat_todo_plan_page_for_user(&context, Some(project), seat, None)

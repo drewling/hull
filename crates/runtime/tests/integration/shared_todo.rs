@@ -107,9 +107,8 @@ async fn prepared_todo_runtime(
 ) -> (Runtime, RouteId, TaskId) {
     let route = RouteId::from("oversized-todo");
     let provider_id = ProviderId::from("oversized-todo");
-    let runtime = Runtime::new_with_tools(
-        Store::open(scratch.path().join("store.sqlite")).unwrap(),
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        scratch.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -122,9 +121,8 @@ async fn prepared_todo_runtime(
             name: "scripted".into(),
             adapter: provider,
         }],
-        vec![],
-        None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Plans".into(), scratch.path().into())
@@ -151,7 +149,7 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
     let scratch = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let worker = SeatId::new();
-    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
+    let store = Store::open(scratch.path().join("hull.sqlite")).unwrap();
     let hull = store.hull_seat_id();
     let first = TodoItem {
         id: TodoItemId::new(),
@@ -227,10 +225,10 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
         text_turn("reordered"),
     ]));
     let route = RouteId::from("shared-todo");
+    drop(store);
     let provider_id = ProviderId::from("shared-todo");
-    let runtime = Runtime::new_with_tools(
-        store,
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        scratch.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -243,9 +241,8 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![],
-        None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Plans".into(), scratch.path().into())

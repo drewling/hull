@@ -12,7 +12,6 @@ use hull_providers::{
     ProviderStream, Route, RouteId,
 };
 use hull_runtime::{ProcessLimits, ProviderRegistration, Runtime, ToolRegistration};
-use hull_store::Store;
 use std::{
     fs,
     sync::{
@@ -181,7 +180,6 @@ async fn harness(
 ) -> Harness {
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let provider = Arc::new(ProcessProvider {
         calls: AtomicUsize::new(0),
         plan: ProcessPlan {
@@ -200,9 +198,8 @@ async fn harness(
         "qa-process-model",
         None,
     );
-    let runtime = Runtime::new_with_tools(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route_config],
         vec![ProviderRegistration {
             id: provider_id,
@@ -220,6 +217,7 @@ async fn harness(
             .unwrap(),
         ),
     )
+    .await
     .unwrap();
     let owner = SeatId::new();
     let task = TaskId::new();

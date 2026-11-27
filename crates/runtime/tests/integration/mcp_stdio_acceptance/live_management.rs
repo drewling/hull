@@ -27,14 +27,14 @@ async fn chat_adds_calls_and_removes_server_without_reopening_project() {
         text_turn("Done"),
     ]));
     let (route, registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![registration],
         vec![],
         Some(shell_environment(root.path()).await),
     )
+    .await
     .unwrap();
     let project = ProjectId::new();
     let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
@@ -91,14 +91,14 @@ async fn code_mode_refreshes_the_catalog_after_adding_and_removing_a_server() {
         text_turn("Done"),
     ]));
     let (route, registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![registration],
         vec![],
         Some(shell_environment(root.path()).await),
     )
+    .await
     .unwrap();
     let project = ProjectId::new();
     let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
@@ -132,14 +132,14 @@ async fn cancelling_chat_while_server_connects_releases_the_run() {
         }),
     )]));
     let (route, registration, _) = route_and_provider(provider);
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![registration],
         vec![],
         Some(shell_environment(root.path()).await),
     )
+    .await
     .unwrap();
     let project = ProjectId::new();
     let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
@@ -220,14 +220,14 @@ async fn chat_cannot_add_server_after_project_root_is_replaced() {
         .with_gate(started.clone(), release.clone()),
     );
     let (route, registration, _) = route_and_provider(provider);
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![registration],
         vec![],
         Some(shell_environment(root.path()).await),
     )
+    .await
     .unwrap();
     let project = ProjectId::new();
     let (task, owner) =
@@ -271,14 +271,14 @@ async fn chat_rejects_server_that_shadows_management_tool() {
         text_turn("Could not connect"),
     ]));
     let (route, registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![registration],
         vec![],
         Some(shell_environment(root.path()).await),
     )
+    .await
     .unwrap();
     let project = ProjectId::new();
     let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
@@ -314,14 +314,14 @@ async fn chat_reports_a_saved_server_that_cannot_connect() {
         text_turn("Could not connect"),
     ]));
     let (route, registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![registration],
         vec![],
         Some(shell_environment(root.path()).await),
     )
+    .await
     .unwrap();
     let project = ProjectId::new();
     let (task, owner) =
