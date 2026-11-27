@@ -10,12 +10,19 @@ fn project_home_inbox_count_includes_more_than_one_page() {
         Actor, DecisionHopState, DecisionRevision, DecisionRouteHop, Scope, SeatId, Timestamp,
     };
     use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput};
-    let (_root, store, runtime, executor, data) =
-        super::super::test_support::decision_runtime_fixture();
-    let project = data.project();
+    let root = tempfile::tempdir().unwrap();
+    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
+    let project = hull_core::ProjectId::new();
+    store
+        .create_project(
+            project,
+            "Test project",
+            &root.path().canonicalize().unwrap(),
+        )
+        .unwrap();
     let seat = SeatId::new();
-    executor
-        .block_on(runtime.create_seat(project, seat, "Requester".into(), "worker".into()))
+    store
+        .create_seat(project, seat, "Requester", "worker")
         .unwrap();
     for _ in 0..101 {
         let (mut snapshot, _) = crate::decisions::test_support::fixture();
@@ -52,6 +59,17 @@ fn project_home_inbox_count_includes_more_than_one_page() {
             })
             .unwrap();
     }
+    drop(store);
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    let data = super::super::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Test project",
+    );
     let selection = ProjectSelection::new(project, CommandId::new());
     assert_eq!(
         block_on_without_tokio(data.load_project_home(selection))
