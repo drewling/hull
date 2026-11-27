@@ -316,9 +316,7 @@ impl OpenAiSiwcSessionManager {
             access_token: response.access_token,
             refresh_token: response.refresh_token,
             id_token: response.id_token,
-            expires_at: unix_now()
-                .checked_add(response.expires_in)
-                .ok_or(OAuthError::Other)?,
+            expires_at: token_expiry(response.expires_in)?,
             scopes: grants.into_iter().collect(),
             host_id: attempt.host_id,
         };
@@ -423,9 +421,7 @@ impl OpenAiSiwcSessionManager {
             validate_token_value(&refresh_token)?;
             profile.refresh_token = refresh_token;
         }
-        profile.expires_at = unix_now()
-            .checked_add(response.expires_in)
-            .ok_or(OAuthError::Other)?;
+        profile.expires_at = token_expiry(response.expires_in)?;
         let access_token = profile.access_token.clone();
         self.save_profile_locked(reference, profile, guard).await?;
         Ok(Secret::new(access_token))
@@ -721,6 +717,10 @@ fn require_plan_scopes(scopes: &BTreeSet<String>) -> Result<(), OAuthError> {
     } else {
         Err(OAuthError::Other)
     }
+}
+
+fn token_expiry(expires_in: u64) -> Result<u64, OAuthError> {
+    unix_now().checked_add(expires_in).ok_or(OAuthError::Other)
 }
 
 fn validate_bearer_expiry(token_type: &str, expires_in: u64) -> Result<(), OAuthError> {
