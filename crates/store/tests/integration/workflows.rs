@@ -146,6 +146,21 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
             name: "Slice".to_owned(),
         })
         .unwrap();
+    let mut invalid = create_work.clone();
+    invalid.scope = Scope::new(project, Some(MissionId::new()), Some(slice)).unwrap();
+    assert!(matches!(
+        store.create_work(invalid.clone()),
+        Err(StoreError::MissionNotFound)
+    ));
+    invalid.scope = Scope::new(project, Some(mission), Some(SliceId::new())).unwrap();
+    assert!(matches!(
+        store.create_work(invalid),
+        Err(StoreError::SliceNotFound)
+    ));
+    assert!(matches!(
+        store.work_snapshot(project, task, 10),
+        Err(StoreError::WorkNotFound)
+    ));
     store.create_work(create_work.clone()).unwrap();
     let snapshot = store.work_snapshot(project, task, 10).unwrap();
     let mut duplicate = create_work;
