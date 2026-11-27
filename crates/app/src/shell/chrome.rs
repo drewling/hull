@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::ActiveHullTheme as _;
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, CONTROL_RADIUS};
 
 #[derive(Clone)]
 pub(super) struct SidebarResize;
@@ -40,7 +40,10 @@ fn sidebar_toggle(
         .debug_selector(|| "sidebar-toggle".to_owned())
         .icon(Icon::new(gpui_kit::assets::IconName::PanelLeft))
         .ghost()
-        .small()
+        .xsmall()
+        .w(px(CONTROL_HEIGHT))
+        .h(px(CONTROL_HEIGHT))
+        .rounded(px(CONTROL_RADIUS))
         .accessibility_label(tooltip.clone())
         .on_click(
             cx.listener(|shell, _, window, cx| shell.toggle_sidebar_from_control(window, cx)),
