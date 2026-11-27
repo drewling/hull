@@ -1,4 +1,3 @@
-use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::{Sizable, button::Button, h_flex};
 
@@ -27,7 +26,12 @@ pub(super) fn render_status(
         status = status.child(render_load_error(cx));
     }
     if let Some(notice) = route_management.notice {
-        status = status.child(render_notice(route_management, notice, cx));
+        status = status.child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child(notice),
+        );
     }
     status.into_any_element()
 }
@@ -51,45 +55,5 @@ fn render_load_error(cx: &mut Context<SettingsView>) -> impl gpui::IntoElement {
                 .on_click(cx.listener(|view, _, _, cx| {
                     view.provider_profiles.route_management.retry_load(cx);
                 })),
-        )
-}
-
-fn render_notice(
-    route_management: &RouteManagement,
-    notice: super::RouteNotice,
-    cx: &mut Context<SettingsView>,
-) -> impl gpui::IntoElement {
-    let theme = cx.hull_theme();
-    h_flex()
-        .items_center()
-        .gap(px(spacing::SM))
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(if notice.is_error {
-                    theme.status_error
-                } else {
-                    theme.text_muted
-                })
-                .child(notice.message),
-        )
-        .when(
-            route_management.retry_add.is_some()
-                && route_management.data.is_some()
-                && !route_management.is_adding()
-                && !route_management.is_loading(),
-            |row| {
-                row.child(
-                    Button::new("settings-provider-add-retry")
-                        .label("Retry")
-                        .small()
-                        .outline()
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.provider_profiles
-                                .route_management
-                                .retry_add(window, cx);
-                        })),
-                )
-            },
         )
 }
