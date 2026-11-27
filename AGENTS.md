@@ -1,75 +1,66 @@
 # Hull agent rules
 
 Hull is a fast, light Rust + GPUI macOS app for running teams of AI agents on one shared harness.
-`GOAL.md` is the product. Every change keeps its capabilities; delete whole any feature GOAL does not name.
-
-## Product constraints
-
-- Keep one agent loop, tool set, store and transcript for Hull chat, project leads and seats.
-- Agents manage the team. The only manual team control is a seat's provider/model.
-- Build the simplest thing through existing seams. Machinery needs a GOAL item and observed failure; see `docs/RUST.md#machinery`.
-- No migrations in alpha. Start fresh for schema changes; move the old file aside and tell the user.
-- A crash may lose the in-flight turn only; an interrupted run ends as Interrupted and nothing resumes by itself.
-- UX bar: Claude Code desktop, ChatGPT desktop and t3code for chat/agent surfaces; Zed and gpui-component for chrome/code organisation.
-- References are learn-only. Write our own code; GPL code (openhuman) is look-only. Dependencies are fine. Name sources in the PR.
+`GOAL.md` and the live FigCraft design define the product. Every change keeps their accepted capabilities.
 
 ## Authority
 
-- `GOAL.md`: capabilities, acceptance and alpha bar. `DECISIONS.md`: binding decisions only; replace a line when it changes.
-- `docs/RUST.md`: Rust, GPUI, safety invariants and checks. `docs/architecture.md`: crates, budgets and GOAL mapping.
-- `docs/alpha-audit.md`: open change list to alpha. `docs/usage.md`: user guide.
-- `docs/design/`: `ia.md`, 40-line screen specs and `ui-review-rubric.md`.
-- `crates/<name>/README.md`: at most 15 lines describing ownership, entry file, allowed dependencies and one trap.
-- Open work is GitHub issues. Do not add status, progress, notes or proof files.
+- `GOAL.md`: capabilities and alpha bar. `DECISIONS.md`: binding decisions; replace a line when it changes.
+- `docs/alpha-audit.md` §3: the one remaining-work list. `docs/RUST.md`: Rust, GPUI, invariants and checks. `docs/architecture.md`: crates and budgets. `docs/usage.md`: user guide.
+- The live FigCraft "Hull · Product design" document is the UI spec and wins on look and layout. `docs/design/` holds IA and the review rubric.
+- Work and ownership live in the team queue and GitHub PRs. Do not add status, progress, notes or proof files.
 
-## Required commands
+## Product constraints
 
-- Run `scripts/pre-push` (formatting and whitespace) before pushing, then publish for review. The merge train compiles and runs Clippy, nextest and `scripts/check` on the exact candidate, which must pass before landing. Run focused checks when they help, and say in the PR which checks you did not run.
-- Machine-specific target and sccache settings belong in `~/.cargo/config.toml`, never committed.
-- Tests and captures default to `--data-dir <scratch>`. Using the real data dir is fine when it helps.
-- Screenshots: `scripts/ui-capture/dev.sh shot <out-dir> <scenario> [light|dark]`. Do not commit them to git; attach them to the PR description or a PR comment when taken. Attaching is not required to merge.
+- One agent loop, tool set, store and transcript for Hull chat, project leads and seats.
+- Agents manage the team. The only manual team control is a seat's provider/model.
+- Build the simplest thing through existing seams; machinery needs a GOAL item and an observed failure (`docs/RUST.md#machinery`).
+- No migrations in alpha. On a schema change start fresh: move the old file aside and tell the user.
+- A crash may lose the in-flight turn only; an interrupted run ends as Interrupted and nothing resumes by itself.
+- Manual answers stay available. A warned user may ask Hull again while an earlier attempt may still run; never claim duplicates are impossible.
+- Away triage becomes Ready only after the exact live successful post-tool hook; recheck Away and the current decision at claim. Label persisted delivery/run status as last recorded.
+- References are learn-only; GPL code (openhuman) is look-only. Name sources in the PR.
 
 ## Code and safety
 
-Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In particular:
+Follow `docs/RUST.md`. In particular:
 
-- No production `unwrap`, `expect`, `panic!` or unchecked indexing; propagate with `?`. Handle ignored results with `.log_err()` or explain why.
-- Files are at most 600 production lines; functions at most 60 lines and 5 arguments. No new `mod.rs` or `#[path]`.
-- Use `#[expect(lint, reason = "...")]`, never `#[allow]`. Libraries use one `thiserror` enum per crate, at most 15 variants; `anyhow` is for binaries only.
-- Dependencies flow core <- store/providers/mcp/voice <- runtime <- app/cli. App never names `hull_store` types, including through `hull_runtime` re-exports.
-- No one-use wrappers, traits, builders or helpers; no speculative API; no public item without a production caller. Use full-word names and comments that explain why.
+- No production `unwrap`, `expect`, `panic!` or unchecked indexing; propagate with `?`. Handle ignored results with `.log_err()` or say why.
+- Files at most 600 production lines; functions at most 60 lines and 5 arguments. No new `mod.rs` or `#[path]`.
+- `#[expect(lint, reason = "...")]`, never `#[allow]`. Libraries use one `thiserror` enum per crate, at most 15 variants; `anyhow` only in binaries.
+- Dependencies flow core <- store/providers/mcp/voice <- runtime <- app/cli. App never names `hull_store` types.
+- No one-use wrappers, traits, builders or helpers, speculative API, or public items without a production caller. Full-word names; comments say why.
 - Store is synchronous; runtime calls it through `spawn_blocking`. Never hold a lock across `.await`. Cancel with `CancellationToken` or by dropping the GPUI `Task`; no generation/epoch counters.
-- Keep keys and tokens out of commits. The Claude subscription request shape is documented in `DECISIONS.md`.
-- Keep the invariants in `docs/RUST.md#invariants` unless a PR says why one goes.
+- Keep keys and tokens out of commits. Tests and captures use `--data-dir <scratch>`, scratch `HOME`/`TMPDIR` and a unique `HULL_KEYCHAIN_SERVICE_SUFFIX`. Use real data, provider accounts, credentials and system permissions only within the user's existing grants; ask before expanding that authority.
+- Confirm agent-supplied URLs and paths before opening; strip control and bidi characters.
+- Do not retry or route around a provider refusal.
 
 ## Tests
 
-- Name tests for the behaviour they protect. Test relied-on behaviour or costly silent failures, not getters, plumbing, wrappers, derived serde round-trips or implementation mirrors.
+- Name tests for the behaviour they protect: relied-on behaviour or costly silent failures, not getters, plumbing, wrappers or serde round-trips.
 - Drive tests through public Runtime APIs or view actions; no `*_for_test` methods or test-only fields in production types.
-- Use `hull_runtime::testing::ScriptedProvider`, one integration binary per crate and deterministic waits. Model-path end-to-end runs once on the cheapest configured route at low effort.
-
-## Deletion and checks
-
-- Before adding, find what to delete. Replacements remove old code, UI, tests and docs in the same PR.
-- Delete outright; no archive folders, commented-out code or `legacy` paths. Delete tests guarding machinery deleted in the same PR.
-- Keep PRs cohesive around an end-to-end outcome; include the replaced code and tests in the same change rather than splitting to hit a line target.
-- `scripts/check.baseline` counts only go down. Markdown length is not gated. After lowering one, run `scripts/check --update` and commit it; raising one requires a visible baseline diff explained in the PR.
+- Use `hull_runtime::testing::ScriptedProvider`, one integration binary per crate and deterministic waits.
+- GPUI: scroll with `simulate_event(ScrollWheelEvent)`, measure with `debug_bounds` on a `debug_selector` element, mutate state through `window.update` while a `VisualTestContext` is live.
+- Runtime: a new `ToolBackend` variant updates the exhaustive dispatch validator; check `supported_host_tool_schema` before adding JSON Schema keywords.
 
 ## UI
 
-- Start from the screen spec in `docs/design/screens/` and its references in `ia.md`.
-- Use `theme.rs` tokens; no raw colours or `px(` literals in views.
+- Build from the FigCraft frames through shared components and `theme.rs` tokens; no raw colours in views. Reuse shared roles and tokens; private geometry that only one view uses may stay local. A new token needs a reusable distinction.
 - Interactive rows and buttons need hover, selected, pressed and focus states, icon-only tooltips and keyboard paths. Follow macOS conventions.
-- Tests assert behaviour/data, not markup/layout. Captures use real components on seeded scratch data.
-- Confirm agent-supplied URLs and paths before opening; strip control and bidi characters.
+- Tests assert behaviour and data, not markup. Captures reuse the shared signed Dev build on seeded scratch data; they never gate a merge. Say in the PR what was not observed.
 
-## Pull requests
+## Changes, checks and landing
 
-- Open focused PRs against `main`, with a conventional-commit title describing the user-visible change. Follow `.github/pull_request_template.md`, including `## Deleted`.
-- The owner merges when CI is green (fmt, clippy, nextest, `scripts/check`). UI changes follow the live FigCraft design; compare captures when a signed build is available and report unobserved states. Captures are not a merge gate.
-- If main goes red, whoever sees it fixes forward when the fix is small, otherwise reverts the offending change. An unrelated red never holds other merges.
+- Before adding, find what to delete. Replacements remove the old code, UI, tests and docs in the same PR; no archive folders, commented-out code or `legacy` paths.
+- Run `scripts/pre-push` (formatting and whitespace) before pushing. Run focused local checks when they distinguish a real defect, with the shared target `~/.hull-targets.noindex/shared-check` (`scripts/worktree-cargo-target`). Machine settings belong in host config, never the repo.
+- Open focused PRs against `main` with a conventional-commit title and `## Deleted`. Reviewed PRs land through the automatic merge train after exact combined CI (fmt, Clippy, nextest, `scripts/check`) passes.
+- If main goes red, fix forward when small, otherwise revert the offending change; never hold unrelated work.
+- `scripts/check.baseline` counts only go down; after lowering one run `scripts/check --update`.
+- Worktrees: at most two per seat, 20 in total. Remove a worktree and its branch once its PR merges or closes. Never remove checked-out, open-review or recent work; preserve unique unpushed work through the team's central archive rather than a new remote branch.
+- A doc exists only if it changes what someone builds next; `scripts/check` lists allowed Markdown paths. No em dashes or status prose in specs.
 
-## Documentation
+## Gotchas
 
-- A doc exists only if it changes what someone builds next. `scripts/check` lists allowed Markdown paths; anything else fails CI.
-- No em dashes or status prose in specs. Fix bugs in code, not with new rules; prefer machine checks over prose.
+- `cd` into the worktree and check `git rev-parse --show-toplevel`; `CARGO_TARGET_DIR` and `git -C` don't choose the source checkout.
+- `cargo -p` takes the `Cargo.toml` package name (`hull-store`); `hull-app` is binary-only. `gh api` has no `--repo`; use `repos/OWNER/REPO/...`.
+- FigCraft work follows the canonical `figcraft-ui-ux` skill.
