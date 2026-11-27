@@ -616,30 +616,32 @@ fn invalid_seat_arguments() -> ToolOutcome {
 
 fn command_failure(error: RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Pod(
-            hull_store::PodErrorKind::InvalidName,
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::Pod(hull_store::PodErrorKind::InvalidName),
         ))) => tool_error(
             "invalid_pod_name",
             "pod names must be nonempty, contain no control characters, and be at most 128 characters",
         ),
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Pod(
-            hull_store::PodErrorKind::NameAlreadyExists,
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::Pod(hull_store::PodErrorKind::NameAlreadyExists),
         ))) => tool_error(
             "pod_name_already_exists",
             "a pod with that name already exists in this project; choose a different name",
         ),
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::InvalidSeatInput(
-            hull_store::SeatInputKind::Name,
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::InvalidSeatInput(hull_store::SeatInputKind::Name),
         ))) => tool_error(
             "invalid_seat_name",
             "seat names must be nonempty and contain no control characters",
         ),
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::SeatNotFound)) => tool_error(
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::SeatNotFound,
+        ))) => tool_error(
             "seat_not_found",
             "the seat was not found in this project; read the project seat list and use one of its IDs",
         ),
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Pod(
-            hull_store::PodErrorKind::NotFound,
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Team(
+            hull_store::TeamErrorKind::Pod(hull_store::PodErrorKind::NotFound),
         ))) => tool_error(
             "pod_not_found",
             "the pod was not found in this project; read the project roster and use one of its pod IDs",
@@ -700,8 +702,8 @@ mod command_failure_tests {
     #[test]
     fn duplicate_pod_name_suggests_a_distinct_project_name() {
         assert_eq!(
-            error_fields(command_failure(RuntimeError::from(StoreError::Pod(
-                hull_store::PodErrorKind::NameAlreadyExists
+            error_fields(command_failure(RuntimeError::from(StoreError::Team(
+                hull_store::TeamErrorKind::Pod(hull_store::PodErrorKind::NameAlreadyExists)
             )))),
             (
                 "pod_name_already_exists".into(),
@@ -714,15 +716,15 @@ mod command_failure_tests {
     #[test]
     fn missing_team_references_point_to_the_project_scoped_lists() {
         assert!(
-            error_fields(command_failure(RuntimeError::from(
-                StoreError::SeatNotFound
-            )))
+            error_fields(command_failure(RuntimeError::from(StoreError::Team(
+                hull_store::TeamErrorKind::SeatNotFound
+            ))))
             .1
             .contains("project seat list")
         );
         assert!(
-            error_fields(command_failure(RuntimeError::from(StoreError::Pod(
-                hull_store::PodErrorKind::NotFound
+            error_fields(command_failure(RuntimeError::from(StoreError::Team(
+                hull_store::TeamErrorKind::Pod(hull_store::PodErrorKind::NotFound)
             ))))
             .1
             .contains("project roster")

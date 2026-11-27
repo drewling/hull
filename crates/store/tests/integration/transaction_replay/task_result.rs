@@ -671,7 +671,7 @@ fn assert_moved_seat_is_rejected(state: &str) {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Start,
         ),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
     ));
 }
 

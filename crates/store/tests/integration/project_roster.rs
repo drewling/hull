@@ -56,14 +56,14 @@ fn roster_rejects_invalid_role_and_missing_project_without_seats() {
     );
     assert!(matches!(
         store.create_seat(project, SeatId::new(), "Invalid", &"r".repeat(129)),
-        Err(StoreError::InvalidSeatInput(
-            hull_store::SeatInputKind::Role
+        Err(StoreError::Team(
+            hull_store::TeamErrorKind::InvalidSeatInput(hull_store::SeatInputKind::Role)
         ))
     ));
     assert!(matches!(
         store.create_seat(project, SeatId::new(), "Invalid", "bad\nrole"),
-        Err(StoreError::InvalidSeatInput(
-            hull_store::SeatInputKind::Role
+        Err(StoreError::Team(
+            hull_store::TeamErrorKind::InvalidSeatInput(hull_store::SeatInputKind::Role)
         ))
     ));
     assert!(matches!(
@@ -292,9 +292,9 @@ fn project_list_entries_reject_a_lead_from_another_project() {
     let reopened = Store::open(&database).unwrap();
     assert!(matches!(
         reopened.list_project_entries(0, 10),
-        Err(StoreError::ProjectLead(
+        Err(StoreError::Team(hull_store::TeamErrorKind::ProjectLead(
             hull_store::ProjectLeadErrorKind::InvalidDesignation
-        ))
+        )))
     ));
 }
 

@@ -430,7 +430,9 @@ fn store_error(error: &StoreError) -> ToolOutcome {
         | StoreError::Run(hull_store::RunErrorKind::NotFound) => {
             tool_error("not_authorized", "The run cannot access that todo plan.")
         }
-        StoreError::SeatNotFound => tool_error("seat_not_found", "The target seat is unavailable."),
+        StoreError::Team(hull_store::TeamErrorKind::SeatNotFound) => {
+            tool_error("seat_not_found", "The target seat is unavailable.")
+        }
         _ => tool_error("todo_store_failed", "The todo plan could not be saved."),
     }
 }

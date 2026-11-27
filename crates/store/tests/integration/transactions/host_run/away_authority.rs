@@ -437,7 +437,9 @@ fn project_seat_that_left_its_project_cannot_answer_host_question() {
         .unwrap();
     assert!(matches!(
         store.answer_decision_from_host_run(input, source, owner),
-        Err(hull_store::StoreError::SeatNotFound)
+        Err(hull_store::StoreError::Team(
+            hull_store::TeamErrorKind::SeatNotFound
+        ))
     ));
     let state: String = connection
         .query_row(

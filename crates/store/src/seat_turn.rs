@@ -18,13 +18,15 @@ impl Store {
     ) -> Result<(), StoreError> {
         let max_rounds = match limit {
             SeatTurnLimit::Limited(0) => {
-                return Err(StoreError::InvalidSeatInput(
+                return Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
                     crate::SeatInputKind::TurnLimit,
-                ));
+                )));
             }
             SeatTurnLimit::Limited(rounds) => i64::try_from(rounds).map_err(|source| {
                 StoreError::caused(
-                    StoreError::InvalidSeatInput(crate::SeatInputKind::TurnLimit),
+                    StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+                        crate::SeatInputKind::TurnLimit,
+                    )),
                     source,
                 )
             })?,
@@ -39,7 +41,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if !exists {
-                return Err(StoreError::SeatNotFound);
+                return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
             }
             transaction.execute(
                 "UPDATE seats SET max_rounds=?2 WHERE id=?1",
@@ -64,7 +66,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if !exists {
-                return Err(StoreError::SeatNotFound);
+                return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
             }
             transaction.execute(
                 "UPDATE seats SET max_rounds=NULL WHERE id=?1",
@@ -136,13 +138,13 @@ mod tests {
             assert_eq!(store.seat_turn_limit(SeatId::new()).unwrap(), None);
             assert!(matches!(
                 store.set_seat_turn_limit(limited_seat, SeatTurnLimit::Limited(0)),
-                Err(crate::StoreError::InvalidSeatInput(
-                    crate::SeatInputKind::TurnLimit
+                Err(crate::StoreError::Team(
+                    crate::TeamErrorKind::InvalidSeatInput(crate::SeatInputKind::TurnLimit)
                 ))
             ));
             assert!(matches!(
                 store.set_seat_turn_limit(SeatId::new(), SeatTurnLimit::Unlimited),
-                Err(crate::StoreError::SeatNotFound)
+                Err(crate::StoreError::Team(crate::TeamErrorKind::SeatNotFound))
             ));
             store
                 .set_seat_turn_limit(limited_seat, SeatTurnLimit::Limited(7))
@@ -166,7 +168,7 @@ mod tests {
         assert_eq!(reopened.seat_turn_limit(unlimited_seat).unwrap(), None);
         assert!(matches!(
             reopened.clear_seat_turn_limit(SeatId::new()),
-            Err(crate::StoreError::SeatNotFound)
+            Err(crate::StoreError::Team(crate::TeamErrorKind::SeatNotFound))
         ));
     }
 }

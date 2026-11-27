@@ -156,13 +156,7 @@ pub enum StoreError {
     #[error("project is archived")]
     ProjectArchived,
     #[error("{}", .0.message())]
-    InvalidSeatInput(SeatInputKind),
-    #[error("seat does not belong to the requested project")]
-    SeatNotFound,
-    #[error("{}", .0.message())]
-    ProjectLead(ProjectLeadErrorKind),
-    #[error("{}", .0.message())]
-    Pod(PodErrorKind),
+    Team(TeamErrorKind),
     #[error("{}", .0.message())]
     WorkParentNotFound(WorkParentKind),
     #[error("task does not contain active work")]
@@ -312,6 +306,25 @@ impl AwayBriefingErrorKind {
             Self::ScopeChanged => {
                 "Away briefing authorization scope changed; restart from the first page"
             }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TeamErrorKind {
+    InvalidSeatInput(SeatInputKind),
+    SeatNotFound,
+    ProjectLead(ProjectLeadErrorKind),
+    Pod(PodErrorKind),
+}
+
+impl TeamErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidSeatInput(kind) => kind.message(),
+            Self::SeatNotFound => "seat does not belong to the requested project",
+            Self::ProjectLead(kind) => kind.message(),
+            Self::Pod(kind) => kind.message(),
         }
     }
 }
@@ -483,11 +496,10 @@ impl StoreError {
                 std::mem::discriminant(actual) == std::mem::discriminant(expected)
             }
             (Self::AwayBriefing(actual), Self::AwayBriefing(expected)) => actual == expected,
-            (Self::ProjectLead(actual), Self::ProjectLead(expected)) => actual == expected,
+            (Self::Team(actual), Self::Team(expected)) => actual == expected,
             (Self::WorkParentNotFound(actual), Self::WorkParentNotFound(expected)) => {
                 actual == expected
             }
-            (Self::Pod(actual), Self::Pod(expected)) => actual == expected,
             (Self::Todo(actual), Self::Todo(expected)) => actual == expected,
             (Self::Decision(actual), Self::Decision(expected)) => actual == expected,
             (Self::Routine(actual), Self::Routine(expected)) => actual == expected,
@@ -496,9 +508,6 @@ impl StoreError {
                 actual == expected
             }
             (Self::InvalidWorkInput(actual), Self::InvalidWorkInput(expected)) => {
-                actual == expected
-            }
-            (Self::InvalidSeatInput(actual), Self::InvalidSeatInput(expected)) => {
                 actual == expected
             }
             (Self::Open(actual), Self::Open(expected)) => {
