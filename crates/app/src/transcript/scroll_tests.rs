@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, TaskId};
-use hull_runtime::{SeatTranscriptRun, Store};
+use hull_runtime::{SeatTranscriptRun, TranscriptContentPage, TranscriptMessageBlock};
 
 fn seed_loaded_transcript(
     view: &mut TranscriptView,
@@ -146,22 +146,16 @@ fn older_run_scroll_defers_list_splice(test_cx: &mut gpui::TestAppContext) {
     });
 }
 
-fn seeded_turn_host(
-    many_turns: bool,
+fn mount_turn_page(
+    test_cx: &mut gpui::TestAppContext,
+    turns: impl IntoIterator<Item = (Role, String)>,
 ) -> (
     tempfile::TempDir,
     tokio::runtime::Runtime,
-    crate::runtime_data::RuntimeHostData,
-    SeatId,
+    gpui::Entity<TranscriptView>,
+    &mut gpui::VisualTestContext,
 ) {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let seat = store.hull_seat_id();
-    seed_turn_run(&store, seat);
-    if many_turns {
-        seed_many_turns(&store, seat);
-    }
-    drop(store);
     let executor = tokio::runtime::Runtime::new().unwrap();
     let runtime = executor
         .block_on(hull_runtime::Runtime::open_local(root.path()))
@@ -170,44 +164,65 @@ fn seeded_turn_host(
         runtime,
         executor.handle().clone(),
     );
-    (root, executor, host, seat)
+    let seat = host.hull_seat_id();
+    let run = RunId::new();
+    let blocks = turns
+        .into_iter()
+        .enumerate()
+        .map(|(index, (role, text))| TranscriptMessageBlock {
+            sequence: index as u64,
+            message: Message::new(MessageId::new(), role, vec![ContentBlock::Text { text }]),
+            committed_at: None,
+        })
+        .collect::<Vec<_>>();
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        // Keep background history from replacing the injected page.
+        let unavailable = SeatViewTarget {
+            project: Some(ProjectId::new()),
+            seat,
+        };
+        let mut view = TranscriptView::new(host, unavailable, "Hull".into(), None, window, cx);
+        view.target.project = None;
+        view.error = None;
+        view.insert_loaded_run(
+            SeatTranscriptRun {
+                run,
+                state: None,
+                task: None,
+                user_messages: Vec::new(),
+            },
+            0,
+            cx,
+        );
+        view.accept_content_page(
+            run,
+            None,
+            TranscriptContentPage {
+                project: None,
+                run,
+                high_water_sequence: None,
+                blocks,
+                fragment: None,
+                next_cursor: None,
+            },
+            cx,
+        )
+        .unwrap();
+        view
+    });
+    (root, executor, view, window)
 }
 
-fn seed_turn_run(store: &Store, seat: SeatId) {
-    use hull_core::{AttemptId, RunTarget};
-    use hull_runtime::NewRun;
-    let run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Host,
-            seat,
-            route_id: "fixture".into(),
-            model: "fixture".into(),
-        })
-        .unwrap();
-    let long_answer = "A substantial first answer.\n\n".repeat(100);
-    for (role, text) in [
-        (Role::User, "First question"),
-        (Role::Assistant, long_answer.as_str()),
-        (Role::User, "Second question"),
-        (Role::Assistant, "Second answer"),
-    ] {
-        store
-            .append_transcript(
-                run,
-                AttemptId::FIRST,
-                &Message::new(
-                    MessageId::new(),
-                    role,
-                    vec![ContentBlock::Text { text: text.into() }],
-                ),
-            )
-            .unwrap();
-    }
-    store
-        .finish_run(run, hull_core::RunState::Completed, seat, None)
-        .unwrap();
+fn short_turns() -> [(Role, String); 4] {
+    [
+        (Role::User, "First question".into()),
+        (
+            Role::Assistant,
+            "A substantial first answer.\n\n".repeat(100),
+        ),
+        (Role::User, "Second question".into()),
+        (Role::Assistant, "Second answer".into()),
+    ]
 }
 
 #[gpui::test]
@@ -219,19 +234,7 @@ async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
         crate::theme::init_test_app(cx);
         cx.bind_keys(super::navigator_bindings());
     });
-    let (_root, _executor, host, seat) = seeded_turn_host(false);
-    let target = SeatViewTarget {
-        project: None,
-        seat,
-    };
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
-    });
-    window
-        .condition(&view, |view, _| {
-            view.rows.len() == 4 || view.error.is_some()
-        })
-        .await;
+    let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
     window.update(|window, cx| {
         assert!(view.read(cx).error.is_none());
         window.draw(cx).clear(cx);
@@ -278,19 +281,7 @@ async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
         crate::theme::init_test_app(cx);
         cx.bind_keys(super::navigator_bindings());
     });
-    let (_root, _executor, host, seat) = seeded_turn_host(false);
-    let target = SeatViewTarget {
-        project: None,
-        seat,
-    };
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
-    });
-    window
-        .condition(&view, |view, _| {
-            view.rows.len() == 4 || view.error.is_some()
-        })
-        .await;
+    let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
     assert!(
         follow_latest_bounds(window).is_none(),
         "tail following hides the control"
@@ -339,19 +330,7 @@ async fn reduced_motion_follow_latest_reaches_tail_without_animation(
         crate::theme::init_test_app(cx);
         cx.set_reduce_motion(true);
     });
-    let (_root, _executor, host, seat) = seeded_turn_host(false);
-    let target = SeatViewTarget {
-        project: None,
-        seat,
-    };
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
-    });
-    window
-        .condition(&view, |view, _| {
-            view.rows.len() == 4 || view.error.is_some()
-        })
-        .await;
+    let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         view.update(cx, |view, cx| {
@@ -488,38 +467,6 @@ fn click_second_loaded_turn(
     });
 }
 
-fn seed_many_turns(store: &Store, seat: SeatId) {
-    use hull_core::{AttemptId, RunTarget};
-    use hull_runtime::NewRun;
-    let run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Host,
-            seat,
-            route_id: "fixture".into(),
-            model: "fixture".into(),
-        })
-        .unwrap();
-    for index in 0..55 {
-        let text = format!(
-            "Turn {index}: {}",
-            "A paragraph of real transcript text. ".repeat(15)
-        );
-        store
-            .append_transcript(
-                run,
-                AttemptId::FIRST,
-                &Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text }],
-                ),
-            )
-            .unwrap();
-    }
-}
-
 fn assert_last_loaded_turn_visible(view: &TranscriptView, window: &gpui::Window) {
     let snapshots = gpui_kit::base::test_support::snapshots(window);
     assert!(
@@ -541,25 +488,18 @@ async fn navigator_count_excludes_unloaded_transcript_pages(test_cx: &mut gpui::
         crate::theme::init_test_app(cx);
         cx.bind_keys(super::navigator_bindings());
     });
-    let (_root, _executor, host, seat) = seeded_turn_host(true);
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(
-            host,
-            SeatViewTarget {
-                project: None,
-                seat,
-            },
-            "Hull".into(),
-            None,
-            window,
-            cx,
-        )
-    });
-    window
-        .condition(&view, |view, _| {
-            view.rows.len() == 50 || view.error.is_some()
-        })
-        .await;
+    let (_root, _executor, view, window) = mount_turn_page(
+        test_cx,
+        (5..55).map(|index| {
+            (
+                Role::User,
+                format!(
+                    "Turn {index}: {}",
+                    "A paragraph of real transcript text. ".repeat(15)
+                ),
+            )
+        }),
+    );
     window.simulate_resize(gpui::size(gpui::px(600.0), gpui::px(200.0)));
     window.update(|window, cx| {
         assert!(view.read(cx).error.is_none());
@@ -580,10 +520,10 @@ async fn navigator_count_excludes_unloaded_transcript_pages(test_cx: &mut gpui::
         window.draw(cx).clear(cx);
         assert_last_loaded_turn_visible(view.read(cx), window);
     });
-    assert_selected_turn_survives_older_history(window, &view).await;
+    assert_selected_turn_survives_older_history(window, &view);
 }
 
-async fn assert_selected_turn_survives_older_history(
+fn assert_selected_turn_survives_older_history(
     window: &mut gpui::VisualTestContext,
     view: &gpui::Entity<TranscriptView>,
 ) {
@@ -600,20 +540,47 @@ async fn assert_selected_turn_survives_older_history(
         window.draw(cx).clear(cx);
         (selected, offset)
     });
-    let position = window.update(|window, _| window.bounds().center());
-    window.update(|window, cx| {
-        window.dispatch_event(
-            gpui::InputEvent::to_platform_input(gpui::ScrollWheelEvent {
-                position,
-                delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
-                ..Default::default()
-            }),
-            cx,
-        );
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let older = RunId::new();
+            view.insert_loaded_run(
+                SeatTranscriptRun {
+                    run: older,
+                    state: None,
+                    task: None,
+                    user_messages: vec![],
+                },
+                1,
+                cx,
+            );
+            view.accept_content_page(
+                older,
+                None,
+                TranscriptContentPage {
+                    project: None,
+                    run: older,
+                    high_water_sequence: Some(4),
+                    blocks: (0..5)
+                        .map(|index| TranscriptMessageBlock {
+                            sequence: index,
+                            message: Message::new(
+                                MessageId::new(),
+                                Role::User,
+                                vec![ContentBlock::Text {
+                                    text: format!("Older turn {index}"),
+                                }],
+                            ),
+                            committed_at: None,
+                        })
+                        .collect(),
+                    fragment: None,
+                    next_cursor: None,
+                },
+                cx,
+            )
+            .unwrap();
+        });
     });
-    window
-        .condition(view, |view, _| view.rows.len() > 50 || view.error.is_some())
-        .await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let view = view.read(cx);
