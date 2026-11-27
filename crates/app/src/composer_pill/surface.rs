@@ -184,7 +184,11 @@ impl Composer {
             .border_color(theme.border)
             .bg(theme.surface)
             .aria_label(format!("Attached file: {name}"))
-            .child(Icon::new(IconName::FileText).with_size(px(INLINE_ICON_SIZE)))
+            .child(
+                Icon::new(IconName::FileText)
+                    .with_size(px(INLINE_ICON_SIZE))
+                    .text_color(theme.text_muted),
+            )
             .child(label)
             .child(remove);
         #[cfg(target_os = "macos")]
