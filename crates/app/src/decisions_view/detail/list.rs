@@ -95,14 +95,23 @@ impl DecisionsView {
             )
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .pl(px(ICON_SIZE + spacing::XS))
+                    .truncate()
                     .text_size(px(BODY_SIZE))
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(if answered {
                         theme.text_muted
                     } else {
                         theme.text
                     })
-                    .child(request.question.clone()),
+                    .child(
+                        request
+                            .question
+                            .replace("\r\n", " ")
+                            .replace(['\r', '\n'], " "),
+                    ),
             )
             .when(handling, |row| {
                 row.child(
