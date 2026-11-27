@@ -334,7 +334,7 @@ fn host_run_can_list_projects_and_read_an_explicit_project_roster() {
     );
     assert!(matches!(
         store.list_project_entries_for_run_owner(run, SeatId::new(), 0, 10),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     let seats = store
         .active_project_seat_page_for_run_owner((run, owner), project, None, 10)
@@ -343,7 +343,7 @@ fn host_run_can_list_projects_and_read_an_explicit_project_roster() {
     assert_eq!(seats.seats[0].id, target_seat);
     assert!(matches!(
         store.active_project_seat_page_for_run_owner((run, SeatId::new()), project, None, 10),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     store.set_project_archived(project, true).unwrap();
     assert!(matches!(

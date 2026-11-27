@@ -25,7 +25,7 @@ impl Store {
         cursor: Option<WorkOutcomeCursor>,
     ) -> Result<Option<WorkOutcomePage>, StoreError> {
         if !authorized_projects.contains(&project) {
-            return Err(StoreError::WorkNotAuthorized);
+            return Err(StoreError::Work(crate::WorkErrorKind::NotAuthorized));
         }
         self.with_connection(move |connection| {
             let transaction =
@@ -66,7 +66,7 @@ impl Store {
         cursor: Option<WorkEvidenceArtifactCursor>,
     ) -> Result<WorkEvidenceArtifactPageAuthorization, StoreError> {
         if !authorized_projects.contains(&selection.project) {
-            return Err(StoreError::WorkNotAuthorized);
+            return Err(StoreError::Work(crate::WorkErrorKind::NotAuthorized));
         }
         self.with_connection(move |connection| {
             let transaction =

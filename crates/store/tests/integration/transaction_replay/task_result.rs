@@ -615,7 +615,7 @@ fn task_result_requires_the_live_run_owner() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Start,
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     fixture
         .store

@@ -425,7 +425,7 @@ fn store_error(error: &StoreError) -> ToolOutcome {
             "The todo plan changed. Read it again before replacing it.",
         ),
         StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized)
-        | StoreError::WrongOwner
+        | StoreError::Work(hull_store::WorkErrorKind::WrongOwner)
         | StoreError::Run(hull_store::RunErrorKind::InvalidTransition)
         | StoreError::Run(hull_store::RunErrorKind::NotFound) => {
             tool_error("not_authorized", "The run cannot access that todo plan.")

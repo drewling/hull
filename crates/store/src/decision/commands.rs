@@ -72,7 +72,7 @@ impl Store {
             crate::validate_seat_membership(&transaction, project, input.owner)?;
             crate::runs::validate_live_run(&transaction, &run, input.owner)?;
             if run.attempt != input.attempt {
-                return Err(StoreError::WrongOwner);
+                return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
             }
 
             if request.scope != DecisionScope::Project(Scope::of_project(project)) {

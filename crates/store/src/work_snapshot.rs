@@ -57,7 +57,9 @@ pub(super) fn load(
         outcome: header.outcome,
         done_condition: header.done_condition,
         execution_input,
-        owner: header.owner.ok_or(StoreError::TaskNotActive)?,
+        owner: header
+            .owner
+            .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotActive))?,
         state: header.state,
         blocked_reason: header.blocked_reason,
         evidence,
@@ -92,7 +94,7 @@ fn load_header(
         blocked_reason,
     )) = row
     else {
-        return Err(StoreError::WorkNotFound);
+        return Err(StoreError::Work(crate::WorkErrorKind::NotFound));
     };
     if parse_id::<ProjectId>(&project_text)? != project {
         return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));

@@ -368,9 +368,9 @@ impl Runtime {
                     _ => return Err(RuntimeError::InvalidWorkExecutionInput),
                 },
                 // Previously saved pending messages may not have a pin; preserve their delivery.
-                Err(RuntimeError::Store(RuntimeStoreFailure(
-                    hull_store::StoreError::WorkExecutionInputNotFound,
-                ))) => None,
+                Err(RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Work(
+                    hull_store::WorkErrorKind::ExecutionInputNotFound,
+                )))) => None,
                 Err(error) => return Err(error),
             }
         } else {

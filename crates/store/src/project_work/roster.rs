@@ -167,7 +167,7 @@ impl Store {
                 Some((work.run, work.owner)),
             )?;
             if work.work.scope.project() != input.project || work.work.owner != input.seat {
-                return Err(StoreError::InvalidWorkInput(crate::WorkInputKind::Execution));
+                return Err(StoreError::Work(crate::WorkErrorKind::InvalidExecutionInput));
             }
             crate::work_creation::validate_task_input_artifact(input.project, &work.execution_input)?;
             crate::work_validation::validate_scope_mission_and_slice(&transaction, &work.work.scope)?;

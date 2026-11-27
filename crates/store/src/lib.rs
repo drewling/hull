@@ -135,31 +135,11 @@ pub enum StoreError {
     #[error("{}", .0.message())]
     Team(TeamErrorKind),
     #[error("{}", .0.message())]
-    WorkParentNotFound(WorkParentKind),
-    #[error("task does not contain active work")]
-    WorkNotFound,
-    #[error("task has no executable work input")]
-    WorkExecutionInputNotFound,
-    #[error("work action is not authorized for this actor")]
-    WorkNotAuthorized,
+    Work(WorkErrorKind),
     #[error("{}", .0.message())]
     Read(ReadErrorKind),
     #[error("{}", .0.message())]
     AwayBriefing(AwayBriefingErrorKind),
-    #[error("{}", .0.message())]
-    InvalidWorkInput(WorkInputKind),
-    #[error("work obligation is blocked")]
-    WorkBlocked,
-    #[error("work evidence does not match an attached artifact")]
-    WorkEvidenceMismatch,
-    #[error("work obligation chain is not complete")]
-    WorkIncomplete,
-    #[error("task does not exist")]
-    TaskNotFound,
-    #[error("task is not active")]
-    TaskNotActive,
-    #[error("task owner does not match the command")]
-    WrongOwner,
     #[error("{context}")]
     Caused {
         context: Box<StoreError>,
@@ -387,16 +367,40 @@ impl ProjectErrorKind {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WorkParentKind {
-    Mission,
-    Slice,
+pub enum WorkErrorKind {
+    MissionNotFound,
+    SliceNotFound,
+    InvalidExecutionInput,
+    InvalidOutcome,
+    NotFound,
+    ExecutionInputNotFound,
+    NotAuthorized,
+    Blocked,
+    EvidenceMismatch,
+    Incomplete,
+    TaskNotFound,
+    TaskNotActive,
+    WrongOwner,
 }
 
-impl WorkParentKind {
+impl WorkErrorKind {
     fn message(self) -> &'static str {
         match self {
-            Self::Mission => "mission does not belong to the requested project",
-            Self::Slice => "slice does not belong to the requested mission and project",
+            Self::MissionNotFound => "mission does not belong to the requested project",
+            Self::SliceNotFound => "slice does not belong to the requested mission and project",
+            Self::InvalidExecutionInput => {
+                "work execution input is invalid for the requested project"
+            }
+            Self::InvalidOutcome => "work outcome needs bounded nonblank text and valid evidence",
+            Self::NotFound => "task does not contain active work",
+            Self::ExecutionInputNotFound => "task has no executable work input",
+            Self::NotAuthorized => "work action is not authorized for this actor",
+            Self::Blocked => "work obligation is blocked",
+            Self::EvidenceMismatch => "work evidence does not match an attached artifact",
+            Self::Incomplete => "work obligation chain is not complete",
+            Self::TaskNotFound => "task does not exist",
+            Self::TaskNotActive => "task is not active",
+            Self::WrongOwner => "task owner does not match the command",
         }
     }
 }
@@ -446,21 +450,6 @@ impl TodoErrorKind {
         match self {
             Self::InvalidPlan => "todo plan is invalid",
             Self::NotAuthorized => "todo plan access is not authorized for this actor",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WorkInputKind {
-    Execution,
-    Outcome,
-}
-
-impl WorkInputKind {
-    fn message(self) -> &'static str {
-        match self {
-            Self::Execution => "work execution input is invalid for the requested project",
-            Self::Outcome => "work outcome needs bounded nonblank text and valid evidence",
         }
     }
 }
@@ -520,17 +509,12 @@ impl StoreError {
             (Self::Read(actual), Self::Read(expected)) => actual == expected,
             (Self::AwayBriefing(actual), Self::AwayBriefing(expected)) => actual == expected,
             (Self::Team(actual), Self::Team(expected)) => actual == expected,
-            (Self::WorkParentNotFound(actual), Self::WorkParentNotFound(expected)) => {
-                actual == expected
-            }
+            (Self::Work(actual), Self::Work(expected)) => actual == expected,
             (Self::Todo(actual), Self::Todo(expected)) => actual == expected,
             (Self::Decision(actual), Self::Decision(expected)) => actual == expected,
             (Self::Routine(actual), Self::Routine(expected)) => actual == expected,
             (Self::Run(actual), Self::Run(expected)) => actual == expected,
             (Self::Project(actual), Self::Project(expected)) => actual == expected,
-            (Self::InvalidWorkInput(actual), Self::InvalidWorkInput(expected)) => {
-                actual == expected
-            }
             (Self::Open(actual), Self::Open(expected)) => {
                 std::mem::discriminant(actual) == std::mem::discriminant(expected)
             }

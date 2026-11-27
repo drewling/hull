@@ -64,7 +64,9 @@ pub(super) async fn source_work_to_complete(
         .await
     {
         Ok(item) => item,
-        Err(RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::WrongOwner))) => {
+        Err(RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Work(
+            hull_store::WorkErrorKind::WrongOwner,
+        )))) => {
             return Ok(None);
         }
         Err(error) => return Err(error),

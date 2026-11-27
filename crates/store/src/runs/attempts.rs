@@ -29,7 +29,7 @@ impl Store {
                 && execution_source_task_id(&transaction, task, context.owner, None)?
                     != record.source_task_id
             {
-                return Err(StoreError::WrongOwner);
+                return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
             }
             let attempt = record
                 .attempt

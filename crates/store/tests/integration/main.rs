@@ -80,7 +80,7 @@ fn project_free_lead_identity_controls_run_ownership() {
     };
     assert!(matches!(
         store.begin_run(&wrong),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
 }
 

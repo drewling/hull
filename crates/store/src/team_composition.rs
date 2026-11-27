@@ -300,7 +300,7 @@ pub(super) fn validate_seat_mutation(
         return Ok(());
     };
     if actor != Actor::Seat(seat) {
-        return Err(StoreError::WrongOwner);
+        return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     super::runs::validate_live_run_owner(transaction, run, seat)?;
     super::seat_view::ensure_project_active(transaction, project)

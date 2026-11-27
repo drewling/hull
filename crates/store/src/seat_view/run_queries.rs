@@ -220,12 +220,14 @@ impl Store {
                 || caller.context.project().is_some()
                 || caller.context.task().is_some()
             {
-                return Err(StoreError::WrongOwner);
+                return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
             }
             crate::runs::validate_live_run(transaction, &caller, self.hull_seat_id())?;
             validate_seat_scope(transaction, None, self.hull_seat_id()).map_err(
                 |error| match error {
-                    StoreError::Team(crate::TeamErrorKind::SeatNotFound) => StoreError::WrongOwner,
+                    StoreError::Team(crate::TeamErrorKind::SeatNotFound) => {
+                        StoreError::Work(crate::WorkErrorKind::WrongOwner)
+                    }
                     other => other,
                 },
             )?;
@@ -235,7 +237,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if !task_exists {
-                return Err(StoreError::TaskNotFound);
+                return Err(StoreError::Work(crate::WorkErrorKind::TaskNotFound));
             }
         } else {
             crate::validate_run_owner(
