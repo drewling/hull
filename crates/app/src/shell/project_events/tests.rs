@@ -85,6 +85,7 @@ fn notification_tag_names_the_project_and_decision_to_open() {
 
 struct EventConsumerHarness {
     shell: gpui::Entity<super::super::AppShell>,
+    _scratch: tempfile::TempDir,
 }
 
 impl Render for EventConsumerHarness {
@@ -246,22 +247,26 @@ fn shell_harness_view(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<EventConsumerHarness>,
 ) -> EventConsumerHarness {
+    let scratch = tempfile::tempdir().expect("scratch shell data");
+    let shell_path =
+        super::super::startup_tests::controlled_shell(scratch.path(), "exec /bin/sh -c \"$3\"");
+    let launch = super::super::startup_tests::scratch_launch(scratch.path(), &shell_path);
     EventConsumerHarness {
-        shell: cx.new(|cx| {
-            super::super::AppShell::mount(
-                window,
-                cx,
-                crate::launch::AppLaunch {
-                    data_dir: None,
-                    shell_path: None,
-                    inherited_shell_environment: Vec::new(),
-                },
-                Some(crate::view_model::fixture_snapshot(
-                    crate::view_model::CaptureState::NoSeats,
-                )),
-            )
-        }),
+        shell: cx.new(|cx| super::super::AppShell::new(window, cx, launch)),
+        _scratch: scratch,
     }
+}
+
+async fn wait_for_shell_restore(
+    harness: &gpui::Entity<EventConsumerHarness>,
+    window: &mut gpui::VisualTestContext,
+) {
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window
+        .real_condition(&shell, "scratch shell restored", |shell, _| {
+            shell.runtime_host.is_some() && shell.destination_restore_finished
+        })
+        .await;
 }
 
 async fn receive_with_window<T>(
@@ -402,6 +407,7 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_loaded_r
         gpui_kit::base::Root::new(harness, window, cx)
     });
     let harness = slot.borrow().clone().expect("mounted shell harness");
+    wait_for_shell_restore(&harness, window).await;
 
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -492,6 +498,7 @@ async fn opening_inbox_waits_for_busy_reads_instead_of_showing_an_error(
         gpui_kit::base::Root::new(harness, window, cx)
     });
     let harness = mounted.borrow().clone().expect("mounted shell harness");
+    wait_for_shell_restore(&harness, window).await;
     let shell = window.update(|_, cx| harness.read(cx).shell.clone());
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
@@ -558,6 +565,7 @@ async fn decision_notifications_baseline_deduplicate_and_rebaseline(
         cx.set_app_identity("com.example.hull-test", "Hull test");
     });
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
     let shell = window.update(|_, cx| harness.read(cx).shell.clone());
     window.deactivate_window();
     window.update(|_, cx| {
@@ -684,6 +692,7 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         gpui_kit::base::Root::new(harness, window, cx)
     });
     let harness = slot.borrow().clone().expect("mounted shell harness");
+    wait_for_shell_restore(&harness, window).await;
 
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
@@ -914,6 +923,7 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
         gpui_kit::base::Root::new(harness, window, cx)
     });
     let harness = slot.borrow().clone().expect("mounted shell harness");
+    wait_for_shell_restore(&harness, window).await;
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
@@ -999,6 +1009,7 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
     );
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
     let shell = window.update(|_, cx| harness.read(cx).shell.clone());
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
@@ -1058,6 +1069,7 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
     let data = runtime_data(runtime.clone(), &executor, project, "Results retry");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
@@ -1169,6 +1181,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         .expect("completed result loads");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
@@ -1542,12 +1555,14 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
 }
 
 #[gpui::test]
-fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui::TestAppContext) {
+async fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
     use crate::sidebar::SidebarEvent;
     use crate::view_model::{CaptureState, fixture_snapshot};
 
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
     let (sidebar, selected) = window.update(|_, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, _| {
@@ -1638,6 +1653,7 @@ async fn deferred_palette_navigation_is_cancelled_on_destination_change(
     let data = runtime_data(runtime, &executor, project, "Deferred lead");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
     let shell = window.update(|_, cx| harness.read(cx).shell.clone());
     let (mut started, release) = hold_request(project, RequestKind::Home);
     window.update(|window, cx| {
@@ -1684,6 +1700,7 @@ async fn deferred_palette_navigation_is_cancelled_on_project_change(
     let data = runtime_data(runtime, &executor, project, "First");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
     let shell = window.update(|_, cx| harness.read(cx).shell.clone());
     let (mut started, release) = hold_request(project, RequestKind::Home);
     window.update(|window, cx| {
@@ -1864,6 +1881,7 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
     }
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
     let shell = window.update(|_, cx| harness.read(cx).shell.clone());
     let (page_started, page_release) = hold_request(project_a, RequestKind::Page);
     window.update(|_, cx| {
