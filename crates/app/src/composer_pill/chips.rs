@@ -258,10 +258,21 @@ impl Composer {
         );
         let control = Self::focusable_control(ring, &listener);
         let selector = format!("{}.attach-file", self.config.id_prefix);
-        div()
+        let control = div()
+            .relative()
             .debug_selector(move || selector.clone())
-            .child(control)
-            .into_any_element()
+            .child(control);
+        #[cfg(target_os = "macos")]
+        let control = control.when(
+            !disabled && super::control_glass::enabled(window),
+            |control| {
+                control.child(super::control_glass::backplate(
+                    format!("{}.attach-file-glass", self.config.id_prefix),
+                    CONTROL_HEIGHT_SM / 2.,
+                ))
+            },
+        );
+        control.into_any_element()
     }
 
     fn send_control(
