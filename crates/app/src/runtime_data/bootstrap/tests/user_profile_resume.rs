@@ -4,7 +4,7 @@ use crate::runtime_data::user_model::ProfileChange;
 #[test]
 fn resuming_before_eight_answers_does_not_rewrite_a_dirty_profile() {
     let fixture = ComposerStartFixture::new();
-    let answer = super::super::test_support::create_routed_question(&fixture.data, &fixture.store);
+    let answer = super::super::test_support::ask_routed_question(&fixture.data);
     fixture
         .executor
         .block_on(fixture.runtime.answer_decision(answer))

@@ -189,6 +189,135 @@ pub(crate) fn create_routed_question(
     super::decisions::tests::create_routed_question(data, store)
 }
 
+pub(crate) fn routed_question_runtime_fixture() -> (
+    tempfile::TempDir,
+    Runtime,
+    tokio::runtime::Runtime,
+    RuntimeProjectData,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let provider = routed_question_provider();
+    let runtime = executor.block_on(scripted_host_runtime(root.path(), provider));
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.create_project(project, "Test project".into(), root.path().to_owned()))
+        .unwrap();
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Test project",
+    );
+    (root, runtime, executor, data)
+}
+
+pub(crate) fn routed_question_provider() -> Arc<hull_runtime::testing::ScriptedProvider> {
+    use hull_runtime::testing::{ScriptedProvider, tool_calls_turn};
+    Arc::new(ScriptedProvider::new(Vec::new()).with_responder(|turn, _| {
+        tool_calls_turn(&[(
+            &format!("fixture-question-{turn}"),
+            "project.ask_user",
+            serde_json::json!({"question": "Choose a route", "options": ["Keep", "Change"]}),
+        )])
+    }))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises work admission and asks and reads a real routed question through Runtime."
+)]
+pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
+    use hull_core::{
+        ContentBlock, CreateWorkInput, Message, MessageId, Role, RunId, Scope, SeatId, TaskId,
+    };
+    use hull_runtime::{DecisionInboxFilter, DecisionReadContext, RouteId, SeatMessageExecution};
+    let project = data.project();
+    let runtime = data.runtime.clone();
+    let setup = data.executor.spawn(async move {
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let scope = Scope::of_project(project);
+        runtime
+            .create_seat(project, seat, "Requester".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_work(CreateWorkInput {
+                task,
+                scope,
+                title: "Choose a route".into(),
+                outcome: "Continue work".into(),
+                done_condition: "Answer received".into(),
+                owner: seat,
+            })
+            .await
+            .unwrap();
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Choose a route".into(),
+            }],
+        )];
+        let artifact = runtime
+            .write_work_execution_input_artifact(project, task, messages.clone())
+            .await
+            .unwrap();
+        runtime
+            .set_work_execution_input(project, task, 0, artifact)
+            .await
+            .unwrap();
+        runtime
+            .generate(
+                seat,
+                SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((scope, task)),
+                    route: RouteId::from("host-wake-test"),
+                    max_output_tokens: None,
+                },
+                messages,
+                None,
+            )
+            .await
+            .unwrap();
+        let context = DecisionReadContext::for_local_user_including_host(vec![project]);
+        let mut after = None;
+        let request = loop {
+            let page = runtime
+                .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, after, 100)
+                .await
+                .unwrap();
+            if let Some(snapshot) = page
+                .decisions
+                .into_iter()
+                .find(|snapshot| snapshot.request.origin.task == Some(task))
+            {
+                break snapshot.request;
+            }
+            after = Some(
+                page.next_after_id
+                    .expect("the work's question is in the Inbox"),
+            );
+        };
+        let (_, mut input) = crate::decisions::test_support::fixture();
+        input.answer.decision = request.id;
+        input.continuation_wake = Some(hull_core::WakeId::new());
+        input.answer.selected_option = request
+            .response_options
+            .into_iter()
+            .find(|option| option.label == "Keep")
+            .unwrap()
+            .id;
+        input
+    });
+    super::tests::block_on_without_tokio(setup).unwrap()
+}
+
 pub(crate) fn decision_runtime_fixture() -> (
     tempfile::TempDir,
     Store,
@@ -294,11 +423,9 @@ impl RuntimeHostData {
 
 struct ContinuationConflictFixture {
     _root: tempfile::TempDir,
-    store: Store,
     runtime: Runtime,
     executor: tokio::runtime::Runtime,
     project: hull_core::ProjectId,
-    seat: hull_core::SeatId,
     task: hull_core::TaskId,
 }
 
@@ -308,8 +435,6 @@ impl ContinuationConflictFixture {
 
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-        let runtime =
-            Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
         let executor = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -319,24 +444,25 @@ impl ContinuationConflictFixture {
             hull_core::SeatId::new(),
             hull_core::TaskId::new(),
         );
-        let fixture = Self {
+        Self::create_completed_task(&store, root.path(), project, seat, task);
+        drop(store);
+        let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+        Self {
             _root: root,
-            store,
             runtime,
             executor,
             project,
-            seat,
             task,
-        };
-        fixture.create_completed_task();
-        fixture
+        }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The fixture spells out the related create, run, and completion records for continuation conflict tests."
-    )]
-    fn create_completed_task(&self) {
+    fn create_completed_task(
+        store: &Store,
+        root: &std::path::Path,
+        project: hull_core::ProjectId,
+        seat: hull_core::SeatId,
+        task: hull_core::TaskId,
+    ) {
         use hull_core::{
             ArtifactRef, AttemptId, ContentHash, CreateWorkInput, ProjectRelativePath, RunId,
             RunState, RunTarget, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
@@ -344,64 +470,55 @@ impl ContinuationConflictFixture {
         use hull_runtime::NewRun;
 
         let run = RunId::new();
-        self.executor
-            .block_on(self.runtime.create_project(
-                self.project,
-                "Continuation conflict test".into(),
-                self._root.path().to_path_buf(),
-            ))
+        store
+            .create_project(
+                project,
+                "Continuation conflict test",
+                &root.canonicalize().unwrap(),
+            )
             .unwrap();
-        self.executor
-            .block_on(self.runtime.create_seat(
-                self.project,
-                self.seat,
-                "Worker".into(),
-                "worker".into(),
-            ))
+        store
+            .create_seat(project, seat, "Worker", "worker")
             .unwrap();
-        self.executor
-            .block_on(self.runtime.create_work(CreateWorkInput {
-                task: self.task,
-                scope: Scope::of_project(self.project),
+        store
+            .create_work(CreateWorkInput {
+                task,
+                scope: Scope::of_project(project),
                 title: "Current title".into(),
                 outcome: "Initial work".into(),
                 done_condition: "Record the result".into(),
-                owner: self.seat,
-            }))
+                owner: seat,
+            })
             .unwrap();
-        self.store
+        store
             .begin_run(&NewRun {
                 id: run,
-                target: RunTarget::Project {
-                    project: self.project,
-                    task: self.task,
-                },
-                seat: self.seat,
+                target: RunTarget::Project { project, task },
+                seat,
                 route_id: "test-route".into(),
                 model: "test-model".into(),
             })
             .unwrap();
         let evidence = (0..=WORK_OUTCOME_EVIDENCE_PAGE_SIZE)
             .map(|index| ArtifactRef {
-                path: ProjectRelativePath::new(format!("{}/evidence-{index}.txt", self.project))
-                    .unwrap(),
+                path: ProjectRelativePath::new(format!("{project}/evidence-{index}.txt")).unwrap(),
                 content_hash: ContentHash::sha256(format!("evidence {index}").as_bytes()),
                 media_type: Some("text/plain".into()),
                 integrity_commitment: None,
             })
             .collect();
-        self.store
+        store
             .declare_work_completed(
-                self.task,
+                task,
                 run,
                 AttemptId::FIRST,
-                self.seat,
+                seat,
                 "Recorded work".into(),
                 evidence,
             )
             .unwrap();
-        self.store
-            .finish_run(run, RunState::Completed, self.seat, None)
+        store
+            .finish_run(run, RunState::Completed, seat, None)
             .unwrap();
     }
 

@@ -5,28 +5,31 @@ use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId};
 use std::sync::Arc;
 use tokio::sync::Notify;
 
-fn gated_runtime(root: &std::path::Path) -> (Runtime, Arc<Notify>, Arc<Notify>) {
+fn gated_runtime(
+    executor: &tokio::runtime::Runtime,
+    root: &std::path::Path,
+) -> (Runtime, Arc<Notify>, Arc<Notify>) {
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = ScriptedProvider::new(vec![text_turn("Finished")])
         .with_gate(started.clone(), release.clone());
-    let runtime = Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
-        vec![Route::new(
-            RouteId::from("race-route"),
-            ProviderId::from("race-provider"),
-            "https://example.invalid",
-            "fixture-model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: ProviderId::from("race-provider"),
-            name: "race fixture".into(),
-            adapter: Arc::new(provider),
-        }],
-    )
-    .unwrap();
+    let runtime = executor
+        .block_on(Runtime::open_with_providers(
+            root,
+            vec![Route::new(
+                RouteId::from("race-route"),
+                ProviderId::from("race-provider"),
+                "https://example.invalid",
+                "fixture-model",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: ProviderId::from("race-provider"),
+                name: "race fixture".into(),
+                adapter: Arc::new(provider),
+            }],
+        ))
+        .unwrap();
     (runtime, started, release)
 }
 
@@ -166,7 +169,7 @@ async fn unrelated_project_changes_do_not_restart_a_mounted_home_read(
         .enable_all()
         .build()
         .unwrap();
-    let (runtime, _, _) = gated_runtime(root.path());
+    let (runtime, _, _) = gated_runtime(&executor, root.path());
     let (project, _, _) = project_with_work(&executor, &runtime, root.path());
     let other = open_test_project(&executor, &runtime, &other_root, "Other project");
     let data = runtime_data(runtime.clone(), &executor, project, "Run race");
@@ -209,7 +212,7 @@ async fn home_rereads_old_snapshot_when_run_is_admitted(test_cx: &mut gpui::Test
         .enable_all()
         .build()
         .unwrap();
-    let (runtime, provider_started, provider_release) = gated_runtime(root.path());
+    let (runtime, provider_started, provider_release) = gated_runtime(&executor, root.path());
     let (project, seat, task) = project_with_work(&executor, &runtime, root.path());
     let data = runtime_data(runtime.clone(), &executor, project, "Run race");
     test_cx.update(crate::theme::init_test_app);

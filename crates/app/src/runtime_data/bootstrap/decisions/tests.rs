@@ -74,10 +74,10 @@ pub(crate) fn create_routed_question(
 
 #[test]
 fn routed_question_answer_uses_public_runtime_and_sqlite() {
-    let (_root, store, runtime, executor, data) =
-        super::super::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        super::super::test_support::routed_question_runtime_fixture();
     let project = data.project();
-    let answer = create_routed_question(&data, &store);
+    let answer = super::super::test_support::ask_routed_question(&data);
     let inbox = block_on_without_tokio(data.load_inbox(
         CommandId::new(),
         vec![project],
@@ -197,11 +197,11 @@ fn handling_count_is_exact_beyond_the_first_bounded_page() {
 
 #[test]
 fn inbox_count_tracks_questions_still_waiting_on_the_user() {
-    let (_root, store, runtime, executor, data) =
-        super::super::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        super::super::test_support::routed_question_runtime_fixture();
     let project = data.project();
-    let answered = create_routed_question(&data, &store);
-    create_routed_question(&data, &store);
+    let answered = super::super::test_support::ask_routed_question(&data);
+    super::super::test_support::ask_routed_question(&data);
 
     assert_eq!(
         block_on_without_tokio(data.load_inbox_count(vec![project])).unwrap(),
