@@ -11,7 +11,7 @@ use crate::sidebar::{
     SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X, SIDEBAR_STATUS_GAP as STATUS_GAP,
     SIDEBAR_STATUS_SLOT as STATUS_SLOT,
 };
-use crate::theme::BODY_SIZE;
+use crate::theme::{BODY_SIZE, INLINE_ICON_SIZE};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AwayFooterStatus {
@@ -99,7 +99,7 @@ pub(crate) fn render(
                         .child(
                             Icon::default()
                                 .path("icons/moon.svg")
-                                .size(px(crate::sidebar::SIDEBAR_NAV_ICON_SIZE)),
+                                .size(px(INLINE_ICON_SIZE)),
                         ),
                 )
                 .child(
@@ -135,8 +135,7 @@ pub(crate) fn render(
                                     .flex()
                                     .justify_center()
                                     .child(
-                                        Icon::new(IconName::FileText)
-                                            .size(px(crate::sidebar::SIDEBAR_NAV_ICON_SIZE)),
+                                        Icon::new(IconName::FileText).size(px(INLINE_ICON_SIZE)),
                                     ),
                             )
                             .child(briefing_label),

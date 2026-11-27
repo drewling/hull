@@ -9,11 +9,12 @@ use crate::away::footer::AwayFooterState;
 use crate::decisions::InboxCountState;
 use crate::hull_row::HullRow;
 use crate::sidebar::{
-    PROJECT_LIST_ROW_HEIGHT, SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_PAD_X,
-    SIDEBAR_STATUS_GAP, SIDEBAR_STATUS_SLOT,
+    PROJECT_LIST_ROW_HEIGHT, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
+    SIDEBAR_STATUS_SLOT,
 };
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, META_SIZE, spacing,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE,
+    spacing,
 };
 
 pub(super) fn hull_chat_row(
@@ -84,11 +85,7 @@ fn hull_chat_button(
         "sidebar-hull-conversation"
     };
     let icon = Icon::new(gpui_kit::assets::IconName::MessageCircle)
-        .size(px(if compact {
-            ICON_SIZE
-        } else {
-            SIDEBAR_NAV_ICON_SIZE
-        }))
+        .size(px(if compact { ICON_SIZE } else { INLINE_ICON_SIZE }))
         .text_color(theme.text_muted);
     if compact {
         rail::rail_item(id, label, selected, false, icon)
@@ -182,11 +179,7 @@ fn nav_icon(icon: IconName, color: impl Into<gpui::Hsla>) -> impl IntoElement {
         .w(px(SIDEBAR_STATUS_SLOT))
         .flex()
         .justify_center()
-        .child(
-            Icon::new(icon)
-                .size(px(SIDEBAR_NAV_ICON_SIZE))
-                .text_color(color),
-        )
+        .child(Icon::new(icon).size(px(INLINE_ICON_SIZE)).text_color(color))
 }
 
 pub(super) fn settings_row(
