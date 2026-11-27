@@ -14,6 +14,7 @@ use crate::runtime_data::RuntimeHostData;
 pub(super) enum Action {
     OpenSettings,
     Refresh,
+    Recheck,
 }
 
 impl super::SeatView {
@@ -35,7 +36,7 @@ impl super::SeatView {
             Action::OpenSettings => {
                 window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx)
             }
-            Action::Refresh => {
+            Action::Refresh | Action::Recheck => {
                 let restore_focus = self.composer.read(cx).recovery_action_focused(window);
                 self.run_provider_settings_refresh(restore_focus, cx);
             }
@@ -114,28 +115,23 @@ pub(super) fn from_status(
     options: &[ProviderConnectionOption],
     options_error: Option<&str>,
 ) -> Option<Feedback> {
+    if matches!(status, ProviderRecoveryStatus::Unavailable { reason } if *reason == PROVIDER_CHECK_FAILED_MESSAGE)
+        || (matches!(status, ProviderRecoveryStatus::NoRoute) && options_error.is_some())
+    {
+        return Some(Feedback {
+            message: "Couldn’t check providers.".to_owned(),
+            action_label: "Try again".to_owned(),
+            actions: vec![Action::Recheck],
+            blocks_send: true,
+        });
+    }
     match status {
-        ProviderRecoveryStatus::NoRoute => {
-            let (message, action_label, actions) = if options_error.is_some() {
-                (
-                    PROVIDER_CHECK_FAILED_MESSAGE.to_owned(),
-                    "Refresh settings".to_owned(),
-                    vec![Action::Refresh],
-                )
-            } else {
-                (
-                    "Connect a provider to start work.".to_owned(),
-                    "Connect".to_owned(),
-                    vec![Action::OpenSettings],
-                )
-            };
-            Some(Feedback {
-                message,
-                action_label,
-                actions,
-                blocks_send: true,
-            })
-        }
+        ProviderRecoveryStatus::NoRoute => Some(Feedback {
+            message: "Connect a provider to start work.".to_owned(),
+            action_label: "Connect".to_owned(),
+            actions: vec![Action::OpenSettings],
+            blocks_send: true,
+        }),
         ProviderRecoveryStatus::CredentialsMissing {
             route_id,
             provider_name,
@@ -153,11 +149,7 @@ pub(super) fn from_status(
         ProviderRecoveryStatus::Unavailable { reason } => {
             let (message, action_label, actions) = if let Some(error) = options_error {
                 (
-                    if *reason == PROVIDER_CHECK_FAILED_MESSAGE {
-                        PROVIDER_CHECK_FAILED_MESSAGE.to_owned()
-                    } else {
-                        format!("{reason} {error}")
-                    },
+                    format!("{reason} {error}"),
                     "Refresh settings".to_owned(),
                     vec![Action::Refresh],
                 )
