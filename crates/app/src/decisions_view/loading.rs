@@ -179,6 +179,7 @@ impl DecisionsView {
         let window_handle = self.window_handle;
         let existing_projects = self.state.authorized_projects.clone();
         let previously_loaded = self.state.handling_rows.len();
+        let load_count = !append && (project_scope.is_some() || self.workspace_count.is_none());
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let mut completion = completion;
             let projects = if append {
@@ -229,10 +230,10 @@ impl DecisionsView {
                     .filter_map(|decision| decision.request.scope.project()),
             )
             .await;
-            let count = if append {
-                None
-            } else {
+            let count = if load_count {
                 Some(data.load_inbox_count(query()).await)
+            } else {
+                None
             };
             let load_succeeded = result.result.is_ok() && count.as_ref().is_none_or(Result::is_ok);
             let handling_failed = handling.as_ref().is_some_and(Result::is_err);

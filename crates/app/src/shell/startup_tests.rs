@@ -381,8 +381,9 @@ async fn global_inbox_loads_questions_without_selecting_a_project(
         })
         .await;
     window
-        .condition(&shell, |shell, _| {
-            shell.inbox_count == crate::decisions::InboxCountState::Ready(1)
+        .condition(&shell, |shell, cx| {
+            shell.workspace_inbox_count.read(cx).state
+                == crate::decisions::InboxCountState::Ready(1)
         })
         .await;
     window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
@@ -407,8 +408,9 @@ async fn global_inbox_loads_questions_without_selecting_a_project(
         })
         .await;
     window
-        .condition(&shell, |shell, _| {
-            shell.inbox_count == crate::decisions::InboxCountState::Ready(0)
+        .condition(&shell, |shell, cx| {
+            shell.workspace_inbox_count.read(cx).state
+                == crate::decisions::InboxCountState::Ready(0)
         })
         .await;
 }

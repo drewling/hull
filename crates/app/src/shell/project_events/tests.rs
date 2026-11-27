@@ -1,5 +1,6 @@
 use crate::shell::ProjectSelection;
 use crate::sidebar::PROJECT_PAGE_SIZE;
+use crate::test_wait::RealCondition as _;
 use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
 use hull_core::{
     Actor, BlockedWorkContext, CommandId, DecisionId, DecisionOption, DecisionOptionId,
@@ -312,7 +313,7 @@ async fn wait_for_inbox_count(
         window,
         &shell,
         Duration::from_secs(5),
-        |shell, _| shell.inbox_count == expected,
+        |shell, cx| shell.workspace_inbox_count.read(cx).state == expected,
     )
     .await;
 }
@@ -627,6 +628,10 @@ async fn decision_notifications_baseline_deduplicate_and_rebaseline(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises startup, membership refresh and scope changes in one mounted workspace."
+)]
 async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -720,7 +725,13 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         shell_entity.update(cx, |shell, cx| shell.enter_inbox(window, cx));
     });
     assert_eq!(
-        window.update(|_, cx| harness.read(cx).shell.read(cx).inbox_count),
+        window.update(|_, cx| harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .workspace_inbox_count
+            .read(cx)
+            .state),
         crate::decisions::InboxCountState::Loading,
         "re-entering Inbox starts a fresh full-membership count"
     );
@@ -731,12 +742,48 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     )
     .await;
 
-    window.update(|_, cx| {
+    let (inbox, other_project) = window.update(|_, cx| {
         let shell = harness.read(cx).shell.read(cx);
         assert!(shell.destination == super::super::AppDestination::Inbox);
         let listed = shell.sidebar.read(cx).projects();
         assert!(listed.iter().all(|item| item.id != project));
+        let inbox = shell.inbox.as_ref().expect("workspace Inbox mounted");
+        assert_eq!(
+            inbox.read(cx).inbox_count(cx),
+            crate::decisions::InboxCountState::Ready(105)
+        );
+        (inbox.clone(), listed.first().expect("filler project").id)
     });
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.enter_project_inbox(other_project, window, cx)
+        });
+    });
+    window
+        .real_condition(
+            &inbox,
+            "project Inbox count resolves independently",
+            |inbox, cx| inbox.inbox_count(cx) == crate::decisions::InboxCountState::Ready(0),
+        )
+        .await;
+    wait_for_inbox_count(
+        window,
+        &harness,
+        crate::decisions::InboxCountState::Ready(105),
+    )
+    .await;
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| shell.enter_inbox(window, cx));
+    });
+    window
+        .real_condition(
+            &inbox,
+            "workspace Inbox restores the shared count",
+            |inbox, cx| inbox.inbox_count(cx) == crate::decisions::InboxCountState::Ready(105),
+        )
+        .await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("Runtime drains after global Inbox refresh");

@@ -8,6 +8,8 @@ mod detail;
 mod key_dispatch;
 mod keyboard;
 mod loading;
+mod workspace_count;
+pub(crate) use workspace_count::WorkspaceInboxCount;
 pub(crate) mod presentation;
 mod triage;
 use crate::dictation::Dictation;
@@ -44,16 +46,14 @@ use hull_core::{
     DecisionOptionId, DecisionResponseKind, DecisionResponsePayload, DecisionValue, ProjectId,
     SeatId, WakeId,
 };
-use hull_runtime::DecisionInboxFilter;
+#[cfg(test)]
+use {crate::runtime_data::RuntimeProjectData, hull_runtime::DecisionInboxFilter};
 
 use crate::{
     decisions::{InboxState, InboxStatus, InboxTab},
     hull_row::HullRow,
     notices::Notices,
-    runtime_data::{
-        AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData,
-        RuntimeProjectData,
-    },
+    runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData},
     theme::{
         ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LIST_ROW_HEIGHT,
         META_SIZE, PAGE_TITLE_LINE, SURFACE_RADIUS, TITLE_SIZE, spacing,
@@ -180,6 +180,7 @@ pub(crate) struct DecisionsView {
     state: InboxState,
     data: RuntimeHostData,
     project_scope: Option<ProjectId>,
+    workspace_count: Option<Entity<WorkspaceInboxCount>>,
     scope_reload_after_answer_pending: bool,
     editor: Entity<TextareaState>,
     editor_decision: Option<DecisionId>,
@@ -251,25 +252,17 @@ impl DecisionsView {
         self.reload(false, cx);
     }
 
+    #[cfg(test)]
     pub(crate) fn new(
         data: &RuntimeProjectData,
         initial_filter: DecisionInboxFilter,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_scoped(data, initial_filter, None, window, cx)
+        Self::new_host(data.host_data(), initial_filter, None, window, cx)
     }
 
-    pub(crate) fn new_scoped(
-        data: &RuntimeProjectData,
-        initial_filter: DecisionInboxFilter,
-        project_scope: Option<ProjectId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::new_host(data.host_data(), initial_filter, project_scope, window, cx)
-    }
-
+    #[cfg(test)]
     pub(crate) fn new_host(
         data: RuntimeHostData,
         initial_filter: DecisionInboxFilter,
@@ -284,10 +277,42 @@ impl DecisionsView {
             window,
             cx,
         );
-        view._clock = Some(Self::start_clock(cx));
-        view.reload(false, cx);
-        cx.on_next_frame(window, Self::focus);
+        view.start(window, cx);
         view
+    }
+
+    pub(crate) fn new_workspace(
+        data: RuntimeHostData,
+        project_scope: Option<ProjectId>,
+        count: Entity<WorkspaceInboxCount>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::build(data, InboxTab::NeedsYou, project_scope, window, cx);
+        cx.observe(&count, |view, _, cx| {
+            if view.project_scope.is_none() {
+                cx.notify();
+            }
+        })
+        .detach();
+        view.workspace_count = Some(count);
+        view.start(window, cx);
+        view
+    }
+
+    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._clock = Some(Self::start_clock(cx));
+        self.reload(false, cx);
+        cx.on_next_frame(window, Self::focus);
+    }
+
+    pub(crate) fn inbox_count(&self, cx: &gpui::App) -> crate::decisions::InboxCountState {
+        if self.project_scope.is_none()
+            && let Some(count) = &self.workspace_count
+        {
+            return count.read(cx).state;
+        }
+        self.state.inbox_count
     }
 
     pub(crate) fn new_inline(
@@ -393,6 +418,7 @@ impl DecisionsView {
             dictation: cx.new(|cx| Dictation::new(editor.clone(), &data, window, cx)),
             data,
             project_scope,
+            workspace_count: None,
             scope_reload_after_answer_pending: false,
             editor,
             editor_decision: None,
