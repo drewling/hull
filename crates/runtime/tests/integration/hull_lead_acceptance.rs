@@ -2724,29 +2724,30 @@ async fn hull_cannot_list_the_seats_of_an_archived_project() {
     let Garden {
         lead,
         runtime,
-        store,
         hull_provider,
         ..
     } = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
     assert!(
-        store
-            .project_seat_page(project, None, 1)
+        runtime
+            .project_roster(project, 10)
+            .await
             .unwrap()
             .seats
             .iter()
             .any(|seat| seat.id == lead)
     );
     runtime.archive_project(project, true).await.unwrap();
+    tell_hull(&runtime, "Who is on the old project").await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert!(
-        store
+        Store::open(root.path().join("hull.sqlite"))
+            .unwrap()
             .project_seat_page(project, None, 1)
             .unwrap()
             .seats
             .iter()
             .any(|seat| seat.id == lead)
     );
-    tell_hull(&runtime, "Who is on the old project").await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     hull_provider.requests(|requests| {
         let result = format!("{:?}", requests[1].messages);
         assert!(result.contains("project_unavailable"), "{result}");

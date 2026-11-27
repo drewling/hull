@@ -127,8 +127,9 @@ async fn escaped_project_sender_can_receive_an_explicit_id_reply() {
     .expect("the explicit-ID reply starts the sender seat");
     assert_eq!(
         garden
-            .store
+            .runtime
             .project_roster(project, 10)
+            .await
             .unwrap()
             .seats
             .iter()
