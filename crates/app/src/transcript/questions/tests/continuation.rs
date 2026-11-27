@@ -8,8 +8,7 @@ use hull_core::{
 };
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, ProviderId, ProviderRegistration, Route, RouteId,
-    Runtime, SeatMessageExecution, Store, WakeDispatchInput, WakeDispatchOutcome,
-    WorkExecutionInputV1,
+    Runtime, SeatMessageExecution, WakeDispatchInput, WakeDispatchOutcome, WorkExecutionInputV1,
     testing::{ScriptedProvider, text_turn, tool_calls_turn},
 };
 use std::sync::Arc;
@@ -60,7 +59,6 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().unwrap();
     let artifacts = root.path().join("artifacts");
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let mut turns = Vec::new();
     if completed {
         turns.push(text_turn("original work completed"));
@@ -76,26 +74,39 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     let provider = Arc::new(ScriptedProvider::new(turns));
     let provider_id = ProviderId::from("inline-provider");
     let route = RouteId::from("inline-route");
-    let runtime = Runtime::new(
-        store.clone(),
-        artifacts.clone(),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "inline-model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "Scripted".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .unwrap();
+    let mut routes = vec![Route::new(
+        route.clone(),
+        provider_id.clone(),
+        "https://example.invalid",
+        "inline-model",
+        None,
+    )];
+    let mut providers = vec![ProviderRegistration {
+        id: provider_id,
+        name: "Scripted".into(),
+        adapter: provider.clone(),
+    }];
+    if case == QuestionCase::InterruptedInbox {
+        let id = ProviderId::from("inbox-question-fixture");
+        routes.push(Route::new(
+            RouteId::from("host-wake-test"),
+            id.clone(),
+            "https://example.invalid",
+            "inline-model",
+            None,
+        ));
+        providers.push(ProviderRegistration {
+            id,
+            name: "Inbox question fixture".into(),
+            adapter: crate::runtime_data::test_support::routed_question_provider(),
+        });
+    }
+    let runtime = executor
+        .block_on(Runtime::open_with_providers(root.path(), routes, providers))
         .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -198,8 +209,8 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     if completed {
         assert_eq!(inbox.decisions[0].request.origin.task, None);
     }
-    let seat_view = store
-        .seat_view_snapshot(project, 100)
+    let seat_view = executor
+        .block_on(runtime.seat_view_snapshot(project, 100))
         .unwrap()
         .seats
         .into_iter()
@@ -214,7 +225,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     if case == QuestionCase::InterruptedInbox {
         interrupted_inbox(
             test_cx,
-            (&runtime, &executor, &data, &store),
+            (&runtime, &executor, &data),
             (root.path(), project, seat, run, decision),
             route,
         )
@@ -299,7 +310,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
     assert_eq!(retry_wakes[0].id, wakes[0].id);
     if interrupted {
         let status = std::process::Command::new("sqlite3")
-            .arg(root.path().join("store.sqlite"))
+            .arg(root.path().join("hull.sqlite"))
             .arg(format!(
                 "UPDATE runs SET state='interrupted' WHERE id='{run}'"
             ))
@@ -468,12 +479,7 @@ async fn project_seat_question_continues(test_cx: &mut gpui::TestAppContext, cas
 )]
 async fn interrupted_inbox(
     test_cx: &mut gpui::TestAppContext,
-    fixture: (
-        &Runtime,
-        &tokio::runtime::Runtime,
-        &RuntimeProjectData,
-        &Store,
-    ),
+    fixture: (&Runtime, &tokio::runtime::Runtime, &RuntimeProjectData),
     identity: (
         &std::path::Path,
         ProjectId,
@@ -487,7 +493,7 @@ async fn interrupted_inbox(
         StreamExt,
         future::{Either, select},
     };
-    let (runtime, executor, data, store) = fixture;
+    let (runtime, executor, data) = fixture;
     let (root, project, _seat, run, decision) = identity;
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let mounted = slot.clone();
@@ -542,7 +548,7 @@ async fn interrupted_inbox(
             crate::decisions_view::tests::answer_settled(view)
         })
         .await;
-    let second = crate::runtime_data::test_support::create_routed_question(data, store)
+    let second = crate::runtime_data::test_support::ask_routed_question(data)
         .answer
         .decision;
     window.update(|window, cx| {
@@ -569,7 +575,7 @@ async fn interrupted_inbox(
         .await;
     assert!(
         std::process::Command::new("sqlite3")
-            .arg(root.join("store.sqlite"))
+            .arg(root.join("hull.sqlite"))
             .arg(format!(
                 "UPDATE runs SET state='interrupted' WHERE id='{run}'"
             ))

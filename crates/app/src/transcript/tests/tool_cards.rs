@@ -1,5 +1,23 @@
 use super::*;
 
+fn open_tool_history(
+    root: &std::path::Path,
+) -> (
+    hull_runtime::Runtime,
+    tokio::runtime::Runtime,
+    crate::runtime_data::RuntimeHostData,
+) {
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root))
+        .unwrap();
+    let host = crate::runtime_data::test_support::host_without_projects(
+        runtime.clone(),
+        executor.handle().clone(),
+    );
+    (runtime, executor, host)
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -10,8 +28,8 @@ async fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     store
         .begin_run(&hull_runtime::NewRun {
@@ -93,12 +111,14 @@ async fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
             None,
         )
         .unwrap();
+    drop(store);
+    let (runtime, executor, host) = open_tool_history(root.path());
     let target = crate::seat_view::SeatViewTarget {
         project: None,
         seat: hull_core::SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| view.rows.len() >= 10)
@@ -155,8 +175,10 @@ async fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
             assert!(!label.contains(", status Denied"));
         }
     });
-    let history = store.transcripts_for_run(run).unwrap();
-    assert!(history.iter().any(|entry| entry.message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(call) if call.arguments().get("path").and_then(serde_json::Value::as_str) == Some(path)))));
+    let history = executor
+        .block_on(runtime.transcript_content_page(None, run, None, 16, 16_384))
+        .unwrap();
+    assert!(history.blocks.iter().any(|entry| entry.message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(call) if call.arguments().get("path").and_then(serde_json::Value::as_str) == Some(path)))));
 }
 
 #[gpui::test]
@@ -167,8 +189,8 @@ async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
     const SYNTHETIC_CREDENTIAL: &str = "sk-fixture-output-token";
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     let seat = hull_core::SeatId::HULL_LEAD;
     store
@@ -214,12 +236,14 @@ async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
     store
         .finish_run(run, hull_core::RunState::Completed, seat, None)
         .unwrap();
+    drop(store);
+    let (_runtime, _executor, host) = open_tool_history(root.path());
     let target = crate::seat_view::SeatViewTarget {
         project: None,
         seat,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
     });
     window.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(480.0)));
     window
@@ -236,8 +260,8 @@ async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
 async fn mid_transcript_details_toggles_keep_the_visible_anchor(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     let seat = hull_core::SeatId::HULL_LEAD;
     store
@@ -301,12 +325,14 @@ async fn mid_transcript_details_toggles_keep_the_visible_anchor(cx: &mut gpui::T
     store
         .finish_run(run, hull_core::RunState::Completed, seat, None)
         .unwrap();
+    drop(store);
+    let (_runtime, _executor, host) = open_tool_history(root.path());
     let target = crate::seat_view::SeatViewTarget {
         project: None,
         seat,
     };
     let (view, window) = cx.add_window_view(|window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
     });
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window

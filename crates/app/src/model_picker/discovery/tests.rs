@@ -160,8 +160,8 @@ fn a_cancelled_listing_starts_no_route() {
 
 #[gpui::test]
 async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
-    let (_root, _store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let route = RouteId::from("openai:standard");
     let picker = test_cx.update(|cx| {
         let model_data = RuntimeModelData::new(data.host_data(), Some(data.project()));
@@ -212,8 +212,8 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
         }
     }
     crate::theme::prepare_test_app_context(test_cx);
-    let (_root, _store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let picker = test_cx.update(|cx| {
         let model_data = RuntimeModelData::new(data.host_data(), Some(data.project()));
         cx.new(|_| ModelPicker::new(model_data))
@@ -290,8 +290,8 @@ async fn starting_a_new_reload_cancels_the_previous_reload_task(test_cx: &mut Te
         }
     }
 
-    let (_root, _store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let dropped = Arc::new(AtomicBool::new(false));
     let picker = test_cx.update(|cx| {
         let model_data = RuntimeModelData::new(data.host_data(), Some(data.project()));

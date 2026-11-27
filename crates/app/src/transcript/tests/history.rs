@@ -4,12 +4,27 @@ use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{ProjectId, RunTarget, SeatId, TranscriptCursor};
 use hull_runtime::{NewRun, Runtime, Store};
 
+fn open_seeded_host_history(
+    root: &std::path::Path,
+) -> (
+    tokio::runtime::Runtime,
+    crate::runtime_data::RuntimeHostData,
+) {
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root)).unwrap();
+    let host = crate::runtime_data::test_support::host_without_projects(
+        runtime,
+        executor.handle().clone(),
+    );
+    (executor, host)
+}
+
 #[gpui::test]
 async fn internal_system_messages_stay_stored_but_not_in_chat(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     store
         .begin_run(&NewRun {
@@ -42,12 +57,14 @@ async fn internal_system_messages_stay_stored_but_not_in_chat(test_cx: &mut gpui
     store
         .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
+    drop(store);
+    let (executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -74,9 +91,13 @@ async fn internal_system_messages_stay_stored_but_not_in_chat(test_cx: &mut gpui
         );
     });
     assert!(
-        store
-            .transcripts_for_run(run)
+        executor
+            .block_on(
+                host.runtime
+                    .transcript_content_page(None, run, None, 16, 4096)
+            )
             .unwrap()
+            .blocks
             .iter()
             .any(|entry| entry.message == system)
     );
@@ -92,9 +113,10 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let project = data.project();
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
@@ -109,6 +131,10 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
     let distinct = Message::new(MessageId::new(), Role::User, relayed.content().to_vec())
         .with_sender_label("Hull".into());
     executor.block_on(async {
+        runtime
+            .create_project(project, "Test project".into(), root.path().to_owned())
+            .await
+            .unwrap();
         runtime
             .create_seat(project, seat, "Reviewer".into(), "reviewer".into())
             .await
@@ -127,7 +153,13 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
             )
             .await
             .unwrap();
+        runtime
+            .shutdown(hull_runtime::ShutdownMode::Drain)
+            .await
+            .unwrap();
     });
+    drop(runtime);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     store
         .begin_run(&NewRun {
             id: run,
@@ -149,9 +181,13 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
         project: Some(project),
         seat,
     };
+    drop(store);
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let snapshot = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap();
+    let data =
+        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test project");
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         let selected = snapshot
             .seats
@@ -222,21 +258,23 @@ fn append_finished_host_run(store: &Store, run: RunId, text: &str) {
 async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     append_finished_host_run(&store, run, "Keep this sent message");
+    drop(store);
+    let (_executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| !view.rows.is_empty())
         .await;
-    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
     window.update(|_, cx| view.update(cx, |view, cx| view.refresh_run_content(run, cx)));
     window
         .condition(&view, |view, _| view.error.is_some())
@@ -278,21 +316,23 @@ async fn failed_first_page_keeps_retry_visible_when_older_history_was_requested(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     for text in ["older message", "newer message"] {
         append_finished_host_run(&store, RunId::new(), text);
     }
+    drop(store);
+    let (_executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
     let (observed, release) = super::hold_descriptor_read((None, target.seat));
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
     });
     observed.await.unwrap();
-    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
     release.send(()).unwrap();
     window
         .condition(&view, |view, _| {
@@ -327,19 +367,21 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let older = RunId::new();
     let newer = RunId::new();
     for (run, text) in [(older, "older message"), (newer, "newer message")] {
         append_finished_host_run(&store, run, text);
     }
+    drop(store);
+    let (executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -347,10 +389,10 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
         })
         .await;
     window.update(|_, cx| assert!(!view.read(cx).is_hull_history_unresolved()));
-    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
     window.update(|_, cx| view.update(cx, |view, cx| view.request_older_run(cx)));
     executor
-        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .block_on(host.runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
     drop(guards);
     window
@@ -375,14 +417,15 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
     use crate::runtime_data::StartedRun;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let older = RunId::new();
     let newer = RunId::new();
     for (run, text) in [(older, "older message"), (newer, "newer message")] {
         append_finished_host_run(&store, run, text);
     }
-    let host = data.host_data();
+    drop(store);
+    let (_executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -444,8 +487,8 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
     use crate::runtime_data::StartedRun;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let old = RunId::new();
     store
         .begin_run(&NewRun {
@@ -474,7 +517,8 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
     store
         .finish_run(old, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
-    let host = data.host_data();
+    drop(store);
+    let (_executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -849,8 +893,8 @@ async fn held_descriptor_read_reloads_new_run(
 async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     store
         .begin_run(&NewRun {
@@ -877,6 +921,9 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
     store
         .finish_run(run, hull_core::RunState::Failed, SeatId::HULL_LEAD, None)
         .unwrap();
+    drop(store);
+    let (executor, data) = open_fragmented_history_project(root.path());
+    let runtime = &data.runtime;
     let project = data.project();
     let seat_id = SeatId::new();
     let seat = executor.block_on(async {
@@ -1312,8 +1359,8 @@ struct OversizedOnlyTranscriptFixture {
 }
 
 fn oversized_only_transcript_fixture() -> OversizedOnlyTranscriptFixture {
-    let (root, store, _runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     let message = oversized_mixed_message();
     store
@@ -1331,6 +1378,8 @@ fn oversized_only_transcript_fixture() -> OversizedOnlyTranscriptFixture {
     store
         .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
+    drop(store);
+    let (executor, data) = open_fragmented_history_project(root.path());
     OversizedOnlyTranscriptFixture {
         _root: root,
         _executor: executor,
@@ -1351,8 +1400,8 @@ struct OversizedTranscriptFixture {
 }
 
 fn oversized_transcript_fixture() -> OversizedTranscriptFixture {
-    let (root, store, _runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     let large = oversized_mixed_message();
     assert!(serde_json::to_vec(&large).unwrap().len() > 1_048_576);
@@ -1391,6 +1440,8 @@ fn oversized_transcript_fixture() -> OversizedTranscriptFixture {
     store
         .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
+    drop(store);
+    let (executor, data) = open_fragmented_history_project(root.path());
     OversizedTranscriptFixture {
         root,
         _executor: executor,
@@ -1400,6 +1451,24 @@ fn oversized_transcript_fixture() -> OversizedTranscriptFixture {
         before: before.id(),
         after: after.id(),
     }
+}
+
+fn open_fragmented_history_project(
+    root: &std::path::Path,
+) -> (tokio::runtime::Runtime, RuntimeProjectData) {
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let project = ProjectId::new();
+    let runtime = executor.block_on(async {
+        let runtime = Runtime::open_local(root).await.unwrap();
+        runtime
+            .create_project(project, "Test project".into(), root.to_path_buf())
+            .await
+            .unwrap();
+        runtime
+    });
+    let data =
+        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test project");
+    (executor, data)
 }
 
 fn oversized_mixed_message() -> Message {

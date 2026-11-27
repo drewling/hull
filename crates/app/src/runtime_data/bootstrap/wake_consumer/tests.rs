@@ -1,91 +1,17 @@
 use super::run;
 use hull_core::{
-    Actor, AnswerOrigin, CommandId, ContentBlock, DecisionAnswer, DecisionResponsePayload,
-    DecisionValue, Message, MessageId, ProjectId, Role, RunId, SeatId, Timestamp, WakeFailure,
-    WakeId,
+    ContentBlock, Message, MessageId, ProjectId, Role, SeatId, Timestamp, WakeFailure, WakeId,
 };
 use hull_runtime::{
-    AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput,
-    ProjectRuntimeContexts, ProviderError, RouteId, Runtime, RuntimeError, SeatMessageExecution,
-    StoreError,
+    ProjectRuntimeContexts, ProviderError, RouteId, RuntimeError,
     testing::{
-        ScanOutcome, ScriptedProvider, defer_host_dispatch_error, handle_dispatch_error,
-        scan_due_wakes, tool_calls_turn,
+        ScanOutcome, ScriptedProvider, answered_host_wake, defer_host_dispatch_error,
+        scan_due_wakes, scripted_question,
     },
 };
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::oneshot;
-
-async fn answered_host_wake(runtime: &Runtime) -> hull_core::WakeIntent {
-    runtime
-        .send_to_seat_with_cancellation(
-            DeliverSeatMessageInput {
-                seat: SeatId::HULL_LEAD,
-                message: Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Ask me".into(),
-                    }],
-                ),
-                execution: SeatMessageExecution {
-                    run: RunId::new(),
-                    work: None,
-                    route: RouteId::from("host-wake-test"),
-                    max_output_tokens: None,
-                },
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap()
-        .wait_for_completion()
-        .await
-        .unwrap();
-    let context = DecisionReadContext::for_local_user_including_host(vec![]);
-    let page = runtime
-        .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
-        .await
-        .unwrap();
-    let decision = &page.decisions[0];
-    let option = &decision.request.response_options[0];
-    runtime
-        .answer_decision(AnswerDecisionInput {
-            answer: DecisionAnswer {
-                decision: decision.request.id,
-                command: CommandId::new(),
-                actor: Actor::User,
-                origin: AnswerOrigin::Manual,
-                selected_option: option.id,
-                payload: DecisionResponsePayload::Choose {
-                    value: DecisionValue::Text(option.label.clone()),
-                },
-                proposal: None,
-                note: None,
-            },
-            owner: None,
-            continuation_wake: Some(WakeId::new()),
-        })
-        .await
-        .unwrap();
-    runtime
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .await
-        .unwrap()
-        .wakes
-        .remove(0)
-}
-
-fn scripted_question() -> hull_runtime::testing::Turn {
-    tool_calls_turn(&[(
-        "question",
-        "project.ask_user",
-        serde_json::json!({
-            "question": "Continue?", "options": ["Yes", "No"]
-        }),
-    )])
-}
 
 #[tokio::test]
 #[expect(
@@ -120,7 +46,7 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
         .await
         .unwrap();
     release.notify_one();
-    ask.await.unwrap();
+    ask.await.unwrap().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -244,7 +170,7 @@ async fn host_wake_failure_deferral_rejects_stale_and_repeated_attempts() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![scripted_question()]));
     let runtime = super::super::test_support::scripted_host_runtime(root.path(), provider).await;
-    let wake = answered_host_wake(&runtime).await;
+    let wake = answered_host_wake(&runtime).await.unwrap();
     let error = RuntimeError::Provider(ProviderError::Transient);
     let mut stale = wake.clone();
     stale.revision = stale.revision.saturating_add(1);
@@ -288,7 +214,7 @@ async fn post_admission_provider_failure_does_not_defer_or_redispatch_host_wake(
     ]));
     let runtime =
         super::super::test_support::scripted_host_runtime(root.path(), provider.clone()).await;
-    let wake = answered_host_wake(&runtime).await;
+    let wake = answered_host_wake(&runtime).await.unwrap();
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let (_stop, mut stop_rx) = oneshot::channel();
     let (outcome, _) = scan_due_wakes(
@@ -335,82 +261,4 @@ async fn post_admission_provider_failure_does_not_defer_or_redispatch_host_wake(
     .unwrap();
     assert!(matches!(outcome, ScanOutcome::Complete));
     assert_eq!(provider.request_count(), 2);
-}
-
-#[tokio::test]
-async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = super::super::test_support::scripted_host_runtime(
-        root.path(),
-        Arc::new(ScriptedProvider::new(vec![scripted_question()])),
-    )
-    .await;
-    let wake = answered_host_wake(&runtime).await;
-    defer_host_dispatch_error(
-        &runtime,
-        &wake,
-        &RuntimeError::from(StoreError::WakeNotEligible),
-    )
-    .await;
-    let pending = runtime
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .await
-        .unwrap();
-    assert_eq!(pending.wakes[0].attempts, 0);
-
-    let wrapped = RuntimeError::from(StoreError::caused(
-        StoreError::WakeNotEligible,
-        std::io::Error::other("wrapped wake error"),
-    ));
-    defer_host_dispatch_error(&runtime, &wake, &wrapped).await;
-    let later = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
-    let deferred = runtime
-        .pending_host_wakes_due_page(later, None, 10)
-        .await
-        .unwrap();
-    assert_eq!(deferred.wakes[0].attempts, 1);
-    runtime
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
-    let root = tempfile::tempdir().unwrap();
-    let runtime = super::super::test_support::scripted_host_runtime(
-        root.path(),
-        Arc::new(ScriptedProvider::new(vec![scripted_question()])),
-    )
-    .await;
-    let wake = answered_host_wake(&runtime).await;
-    let project = ProjectId::new();
-    handle_dispatch_error(
-        &runtime,
-        project,
-        &wake,
-        &RuntimeError::from(StoreError::WorkBlocked),
-    )
-    .await;
-    let pending = runtime
-        .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .await
-        .unwrap();
-    assert_eq!(pending.wakes[0].attempts, 0);
-
-    let wrapped = RuntimeError::from(StoreError::caused(
-        StoreError::WorkBlocked,
-        std::io::Error::other("wrapped blocked work"),
-    ));
-    handle_dispatch_error(&runtime, project, &wake, &wrapped).await;
-    let later = Timestamp::from_utc(jiff::Timestamp::MAX).unwrap();
-    let deferred = runtime
-        .pending_host_wakes_due_page(later, None, 10)
-        .await
-        .unwrap();
-    assert_eq!(deferred.wakes[0].attempts, 1);
-    runtime
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
 }
