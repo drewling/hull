@@ -47,7 +47,7 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
         .await
         .unwrap();
     release.notify_one();
-    ask.await.unwrap();
+    ask.await.unwrap().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -171,7 +171,7 @@ async fn host_wake_failure_deferral_rejects_stale_and_repeated_attempts() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![scripted_question()]));
     let runtime = super::super::test_support::scripted_host_runtime(root.path(), provider).await;
-    let wake = answered_host_wake(&runtime).await;
+    let wake = answered_host_wake(&runtime).await.unwrap();
     let error = RuntimeError::Provider(ProviderError::Transient);
     let mut stale = wake.clone();
     stale.revision = stale.revision.saturating_add(1);
@@ -215,7 +215,7 @@ async fn post_admission_provider_failure_does_not_defer_or_redispatch_host_wake(
     ]));
     let runtime =
         super::super::test_support::scripted_host_runtime(root.path(), provider.clone()).await;
-    let wake = answered_host_wake(&runtime).await;
+    let wake = answered_host_wake(&runtime).await.unwrap();
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let (_stop, mut stop_rx) = oneshot::channel();
     let (outcome, _) = scan_due_wakes(
