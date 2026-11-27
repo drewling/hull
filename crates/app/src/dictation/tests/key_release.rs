@@ -31,7 +31,6 @@ fn mounted_composer<'a>(
             Composer::new(
                 ComposerConfig {
                     id_prefix: "dictation-key-release",
-                    input_size: crate::theme::LARGE_BODY_SIZE,
                     send_label: "Send",
                     empty_send_label: "Write work",
                     max_width: 720.,
