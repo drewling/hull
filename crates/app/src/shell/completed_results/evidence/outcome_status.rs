@@ -1,7 +1,10 @@
 use super::super::OutcomeContinuation;
 use super::{CompletedResults, ContinuationError};
-use crate::theme::ActiveHullTheme as _;
-use gpui::{IntoElement, ParentElement, Styled, div, px};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
+use gpui::{
+    FontWeight, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement,
+    Styled, div, px,
+};
 use hull_core::ProjectCompletedWorkItem;
 
 pub(in crate::shell) fn render_outcome_status(
@@ -19,7 +22,7 @@ pub(in crate::shell) fn render_outcome_status(
         }
         None => None,
     };
-    let mut status = div().flex().flex_col().gap(px(crate::shell::spacing::XXXS));
+    let mut status = div().flex().flex_col().gap(px(spacing::XXXS));
     if let Some(message) = message {
         status = status.child(
             div()
@@ -30,6 +33,20 @@ pub(in crate::shell) fn render_outcome_status(
                     theme.text_muted
                 })
                 .child(message),
+        );
+    }
+    if !detail.evidence.is_empty() {
+        status = status.child(
+            div()
+                .id(format!("completed-result-evidence-heading-{}", item.task))
+                .role(Role::Heading)
+                .aria_label("Evidence")
+                .mt(px(spacing::MD - spacing::XXXS))
+                .mb(px(spacing::XS - spacing::XXXS))
+                .text_size(px(BODY_SIZE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child("Evidence"),
         );
     }
     for (index, artifact) in detail.evidence.iter().enumerate() {
