@@ -4,7 +4,7 @@ use std::error::Error as _;
 #[test]
 fn invalid_cursor_display_is_neutral_across_read_operations() {
     assert_eq!(
-        StoreError::InvalidCursor.to_string(),
+        StoreError::Read(crate::ReadErrorKind::InvalidCursor).to_string(),
         "cursor is invalid for the requested read"
     );
 }

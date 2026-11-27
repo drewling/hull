@@ -97,7 +97,7 @@ impl Fixture {
             match page {
                 hull_store::TaskResultPage::Scanning { cursor, .. } => {
                     if previous_scan.as_ref() == Some(&cursor) {
-                        return Err(StoreError::InvalidCursor);
+                        return Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor));
                     }
                     previous_scan = Some(cursor.clone());
                     request = hull_store::TaskResultPageRequest::Continue(cursor);
@@ -217,7 +217,7 @@ fn task_result_paginates_oversized_assistant_text_at_utf8_boundaries() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Continue(forged),
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
     cursor_json
         .as_object_mut()
@@ -320,7 +320,7 @@ fn task_result_resumes_bounded_search_for_a_later_oversized_text_block() {
                             fixture.target_task,
                             hull_store::TaskResultPageRequest::Continue(forged),
                         ),
-                        Err(StoreError::InvalidCursor)
+                        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
                     ));
                 }
                 saw_scanning = true;
@@ -422,7 +422,10 @@ fn task_result_rejects_a_gap_in_reverse_transcript_sequence() {
             [fixture.target_run.to_string()],
         )
         .unwrap();
-    assert!(matches!(fixture.read(), Err(StoreError::TranscriptGap)));
+    assert!(matches!(
+        fixture.read(),
+        Err(StoreError::Read(hull_store::ReadErrorKind::TranscriptGap))
+    ));
 }
 
 #[test]
@@ -498,7 +501,7 @@ fn task_result_rejects_a_forged_scan_position_that_skips_a_newer_answer() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Continue(forged),
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
 }
 
@@ -561,7 +564,7 @@ fn task_result_text_cursor_rejects_a_newer_run_for_the_same_task() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Continue(cursor),
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
 }
 
@@ -589,7 +592,9 @@ fn malformed_cursor_key_does_not_block_store_reopen_or_get_replaced() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Start,
         ),
-        Err(StoreError::CursorSigningUnavailable)
+        Err(StoreError::Read(
+            hull_store::ReadErrorKind::CursorSigningUnavailable
+        ))
     ));
     assert_eq!(std::fs::read(&key_path).unwrap(), original);
     drop(fixture.store);
@@ -783,6 +788,6 @@ fn task_result_rejects_a_forged_validation_checkpoint() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Continue(forged),
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
 }

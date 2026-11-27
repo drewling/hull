@@ -160,13 +160,13 @@ impl Store {
             if next_hop.state != DecisionHopState::Waiting {
                 return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
             }
-            let next_revision = request.revision.next().ok_or(StoreError::LimitExceeded)?;
+            let next_revision = request.revision.next().ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
             request.route[current].state = DecisionHopState::Superseded;
             request.route[next].state = DecisionHopState::Current;
             request.route[next].entered_at = Timestamp::now();
             request.current_hop = Some(
                 u32::try_from(next)
-                    .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                    .map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
             );
             request.revision = next_revision;
             let snapshot = record;
@@ -192,7 +192,7 @@ impl Store {
                  current_holder_json=?5 WHERE decision_id=?1",
                 params![
                     decision,
-                    i64::try_from(next_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(next_revision.get()).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
                     serde_json::to_string(&snapshot.request.route)?,
                     snapshot.request.current_hop,
                     serde_json::to_string(&next_hop.holder)?,
@@ -343,7 +343,7 @@ impl Store {
                 .request
                 .revision
                 .next()
-                .ok_or(StoreError::LimitExceeded)?;
+                .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
             if let Some(hull_core::AwayTriage::Claimed { message, message_fingerprint, .. }) = snapshot.away_triage {
                 crate::pending_messages::remove_claimed_triage(
                     &transaction, self.hull_seat_id(), message, message_fingerprint,
@@ -365,7 +365,7 @@ impl Store {
                  revision=?2, route_json=?3, answer_command_json=?4 WHERE decision_id=?1",
                 params![
                     decision,
-                    i64::try_from(next_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    i64::try_from(next_revision.get()).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
                     serde_json::to_string(&snapshot.request.route)?,
                     serde_json::to_string(&input)?,
                 ],

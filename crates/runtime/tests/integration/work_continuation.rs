@@ -562,9 +562,9 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
 
 #[test]
 fn runtime_store_error_kind_distinguishes_cursor_and_revision_failures() {
-    let invalid = RuntimeError::from(StoreError::InvalidCursor);
+    let invalid = RuntimeError::from(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor));
     let wrapped = RuntimeError::from(StoreError::caused(
-        StoreError::InvalidCursor,
+        StoreError::Read(hull_store::ReadErrorKind::InvalidCursor),
         std::io::Error::other("cursor context"),
     ));
     let revision = RuntimeError::from(StoreError::Command(

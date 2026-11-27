@@ -190,7 +190,7 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
     assert_eq!(reopened_snapshot.owner, owner);
     assert!(matches!(
         reopened.work_snapshot(project, task, 0),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));
 }
 

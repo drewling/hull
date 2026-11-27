@@ -45,7 +45,7 @@ pub(super) fn authorize_evidence_artifact_page(
     let remaining = commitment
         .total_bytes
         .checked_sub(byte_offset)
-        .ok_or(StoreError::InvalidCursor)?;
+        .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
     let next_offset = byte_offset
         .checked_add(u64::from(commitment.chunk_size_bytes).min(remaining))
         .ok_or(StoreError::Persistence(
@@ -86,7 +86,7 @@ fn validate_evidence_artifact_cursor(
         || cursor.byte_offset >= commitment.total_bytes
         || cursor.byte_offset % chunk_size != 0
     {
-        return Err(StoreError::InvalidCursor);
+        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
     }
     Ok(cursor.byte_offset)
 }

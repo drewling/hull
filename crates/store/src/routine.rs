@@ -190,7 +190,7 @@ impl Store {
                 params![
                     project.to_string(),
                     input.definition.id.to_string(),
-                    i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                    i64::try_from(input.definition.revision.get()).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
                     encoded,
                     timestamp_text(now),
                 ],
@@ -218,7 +218,7 @@ impl Store {
                     != input
                         .expected_revision
                         .next()
-                        .ok_or(StoreError::LimitExceeded)?
+                        .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?
             {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
@@ -250,8 +250,12 @@ impl Store {
                  WHERE routine_id=?1",
                 params![
                     input.routine.to_string(),
-                    i64::try_from(input.definition.revision.get())
-                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                    i64::try_from(input.definition.revision.get()).map_err(|source| {
+                        StoreError::caused(
+                            StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                            source,
+                        )
+                    })?,
                     serde_json::to_string(&input.definition)?,
                     timestamp_text(now),
                 ],

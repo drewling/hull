@@ -21,7 +21,8 @@ impl TaskMessageValidation {
             byte_length: 0,
             has_non_whitespace: false,
             captured: Some(String::new()),
-            capture_limit: u8::try_from(capture_limit).map_err(|_| StoreError::LimitExceeded)?,
+            capture_limit: u8::try_from(capture_limit)
+                .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
         }));
         Ok(())
     }
@@ -105,14 +106,14 @@ impl TaskMessageValidation {
         }
         let character = reader.decode_string_character(first)?;
         let consumed = usize::try_from(reader.position().saturating_sub(character_start))
-            .map_err(|_| StoreError::LimitExceeded)?;
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
         *remaining = remaining.saturating_sub(consumed.saturating_sub(1));
-        let character_length =
-            u64::try_from(character.len_utf8()).map_err(|_| StoreError::LimitExceeded)?;
+        let character_length = u64::try_from(character.len_utf8())
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
         progress.byte_length = progress
             .byte_length
             .checked_add(character_length)
-            .ok_or(StoreError::LimitExceeded)?;
+            .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
         progress.has_non_whitespace |= !character.is_whitespace();
         let captured_length = progress
             .captured
@@ -150,7 +151,9 @@ impl TaskMessageValidation {
                     crate::PersistenceError::MalformedRecord,
                 ));
             }
-            index = index.checked_add(1).ok_or(StoreError::LimitExceeded)?;
+            index = index
+                .checked_add(1)
+                .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
         }
         if usize::from(index) == expected.len() {
             self.complete_generic_value()?;

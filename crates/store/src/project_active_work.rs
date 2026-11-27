@@ -38,7 +38,7 @@ impl Store {
         caller: (hull_core::RunId, SeatId),
     ) -> Result<ProjectToolActiveWorkPage, StoreError> {
         if !(1..=100).contains(&limit) {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -73,7 +73,7 @@ impl Store {
                     WHERE ?2 IS NULL OR running<?2 OR (running=?2 AND id>?3)
                     ORDER BY running DESC,id ASC LIMIT ?4"
                 )?;
-                statement.query_map(params![project.to_string(), after.map(|value| value.0), after.map(|value| value.1.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?, i64::try_from(crate::work_snapshot::MAX_SNAPSHOT_OUTCOME_BYTES).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
+                statement.query_map(params![project.to_string(), after.map(|value| value.0), after.map(|value| value.1.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?, i64::try_from(crate::work_snapshot::MAX_SNAPSHOT_OUTCOME_BYTES).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?], |row| {
                     Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, i64>(2)?, row.get::<_, bool>(3)?, row.get::<_, bool>(4)?))
                 })?.collect::<Result<Vec<_>, _>>()?
             };
@@ -81,8 +81,8 @@ impl Store {
             let mut items = Vec::new();
             let mut item_metadata = Vec::new();
             for (row_id, id, title_bytes, running, oversized) in rows.into_iter().take(limit) {
-                if oversized { return Err(StoreError::LimitExceeded); }
-                let task = parse_id::<TaskId>(&id.ok_or(StoreError::LimitExceeded)?)?;
+                if oversized { return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded)); }
+                let task = parse_id::<TaskId>(&id.ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?)?;
                 let (title, title_truncated) = crate::project_completed_work::read_preview(&transaction, row_id, "title", title_bytes, 256)?;
                 items.push(ProjectActiveWorkCandidate {
                     task, title,

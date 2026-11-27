@@ -88,7 +88,7 @@ impl Store {
 
 fn prepare_request(mut input: AwayBriefingPageInput) -> Result<PreparedRequest, StoreError> {
     if input.briefing.authorized_projects.is_empty() && !input.briefing.include_host {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     input.briefing.authorized_projects.sort_unstable();
     input.briefing.authorized_projects.dedup();
@@ -167,7 +167,7 @@ fn page_bounds(
             if cursor.start_activity_id != start
                 || ended_at.is_some_and(|ended| ended < cursor.high_water_activity_id)
             {
-                return Err(StoreError::InvalidCursor);
+                return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
             }
             cursor.high_water_activity_id
         }

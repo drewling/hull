@@ -48,7 +48,7 @@ fn oversized_rewrite_rolls_back_profile() {
     let before = store.user_profile().unwrap();
     assert!(matches!(
         store.commit_profile_rewrite(before.revision, &"x".repeat(16 * 1024)),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));
     assert_eq!(store.user_profile().unwrap(), before);
 }

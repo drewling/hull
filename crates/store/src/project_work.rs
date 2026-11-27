@@ -203,13 +203,23 @@ impl Store {
 
     fn project_list_bounds(offset: usize, limit: usize) -> Result<(i64, i64, usize), StoreError> {
         if limit == 0 || limit > super::MAX_PROJECT_LIST_LIMIT {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
-        let query_limit = i64::try_from(limit + 1)
-            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-        let query_offset = i64::try_from(offset)
-            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-        let next_offset = offset.checked_add(limit).ok_or(StoreError::LimitExceeded)?;
+        let query_limit = i64::try_from(limit + 1).map_err(|source| {
+            StoreError::caused(
+                StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                source,
+            )
+        })?;
+        let query_offset = i64::try_from(offset).map_err(|source| {
+            StoreError::caused(
+                StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                source,
+            )
+        })?;
+        let next_offset = offset
+            .checked_add(limit)
+            .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
         Ok((query_limit, query_offset, next_offset))
     }
 

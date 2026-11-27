@@ -149,7 +149,7 @@ impl Store {
         limit: usize,
     ) -> Result<WorkSnapshot, StoreError> {
         if limit == 0 || limit > MAX_PROJECT_ROSTER_LIMIT {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let transaction =

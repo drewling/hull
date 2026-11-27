@@ -115,10 +115,13 @@ fn build_page(
     let total_evidence = declaration.total_evidence;
     let next_text_offset = text_offset
         .checked_add(text_length)
-        .ok_or(StoreError::InvalidCursor)?;
+        .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
     let next_evidence_offset = evidence_offset
-        .checked_add(u64::try_from(evidence.len()).map_err(|_| StoreError::InvalidCursor)?)
-        .ok_or(StoreError::InvalidCursor)?;
+        .checked_add(
+            u64::try_from(evidence.len())
+                .map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))?,
+        )
+        .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
     let text_has_more = next_text_offset < declaration.text_bytes;
     let evidence_has_more = next_evidence_offset < total_evidence;
     let next_cursor = (text_has_more || evidence_has_more).then_some(WorkOutcomeCursor {
@@ -310,7 +313,7 @@ fn validate_cursor_scope(
     task: TaskId,
 ) -> Result<(), StoreError> {
     if cursor.is_some_and(|cursor| cursor.project != project || cursor.task != task) {
-        return Err(StoreError::InvalidCursor);
+        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
     }
     Ok(())
 }
@@ -330,7 +333,7 @@ fn cursor_offsets(
         || (cursor.evidence_offset < evidence_count
             && cursor.evidence_offset % WORK_OUTCOME_EVIDENCE_PAGE_SIZE as u64 != 0)
     {
-        return Err(StoreError::InvalidCursor);
+        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
     }
     Ok((cursor.text_offset, cursor.evidence_offset))
 }
@@ -345,12 +348,18 @@ fn load_text_page(
     if offset == total_bytes {
         return Ok((String::new(), 0));
     }
-    let start = usize::try_from(offset).map_err(|_| StoreError::InvalidCursor)?;
+    let start = usize::try_from(offset)
+        .map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
     let remaining = total_bytes
         .checked_sub(offset)
-        .ok_or(StoreError::InvalidCursor)?;
-    let length = usize::try_from(remaining.min(WORK_OUTCOME_TEXT_PAGE_BYTES as u64))
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
+    let length =
+        usize::try_from(remaining.min(WORK_OUTCOME_TEXT_PAGE_BYTES as u64)).map_err(|source| {
+            StoreError::caused(
+                StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                source,
+            )
+        })?;
     let column = match kind {
         WorkOutcomeKind::Completion => "outcome_result",
         WorkOutcomeKind::Cancellation => "cancellation_reason",
@@ -367,7 +376,7 @@ fn load_text_page(
         .first()
         .is_some_and(|byte| byte & 0b1100_0000 == 0b1000_0000)
     {
-        return Err(StoreError::InvalidCursor);
+        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
     }
     decode_text_page(&bytes, offset, total_bytes)
 }

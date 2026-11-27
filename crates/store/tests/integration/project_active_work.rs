@@ -264,7 +264,9 @@ fn assert_oversized_cancellation_scalar_rejected(
         assert!(
             matches!(
                 store.project_tool_active_work_page_for_run_owner(caller, project, None, 100),
-                Err(hull_store::StoreError::LimitExceeded)
+                Err(hull_store::StoreError::Read(
+                    hull_store::ReadErrorKind::LimitExceeded
+                ))
             ),
             "oversized {column} must fail closed"
         );
@@ -322,7 +324,9 @@ fn assert_oversized_cancellation_rejected(
     assert!(
         matches!(
             store.project_tool_active_work_page_for_run_owner(caller, project, None, 100),
-            Err(hull_store::StoreError::LimitExceeded)
+            Err(hull_store::StoreError::Read(
+                hull_store::ReadErrorKind::LimitExceeded
+            ))
         ),
         "oversized cancellation details must fail rather than silently disappear"
     );

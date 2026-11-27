@@ -82,11 +82,15 @@ fn project_work_pages_are_scoped_ordered_and_resume_without_duplicates() {
     assert_eq!(foreign_page.items[0].task, foreign_task);
     assert!(matches!(
         store.project_work_page(project, None, 0),
-        Err(hull_store::StoreError::LimitExceeded)
+        Err(hull_store::StoreError::Read(
+            hull_store::ReadErrorKind::LimitExceeded
+        ))
     ));
     assert!(matches!(
         store.project_work_page(project, None, 501),
-        Err(hull_store::StoreError::LimitExceeded)
+        Err(hull_store::StoreError::Read(
+            hull_store::ReadErrorKind::LimitExceeded
+        ))
     ));
 }
 

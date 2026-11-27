@@ -139,7 +139,7 @@ fn roster_pages_cover_every_seat_once() {
 
     assert!(matches!(
         store.project_seat_page(project, None, 0),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));
     let first = store.project_seat_page(project, None, 500).unwrap();
     assert_eq!(first.seats.len(), 500);
@@ -153,7 +153,7 @@ fn roster_pages_cover_every_seat_once() {
         .unwrap();
     assert!(matches!(
         store.project_seat_page(other_project, Some(&cursor), 500),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
     let second = store
         .project_seat_page(project, Some(&cursor), 500)

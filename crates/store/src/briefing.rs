@@ -238,8 +238,12 @@ fn load_work_evidence(
     project: ProjectId,
     task: TaskId,
 ) -> Result<Vec<ArtifactRef>, StoreError> {
-    let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES).map_err(|source| {
+        StoreError::caused(
+            StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+            source,
+        )
+    })?;
     let (stored_project, evidence_json): (String, Option<String>) = transaction.query_row(
         "SELECT project_id,
          CASE WHEN octet_length(evidence_json)<=?2 THEN evidence_json END
@@ -250,7 +254,8 @@ fn load_work_evidence(
     if parse_id::<ProjectId>(&stored_project)? != project {
         return Err(StoreError::ProjectNotFound);
     }
-    let evidence_json = evidence_json.ok_or(StoreError::LimitExceeded)?;
+    let evidence_json =
+        evidence_json.ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
     parse_work_evidence(task, &evidence_json)
 }
 
@@ -259,7 +264,7 @@ pub(super) fn parse_work_evidence(
     evidence_json: &str,
 ) -> Result<Vec<ArtifactRef>, StoreError> {
     if evidence_json.len() > MAX_WORK_EVIDENCE_BYTES {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     let records: Vec<WorkEvidenceRecord> = serde_json::from_str(evidence_json)?;
     let mut evidence = Vec::new();
@@ -269,7 +274,7 @@ pub(super) fn parse_work_evidence(
         }
         let encoded = serde_json::to_string(&record.artifact)?;
         if encoded.len() > MAX_WORK_EVIDENCE_BYTES {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         evidence.push((encoded, record.artifact));
     }
@@ -279,11 +284,11 @@ pub(super) fn parse_work_evidence(
 
 fn decision_evidence(pinned: &[ArtifactRef]) -> Result<Vec<ArtifactRef>, StoreError> {
     if !hull_core::json_size::serialized_json_fits(pinned, MAX_WORK_EVIDENCE_BYTES)? {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     let bytes = serde_json::to_vec(pinned)?;
     if bytes.len() > MAX_WORK_EVIDENCE_BYTES {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     Ok(pinned.to_vec())
 }

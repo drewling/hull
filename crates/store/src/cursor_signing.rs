@@ -31,8 +31,8 @@ impl CursorKeyFile {
     /// Signs a task-result cursor payload with the per-database key.
     pub(crate) fn sign(&self, payload: &[u8]) -> Result<String, StoreError> {
         let key = self.load_or_create_key()?;
-        let mut mac =
-            CursorMac::new_from_slice(&key).map_err(|_| StoreError::CursorSigningUnavailable)?;
+        let mut mac = CursorMac::new_from_slice(&key)
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::CursorSigningUnavailable))?;
         mac.update(TASK_RESULT_CURSOR_DOMAIN);
         mac.update(payload);
         Ok(URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
@@ -43,32 +43,32 @@ impl CursorKeyFile {
         let key = self.load_or_create_key()?;
         let supplied = URL_SAFE_NO_PAD
             .decode(encoded_mac)
-            .map_err(|_| StoreError::InvalidCursor)?;
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
         if supplied.len() != KEY_LENGTH {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
-        let mut mac =
-            CursorMac::new_from_slice(&key).map_err(|_| StoreError::CursorSigningUnavailable)?;
+        let mut mac = CursorMac::new_from_slice(&key)
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::CursorSigningUnavailable))?;
         mac.update(TASK_RESULT_CURSOR_DOMAIN);
         mac.update(payload);
         mac.verify_slice(&supplied)
-            .map_err(|_| StoreError::InvalidCursor)
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))
     }
 
     fn load_or_create_key(&self) -> Result<[u8; KEY_LENGTH], StoreError> {
         match self
             .read_key()
-            .map_err(|_| StoreError::CursorSigningUnavailable)?
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::CursorSigningUnavailable))?
         {
             Some(key) => {
-                self.directory
-                    .sync_all()
-                    .map_err(|_| StoreError::CursorSigningUnavailable)?;
+                self.directory.sync_all().map_err(|_| {
+                    StoreError::Read(crate::ReadErrorKind::CursorSigningUnavailable)
+                })?;
                 Ok(key)
             }
             None => self
                 .create_key()
-                .map_err(|_| StoreError::CursorSigningUnavailable),
+                .map_err(|_| StoreError::Read(crate::ReadErrorKind::CursorSigningUnavailable)),
         }
     }
 

@@ -72,7 +72,7 @@ impl<'connection> JsonReader<'connection> {
             self.position = self
                 .position
                 .checked_add(1)
-                .ok_or(StoreError::LimitExceeded)?;
+                .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
         }
         Ok(byte)
     }
@@ -102,7 +102,7 @@ impl<'connection> JsonReader<'connection> {
 
     fn seek(&mut self, offset: u64) -> Result<(), StoreError> {
         if offset > self.total {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         self.blob.seek(SeekFrom::Start(offset)).map_err(|source| {
             StoreError::caused(
@@ -122,7 +122,7 @@ impl<'connection> JsonReader<'connection> {
         max_bytes: usize,
     ) -> Result<String, StoreError> {
         if string_end < self.position || string_end > self.total || max_bytes == 0 {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         let mut text = String::with_capacity(max_bytes);
         while self.position < string_end && text.len() < max_bytes {
