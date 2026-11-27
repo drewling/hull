@@ -8,7 +8,7 @@ use std::{error::Error, fs};
 
 #[tokio::test]
 async fn internal_system_messages_remain_in_persisted_transcript_pages() {
-    use hull_core::{AttemptId, RunId, RunState, RunTarget, SeatId};
+    use hull_core::{AttemptId, RunId, RunState, RunTarget};
     use hull_store::NewRun;
 
     let root = tempfile::tempdir().unwrap();
