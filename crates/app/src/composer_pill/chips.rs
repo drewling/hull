@@ -396,21 +396,31 @@ impl Composer {
                 .flatten(),
             hold_release: voice(|dictation, _, cx| dictation.hold_button_release(cx)),
         };
-        render_voice_controls(&crate::voice_controls::VoiceControlProps {
-            id_prefix: &id("voice"),
-            state: self.voice_state(cx),
-            status: None,
-            disabled_reason: missing
-                .then(|| crate::voice_controls::MODEL_MISSING_TOOLTIP.to_owned()),
-            shortcut,
-            handlers: &handlers,
-            record_enabled: crate::voice_controls::voice_record_enabled(missing),
-            interactions_disabled: false,
-            focus_handles: Some(&self.focus),
-            action_focus: None,
-            stop_focus: None,
-            cx,
-            window: Some(window),
-        })
+        #[cfg(target_os = "macos")]
+        let ready_backplate = (!missing && super::control_glass::enabled(window)).then(|| {
+            super::control_glass::backplate(id("dictate-glass"), COMPOSER_ACTION_SIZE / 2.)
+                .into_any_element()
+        });
+        #[cfg(not(target_os = "macos"))]
+        let ready_backplate = None;
+        render_voice_controls(
+            &crate::voice_controls::VoiceControlProps {
+                id_prefix: &id("voice"),
+                state: self.voice_state(cx),
+                status: None,
+                disabled_reason: missing
+                    .then(|| crate::voice_controls::MODEL_MISSING_TOOLTIP.to_owned()),
+                shortcut,
+                handlers: &handlers,
+                record_enabled: crate::voice_controls::voice_record_enabled(missing),
+                interactions_disabled: false,
+                focus_handles: Some(&self.focus),
+                action_focus: None,
+                stop_focus: None,
+                cx,
+                window: Some(window),
+            },
+            ready_backplate,
+        )
     }
 }
