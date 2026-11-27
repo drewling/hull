@@ -345,19 +345,7 @@ impl Runtime {
         let project_root = match bound_project_root.as_ref() {
             Some(root) => root.path().to_path_buf(),
             None => match &registration.backend {
-                ToolBackend::Host(_)
-                    if matches!(
-                        call.name(),
-                        "project.read_file"
-                            | "project.write_file"
-                            | "project.edit"
-                            | "project.apply_patch"
-                    ) =>
-                {
-                    stored_root
-                        .clone()
-                        .ok_or(RuntimeError::ProjectRootChanged)?
-                }
+                ToolBackend::Host(_) => stored_root.ok_or(RuntimeError::ProjectRootChanged)?,
                 _ => return Err(RuntimeError::ProjectRootChanged),
             },
         };
