@@ -76,8 +76,9 @@ fn persist_declaration(
 ) -> Result<(), StoreError> {
     let revision = increment_work_revision(transaction, declaration.task)?;
     let declared_at = Timestamp::now();
+    let (evidence, index) = super::evidence_index::encode(&declaration.evidence)?;
     transaction.execute(
-        "UPDATE tasks SET cancellation_source_task_id=?2,cancellation_source_run_id=?3,cancellation_source_attempt=?4,cancellation_revision=?5,cancellation_reason=?6,cancellation_actor_json=?7,cancellation_declared_at=?8,cancellation_evidence_json=?9 WHERE id=?1",
+        "UPDATE tasks SET cancellation_source_task_id=?2,cancellation_source_run_id=?3,cancellation_source_attempt=?4,cancellation_revision=?5,cancellation_reason=?6,cancellation_actor_json=?7,cancellation_declared_at=?8,cancellation_evidence_json=?9,cancellation_evidence_index=?10 WHERE id=?1",
         params![
             declaration.task.to_string(),
             declaration.task.to_string(),
@@ -87,7 +88,8 @@ fn persist_declaration(
             declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),
-            serde_json::to_string(&declaration.evidence)?,
+            evidence,
+            index,
         ],
     )?;
     crate::work_activity::append_work_activity(

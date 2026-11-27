@@ -7,6 +7,31 @@ use hull_store::{
     PROJECT_COMPLETED_WORK_PAGE_SIZE, Store, StoreError, WorkEvidenceArtifactPageAuthorization,
 };
 
+fn replace_indexed_outcome_evidence(
+    connection: &rusqlite::Connection,
+    task: TaskId,
+    items: &[serde_json::Value],
+) {
+    let mut json = String::from("[");
+    let mut index = Vec::new();
+    for item in items {
+        if json.len() > 1 {
+            json.push(',');
+        }
+        let encoded = item.to_string();
+        index.extend(u32::try_from(json.len()).unwrap().to_le_bytes());
+        index.extend(u32::try_from(encoded.len()).unwrap().to_le_bytes());
+        json.push_str(&encoded);
+    }
+    json.push(']');
+    connection
+        .execute(
+            "UPDATE tasks SET outcome_evidence_json=?2,outcome_evidence_index=?3 WHERE id=?1",
+            rusqlite::params![task.to_string(), json, index],
+        )
+        .unwrap();
+}
+
 #[test]
 fn completed_results_prioritize_unaccepted_work_and_page_to_every_result() {
     let directory = tempfile::tempdir().unwrap();
@@ -288,12 +313,11 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     let connection = rusqlite::Connection::open(&database).unwrap();
     let mut many = vec![evidence[0].clone(); 9];
     many[8].path = ProjectRelativePath::new("outputs/ninth.json").unwrap();
-    connection
-        .execute(
-            "UPDATE tasks SET outcome_evidence_json=?2 WHERE id=?1",
-            rusqlite::params![task.to_string(), serde_json::to_string(&many).unwrap()],
-        )
-        .unwrap();
+    replace_indexed_outcome_evidence(
+        &connection,
+        task,
+        serde_json::json!(many).as_array().unwrap(),
+    );
     let ninth = WorkEvidenceArtifactSelection {
         evidence_index: 8,
         ..selection
@@ -314,13 +338,9 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         Err(StoreError::RevisionConflict)
     ));
     let malformed = serde_json::json!([evidence[0], {"unexpected": true}]);
-    connection
-        .execute(
-            "UPDATE tasks SET outcome_evidence_json=?2 WHERE id=?1",
-            rusqlite::params![task.to_string(), malformed.to_string()],
-        )
-        .unwrap();
+    replace_indexed_outcome_evidence(&connection, task, malformed.as_array().unwrap());
     let current = WorkEvidenceArtifactSelection {
+        evidence_index: 1,
         outcome_revision: selection.outcome_revision + 1,
         ..selection
     };
@@ -706,12 +726,11 @@ fn completed_result_and_task_title_are_explicitly_paged() {
         .collect();
     let oversized_evidence = serde_json::to_string(&large_evidence).unwrap();
     assert!(oversized_evidence.len() > 64 * 1024);
-    connection
-        .execute(
-            "UPDATE tasks SET outcome_evidence_json=?1 WHERE id=?2",
-            rusqlite::params![oversized_evidence, task.to_string()],
-        )
-        .unwrap();
+    replace_indexed_outcome_evidence(
+        &connection,
+        task,
+        serde_json::json!(large_evidence).as_array().unwrap(),
+    );
     drop(connection);
     assert_eq!(
         store.project_completed_work(project, 1, 0).unwrap().len(),
@@ -729,13 +748,19 @@ fn completed_result_and_task_title_are_explicitly_paged() {
     assert_eq!(second.evidence, large_evidence[8..]);
 
     let connection = rusqlite::Connection::open(&database).unwrap();
-    connection.execute(
-        "UPDATE tasks SET outcome_evidence_json=json_set(outcome_evidence_json,'$[8]',json('{}')) WHERE id=?1",
-        [task.to_string()],
-    ).unwrap();
+    let mut malformed = serde_json::json!(large_evidence)
+        .as_array()
+        .unwrap()
+        .clone();
+    malformed[8] = serde_json::json!({});
+    replace_indexed_outcome_evidence(&connection, task, &malformed);
     drop(connection);
-    let error = store
+    let first = store
         .get_work_outcome_page_for_user(&[project], project, task, None)
+        .unwrap()
+        .unwrap();
+    let error = store
+        .get_work_outcome_page_for_user(&[project], project, task, first.next_cursor)
         .unwrap_err();
     assert_eq!(
         error.to_string(),
