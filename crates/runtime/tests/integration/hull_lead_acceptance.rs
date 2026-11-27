@@ -1763,7 +1763,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
 #[tokio::test]
 async fn seat_display_escapes_stored_controls_without_changing_names() {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("store.sqlite");
+    let path = root.path().join("hull.sqlite");
     let project = ProjectId::new();
     let control = SeatId::new();
     let literal = SeatId::new();
@@ -1782,9 +1782,7 @@ async fn seat_display_escapes_stored_controls_without_changing_names() {
         store.create_seat(project, seat, name, "worker").unwrap();
     }
     drop(store);
-    let store = Store::open(&path).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
     let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
     let view = |seat| {
         snapshot
@@ -1808,7 +1806,12 @@ async fn seat_display_escapes_stored_controls_without_changing_names() {
     );
     assert_eq!(view(ordinary), "Builder");
     assert_eq!(view(unicode), long_name);
-    let roster = store.project_roster(project, 10).unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let roster = Store::open(&path)
+        .unwrap()
+        .project_roster(project, 10)
+        .unwrap();
     for (seat, name) in names {
         assert!(
             roster
@@ -1817,7 +1820,6 @@ async fn seat_display_escapes_stored_controls_without_changing_names() {
                 .any(|record| record.id == seat && record.name == name)
         );
     }
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 async fn rename_test_garden(
