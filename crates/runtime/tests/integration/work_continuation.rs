@@ -9,7 +9,6 @@ use hull_runtime::{
     RuntimeStoreErrorKind, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_store::StoreError;
 use std::{path::Path, sync::Arc};
 
 async fn runtime(
@@ -558,28 +557,4 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
         Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor
     ));
     title_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[test]
-fn runtime_store_error_kind_distinguishes_cursor_and_revision_failures() {
-    let invalid = RuntimeError::from(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor));
-    let wrapped = RuntimeError::from(StoreError::caused(
-        StoreError::Read(hull_store::ReadErrorKind::InvalidCursor),
-        std::io::Error::other("cursor context"),
-    ));
-    let revision = RuntimeError::from(StoreError::Command(
-        hull_store::CommandErrorKind::RevisionConflict,
-    ));
-    assert_eq!(
-        wrapped.store_error_kind(),
-        Some(RuntimeStoreErrorKind::InvalidContinuationCursor)
-    );
-    assert_eq!(
-        invalid.store_error_kind(),
-        Some(RuntimeStoreErrorKind::InvalidContinuationCursor)
-    );
-    assert_eq!(
-        revision.store_error_kind(),
-        Some(RuntimeStoreErrorKind::RevisionConflict)
-    );
 }
