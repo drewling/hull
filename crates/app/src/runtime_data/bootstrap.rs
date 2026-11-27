@@ -7,7 +7,6 @@ mod triage;
 pub(crate) use mcp_startup_snapshot::McpStartupSnapshotState;
 pub(crate) use model_routes::RuntimeModelData;
 mod portable_project;
-mod project_contexts;
 mod project_home;
 mod provider_connection;
 mod provider_route_management;
@@ -31,16 +30,16 @@ use hull_core::{
 };
 #[cfg(test)]
 use hull_runtime::MAX_ACTIVE_READS;
+use hull_runtime::ProjectRuntimeContexts;
 #[cfg(test)]
 use hull_runtime::ReadAdmission;
 use hull_runtime::{
     HostProviderRouteSettings, ProvisionalOutput, Runtime, RuntimeError,
     open_project_free_host_runtime,
 };
+pub(crate) use hull_runtime::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use hull_runtime::{ReadExecutionError, ReadGuard, ReadTracker};
 pub(crate) use portable_project::PortableProjectFolderOutcome;
-use project_contexts::ProjectRuntimeContexts;
-pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub use runtime_host::RuntimeHost;
 pub(crate) use runtime_host::{HostStartupError, HostStartupIssue};

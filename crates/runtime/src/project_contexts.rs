@@ -1,8 +1,5 @@
-use super::{HostProviderRouteSettings, Runtime};
+use crate::{HostProviderRouteSettings, OpenHostRuntimeError, RootHealth, Runtime, ShutdownMode};
 use hull_core::ProjectId;
-use hull_runtime::{RootHealth, ShutdownMode};
-#[cfg(test)]
-pub(super) mod test_support;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -11,14 +8,14 @@ use std::{
 use tokio::sync::{Notify, RwLock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ProjectRecoveryIssue {
+pub enum ProjectRecoveryIssue {
     MissingRoot,
     RootUnavailable,
     ContextUnavailable,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ProjectRootRecoveryOutcome {
+pub enum ProjectRootRecoveryOutcome {
     Recovered,
     StillMissing,
     StillUnavailable,
@@ -35,7 +32,7 @@ impl ProjectRecoveryIssue {
         }
     }
 
-    pub(crate) fn safe_message(self) -> &'static str {
+    pub fn safe_message(self) -> &'static str {
         match self {
             Self::MissingRoot => {
                 "The original project folder is missing. Restore it to resume work."
@@ -47,19 +44,19 @@ impl ProjectRecoveryIssue {
         }
     }
 
-    pub(crate) fn wake_admission_message(self) -> &'static str {
+    pub fn wake_admission_message(self) -> &'static str {
         "This project is unavailable. Scheduled work is on hold."
     }
 }
 
 #[derive(Clone)]
-pub(super) struct ProjectRuntimeContext {
+pub struct ProjectRuntimeContext {
     pub project: ProjectId,
     pub route_settings: HostProviderRouteSettings,
 }
 
-/// Runtime/tool contexts opened by this App host, keyed to their project identity.
-pub(super) struct ProjectRuntimeContexts {
+/// Project contexts opened by one local host, keyed to their project identity.
+pub struct ProjectRuntimeContexts {
     data_dir: Option<PathBuf>,
     route_settings: HostProviderRouteSettings,
     root_runtime: Runtime,
@@ -76,7 +73,7 @@ impl ProjectRuntimeContexts {
     const PROJECT_DISCOVERY_PAGE_SIZE: usize = 100;
 
     pub fn new(
-        data_dir: PathBuf,
+        data_dir: Option<PathBuf>,
         startup_project: Option<ProjectId>,
         runtime: Runtime,
         route_settings: HostProviderRouteSettings,
@@ -92,7 +89,7 @@ impl ProjectRuntimeContexts {
             );
         }
         Self {
-            data_dir: Some(data_dir),
+            data_dir,
             route_settings,
             root_runtime: runtime,
             contexts: RwLock::new(contexts),
@@ -108,6 +105,10 @@ impl ProjectRuntimeContexts {
         self.data_dir.as_deref()
     }
 
+    /// Opens a project for host operations and records any recovery pause.
+    ///
+    /// # Errors
+    /// Returns a user-safe reason when the project cannot be opened.
     pub async fn ensure(&self, project: ProjectId) -> Result<(), String> {
         match self.open_context(project).await {
             Ok(()) => Ok(()),
@@ -140,7 +141,7 @@ impl ProjectRuntimeContexts {
             .await
         {
             Ok(true) => self.cache_registered_context(project).await,
-            Ok(false) | Err(hull_runtime::OpenHostRuntimeError::ProjectRoot(_)) => {
+            Ok(false) | Err(OpenHostRuntimeError::ProjectRoot(_)) => {
                 Err(ProjectRecoveryIssue::RootUnavailable)
             }
             Err(_) => Err(ProjectRecoveryIssue::ContextUnavailable),
@@ -217,7 +218,7 @@ impl ProjectRuntimeContexts {
                     .await;
                 return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
             }
-            Err(hull_runtime::OpenHostRuntimeError::ProjectRoot(_)) => {
+            Err(OpenHostRuntimeError::ProjectRoot(_)) => {
                 self.record_reconciliation(project, Some(ProjectRecoveryIssue::RootUnavailable))
                     .await;
                 return ProjectRootRecoveryOutcome::StillUnavailable;
@@ -241,7 +242,7 @@ impl ProjectRuntimeContexts {
         self.contexts.read().await.values().cloned().collect()
     }
 
-    pub(super) async fn record_reconciliation(
+    pub async fn record_reconciliation(
         &self,
         project: ProjectId,
         issue: Option<ProjectRecoveryIssue>,
@@ -267,8 +268,8 @@ impl ProjectRuntimeContexts {
         let page = match self.root_runtime.wake_discovery_page(offset).await {
             Ok(page) => page,
             Err(error) => {
-                hull_runtime::wake_diagnostics::report_runtime_error(
-                    hull_runtime::wake_diagnostics::Severity::Warning,
+                crate::wake_diagnostics::report_runtime_error(
+                    crate::wake_diagnostics::Severity::Warning,
                     None,
                     "project_wake_discovery_page",
                     &error,
@@ -338,7 +339,18 @@ impl ProjectRuntimeContexts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hull_runtime::open_project_free_host_runtime;
+    use crate::{ShellEnvironment, open_project_free_host_runtime};
+
+    fn scratch_shell_environment(data_dir: &std::path::Path) -> ShellEnvironment {
+        ShellEnvironment {
+            values: vec![
+                ("HOME".into(), data_dir.as_os_str().to_owned()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("SHELL".into(), "/bin/sh".into()),
+            ],
+            user_root: Some(data_dir.to_path_buf()),
+        }
+    }
 
     #[test]
     fn context_unavailable_uses_plain_project_language() {
@@ -364,7 +376,7 @@ mod tests {
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&project_root).unwrap();
         let project = ProjectId::new();
-        let environment = super::super::test_support::test_shell_environment(&data_dir).await;
+        let environment = scratch_shell_environment(&data_dir);
         let runtime = open_project_free_host_runtime(&data_dir, environment)
             .await
             .unwrap()
@@ -376,7 +388,7 @@ mod tests {
         let moved_root = temp.path().join("moved-project");
         std::fs::rename(&project_root, &moved_root).unwrap();
         let contexts = ProjectRuntimeContexts::new(
-            data_dir,
+            Some(data_dir),
             None,
             runtime,
             HostProviderRouteSettings::default(),
@@ -407,7 +419,7 @@ mod tests {
         std::fs::create_dir_all(&data_dir).unwrap();
         std::fs::create_dir_all(&root).unwrap();
         let startup_project = ProjectId::new();
-        let environment = super::super::test_support::test_shell_environment(&data_dir).await;
+        let environment = scratch_shell_environment(&data_dir);
         let runtime = open_project_free_host_runtime(&data_dir, environment)
             .await
             .unwrap()
@@ -425,7 +437,8 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let contexts = test_support::without_data_dir(
+        let contexts = ProjectRuntimeContexts::new(
+            None,
             Some(startup_project),
             runtime.clone(),
             HostProviderRouteSettings::default(),
