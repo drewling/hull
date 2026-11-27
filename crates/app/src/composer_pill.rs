@@ -1,7 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{
@@ -242,8 +239,6 @@ pub(crate) struct Composer {
     /// Dictates into `editor`. `None` where the composer has no mic, such as Hull chat.
     dictation: Option<Entity<Dictation>>,
     pub(crate) focus: ComposerPillFocusHandles,
-    recovery_menu_open: bool,
-    recovery_menu: Rc<RefCell<Option<Entity<gpui_component::menu::PopupMenu>>>>,
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -332,8 +327,6 @@ impl Composer {
             editor,
             dictation,
             focus,
-            recovery_menu_open: false,
-            recovery_menu: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -470,9 +463,6 @@ impl Render for Composer {
             .status
             .error_action
             .and_then(|_| self.error_view(cx).map(IntoElement::into_any_element));
-        let recovery_notice = (!status.initial_history_pending)
-            .then(|| self.recovery_notice_element(cx))
-            .flatten();
         let pill = self
             .surface(
                 editor_height,
@@ -487,9 +477,7 @@ impl Render for Composer {
         let open_folder = (!status.initial_history_pending)
             .then(|| self.open_folder_element(cx))
             .flatten();
-        let composer = self
-            .container(recovery_notice, open_folder, pill)
-            .children(turn_failure);
+        let composer = self.container(open_folder, pill).children(turn_failure);
         self.attach_focus_handlers(composer, focus_order, cx)
     }
 }

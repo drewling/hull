@@ -302,7 +302,6 @@ impl Composer {
 
     pub(super) fn container(
         &self,
-        recovery_notice: Option<AnyElement>,
         open_folder: Option<AnyElement>,
         pill: impl IntoElement,
     ) -> gpui::Stateful<gpui::Div> {
@@ -314,7 +313,6 @@ impl Composer {
             .flex()
             .flex_col()
             .gap(px(spacing::XS))
-            .when_some(recovery_notice, gpui::ParentElement::child)
             .child(pill)
             .when_some(open_folder, gpui::ParentElement::child)
     }

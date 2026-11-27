@@ -83,7 +83,9 @@ impl AppShell {
                     }
                 })
                 .detach();
-                self.seat_view = Some(view.clone());
+                if let Some(previous) = self.seat_view.replace(view.clone()) {
+                    previous.update(cx, |view, cx| view.set_active(false, cx));
+                }
                 view
             }
         };
