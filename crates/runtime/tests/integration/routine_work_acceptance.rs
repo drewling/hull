@@ -10,7 +10,6 @@ use hull_runtime::{
     HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
-use hull_store::Store;
 use std::{fs, path::PathBuf, sync::Arc, time::Duration};
 use tempfile::TempDir;
 use tokio::sync::Notify;
@@ -38,8 +37,8 @@ struct ContextReadyWakeFixture {
     provider: Arc<ScriptedProvider>,
 }
 
-fn context_ready_runtime_fixture() -> Result<ContextReadyRuntimeFixture, Box<dyn std::error::Error>>
-{
+async fn context_ready_runtime_fixture()
+-> Result<ContextReadyRuntimeFixture, Box<dyn std::error::Error>> {
     let directory = TempDir::new()?;
     let data_dir = directory.path().join("data");
     let project_root = directory.path().join("project");
@@ -53,9 +52,8 @@ fn context_ready_runtime_fixture() -> Result<ContextReadyRuntimeFixture, Box<dyn
         ScriptedProvider::new(vec![text_turn("Routine resumed")])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = Runtime::new(
-        Store::open(data_dir.join("hull.sqlite3"))?,
-        data_dir.join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        &data_dir,
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -68,7 +66,8 @@ fn context_ready_runtime_fixture() -> Result<ContextReadyRuntimeFixture, Box<dyn
             name: "Routine context test provider".into(),
             adapter: provider.clone(),
         }],
-    )?;
+    )
+    .await?;
     runtime.set_initial_host_provider_route_settings(HostProviderRouteSettings {
         default_route: Some(route),
         ..HostProviderRouteSettings::default()
@@ -86,7 +85,7 @@ fn context_ready_runtime_fixture() -> Result<ContextReadyRuntimeFixture, Box<dyn
 
 async fn context_ready_wake_fixture() -> Result<ContextReadyWakeFixture, Box<dyn std::error::Error>>
 {
-    let runtime_fixture = context_ready_runtime_fixture()?;
+    let runtime_fixture = context_ready_runtime_fixture().await?;
     let project = ProjectId::new();
     let seat = SeatId::new();
     runtime_fixture
@@ -153,22 +152,15 @@ async fn assert_wake_stays_pending(
 async fn routine_task_identity_and_wake_remain_admitted_through_runtime_reopen()
 -> Result<(), Box<dyn std::error::Error>> {
     let directory = TempDir::new()?;
-    let database = directory.path().join("hull.sqlite3");
-    let artifact_root = directory.path().join("artifacts");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let runtime = Runtime::new(
-        Store::open(&database)?,
-        artifact_root.clone(),
-        vec![],
-        vec![],
-    )?;
+    let runtime = Runtime::open_local(directory.path()).await?;
     create_project_and_seat(&runtime, &directory, project, seat).await?;
     let (task, wake) = admit_routine_task(&runtime, project, seat, "Release plan reviewed").await?;
     runtime.shutdown(ShutdownMode::Drain).await?;
     drop(runtime);
 
-    let reopened = Runtime::new(Store::open(&database)?, artifact_root, vec![], vec![])?;
+    let reopened = Runtime::open_local(directory.path()).await?;
     assert_reopened_task(&reopened, project, seat, task, wake).await?;
     reopened.shutdown(ShutdownMode::Drain).await?;
     Ok(())
@@ -180,12 +172,7 @@ async fn run_now_preserves_long_outcome_and_admits_a_bounded_title()
     let directory = TempDir::new()?;
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite3"))?,
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )?;
+    let runtime = Runtime::open_local(directory.path()).await?;
     create_project_and_seat(&runtime, &directory, project, seat).await?;
     let outcome = format!("\n{}\nAdditional detail", "x".repeat(300));
     let (task, wake) = admit_routine_task(&runtime, project, seat, &outcome).await?;
@@ -269,12 +256,7 @@ async fn one_off_catch_up_includes_exactly_24_hours_but_skips_older_work()
     let directory = TempDir::new()?;
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite3"))?,
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )?;
+    let runtime = Runtime::open_local(directory.path()).await?;
     create_project_and_seat(&runtime, &directory, project, seat).await?;
     let now = Timestamp::from_utc("2024-05-02T12:00:00Z".parse()?).unwrap();
     let exact = Timestamp::from_utc("2024-05-01T12:00:00Z".parse()?).unwrap();

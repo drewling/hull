@@ -4,7 +4,6 @@ use hull_core::{
     RoutineRevision, Scope, SeatId, SkipReason, Timestamp, ValidatedZone,
 };
 use hull_runtime::{Runtime, ShutdownMode};
-use hull_store::Store;
 use tempfile::TempDir;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -19,12 +18,7 @@ struct Fixture {
 impl Fixture {
     async fn new() -> TestResult<Self> {
         let directory = TempDir::new()?;
-        let runtime = Runtime::new(
-            Store::open(directory.path().join("hull.sqlite3"))?,
-            directory.path().join("artifacts"),
-            vec![],
-            vec![],
-        )?;
+        let runtime = Runtime::open_local(directory.path()).await?;
         let project = ProjectId::new();
         let seat = SeatId::new();
         runtime

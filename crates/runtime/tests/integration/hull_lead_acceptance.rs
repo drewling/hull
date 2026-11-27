@@ -33,7 +33,7 @@ fn route(id: &str) -> (Route, ProviderId) {
 #[tokio::test]
 async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("store.sqlite");
+    let path = root.path().join("hull.sqlite");
     let store = Store::open(&path).unwrap();
     let previous = store.hull_seat_id();
     drop(store);
@@ -46,13 +46,7 @@ async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
         )
         .unwrap();
     drop(connection);
-    let runtime = Runtime::new(
-        Store::open(&path).unwrap(),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
     assert_eq!(runtime.hull_seat_id(), alternate);
     let result = runtime
         .send_to_seat_with_cancellation(
@@ -97,9 +91,8 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
         text_turn("second done"),
     ]));
     let (route, provider_id) = route("history-order");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -107,6 +100,7 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     for text in ["First request", "Second request"] {
         runtime
@@ -187,8 +181,8 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
 async fn list_projects_tool_returns_active_projects_for_empty_single_and_multiple_cases() {
     for active_count in [0, 1, 3] {
         let root = tempfile::tempdir().unwrap();
-        let (store, leads) = seed_project_list(root.path(), active_count);
-        let runtime = project_list_runtime(root.path(), store);
+        let leads = seed_project_list(root.path(), active_count);
+        let runtime = project_list_runtime(root.path()).await;
         let run = RunId::new();
         run_list_projects_tool(&runtime, run).await;
         let output = list_projects_output(&runtime, run).await;
@@ -212,8 +206,8 @@ async fn list_projects_tool_returns_active_projects_for_empty_single_and_multipl
     }
 }
 
-fn seed_project_list(root: &std::path::Path, active_count: usize) -> (Store, Vec<(usize, SeatId)>) {
-    let store = Store::open(root.join("store.sqlite")).unwrap();
+fn seed_project_list(root: &std::path::Path, active_count: usize) -> Vec<(usize, SeatId)> {
+    let store = Store::open(root.join("hull.sqlite")).unwrap();
     let mut leads = Vec::new();
     for index in 0..active_count {
         let name = format!("Project {index}");
@@ -232,18 +226,17 @@ fn seed_project_list(root: &std::path::Path, active_count: usize) -> (Store, Vec
         .create_project(archived, "Archived", &root.join("archived"))
         .unwrap();
     store.set_project_archived(archived, true).unwrap();
-    (store, leads)
+    leads
 }
 
-fn project_list_runtime(root: &std::path::Path, store: Store) -> Runtime {
+async fn project_list_runtime(root: &std::path::Path) -> Runtime {
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("list", "list_projects", serde_json::json!({})),
         text_turn("done"),
     ]));
     let (route, provider_id) = route("project-list-batched");
-    Runtime::new(
-        store,
-        root.join("artifacts"),
+    Runtime::open_with_providers(
+        root,
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -251,6 +244,7 @@ fn project_list_runtime(root: &std::path::Path, store: Store) -> Runtime {
             adapter: provider,
         }],
     )
+    .await
     .unwrap()
 }
 
@@ -333,15 +327,14 @@ struct HostQuestionFixture {
     snapshot: DecisionSnapshot,
 }
 
-fn host_question_runtime(
+async fn host_question_runtime(
     root: &std::path::Path,
     provider: Arc<ScriptedProvider>,
     id: &str,
 ) -> Runtime {
     let (route, provider_id) = route(id);
-    Runtime::new(
-        Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
+    Runtime::open_with_providers(
+        root,
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -349,6 +342,7 @@ fn host_question_runtime(
             adapter: provider,
         }],
     )
+    .await
     .unwrap()
 }
 
@@ -360,7 +354,7 @@ async fn hull_prompt_is_sent_but_not_saved_across_restart() {
         text_turn("Second answer"),
     ]));
     for (index, text) in ["First question", "Continue"].iter().enumerate() {
-        let runtime = host_question_runtime(root.path(), provider.clone(), "prompt-test");
+        let runtime = host_question_runtime(root.path(), provider.clone(), "prompt-test").await;
         let run = RunId::new();
         runtime
             .send_to_seat_with_cancellation(
@@ -451,7 +445,7 @@ fn host_question_provider() -> Arc<ScriptedProvider> {
 async fn host_question_fixture() -> HostQuestionFixture {
     let root = tempfile::tempdir().unwrap();
     let provider = host_question_provider();
-    let runtime = host_question_runtime(root.path(), provider.clone(), "host-question");
+    let runtime = host_question_runtime(root.path(), provider.clone(), "host-question").await;
     let interval = AwayIntervalId::new();
     set_host_presence(&runtime, interval, PresenceMode::Away).await;
     let changes = runtime.subscribe_changes();
@@ -732,7 +726,7 @@ async fn project_free_question_rejects_project_file_references() {
         ),
         text_turn("The reference was rejected"),
     ]));
-    let runtime = host_question_runtime(root.path(), provider, "host-invalid-reference");
+    let runtime = host_question_runtime(root.path(), provider, "host-invalid-reference").await;
     let run = RunId::new();
     runtime
         .send_to_seat_with_cancellation(
@@ -3234,9 +3228,8 @@ async fn hull_lead_reads_global_instructions_on_each_turn() {
         text_turn("two"),
     ]));
     let (route, provider_id) = route("host");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("hull.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -3244,6 +3237,7 @@ async fn hull_lead_reads_global_instructions_on_each_turn() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -3586,9 +3580,8 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
             .with_gate(started.clone(), release),
     );
     let (route, provider_id) = route("host");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("hull.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -3596,6 +3589,7 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     let input = |run| DeliverSeatMessageInput {
         seat: runtime.hull_seat_id(),

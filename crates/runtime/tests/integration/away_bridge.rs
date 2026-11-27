@@ -1,18 +1,11 @@
 use hull_core::{Actor, AwayIntervalId, DecisionId, PresenceMode, ProjectId, SeatId};
 use hull_runtime::{DecisionReadContext, Runtime, SetPresenceInput, ShutdownMode};
-use hull_store::Store;
 use tempfile::TempDir;
 
 #[tokio::test]
 async fn runtime_presence_and_briefing_preserve_the_returned_interval() {
     let directory = TempDir::new().unwrap();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite3")).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let project = ProjectId::new();
     runtime
         .create_project(project, "Briefing fixture".into(), std::env::temp_dir())
@@ -59,13 +52,7 @@ async fn runtime_presence_and_briefing_preserve_the_returned_interval() {
 #[tokio::test]
 async fn get_decision_returns_none_for_missing_or_unauthorized_items() {
     let directory = TempDir::new().unwrap();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite3")).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let project = ProjectId::new();
     runtime
         .create_project(
