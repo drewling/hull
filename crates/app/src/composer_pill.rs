@@ -19,6 +19,7 @@ pub(crate) const COMPOSER_ACTION_SIZE: f32 = 28.0;
 mod chips;
 #[cfg(target_os = "macos")]
 pub(crate) mod control_glass;
+mod effort;
 mod focus;
 mod model_chip;
 mod model_menu;
@@ -166,6 +167,7 @@ pub(crate) enum ComposerEvent {
     ModelMenuOpen(bool),
     ModelChanged(ModelChoiceTarget),
     ProjectScopeChanged(Option<hull_core::ProjectId>),
+    EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
     RecoveryAction(usize),
 }
 
@@ -234,6 +236,8 @@ pub(crate) struct ComposerStatus {
     pub sending: bool,
     pub context_usage: Option<hull_runtime::ContextUsageState>,
     pub project_scope: Option<ProjectScopeChooser>,
+    pub effort: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,
+    pub effort_saving: bool,
 }
 
 #[derive(Clone)]

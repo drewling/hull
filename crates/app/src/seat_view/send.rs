@@ -16,6 +16,11 @@ pub(super) enum SendBlocker<'a> {
 
 impl SeatView {
     pub(super) fn send_blocker<'a>(&'a self, cx: &Context<Self>) -> Option<SendBlocker<'a>> {
+        if self.effort_task.is_some() {
+            return Some(SendBlocker::Silent(
+                "Wait for reasoning effort to finish saving",
+            ));
+        }
         if self.host_mcp_project.is_some_and(|project| {
             !self
                 .host_project_choices
