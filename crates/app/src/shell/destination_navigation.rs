@@ -1,4 +1,7 @@
-use gpui::{AppContext, Context, Window};
+use gpui::{AppContext, Context, Styled as _, Window};
+use gpui_component::WindowExt as _;
+
+use crate::theme::ActiveHullTheme as _;
 use hull_core::{ProjectId, Scope};
 
 use crate::routines_view::RoutinesView;
@@ -56,11 +59,6 @@ impl AppShell {
         }
         if self.destination != destination {
             self.pending_inbox_seat = None;
-            if let Some((notice, _task)) = self.lead_notice_task.take()
-                && self.new_work_notice.as_deref() == Some(notice.as_str())
-            {
-                self.new_work_notice = None;
-            }
             self.pending_lead_chat = None;
             self.pending_lead_command = None;
             self.no_project_open_folder_focus_pending = self.snapshot.project_name.is_none()
@@ -142,25 +140,15 @@ impl AppShell {
         cx.notify();
     }
 
-    pub(super) fn show_lead_notice(&mut self, message: &str, cx: &mut Context<Self>) {
-        let notice = message.to_owned();
-        self.new_work_notice = Some(notice.clone());
-        let expected = notice.clone();
-        let task = cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(5))
-                .await;
-            this.update(cx, |shell, cx| {
-                if shell.new_work_notice.as_deref() == Some(expected.as_str()) {
-                    shell.new_work_notice = None;
-                    cx.notify();
-                }
-                shell.lead_notice_task = None;
-            })
-            .ok();
-        });
-        self.lead_notice_task = Some((notice, task));
-        cx.notify();
+    pub(super) fn show_seat_notice(message: &'static str, window: &mut Window, cx: &mut gpui::App) {
+        struct SeatNotice;
+        window.push_notification(
+            crate::theme::toast(false)
+                .id::<SeatNotice>()
+                .message(message)
+                .bg(cx.hull_theme().bg),
+            cx,
+        );
     }
 
     pub(super) fn open_lead_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -188,7 +176,7 @@ impl AppShell {
             return;
         }
         self.pending_lead_chat = None;
-        let Some(index) = self.project_lead_index(project, cx) else {
+        let Some(index) = self.project_lead_index(project, window, cx) else {
             self.pending_lead_command = None;
             return;
         };
@@ -208,7 +196,12 @@ impl AppShell {
         cx.notify();
     }
 
-    fn project_lead_index(&mut self, project: ProjectId, cx: &mut Context<Self>) -> Option<usize> {
+    fn project_lead_index(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
         let designation = self
             .project_home
             .as_ref()
@@ -220,8 +213,9 @@ impl AppShell {
         let lead = match designation.map(|designation| designation.state) {
             Some(hull_core::ProjectLeadState::Uninitialized) => {
                 self.request_project_load(cx);
-                self.show_lead_notice(
+                Self::show_seat_notice(
                     "The project lead is starting. Try again after the project loads.",
+                    window,
                     cx,
                 );
                 return None;
@@ -237,8 +231,9 @@ impl AppShell {
                 .iter()
                 .position(|seat| seat.project == project && seat.seat == lead)
         }) else {
-            self.show_lead_notice(
+            Self::show_seat_notice(
                 "The project lead could not be confirmed. Try again after the project loads.",
+                window,
                 cx,
             );
             return None;
@@ -452,7 +447,7 @@ impl AppShell {
         {
             self.open_hull_conversation(window, cx);
         } else {
-            self.show_lead_notice("The requesting seat is unavailable.", cx);
+            Self::show_seat_notice("The requesting seat is unavailable.", window, cx);
         }
     }
 

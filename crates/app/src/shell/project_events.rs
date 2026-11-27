@@ -179,7 +179,11 @@ impl AppShell {
             )
         }) {
             self.pending_lead_command = None;
-            self.show_lead_notice("The project lead could not be loaded. Try again.", cx);
+            Self::show_seat_notice(
+                "The project lead could not be loaded. Try again.",
+                window,
+                cx,
+            );
         } else {
             self.open_lead_chat(window, cx);
         }
