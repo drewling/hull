@@ -90,7 +90,9 @@ impl Store {
     ) -> Result<ProjectTeamDefinitionSyncOutcome, StoreError> {
         let name = validate_definition(root, definition)?;
         let root = super::project_paths::canonical_project_root(root)?;
-        let root_text = root.to_str().ok_or(StoreError::InvalidProjectRoot)?;
+        let root_text = root.to_str().ok_or(StoreError::InvalidProjectInput(
+            crate::ProjectInputKind::Root,
+        ))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -119,14 +121,18 @@ fn validate_definition(
     definition: &ProjectTeamDefinition,
 ) -> Result<String, StoreError> {
     if !root.is_absolute() || root.to_str().is_none() {
-        return Err(StoreError::InvalidProjectRoot);
+        return Err(StoreError::InvalidProjectInput(
+            crate::ProjectInputKind::Root,
+        ));
     }
     let name = normalize_project_name(&definition.name)?;
     let mut seat_ids = HashSet::new();
     for seat in &definition.seats {
         if !seat_ids.insert(seat.id) || !valid_team_text(&seat.name) || !valid_team_text(&seat.role)
         {
-            return Err(StoreError::InvalidProjectDefinition);
+            return Err(StoreError::InvalidProjectInput(
+                crate::ProjectInputKind::Definition,
+            ));
         }
         super::project_work::roster::validate_seat_identity(&seat.icon, &seat.role_prompt)?;
         if let Some(route) = &seat.model {
@@ -141,7 +147,9 @@ fn validate_definition(
             || !pod_names.insert(pod.name.as_str())
             || !valid_team_text(&pod.name)
         {
-            return Err(StoreError::InvalidProjectDefinition);
+            return Err(StoreError::InvalidProjectInput(
+                crate::ProjectInputKind::Definition,
+            ));
         }
     }
     if definition
@@ -152,17 +160,23 @@ fn validate_definition(
             .project_lead_seat_id
             .is_some_and(|lead| !seat_ids.contains(&lead))
     {
-        return Err(StoreError::InvalidProjectDefinition);
+        return Err(StoreError::InvalidProjectInput(
+            crate::ProjectInputKind::Definition,
+        ));
     }
     let mut mission_ids = HashSet::new();
     let mut slice_ids = HashSet::new();
     for mission in &definition.missions {
         if !mission_ids.insert(mission.id) || !valid_team_text(&mission.name) {
-            return Err(StoreError::InvalidProjectDefinition);
+            return Err(StoreError::InvalidProjectInput(
+                crate::ProjectInputKind::Definition,
+            ));
         }
         for slice in &mission.slices {
             if !slice_ids.insert(slice.id) || !valid_team_text(&slice.name) {
-                return Err(StoreError::InvalidProjectDefinition);
+                return Err(StoreError::InvalidProjectInput(
+                    crate::ProjectInputKind::Definition,
+                ));
             }
         }
     }
