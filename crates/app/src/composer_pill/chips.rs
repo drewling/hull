@@ -267,7 +267,7 @@ impl Composer {
         let (config, status) = (&self.config, &self.status);
         let id = format!("{}.send", config.id_prefix);
         let (send_fill, send_text) = if presentation.send_disabled {
-            (theme.disabled_surface, theme.text_faint)
+            (theme.disabled_surface, theme.disabled_text)
         } else if status.stop_active || status.sending {
             (theme.text, theme.on_accent)
         } else {
@@ -299,7 +299,11 @@ impl Composer {
             } else if status.sending {
                 hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, send_text, send_text, cx)
             } else {
-                Icon::new(IconName::ArrowUp).into_any_element()
+                Icon::new(IconName::ArrowUp)
+                    .when(presentation.send_disabled, |icon| {
+                        icon.text_color(theme.text_faint)
+                    })
+                    .into_any_element()
             })
             .size(px(COMPOSER_ACTION_SIZE))
             .rounded_full()
