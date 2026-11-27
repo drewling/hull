@@ -2,7 +2,7 @@ use crate::{Store, StoreError};
 use hull_core::{
     Actor, MissionId, ProjectId, ProjectMission, ProjectMissionSnapshot, ProjectSlice, SliceId,
 };
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{TransactionBehavior, params};
 use std::collections::HashMap;
 
 impl Store {
@@ -23,16 +23,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let project_exists: Option<i64> = transaction
-                .query_row(
-                    "SELECT 1 FROM projects WHERE id=?1",
-                    [project.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if project_exists.is_none() {
-                return Err(StoreError::ProjectNotFound);
-            }
+            crate::validate_project_exists(&transaction, project)?;
 
             let mut missions = load_missions(&transaction, project)?;
             let counts = load_needs_you_counts(&transaction, project)?;
