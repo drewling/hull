@@ -389,7 +389,7 @@ fn seat_creation_requires_a_live_project_member_run() {
     ));
     assert!(matches!(
         store.seat_role_prompt(Some(project), new_seat),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     let mut wrong_target = work.clone();
     wrong_target.work.owner = worker;
@@ -401,33 +401,41 @@ fn seat_creation_requires_a_live_project_member_run() {
     ));
     assert!(matches!(
         store.seat_role_prompt(Some(project), new_seat),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     let mut invalid = input.clone();
     invalid.icon = Some("unapproved".into());
     assert!(matches!(
         store.create_seat_for_run(invalid, None, &work),
-        Err(StoreError::InvalidSeatInput(crate::SeatInputKind::Identity))
+        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+            crate::SeatInputKind::Identity
+        )))
     ));
     let mut invalid = input.clone();
     invalid.role_prompt = Some("  ".into());
     assert!(matches!(
         store.create_seat_for_run(invalid, None, &work),
-        Err(StoreError::InvalidSeatInput(crate::SeatInputKind::Identity))
+        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+            crate::SeatInputKind::Identity
+        )))
     ));
     let mut invalid = input.clone();
     invalid.role_prompt = Some("x".repeat(hull_core::MAX_SEAT_ROLE_PROMPT_BYTES + 1));
     assert!(matches!(
         store.create_seat_for_run(invalid, None, &work),
-        Err(StoreError::InvalidSeatInput(crate::SeatInputKind::Identity))
+        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+            crate::SeatInputKind::Identity
+        )))
     ));
     assert!(matches!(
         store.create_seat_for_run(input.clone(), Some(PodId::new()), &work),
-        Err(StoreError::Pod(crate::PodErrorKind::NotFound))
+        Err(StoreError::Team(crate::TeamErrorKind::Pod(
+            crate::PodErrorKind::NotFound
+        )))
     ));
     assert!(matches!(
         store.seat_role_prompt(Some(project), new_seat),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     let existing_task = hull_core::TaskId::new();
     store
@@ -441,7 +449,7 @@ fn seat_creation_requires_a_live_project_member_run() {
     ));
     assert!(matches!(
         store.seat_role_prompt(Some(project), new_seat),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     let pod = create_test_pod(&store, project, worker, "Review");
     store.create_seat_for_run(input, Some(pod), &work).unwrap();
@@ -604,7 +612,7 @@ fn slice_creation_checks_run_owner_and_persists() {
     let stale = lead_slice_input(project, mission, "Stale run slice");
     assert!(matches!(
         store.create_slice_for_run_owner(stale, RunId::new(), lead),
-        Err(StoreError::RunNotFound)
+        Err(StoreError::Run(crate::RunErrorKind::NotFound))
     ));
     let input = lead_slice_input(project, mission, "Lead slice");
     store

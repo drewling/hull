@@ -118,8 +118,8 @@ fn store_error(store_error: &RuntimeError) -> ToolOutcome {
         RuntimeError::Store(RuntimeStoreFailure(
             StoreError::WrongOwner
             | StoreError::ProjectNotFound
-            | StoreError::RunNotFound
-            | StoreError::InvalidTransition,
+            | StoreError::Run(hull_store::RunErrorKind::NotFound)
+            | StoreError::Run(hull_store::RunErrorKind::InvalidTransition),
         )) => error(
             "working_directory_not_authorized",
             "not authorized to update this working directory",

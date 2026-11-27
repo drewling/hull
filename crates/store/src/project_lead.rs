@@ -61,7 +61,7 @@ impl Store {
             let Some(current_lead) = current.seat.filter(|_| {
                 current.state == ProjectLeadState::Designated
             }) else {
-                return Err(StoreError::ProjectLead(crate::ProjectLeadErrorKind::Unavailable));
+                return Err(StoreError::Team(crate::TeamErrorKind::ProjectLead(crate::ProjectLeadErrorKind::Unavailable)));
             };
             if current_lead != expected_current {
                 return Err(StoreError::RevisionConflict);
@@ -112,7 +112,7 @@ fn provision_lead(
         let model = initial_model
             .map(|route| {
                 hull_core::SeatModelRoute::new(&route.route_id)
-                    .map_err(|_| StoreError::InvalidSeatInput(crate::SeatInputKind::ModelRoute))
+                    .map_err(|_| StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(crate::SeatInputKind::ModelRoute)))
                     .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
             })
             .transpose()?;
@@ -156,8 +156,9 @@ fn read_designation(
     let Some((state, seat_text)) = row else {
         return Err(StoreError::ProjectNotFound);
     };
-    const INVALID_DESIGNATION: StoreError =
-        StoreError::ProjectLead(crate::ProjectLeadErrorKind::InvalidDesignation);
+    const INVALID_DESIGNATION: StoreError = StoreError::Team(crate::TeamErrorKind::ProjectLead(
+        crate::ProjectLeadErrorKind::InvalidDesignation,
+    ));
     let state = match state.as_str() {
         "uninitialized" => ProjectLeadState::Uninitialized,
         "designated" => ProjectLeadState::Designated,
@@ -194,6 +195,6 @@ fn validate_member(
     if member_project.as_deref() == Some(project.to_string().as_str()) {
         Ok(())
     } else {
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     }
 }

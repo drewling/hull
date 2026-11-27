@@ -259,7 +259,7 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
         fixture
             .store
             .create_routine_for_seat(missing_target, run, seat),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     let other_routine = other_input.definition.id;
     fixture

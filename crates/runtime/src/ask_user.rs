@@ -428,12 +428,12 @@ fn build_decision_request(
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {
-    use StoreError::{CommandPayloadConflict, Decision, InvalidTransition, WrongOwner};
+    use StoreError::{CommandPayloadConflict, Decision, Run, WrongOwner};
     use hull_store::DecisionErrorKind::{
         AlreadyExists, InvalidPayload, InvalidState, NotAuthorized,
     };
     let (code, message) = if error.is_kind(&WrongOwner)
-        || error.is_kind(&InvalidTransition)
+        || error.is_kind(&Run(hull_store::RunErrorKind::InvalidTransition))
         || error.is_kind(&Decision(NotAuthorized))
     {
         (

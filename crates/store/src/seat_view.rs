@@ -61,7 +61,7 @@ pub(super) fn validate_project_seat(
         |row| row.get(0),
     )?;
     if !seat_exists {
-        return Err(StoreError::SeatNotFound);
+        return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
     }
     Ok(())
 }
@@ -82,7 +82,7 @@ pub(super) fn validate_seat_scope(
             if exists {
                 Ok(())
             } else {
-                Err(StoreError::SeatNotFound)
+                Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
             }
         }
     }
@@ -236,7 +236,11 @@ fn create_native_assistant(
     let model = initial_model
         .map(|route| {
             hull_core::SeatModelRoute::new(route.route_id)
-                .map_err(|_| StoreError::InvalidSeatInput(crate::SeatInputKind::ModelRoute))
+                .map_err(|_| {
+                    StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+                        crate::SeatInputKind::ModelRoute,
+                    ))
+                })
                 .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
         })
         .transpose()?;

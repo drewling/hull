@@ -17,7 +17,9 @@ pub(crate) fn validate_seat_identity(
             prompt.trim().is_empty() || prompt.len() > hull_core::MAX_SEAT_ROLE_PROMPT_BYTES
         })
     {
-        return Err(StoreError::InvalidSeatInput(crate::SeatInputKind::Identity));
+        return Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+            crate::SeatInputKind::Identity,
+        )));
     }
     Ok(())
 }
@@ -40,12 +42,18 @@ fn insert_seat(
     let initial_model = initial_model
         .map(|route| {
             hull_core::SeatModelRoute::new(route.route_id)
-                .map_err(|_| StoreError::InvalidSeatInput(crate::SeatInputKind::ModelRoute))
+                .map_err(|_| {
+                    StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+                        crate::SeatInputKind::ModelRoute,
+                    ))
+                })
                 .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
         })
         .transpose()?;
     if !crate::valid_team_text(&role) {
-        return Err(StoreError::InvalidSeatInput(crate::SeatInputKind::Role));
+        return Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+            crate::SeatInputKind::Role,
+        )));
     }
     validate_seat_identity(&icon, &role_prompt)?;
     validate_project_exists(transaction, project)?;
@@ -56,7 +64,9 @@ fn insert_seat(
             |row| row.get(0),
         )?;
         if !valid {
-            return Err(StoreError::Pod(crate::PodErrorKind::NotFound));
+            return Err(StoreError::Team(crate::TeamErrorKind::Pod(
+                crate::PodErrorKind::NotFound,
+            )));
         }
     }
     let seat_exists: bool = transaction.query_row(
@@ -92,7 +102,7 @@ impl Store {
                     |row| row.get(0),
                 )
                 .optional()?
-                .ok_or(StoreError::SeatNotFound)
+                .ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
         })
     }
 

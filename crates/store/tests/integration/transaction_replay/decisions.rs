@@ -316,7 +316,7 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     assert!(matches!(
         store.transcript_page(Some(project), new_run.id, None, 1, 1024),
-        Err(StoreError::RunNotFound)
+        Err(StoreError::Run(hull_store::RunErrorKind::NotFound))
     ));
 }
 

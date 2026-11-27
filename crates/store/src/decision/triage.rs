@@ -56,7 +56,7 @@ impl AwayTriageClaim {
             || self.message.work.is_some()
             || self.message.text.trim().is_empty()
         {
-            return Err(StoreError::InvalidTransition);
+            return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
         }
         let collision: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM pending_messages WHERE id=?1) OR EXISTS(SELECT 1 FROM transcripts WHERE message_id=?1)",

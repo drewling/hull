@@ -323,13 +323,13 @@ fn clearing_or_compacting_waits_for_an_active_run() {
         fixture
             .store
             .manual_compaction_target(fixture.project, fixture.seat),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
     assert!(matches!(
         fixture
             .store
             .clear_transcript_context(fixture.project, fixture.seat),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
 }
 

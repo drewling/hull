@@ -175,7 +175,7 @@ fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
             SeatId::new(),
             None,
         ),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
     ));
     let worker_run = active_run(&store, project, worker);
     let lead_plan = store
@@ -301,7 +301,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
             seat: SeatId::new(),
             ..attempt
         }),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
     ));
     assert_eq!(
         store
@@ -568,13 +568,13 @@ fn archived_target_rejects_edits_and_remains_unchanged_after_restore() {
             worker,
             None,
         ),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
     ));
     let mut rejected = host_plan_write(worker, hull, run, "Must not save");
     rejected.expected_revision = saved.revision;
     assert!(matches!(
         store.replace_seat_todo_plan(rejected),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
     ));
     store.set_project_archived(project, false).unwrap();
     let page = store

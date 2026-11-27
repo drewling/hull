@@ -540,7 +540,9 @@ fn is_invalid_team_definition(error: &hull_store::StoreError) -> bool {
         error,
         hull_store::StoreError::InvalidProjectInput(hull_store::ProjectInputKind::Definition)
             | hull_store::StoreError::InvalidProjectInput(hull_store::ProjectInputKind::Name)
-            | hull_store::StoreError::InvalidSeatInput(hull_store::SeatInputKind::ModelRoute)
+            | hull_store::StoreError::Team(hull_store::TeamErrorKind::InvalidSeatInput(
+                hull_store::SeatInputKind::ModelRoute
+            ))
             | hull_store::StoreError::ProjectDefinitionConflict
     )
 }

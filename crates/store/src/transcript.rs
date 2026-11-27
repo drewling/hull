@@ -139,7 +139,7 @@ fn validate_transcript_attempt(
     is_cancellation_followup: bool,
 ) -> Result<(), StoreError> {
     if attempt > record.attempt {
-        return Err(StoreError::InvalidTransition);
+        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     let allowed = match record.state {
         RunState::Running => attempt == record.attempt,
@@ -150,6 +150,6 @@ fn validate_transcript_attempt(
     if allowed {
         Ok(())
     } else {
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     }
 }

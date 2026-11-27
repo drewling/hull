@@ -326,7 +326,7 @@ fn assert_rejected_atomically(fixture: &ProjectChatFixture, attempt: &AdmissionA
                 ..Default::default()
             },
         ),
-        Err(StoreError::WakeNotEligible)
+        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
     assert_eq!(
         crate::pending_wakes(&fixture.store, fixture.project).unwrap(),
@@ -584,7 +584,7 @@ fn assert_replay_after_reopen(reopen: ReopenProjectChat) {
                 ..Default::default()
             },
         ),
-        Err(StoreError::WakeNotEligible)
+        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
     assert!(
         store
@@ -654,7 +654,7 @@ fn assert_stopped_wake_cannot_retry_or_replay(
             hull_core::Timestamp::now(),
             hull_store::WakeFailure::Transient,
         ),
-        Err(StoreError::WakeNotEligible)
+        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
     let replay = valid_attempt(fixture);
     assert!(matches!(
@@ -666,7 +666,7 @@ fn assert_stopped_wake_cannot_retry_or_replay(
                 ..Default::default()
             },
         ),
-        Err(StoreError::WakeNotEligible)
+        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
 }
 
@@ -761,7 +761,7 @@ fn interrupted_project_chat_stop_rejects_forged_fields_and_wrong_source_states()
             running.wake.revision,
             hull_core::WakeStopReason::SourceInterrupted,
         ),
-        Err(StoreError::WakeNotEligible)
+        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
     finish_source(&running, RunState::Completed);
     assert!(

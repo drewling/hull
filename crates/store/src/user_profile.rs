@@ -30,7 +30,7 @@ impl Store {
         text: &str,
     ) -> Result<(), StoreError> {
         if text.trim().is_empty() {
-            return Err(StoreError::InvalidTransition);
+            return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
         }
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -97,7 +97,7 @@ impl Store {
                 [id.to_string()],
             )? != 1
             {
-                return Err(StoreError::InvalidTransition);
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             // The existing prose and previous revision may contain the forgotten evidence.
             // Clear them before any later rewrite so forgotten facts cannot be reintroduced.

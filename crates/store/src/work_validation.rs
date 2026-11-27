@@ -16,7 +16,7 @@ pub(super) fn validate_seat_membership(
     if exists {
         Ok(())
     } else {
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     }
 }
 

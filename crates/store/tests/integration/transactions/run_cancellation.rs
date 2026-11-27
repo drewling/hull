@@ -17,7 +17,7 @@ fn cancelling_a_running_run_ends_it_once() {
     assert_eq!(record.state, hull_core::RunState::Cancelled);
     assert!(matches!(
         store.finish_run(run, hull_core::RunState::Cancelled, owner, None),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
     ));
     assert!(matches!(
         store.switch_route(
@@ -30,7 +30,7 @@ fn cancelling_a_running_run_ends_it_once() {
                 vec![]
             )
         ),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
     ));
 }
 
@@ -108,7 +108,7 @@ fn only_the_run_owner_can_finish_it() {
     ));
     assert!(matches!(
         store.finish_run(RunId::new(), hull_core::RunState::Cancelled, owner, None),
-        Err(StoreError::RunNotFound)
+        Err(StoreError::Run(hull_store::RunErrorKind::NotFound))
     ));
 }
 
@@ -137,6 +137,6 @@ fn route_switch_cannot_restart_an_interrupted_run_while_its_seat_is_busy() {
                 vec![]
             )
         ),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
     ));
 }

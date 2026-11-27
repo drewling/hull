@@ -696,7 +696,7 @@ fn retry_does_not_make_superseded_ambiguous_pending_admissible() {
     let reopened = Store::open(directory.path().join("decision.sqlite3")).unwrap();
     assert!(matches!(
         admit_hull(&reopened, &ambiguous),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
     ));
     assert!(
         reopened
@@ -750,7 +750,7 @@ fn repeated_retry_retains_ambiguous_id_but_not_cleanly_removed_pending() {
     store.claim_away_triage(newest).unwrap().unwrap();
     assert!(matches!(
         admit_hull(&store, &ambiguous),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
     ));
     assert_eq!(
         snapshot(&store, project, decision).ambiguous_triage_messages,
@@ -874,7 +874,7 @@ fn retry_preserves_changed_scope_pending_and_blocks_project_admission() {
     );
     assert!(matches!(
         admit_project_pending(&store, &changed),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
     ));
     assert!(
         store

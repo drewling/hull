@@ -53,7 +53,7 @@ fn stopped_run_cannot_provision_after_an_earlier_valid_read() {
         .unwrap();
     assert!(matches!(
         store.ensure_project_lead_for_run_owner(project, SeatId::new(), None, (run, owner)),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
     ));
     assert_eq!(
         store.project_lead_designation(project).unwrap().state,

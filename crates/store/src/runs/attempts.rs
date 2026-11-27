@@ -22,7 +22,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let record = load_run(&transaction, run)?;
             if record.state != RunState::Running {
-                return Err(StoreError::InvalidTransition);
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             let context = &record.context;
             if let RunTarget::Project { task, .. } = context.target

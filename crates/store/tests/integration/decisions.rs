@@ -956,7 +956,10 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
         owner,
         request: request.clone(),
     });
-    assert!(matches!(result, Err(StoreError::SeatNotFound)));
+    assert!(matches!(
+        result,
+        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
+    ));
     assert!(matches!(
         store.get_decision(
             hull_store::DecisionReadScope::new(&[project], false, Some(project),),

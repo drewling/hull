@@ -406,8 +406,9 @@ fn project_list_lead(
     seat_project: Option<&str>,
     seat_name: Option<String>,
 ) -> Result<(Option<SeatId>, Option<String>), StoreError> {
-    const INVALID_DESIGNATION: StoreError =
-        StoreError::ProjectLead(crate::ProjectLeadErrorKind::InvalidDesignation);
+    const INVALID_DESIGNATION: StoreError = StoreError::Team(crate::TeamErrorKind::ProjectLead(
+        crate::ProjectLeadErrorKind::InvalidDesignation,
+    ));
     let state = match state_text {
         "uninitialized" => ProjectLeadState::Uninitialized,
         "designated" => ProjectLeadState::Designated,

@@ -225,7 +225,7 @@ impl Store {
             crate::runs::validate_live_run(transaction, &caller, self.hull_seat_id())?;
             validate_seat_scope(transaction, None, self.hull_seat_id()).map_err(
                 |error| match error {
-                    StoreError::SeatNotFound => StoreError::WrongOwner,
+                    StoreError::Team(crate::TeamErrorKind::SeatNotFound) => StoreError::WrongOwner,
                     other => other,
                 },
             )?;
