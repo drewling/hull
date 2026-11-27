@@ -234,7 +234,7 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         spec.suffix == "voice-stop" && !props.interactions_disabled,
         |button| {
             // The custom variant's resting fill is blended with transparency.
-            button.bg(props.cx.hull_theme().status_error)
+            button.bg(props.cx.hull_theme().status_error).border_0()
         },
     );
     if let Some(focus) = spec.focus.as_ref() {
