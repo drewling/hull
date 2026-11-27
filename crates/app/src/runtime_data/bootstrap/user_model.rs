@@ -35,12 +35,9 @@ impl RuntimeHostData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                let context = if project.is_none() {
-                    hull_runtime::DecisionReadContext::for_local_user_including_host(projects)
-                } else {
-                    hull_runtime::DecisionReadContext::for_local_user(projects)
-                        .map_err(ProfileChangeError::Runtime)?
-                };
+                let context =
+                    hull_runtime::DecisionReadContext::for_local_detail(projects, project)
+                        .map_err(ProfileChangeError::Runtime)?;
                 runtime
                     .record_user_correction(&context, project, correction)
                     .await

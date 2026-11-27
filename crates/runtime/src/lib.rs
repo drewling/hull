@@ -240,8 +240,8 @@ impl DecisionReadContext {
         Self::for_local_user_scope(authorized_projects, false)
     }
 
-    /// Creates a local-host scope for decision and seat-plan detail reads.
-    /// Hull is included only for a project-free detail request; a project request never adds
+    /// Creates a local-host scope for a request targeting a decision or seat plan.
+    /// Hull is included only for a project-free request; a project request never adds
     /// its target to the allowlist.
     ///
     /// # Errors
