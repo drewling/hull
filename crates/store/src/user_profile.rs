@@ -164,18 +164,19 @@ pub(crate) fn record_decision_evidence(
             ORDER BY rowid
             LIMIT (SELECT MAX(COUNT(*)-?1,0) FROM user_profile_evidence)
         )",
-        [i64::try_from(USER_PROFILE_MAX_EVIDENCE).map_err(|_| StoreError::LimitExceeded)?],
+        [i64::try_from(USER_PROFILE_MAX_EVIDENCE)
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?],
     )?;
     loop {
         match check_budget(transaction) {
             Ok(()) => break,
-            Err(StoreError::LimitExceeded) => {
+            Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded)) => {
                 let deleted = transaction.execute(
                     "DELETE FROM user_profile_evidence WHERE id=(SELECT id FROM user_profile_evidence ORDER BY rowid LIMIT 1)",
                     [],
                 )?;
                 if deleted == 0 {
-                    return Err(StoreError::LimitExceeded);
+                    return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
                 }
             }
             Err(error) => return Err(error),
@@ -211,7 +212,7 @@ pub(crate) fn record_explicit_correction(
             row.get(0)
         })?;
     if usize::try_from(count).map_or(true, |count| count > USER_PROFILE_MAX_EVIDENCE) {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     check_budget(transaction)?;
     transaction.execute(
@@ -278,7 +279,7 @@ fn insert_evidence(
 fn check_budget(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     // Reserve room for revision digit growth and control changes without blocking them.
     if serde_json::to_vec(&read_profile(transaction)?)?.len() > USER_PROFILE_MAX_BYTES - 128 {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     Ok(())
 }

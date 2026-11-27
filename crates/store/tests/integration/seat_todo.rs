@@ -355,7 +355,7 @@ fn corrupt_todo_plan_is_not_overwritten_by_a_stale_edit() {
             seat,
             Some(wrong_scope)
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
     let saved: (i64, String) = connection
         .query_row(
@@ -480,7 +480,7 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
     invalid.offset = 9;
     assert!(matches!(
         store.get_seat_todo_plan_page(Actor::User, &[project], Some(project), seat, Some(invalid)),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
     let mut wrong_project = cursor.clone();
     wrong_project.project = Some(ProjectId::new());
@@ -492,7 +492,7 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
             seat,
             Some(wrong_project)
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
     let mut wrong_seat = cursor.clone();
     wrong_seat.seat = SeatId::new();
@@ -504,7 +504,7 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
             seat,
             Some(wrong_seat)
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
     let updated = store
         .replace_seat_todo_plan(ReplaceSeatTodoPlanInput {
@@ -539,7 +539,7 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
             seat,
             Some(out_of_range)
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
 }
 

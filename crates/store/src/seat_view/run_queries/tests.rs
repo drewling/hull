@@ -276,7 +276,7 @@ fn hull_task_result_page_requires_hull_live_attempt_and_binds_cursor() {
             task,
             TaskResultPageRequest::Continue(forged),
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor))
     ));
     assert!(matches!(
         store.latest_task_result_page_for_hull_owner(

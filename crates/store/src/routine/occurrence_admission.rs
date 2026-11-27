@@ -103,7 +103,7 @@ impl Store {
                     project.to_string(),
                     occurrence.id.to_string(),
                     occurrence.routine.to_string(),
-                    i64::try_from(occurrence.routine_revision.get()).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                    i64::try_from(occurrence.routine_revision.get()).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
                     serde_json::to_string(&occurrence.key)?,
                     command.to_string(),
                     occurrence_json,
@@ -228,7 +228,7 @@ impl Store {
             )?;
 
             let revision = i64::try_from(expected_revision.get())
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+                .map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?;
             let mut insert_occurrence = transaction.prepare(
                 "INSERT INTO routine_occurrences(project_id,occurrence_id,routine_id,revision,occurrence_key_json,disposition,command_id,occurrence_json,created_at)
                  VALUES(?1,?2,?3,?4,?5,?6,'scheduled:'||?2,?7,?8)",

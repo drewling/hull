@@ -17,7 +17,7 @@ pub(super) fn encode(evidence: &[ArtifactRef]) -> Result<(String, Vec<u8>), Stor
         serde_json::to_writer(&mut json, artifact)?;
         let length = json.len() - start;
         if length > MAX_WORK_EVIDENCE_BYTES {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         index.extend_from_slice(&span_word(start)?);
         index.extend_from_slice(&span_word(length)?);
@@ -34,7 +34,7 @@ pub(super) fn encode(evidence: &[ArtifactRef]) -> Result<(String, Vec<u8>), Stor
 
 fn span_word(value: usize) -> Result<[u8; 4], StoreError> {
     Ok(u32::try_from(value)
-        .map_err(|_| StoreError::LimitExceeded)?
+        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?
         .to_le_bytes())
 }
 
@@ -63,7 +63,8 @@ pub(super) fn read_page(
     if offset >= total_count {
         return Ok((Vec::new(), total_count));
     }
-    let start = usize::try_from(offset).map_err(|_| StoreError::InvalidCursor)?;
+    let start = usize::try_from(offset)
+        .map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
     let end = start + (total - start).min(limit);
     let evidence = (start..end)
         .map(|ordinal| read_reference(&json, &index, ordinal))
@@ -89,7 +90,7 @@ fn read_reference(
     let start = read_word(start)?;
     let length = read_word(length)?;
     if length > MAX_WORK_EVIDENCE_BYTES {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     if start == 0
         || length == 0

@@ -71,7 +71,7 @@ fn canonical_projects(
     include_host: bool,
 ) -> Result<Vec<ProjectId>, StoreError> {
     if projects.is_empty() && !include_host {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     let mut canonical = projects.to_vec();
     canonical.sort_unstable();
@@ -278,7 +278,7 @@ fn insert_snapshot(
             request.created_at.to_string(),
             holder,
             state,
-            i64::try_from(request.revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+            i64::try_from(request.revision.get()).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
             mission.map(|id| id.to_string()),
             slice.map(|id| id.to_string()),
             request.origin.task.map(|id| id.to_string()),
@@ -496,7 +496,7 @@ pub(crate) fn latest_decision(
 
 fn validate_page_limit(limit: usize) -> Result<(), StoreError> {
     if limit == 0 || limit > MAX_DECISION_PAGE {
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     } else {
         Ok(())
     }

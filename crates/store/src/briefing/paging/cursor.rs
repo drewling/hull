@@ -62,7 +62,7 @@ impl AwayBriefingCursor {
             || self.last_occurred_at.is_empty()
             || self.last_item_id.is_empty()
         {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         if self.scope_fingerprint
             != scope_fingerprint(
@@ -81,18 +81,19 @@ impl AwayBriefingCursor {
     pub(super) fn encode(self) -> Result<String, StoreError> {
         let encoded = serde_json::to_string(&self)?;
         if encoded.len() > MAX_CURSOR_BYTES {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         Ok(encoded)
     }
 
     pub(super) fn decode(encoded: &str) -> Result<Self, StoreError> {
         if encoded.len() > MAX_CURSOR_BYTES {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
-        let cursor: Self = serde_json::from_str(encoded).map_err(|_| StoreError::InvalidCursor)?;
+        let cursor: Self = serde_json::from_str(encoded)
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
         if cursor.version != CURSOR_VERSION {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         Ok(cursor)
     }

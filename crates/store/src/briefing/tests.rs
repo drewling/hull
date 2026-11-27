@@ -218,7 +218,10 @@ fn completion_rejects_oversized_evidence_before_mutating_task() {
 
     let result = store.complete_work_with_evidence(task, owner, evidence);
 
-    assert!(matches!(result, Err(StoreError::LimitExceeded)));
+    assert!(matches!(
+        result,
+        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
+    ));
     let after = store.work_snapshot(project, task, 100).unwrap();
     assert_eq!(after.state, crate::TaskState::Pending);
     assert!(after.evidence.is_empty());
@@ -262,7 +265,7 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
 
     assert!(matches!(
         store.work_snapshot(project, task, 50),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
     assert!(matches!(
         store.away_briefing(AwayBriefingInput {
@@ -270,7 +273,7 @@ fn oversized_task_evidence_is_rejected_before_store_materializes_it() {
             authorized_projects: vec![project],
             include_host: false,
         }),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
 }
 
@@ -516,7 +519,7 @@ fn completion_rejects_oversized_persisted_evidence_before_decoding_it() {
     };
     assert!(matches!(
         store.complete_work_with_evidence(task, owner, vec![evidence],),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
     let state: String = connection
         .query_row(

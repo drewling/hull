@@ -42,8 +42,12 @@ fn load_inbox_candidates(
     limit: usize,
 ) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
     let (project_ids, include_host) = authorization;
-    let query_limit = i64::try_from(limit.saturating_add(1))
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let query_limit = i64::try_from(limit.saturating_add(1)).map_err(|source| {
+        StoreError::caused(
+            StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+            source,
+        )
+    })?;
     let mut statement = transaction.prepare(
         "SELECT d.* FROM decisions d
          WHERE (d.project_id IN (SELECT value FROM json_each(?1)) OR (?9=1 AND d.project_id IS NULL)) AND d.state=?2
@@ -88,8 +92,12 @@ fn load_single_project_inbox_candidates(
         }
         let bucket_cursor = after.filter(|cursor| cursor.0 == urgency_rank);
         let remaining = limit.saturating_add(1).saturating_sub(decisions.len());
-        let query_limit = i64::try_from(remaining)
-            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        let query_limit = i64::try_from(remaining).map_err(|source| {
+            StoreError::caused(
+                StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                source,
+            )
+        })?;
         let mut rows = statement.query(params![
             project_id,
             filter.state,
@@ -167,7 +175,7 @@ impl Store {
                     params![id, project_ids, include_host],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 ).optional()?;
-                let (urgency, created_at) = row.ok_or(StoreError::InvalidCursor)?;
+                let (urgency, created_at) = row.ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
                 Some((urgency, created_at, id))
             } else {
                 None
@@ -223,9 +231,9 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
-            let before = before_id.map(i64::try_from).transpose().map_err(|_| StoreError::InvalidCursor)?;
+            let before = before_id.map(i64::try_from).transpose().map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
             let query_limit = i64::try_from(limit + 1 + usize::from(before.is_some()))
-                .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+                .map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?;
             let mut statement = transaction.prepare(include_str!("history_page.sql"))?;
             let mut rows = statement.query(params![
                 project.map(|id| id.to_string()),
@@ -237,7 +245,7 @@ impl Store {
             if let Some(before) = before
                 && !matches!(rows.next()?.map(|row| row.get::<_, i64>(0)).transpose()?, Some(id) if id == before)
             {
-                return Err(StoreError::InvalidCursor);
+                return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
             }
             let mut items = Vec::new();
             while let Some(row) = rows.next()? {

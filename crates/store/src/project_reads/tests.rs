@@ -187,7 +187,7 @@ fn active_work_requires_a_live_source_owner_and_active_target() {
         fixture
             .store
             .active_project_work_page(fixture.target, None, 0, fixture.caller()),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
     fixture
         .store

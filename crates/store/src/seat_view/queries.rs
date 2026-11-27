@@ -20,7 +20,7 @@ impl Store {
         limit: usize,
     ) -> Result<SeatViewSnapshot, StoreError> {
         if limit == 0 || limit > MAX_SEAT_VIEW_LIMIT {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let transaction =
@@ -60,7 +60,7 @@ impl Store {
             || max_bytes == 0
             || max_bytes > MAX_TRANSCRIPT_PAGE_BYTES
         {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         if after.is_some_and(|cursor| {
             cursor.project() != project
@@ -80,7 +80,7 @@ impl Store {
                         || fragment.offset >= fragment.total_bytes
                 })
         }) {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
 
         self.with_connection(|connection| {
@@ -116,10 +116,10 @@ impl Store {
                 Some(cursor) => {
                     let high_water =
                         i64::try_from(cursor.high_water_sequence()).map_err(|source| {
-                            StoreError::caused(StoreError::InvalidCursor, source)
+                            StoreError::caused(StoreError::Read(crate::ReadErrorKind::InvalidCursor), source)
                         })?;
                     if latest_sequence.is_none_or(|latest| latest < high_water) {
-                        return Err(StoreError::InvalidCursor);
+                        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
                     }
                     (
                         Some(high_water),
@@ -127,7 +127,7 @@ impl Store {
                             .after_sequence()
                             .map(|sequence| {
                                 i64::try_from(sequence).map_err(|source| {
-                                    StoreError::caused(StoreError::InvalidCursor, source)
+                                    StoreError::caused(StoreError::Read(crate::ReadErrorKind::InvalidCursor), source)
                                 })
                             })
                             .transpose()?,
@@ -145,7 +145,7 @@ impl Store {
                     next_cursor: None,
                 };
                 if serde_json::to_vec(&page)?.len() > max_bytes {
-                    return Err(StoreError::LimitExceeded);
+                    return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
                 }
                 transaction.commit()?;
                 return Ok(page);
@@ -164,8 +164,8 @@ impl Store {
                     after_sequence,
                     high_water,
                     i64::try_from(limit + 1)
-                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
-                    i64::try_from(max_bytes).map_err(|_| StoreError::LimitExceeded)?,
+                        .map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?,
+                    i64::try_from(max_bytes).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
                 ],
                 |row| {
                     Ok((
@@ -179,7 +179,7 @@ impl Store {
             let mut has_more = false;
             let mut fragment = None;
             let mut expected_sequence = after_sequence
-                .map(|sequence| sequence.checked_add(1).ok_or(StoreError::TranscriptGap))
+                .map(|sequence| sequence.checked_add(1).ok_or(StoreError::Read(crate::ReadErrorKind::TranscriptGap)))
                 .transpose()?;
             for row in rows {
                 let (row_id, sequence, message_id, length, message_json, committed_at) = row?;
@@ -189,16 +189,16 @@ impl Store {
                 }
                 match expected_sequence {
                     Some(expected) if sequence != expected => {
-                        return Err(StoreError::TranscriptGap);
+                        return Err(StoreError::Read(crate::ReadErrorKind::TranscriptGap));
                     }
                     None if !(0..=1).contains(&sequence) => {
-                        return Err(StoreError::TranscriptGap);
+                        return Err(StoreError::Read(crate::ReadErrorKind::TranscriptGap));
                     }
                     None | Some(_) => {}
                 }
                 let length = usize::try_from(length).map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
                 // Reserve page/cursor metadata and per-record framing as well as the raw message.
-                let next_size = serialized_bytes.checked_add(length).and_then(|size| size.checked_add(256)).ok_or(StoreError::LimitExceeded)?;
+                let next_size = serialized_bytes.checked_add(length).and_then(|size| size.checked_add(256)).ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
                 let position = after.and_then(TranscriptCursor::fragment);
                 if position.is_some() || next_size > max_bytes.saturating_sub(512) {
                     if !records.is_empty() {
@@ -207,12 +207,12 @@ impl Store {
                     }
                     let sequence = u64::try_from(sequence).map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
                     let message = parse_id(&message_id)?;
-                    let total_bytes = u64::try_from(length).map_err(|_| StoreError::LimitExceeded)?;
+                    let total_bytes = u64::try_from(length).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
                     let position = position.unwrap_or(hull_core::TranscriptFragmentCursor {
                         sequence, message, offset: 0, total_bytes,
                     });
                     if position.sequence != sequence || position.message != message || position.total_bytes != total_bytes {
-                        return Err(StoreError::InvalidCursor);
+                        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
                     }
                     fragment = Some(super::transcript_fragments::read_fragment(
                         &transaction, row_id, position, crate::parse_timestamp(&committed_at)?, max_bytes,
@@ -221,7 +221,7 @@ impl Store {
                 }
                 let message_json = message_json.ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
                 serialized_bytes = next_size;
-                expected_sequence = Some(sequence.checked_add(1).ok_or(StoreError::TranscriptGap)?);
+                expected_sequence = Some(sequence.checked_add(1).ok_or(StoreError::Read(crate::ReadErrorKind::TranscriptGap))?);
                 records.push(TranscriptRecord {
                     run,
                     sequence: u64::try_from(sequence).map_err(|source| {
@@ -240,22 +240,22 @@ impl Store {
                 .transpose()?;
             let already_at_high_water = after_sequence == Some(high_water);
             if fragment.is_none() && !has_more && last_sequence != Some(high_water) && !already_at_high_water {
-                return Err(StoreError::TranscriptGap);
+                return Err(StoreError::Read(crate::ReadErrorKind::TranscriptGap));
             }
             let next_cursor = if let Some(part) = &fragment {
                 let mut cursor = TranscriptCursor::new(
                     project, run,
-                    after_sequence.map(|sequence| u64::try_from(sequence).map_err(|_| StoreError::InvalidCursor)).transpose()?,
-                    u64::try_from(high_water).map_err(|_| StoreError::InvalidCursor)?,
+                    after_sequence.map(|sequence| u64::try_from(sequence).map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))).transpose()?,
+                    u64::try_from(high_water).map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))?,
                 );
                 if part.final_fragment {
-                    if part.sequence == u64::try_from(high_water).map_err(|_| StoreError::InvalidCursor)? {
+                    if part.sequence == u64::try_from(high_water).map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))? {
                         None
                     } else {
                         Some(TranscriptCursor::new(project, run, Some(part.sequence), cursor.high_water_sequence()))
                     }
                 } else {
-                    let offset = part.offset.checked_add(u64::try_from(part.json.len()).map_err(|_| StoreError::LimitExceeded)?).ok_or(StoreError::LimitExceeded)?;
+                    let offset = part.offset.checked_add(u64::try_from(part.json.len()).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?).ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
                     cursor = cursor.with_fragment(hull_core::TranscriptFragmentCursor { sequence: part.sequence, message: part.message, offset, total_bytes: part.total_bytes });
                     Some(cursor)
                 }
@@ -291,7 +291,7 @@ impl Store {
                 next_cursor,
             };
             if serde_json::to_vec(&page)?.len() > max_bytes {
-                return Err(StoreError::LimitExceeded);
+                return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
             }
             transaction.commit()?;
             Ok(page)

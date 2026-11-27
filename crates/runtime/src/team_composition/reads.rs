@@ -100,7 +100,9 @@ async fn seat_page_outcome(
                 )) if caller.is_some() => {
                     ("project_unavailable", "The target project is unavailable.")
                 }
-                RuntimeError::Store(RuntimeStoreFailure(StoreError::InvalidCursor)) => (
+                RuntimeError::Store(RuntimeStoreFailure(StoreError::Read(
+                    hull_store::ReadErrorKind::InvalidCursor,
+                ))) => (
                     "invalid_project_roster_cursor",
                     "pass the previous project.list_seats next_cursor unchanged",
                 ),
@@ -336,9 +338,9 @@ pub(crate) async fn list_project_active_work(
         .await
     {
         Ok(page) => page,
-        Err(crate::RuntimeError::Store(RuntimeStoreFailure(
-            hull_store::StoreError::LimitExceeded,
-        ))) => {
+        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Read(
+            hull_store::ReadErrorKind::LimitExceeded,
+        )))) => {
             return crate::tools::tool_error(
                 "active_work_item_too_large",
                 "An active work item is too large to return without losing details.",

@@ -104,7 +104,7 @@ impl TaskResultCursor {
 
     pub(crate) fn sign(&mut self, key_file: &CursorKeyFile) -> Result<(), StoreError> {
         if self.version() != scope_version(self.scope()) {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         self.set_mac(String::new());
         let payload = self.unsigned_payload()?;
@@ -115,7 +115,7 @@ impl TaskResultCursor {
 
     pub(crate) fn verify(&self, key_file: &CursorKeyFile) -> Result<(), StoreError> {
         if self.version() != scope_version(self.scope()) {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         let payload = self.unsigned_payload()?;
         key_file.verify(&payload, self.mac())
@@ -180,7 +180,7 @@ impl TaskResultCursor {
                 next_sequence: *next_sequence,
                 candidate: candidate.clone(),
             }),
-            Self::Text { .. } => Err(StoreError::InvalidCursor),
+            Self::Text { .. } => Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor)),
         }
     }
 

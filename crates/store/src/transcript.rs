@@ -117,7 +117,7 @@ pub(crate) fn insert_transcript(
     )?;
     let sequence = sequence
         .map_or(Some(0), |sequence| sequence.checked_add(1))
-        .ok_or(StoreError::LimitExceeded)?;
+        .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
     transaction.execute(
         "INSERT INTO transcripts(run_id,sequence,attempt,message_id,created_at,message_json)
          VALUES(?1,?2,?3,?4,?5,?6)",

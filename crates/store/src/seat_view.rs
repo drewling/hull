@@ -136,7 +136,7 @@ fn seat_view_snapshot_in_transaction(
     limit: usize,
 ) -> Result<SeatViewSnapshot, StoreError> {
     if limit == 0 || limit > MAX_SEAT_VIEW_LIMIT {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     let project_exists: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
@@ -158,7 +158,7 @@ fn seat_view_snapshot_in_transaction(
         )
     })?;
     if seat_count > limit {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     let observed_at = Timestamp::now();
     let mut statement = transaction

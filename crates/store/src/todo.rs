@@ -191,7 +191,7 @@ fn validate_cursor_scope(
     seat: SeatId,
 ) -> Result<(), StoreError> {
     if cursor.is_some_and(|cursor| cursor.project != project || cursor.seat != seat) {
-        return Err(StoreError::InvalidCursor);
+        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
     }
     Ok(())
 }
@@ -212,9 +212,10 @@ fn todo_plan_page(
                 crate::CommandErrorKind::RevisionConflict,
             ));
         }
-        let offset = usize::try_from(cursor.offset).map_err(|_| StoreError::InvalidCursor)?;
+        let offset = usize::try_from(cursor.offset)
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
         if offset == 0 || offset % TODO_PLAN_PAGE_SIZE != 0 || offset >= plan.items.len() {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         offset
     } else {
@@ -251,7 +252,7 @@ fn todo_plan_page(
         items: plan
             .items
             .get(offset..end)
-            .ok_or(StoreError::InvalidCursor)?
+            .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?
             .to_vec(),
         total_items,
         next_cursor,

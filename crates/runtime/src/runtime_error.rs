@@ -89,7 +89,9 @@ impl RuntimeStoreFailure {
                 RuntimeStoreErrorKind::SeatNotFound
             }
             StoreError::WorkNotFound => RuntimeStoreErrorKind::WorkNotFound,
-            StoreError::InvalidCursor => RuntimeStoreErrorKind::InvalidContinuationCursor,
+            StoreError::Read(hull_store::ReadErrorKind::InvalidCursor) => {
+                RuntimeStoreErrorKind::InvalidContinuationCursor
+            }
             StoreError::Command(hull_store::CommandErrorKind::RevisionConflict) => {
                 RuntimeStoreErrorKind::RevisionConflict
             }
@@ -97,7 +99,9 @@ impl RuntimeStoreFailure {
             StoreError::Run(hull_store::RunErrorKind::InvalidTransition) => {
                 RuntimeStoreErrorKind::InvalidTransition
             }
-            StoreError::LimitExceeded => RuntimeStoreErrorKind::LimitExceeded,
+            StoreError::Read(hull_store::ReadErrorKind::LimitExceeded) => {
+                RuntimeStoreErrorKind::LimitExceeded
+            }
             StoreError::WorkNotAuthorized => RuntimeStoreErrorKind::WorkNotAuthorized,
             StoreError::WorkEvidenceMismatch => RuntimeStoreErrorKind::WorkEvidenceMismatch,
             StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized) => {
@@ -263,7 +267,7 @@ impl RuntimeError {
         let Self::Store(failure @ RuntimeStoreFailure(error)) = self else {
             return None;
         };
-        if error.is_kind(&StoreError::InvalidCursor) {
+        if error.is_kind(&StoreError::Read(hull_store::ReadErrorKind::InvalidCursor)) {
             return Some(RuntimeStoreErrorKind::InvalidContinuationCursor);
         }
         let mut cause = error;
