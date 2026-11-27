@@ -1,6 +1,7 @@
 //! Routine editor: the form, its schedule fields and the recurrence rules it edits.
 use super::labels::weekday_label;
 use super::*;
+use gpui_component::FocusableExt as _;
 
 impl RoutinesView {
     pub(in crate::routines_view) fn render_editor(
@@ -223,10 +224,23 @@ impl RoutinesView {
             let editing = editing.clone();
             let retry_id = gpui::ElementId::from("retry-routine-instruction");
             let retry = Button::new(retry_id.clone())
-                .label("Retry")
+                .accessibility_label("Retry")
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child("Retry"),
+                )
                 .small()
-                .outline()
+                .primary()
+                .rounded(px(crate::theme::CONTROL_HEIGHT / 2.0))
                 .w(px(crate::theme::INLINE_RETRY_WIDTH))
+                .h(px(crate::theme::CONTROL_HEIGHT))
+                .px(px(spacing::SM))
+                .border_1()
+                .border_color(theme.accent)
+                .focus_ring(false)
+                .focus(|style| style.border_2().border_color(theme.text))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if this.selection == selection {
                         this.load_instruction(editing.clone(), window, cx);
