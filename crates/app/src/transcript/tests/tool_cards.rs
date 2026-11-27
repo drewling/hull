@@ -228,6 +228,167 @@ async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
     assert_narrow_tool_result_round_trip(window, TAIL, SYNTHETIC_CREDENTIAL);
 }
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One mounted transcript probes both kinds of details toggle."
+)]
+async fn mid_transcript_details_toggles_keep_the_visible_anchor(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let run = RunId::new();
+    let seat = hull_core::SeatId::HULL_LEAD;
+    store
+        .begin_run(&hull_runtime::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat,
+            route_id: "fixture".into(),
+            model: "fixture".into(),
+        })
+        .unwrap();
+    let append = |message: Message| {
+        store
+            .append_transcript(run, AttemptId::FIRST, &message)
+            .unwrap()
+    };
+    for index in 0..44 {
+        let block = ContentBlock::Text {
+            text: format!("Transcript context {index}"),
+        };
+        append(Message::new(MessageId::new(), Role::Assistant, vec![block]));
+        if index == 14 {
+            let call = ToolCallId::new();
+            append(Message::new(
+                MessageId::new(),
+                Role::Assistant,
+                vec![ContentBlock::ToolCall(
+                    ToolCall::new(call, "run_checks", serde_json::json!({})).unwrap(),
+                )],
+            ));
+            append(Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(
+                    call,
+                    ToolOutcome::Success {
+                        content: vec![ContentBlock::Text {
+                            text: "A check passed.\n".repeat(14),
+                        }],
+                    },
+                ))],
+            ));
+        }
+        if index == 28 {
+            let text = serde_json::json!({
+                "query": "fixture", "status": "success", "attempts": [], "content_notice": "Untrusted",
+                "results": [{"title": "Guide", "provider": "Fixture", "snippet": "Mounted research details"}]
+            }).to_string();
+            append(Message::new(
+                MessageId::new(),
+                Role::Tool,
+                vec![ContentBlock::ToolResult(ToolResult::new(
+                    ToolCallId::new(),
+                    ToolOutcome::Success {
+                        content: vec![ContentBlock::Text { text }],
+                    },
+                ))],
+            ));
+        }
+    }
+    store
+        .finish_run(run, hull_core::RunState::Completed, seat, None)
+        .unwrap();
+    let target = crate::seat_view::SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window
+        .condition(&view, |view, _| view.rows.len() >= 46)
+        .await;
+    let mut observations = Vec::new();
+    for (context, title) in [
+        ("Transcript context 13", "Run Checks"),
+        ("Transcript context 27", "Web search"),
+    ] {
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let index = view.rows.iter().position(|row| matches!(&row.kind,
+                    TranscriptRowKind::Block(block) if message_text(&block.message) == context
+                )).expect("preceding context row");
+                view.list.pause_following_tail();
+                view.list.scroll_to(gpui::ListOffset {
+                    item_ix: index,
+                    offset_in_item: gpui::px(0.),
+                });
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        let toggle = |window: &mut gpui::VisualTestContext, verb: &str| {
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let items = gpui_kit::base::test_support::snapshots(window);
+                items
+                    .iter()
+                    .find(|item| {
+                        item.visible()
+                            && item.label().is_some_and(|label| {
+                                label.starts_with(verb) && label.contains(title)
+                            })
+                            && window.bounds().contains(&item.bounds().center())
+                    })
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{verb} {title} not visible: {:?}",
+                            items
+                                .iter()
+                                .filter_map(|item| item.label())
+                                .collect::<Vec<_>>()
+                        )
+                    })
+                    .bounds()
+            })
+        };
+        let collapsed = toggle(window, "Show details for");
+        let following = window.update(|_, cx| view.read(cx).list.is_following_tail());
+        window.simulate_click(collapsed.center(), gpui::Modifiers::default());
+        let expanded = toggle(window, "Hide details for");
+        let expanded_following = window.update(|_, cx| view.read(cx).list.is_following_tail());
+        window.simulate_click(expanded.center(), gpui::Modifiers::default());
+        let closed = toggle(window, "Show details for");
+        let closed_following = window.update(|_, cx| view.read(cx).list.is_following_tail());
+        observations.push((
+            title,
+            collapsed.top(),
+            expanded.top(),
+            closed.top(),
+            following,
+            expanded_following,
+            closed_following,
+        ));
+    }
+    eprintln!("Mid-transcript anchor observations: {observations:?}");
+    for (title, before, expanded, closed, following, expanded_following, closed_following) in
+        observations
+    {
+        assert!(
+            (expanded - before).abs() <= gpui::px(1.) && (closed - before).abs() <= gpui::px(1.),
+            "{title} shifted from {before:?} to {expanded:?} to {closed:?}"
+        );
+        assert!(
+            !following && !expanded_following && !closed_following,
+            "{title} changed paused following state"
+        );
+    }
+}
+
 fn assert_narrow_tool_result_round_trip(
     window: &mut gpui::VisualTestContext,
     tail: &str,
