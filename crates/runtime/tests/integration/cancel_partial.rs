@@ -9,11 +9,11 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-fn runtime(root: &std::path::Path, started: Arc<Notify>) -> (Runtime, Arc<ScriptedProvider>) {
-    runtime_with_gate(root, started, Arc::new(Notify::new()))
+async fn runtime(root: &std::path::Path, started: Arc<Notify>) -> (Runtime, Arc<ScriptedProvider>) {
+    runtime_with_gate(root, started, Arc::new(Notify::new())).await
 }
 
-fn runtime_with_gate(
+async fn runtime_with_gate(
     root: &std::path::Path,
     started: Arc<Notify>,
     release: Arc<Notify>,
@@ -28,9 +28,8 @@ fn runtime_with_gate(
         "scripted",
         None,
     );
-    let runtime = Runtime::new(
-        Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root,
         vec![route],
         vec![ProviderRegistration {
             id: ProviderId::from("primary"),
@@ -38,6 +37,7 @@ fn runtime_with_gate(
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     (runtime, provider)
 }
@@ -81,9 +81,8 @@ async fn lagged_observer_reads_live_text_until_it_is_durable() {
         "scripted",
         None,
     );
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: ProviderId::from("primary"),
@@ -91,6 +90,7 @@ async fn lagged_observer_reads_live_text_until_it_is_durable() {
             adapter: provider,
         }],
     )
+    .await
     .unwrap();
     let run = RunId::new();
     let delivery = runtime
@@ -163,7 +163,7 @@ async fn coalesced_wake_retains_commit_before_next_response() {
             .with_gate(started.clone(), release.clone()),
     );
     let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
+        Store::open(root.path().join("hull.sqlite")).unwrap(),
         root.path().join("artifacts"),
         vec![Route::new(
             RouteId::from("primary"),
@@ -244,9 +244,8 @@ async fn live_text_and_sequence_remain_consistent_when_deltas_are_backpressured(
         "scripted",
         None,
     );
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: ProviderId::from("primary"),
@@ -254,6 +253,7 @@ async fn live_text_and_sequence_remain_consistent_when_deltas_are_backpressured(
             adapter: provider,
         }],
     )
+    .await
     .unwrap();
     let run = RunId::new();
     let delivery = runtime
@@ -305,9 +305,8 @@ async fn waiting_for_completion_releases_unconsumed_bounded_deltas() {
         "scripted",
         None,
     );
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: ProviderId::from("primary"),
@@ -315,6 +314,7 @@ async fn waiting_for_completion_releases_unconsumed_bounded_deltas() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     let delivery = runtime
         .send_to_seat_with_cancellation(
@@ -341,7 +341,7 @@ async fn waiting_for_completion_releases_unconsumed_bounded_deltas() {
 async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
-    let (runtime, provider) = runtime(root.path(), started.clone());
+    let (runtime, provider) = runtime(root.path(), started.clone()).await;
     let first = RunId::new();
     let running = runtime.clone();
     let generation = tokio::spawn(async move {
@@ -384,8 +384,8 @@ async fn cancelled_turn_exposes_partial_text_before_cancel_returns() {
 async fn cancellation_during_store_admission_prevents_provider_dispatch() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
-    let (runtime, provider) = runtime(root.path(), started);
-    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    let (runtime, provider) = runtime(root.path(), started).await;
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute_batch("BEGIN IMMEDIATE").unwrap();
     let run = RunId::new();
     let activity = runtime.prepare_tool_activity(run).unwrap();
@@ -423,7 +423,7 @@ async fn cancellation_during_store_admission_prevents_provider_dispatch() {
 #[tokio::test]
 async fn pre_cancelled_seat_send_is_rejected_without_registration() {
     let root = tempfile::tempdir().unwrap();
-    let (runtime, provider) = runtime(root.path(), Arc::new(Notify::new()));
+    let (runtime, provider) = runtime(root.path(), Arc::new(Notify::new())).await;
     let run = RunId::new();
     let cancellation = CancellationToken::new();
     cancellation.cancel();
@@ -447,7 +447,8 @@ async fn cancellation_token_stops_an_admitted_seat_message() {
     let root = tempfile::tempdir().unwrap();
     let provider_started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let (runtime, provider) = runtime_with_gate(root.path(), provider_started.clone(), release);
+    let (runtime, provider) =
+        runtime_with_gate(root.path(), provider_started.clone(), release).await;
     let run = RunId::new();
     let mut activity = runtime.prepare_tool_activity(run).unwrap();
     let cancellation = CancellationToken::new();
@@ -502,7 +503,7 @@ async fn cancellation_token_removes_a_queued_seat_message_before_admission() {
     let provider_started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (runtime, provider) =
-        runtime_with_gate(root.path(), provider_started.clone(), release.clone());
+        runtime_with_gate(root.path(), provider_started.clone(), release.clone()).await;
     let first = RunId::new();
     let first_delivery = runtime
         .send_to_seat_with_cancellation(
@@ -561,7 +562,7 @@ async fn cancellation_token_removes_a_queued_seat_message_before_admission() {
 async fn dropping_send_waiter_does_not_drop_the_active_turn() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
-    let (runtime, provider) = runtime(root.path(), started.clone());
+    let (runtime, provider) = runtime(root.path(), started.clone()).await;
     let run = RunId::new();
     let running = runtime.clone();
     let delivery = tokio::spawn(async move {
@@ -603,7 +604,8 @@ async fn shutdown_drains_turn_after_caller_drops() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let (runtime, provider) = runtime_with_gate(root.path(), started.clone(), release.clone());
+    let (runtime, provider) =
+        runtime_with_gate(root.path(), started.clone(), release.clone()).await;
     let run = RunId::new();
     let running = runtime.clone();
     let delivery = tokio::spawn(async move {
@@ -632,7 +634,7 @@ async fn shutdown_drains_turn_after_caller_drops() {
         .unwrap()
         .unwrap();
     assert_eq!(provider.request_count(), 1);
-    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    let reopened = Store::open(root.path().join("hull.sqlite")).unwrap();
     assert_eq!(
         reopened.run_record(None, run).unwrap().unwrap().state,
         RunState::Completed
@@ -644,7 +646,8 @@ async fn shutdown_drains_a_seat_message_queued_before_shutdown() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let (runtime, provider) = runtime_with_gate(root.path(), started.clone(), release.clone());
+    let (runtime, provider) =
+        runtime_with_gate(root.path(), started.clone(), release.clone()).await;
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let first = RunId::new();
     let first_runtime = runtime.clone();
@@ -710,7 +713,7 @@ async fn shutdown_drains_a_seat_message_queued_before_shutdown() {
         .unwrap()
         .unwrap();
     assert_eq!(provider.request_count(), 2);
-    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    let reopened = Store::open(root.path().join("hull.sqlite")).unwrap();
     assert_eq!(
         reopened.run_record(None, first).unwrap().unwrap().state,
         RunState::Completed
@@ -731,7 +734,7 @@ async fn submitted_message_receipt_precedes_completion_and_keeps_its_first_delta
     let started_provider = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (runtime, provider) =
-        runtime_with_gate(root.path(), started_provider.clone(), release.clone());
+        runtime_with_gate(root.path(), started_provider.clone(), release.clone()).await;
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let run = RunId::new();
 
@@ -845,7 +848,7 @@ async fn drain_preserves_portable_instructions_for_an_already_started_turn() {
     let (project, lead, project_root) = portable_project(root.path());
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
-    let (runtime, provider) = runtime_with_gate(root.path(), started, release.clone());
+    let (runtime, provider) = runtime_with_gate(root.path(), started, release.clone()).await;
     runtime
         .import_project_folder(project_root)
         .await
@@ -903,7 +906,7 @@ async fn drain_preserves_portable_instructions_for_an_already_started_turn() {
 async fn concurrent_cancellations_publish_terminal_after_partial_transcript() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
-    let (runtime, provider) = runtime(root.path(), started.clone());
+    let (runtime, provider) = runtime(root.path(), started.clone()).await;
     let mut changes = runtime.subscribe_changes();
     let run = RunId::new();
     let running = runtime.clone();
@@ -955,7 +958,7 @@ async fn concurrent_cancellations_publish_terminal_after_partial_transcript() {
 async fn cancellation_reports_terminal_persistence_failure() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
-    let (runtime, provider) = runtime(root.path(), started.clone());
+    let (runtime, provider) = runtime(root.path(), started.clone()).await;
     let run = RunId::new();
     let running = runtime.clone();
     let generation = tokio::spawn(async move {
@@ -971,7 +974,7 @@ async fn cancellation_reports_terminal_persistence_failure() {
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
-    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute_batch("CREATE TRIGGER reject_cancel BEFORE UPDATE OF state ON runs WHEN NEW.state='cancelled' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;").unwrap();
     assert!(runtime.cancel(run).await.is_err());
     assert!(generation.await.unwrap().is_err());
@@ -987,7 +990,7 @@ async fn cancellation_reports_terminal_persistence_failure() {
 async fn shutdown_reports_failure_to_persist_cancelled_run() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
-    let (runtime, provider) = runtime(root.path(), started.clone());
+    let (runtime, provider) = runtime(root.path(), started.clone()).await;
     let run = RunId::new();
     let running = runtime.clone();
     let generation = tokio::spawn(async move {
@@ -1003,7 +1006,7 @@ async fn shutdown_reports_failure_to_persist_cancelled_run() {
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
-    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute_batch("CREATE TRIGGER reject_shutdown_cancel BEFORE UPDATE OF state ON runs WHEN NEW.state='cancelled' BEGIN SELECT RAISE(ABORT, 'injected terminal failure'); END;").unwrap();
     assert!(runtime.shutdown(ShutdownMode::CancelActive).await.is_err());
     assert!(generation.await.unwrap().is_err());
@@ -1018,7 +1021,7 @@ async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snaps
     let (project, lead, project_root) = portable_project(root.path());
     let started = Arc::new(Notify::new());
     let (runtime, provider) =
-        runtime_with_gate(root.path(), started.clone(), Arc::new(Notify::new()));
+        runtime_with_gate(root.path(), started.clone(), Arc::new(Notify::new())).await;
     runtime
         .import_project_folder(project_root)
         .await
@@ -1065,7 +1068,7 @@ async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snaps
     shutdown_result?;
     assert!(completion_result.unwrap().is_err());
     assert_eq!(provider.request_count(), 1);
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let state = store.run_record(Some(project), run).unwrap().unwrap().state;
     assert_eq!(state, RunState::Cancelled);
     Ok(())
@@ -1075,7 +1078,7 @@ async fn cancel_active_shutdown_catches_a_run_registered_after_its_initial_snaps
 async fn cancelled_partial_write_failure_reaches_generation_caller() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(Notify::new());
-    let (runtime, _) = runtime(root.path(), started.clone());
+    let (runtime, _) = runtime(root.path(), started.clone()).await;
     let run = RunId::new();
     let running = runtime.clone();
     let generation = tokio::spawn(async move {
@@ -1091,7 +1094,7 @@ async fn cancelled_partial_write_failure_reaches_generation_caller() {
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
         .unwrap();
-    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute_batch("CREATE TRIGGER reject_partial BEFORE INSERT ON transcripts BEGIN SELECT RAISE(ABORT, 'injected transcript failure'); END;").unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), runtime.cancel(run))
         .await
