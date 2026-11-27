@@ -56,22 +56,15 @@ impl RuntimeProjectData {
         &self,
         offset: usize,
     ) -> Result<ProjectCompletedWorkPage, ProjectLoadError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .project_completed_work_page(project, offset)
-                    .await
-                    .map_err(ProjectLoadError::from)
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime.project_completed_work_page(project, offset).await
             })
             .await
-            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
     }
 
     /// Reads one authorized task-title page for explicit Project Home detail requests.
@@ -80,22 +73,15 @@ impl RuntimeProjectData {
         task: hull_core::TaskId,
         cursor: Option<ProjectTaskTitleCursor>,
     ) -> Result<ProjectTaskTitlePage, ProjectLoadError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .project_task_title_page(project, task, cursor)
-                    .await
-                    .map_err(ProjectLoadError::from)
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime.project_task_title_page(project, task, cursor).await
             })
             .await
-            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
     }
 
     /// Reads one authorized work-outcome page for explicit result-detail requests.
@@ -104,22 +90,15 @@ impl RuntimeProjectData {
         task: hull_core::TaskId,
         cursor: Option<WorkOutcomeCursor>,
     ) -> Result<Option<WorkOutcomePage>, ProjectLoadError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .work_outcome_page(project, task, cursor)
-                    .await
-                    .map_err(ProjectLoadError::from)
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime.work_outcome_page(project, task, cursor).await
             })
             .await
-            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
     }
 
     /// Reads authenticated text for a specific completed-work evidence artifact.
@@ -127,22 +106,15 @@ impl RuntimeProjectData {
         &self,
         selection: WorkEvidenceArtifactSelection,
     ) -> Result<(Option<String>, String), ProjectLoadError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .work_evidence_text(project, selection)
-                    .await
-                    .map_err(ProjectLoadError::from)
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime.work_evidence_text(project, selection).await
             })
             .await
-            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
     }
 
     /// Loads metadata, seat usage/status, and actionable decisions independently through the
