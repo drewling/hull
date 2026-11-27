@@ -184,6 +184,9 @@ impl Composer {
                             .small()
                             .outline()
                             .rounded(px(CONTROL_RADIUS))
+                            .when(self.status.error_action.is_some(), |button| {
+                                button.h(px(crate::theme::CONTROL_HEIGHT))
+                            })
                             .text_color(theme.text)
                             .on_click(move |event, window, cx| handler(event, window, cx)),
                     )
