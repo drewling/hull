@@ -197,7 +197,11 @@ impl SeatView {
         let weak = cx.weak_entity();
         let note = Notification::new()
             .id1::<Self>("attachment")
-            .placement(gpui::Anchor::TopRight)
+            .placement(if retry {
+                gpui::Anchor::TopRight
+            } else {
+                gpui::Anchor::TopCenter
+            })
             .autohide(false)
             .w(px(if retry {
                 crate::theme::ERROR_TOAST_WIDTH
@@ -207,7 +211,8 @@ impl SeatView {
             .ml(px(if retry {
                 0.0
             } else {
-                crate::theme::ERROR_TOAST_WIDTH - crate::theme::ATTACHMENT_ERROR_TOAST_WIDTH
+                // TopCenter centers the shared stack, not this wider card.
+                (crate::theme::ERROR_TOAST_WIDTH - crate::theme::ATTACHMENT_ERROR_TOAST_WIDTH) / 2.0
             }))
             .h(px(crate::theme::ERROR_TOAST_HEIGHT))
             .bg(cx.hull_theme().bg)
