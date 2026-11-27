@@ -139,8 +139,10 @@ impl Store {
                     Actor::Seat(seat),
                     Some((run, seat)),
                 )?;
+            } else {
+                validate_project_exists(&transaction, input.parent.project())?;
             }
-            validate_scope_parents(&transaction, &input.parent)?;
+            crate::work_validation::validate_scope_mission_and_slice(&transaction, &input.parent)?;
             transaction.execute(
                 "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)",
                 params![
