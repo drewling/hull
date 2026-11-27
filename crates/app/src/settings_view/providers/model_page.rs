@@ -166,10 +166,15 @@ impl ProviderProfiles {
             cx.notify();
             return;
         }
-        if self.model_drafts.contains_key(&base) {
+        if let Some(page) = self.model_drafts.get(&base) {
+            let refresh = !page.loading && !page.save_error;
             self.model_page = Some(base);
-            self.refresh_model_toast(window, cx);
-            cx.notify();
+            if !refresh {
+                self.refresh_model_toast(window, cx);
+                cx.notify();
+            } else {
+                self.find_models(window, cx);
+            }
             return;
         }
         let routes: Vec<_> = settings
@@ -515,7 +520,7 @@ impl ModelPage {
                         )
                         .flex_1(),
                     )
-                    .when(self.loading && has_save_error, |row| {
+                    .when(self.loading && (has_save_error || count > 0), |row| {
                         row.child(
                             h_flex()
                                 .w(px(crate::theme::PROVIDER_MODEL_FIND_WIDTH))
@@ -544,10 +549,7 @@ impl ModelPage {
                         },
                     ),
             );
-        if self.loading && has_save_error {
-            return page.into_any_element();
-        }
-        if self.loading {
+        if self.loading && count == 0 && !has_save_error {
             return page
                 .child(
                     h_flex()
@@ -564,13 +566,10 @@ impl ModelPage {
                 )
                 .into_any_element();
         }
-        if self.load_error {
+        if count == 0 && (self.load_error || has_save_error) {
             return page.into_any_element();
         }
-        if rows.is_empty() && has_save_error {
-            return page.into_any_element();
-        }
-        if rows.is_empty() {
+        if count == 0 {
             return page
                 .child(
                     div()
