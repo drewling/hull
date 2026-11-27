@@ -19,8 +19,8 @@ mod tests;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, FILE_VIEWER_HEADER_HEIGHT,
     FILE_VIEWER_HEADER_ICON_GAP, FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_RETRY_GAP,
-    FILE_VIEWER_RETRY_WIDTH, FILE_VIEWER_STATUS_TEXT_SIZE, FILE_VIEWER_WIDTH, ICON_SIZE,
-    INLINE_ICON_SIZE, META_SIZE, spacing,
+    FILE_VIEWER_RETRY_WIDTH, FILE_VIEWER_STATUS_ICON_SIZE, FILE_VIEWER_STATUS_TEXT_SIZE,
+    FILE_VIEWER_WIDTH, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing,
 };
 
 pub(super) enum FileContent {
@@ -167,7 +167,7 @@ impl SeatView {
             .min_h_0()
             .flex()
             .flex_col()
-            .when(narrow, |panel| panel.flex_1())
+            .when(narrow, |panel| panel.w_full().min_w_0())
             .when(!narrow, |panel| {
                 panel
                     .w(px(FILE_VIEWER_WIDTH))
@@ -380,8 +380,19 @@ impl SeatView {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(spacing::XS))
-                    .child("This file can’t be previewed in Hull.")
+                    .gap(px(spacing::SM))
+                    .child(
+                        Icon::new(IconName::FileText)
+                            .size(px(FILE_VIEWER_STATUS_ICON_SIZE))
+                            .text_color(cx.hull_theme().text_muted),
+                    )
+                    .child(
+                        div()
+                            .text_center()
+                            .text_size(px(FILE_VIEWER_STATUS_TEXT_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("This file can’t be previewed in Hull."),
+                    )
                     .child(
                         div()
                             .flex()
@@ -391,15 +402,21 @@ impl SeatView {
                             .child(
                                 Button::new("open-file-system")
                                     .label("Open in default app")
-                                    .small()
                                     .outline()
+                                    .h(px(CONTROL_HEIGHT))
+                                    .px(px(spacing::XS))
+                                    .rounded(px(CONTROL_HEIGHT / 2.0))
+                                    .text_size(px(BODY_SIZE))
                                     .on_click(move |_, _, cx| cx.open_with_system(&open)),
                             )
                             .child(
                                 Button::new("reveal-file-finder")
                                     .label("Reveal in Finder")
-                                    .small()
                                     .outline()
+                                    .h(px(CONTROL_HEIGHT))
+                                    .px(px(spacing::XS))
+                                    .rounded(px(CONTROL_HEIGHT / 2.0))
+                                    .text_size(px(BODY_SIZE))
                                     .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                             ),
                     )
