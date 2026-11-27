@@ -654,16 +654,22 @@ fn seat_send_clears_only_after_completed_run_and_preserves_newer_draft(
         });
     });
     window.run_until_parked();
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.record_pending_sent_draft(target, failed_run, "spoken words".to_owned(), None);
-            view.apply_send_result(Err("temporary send failure".to_owned()), failed_run, cx);
+            view.apply_send_result(
+                Err("temporary send failure".to_owned()),
+                failed_run,
+                window,
+                cx,
+            );
             assert_eq!(view.editor.read(cx).value(), "spoken words");
 
             view.composer_sending = true;
             view.apply_send_result(
                 Ok(crate::runtime_data::SeatMessageResult::Compacted),
                 failed_run,
+                window,
                 cx,
             );
 
@@ -2033,6 +2039,78 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
         1,
         "restoring a draft must not resend it"
     );
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
+async fn project_seat_clear_shows_an_actionless_success_toast(test_cx: &mut gpui::TestAppContext) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let fixture = HullChatResponseFixture::new();
+    let (target, project_data, seat) = fixture.project_seat("Clear context project");
+    let (_, view, window) = fixture.mount(test_cx);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_target(
+                fixture.data.clone(),
+                target,
+                Some((project_data, seat)),
+                window,
+                cx,
+            )
+            .unwrap();
+        });
+    });
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+    window.update(|window, cx| {
+        view.read(cx)
+            .editor
+            .clone()
+            .update(cx, |editor, cx| editor.set_value("/clear", window, cx));
+        window.draw(cx).clear(cx);
+    });
+    let send = window
+        .debug_bounds("seat-chat.send")
+        .expect("clear command can be sent");
+    window.simulate_click(send.center(), Modifiers::default());
+    let message = "Context cleared. Transcript history and work are unchanged.";
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|item| item.visible() && item.label() == Some(message))
+        },
+    )
+    .await;
+    assert_eq!(
+        snapshots
+            .iter()
+            .filter(|item| item.visible() && item.label() == Some(message))
+            .count(),
+        1
+    );
+    assert!(
+        !snapshots
+            .iter()
+            .any(|item| item.visible() && item.label() == Some("Retry"))
+    );
+    window.update(|_, cx| {
+        assert!(view.read(cx).editor.read(cx).value().is_empty());
+        assert!(view.read(cx).composer_notice.is_none());
+    });
+    assert_eq!(fixture.provider.request_count(), 0);
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))

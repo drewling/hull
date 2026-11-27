@@ -1,9 +1,12 @@
 use std::sync::Arc;
 
-use gpui::Context;
+use gpui::{Context, Styled as _, Window, div, prelude::*};
+use gpui_component::WindowExt as _;
+use gpui_kit::TestSupportExt as _;
 use hull_core::RunId;
 
 use crate::runtime_data::{AttachmentContent, PendingAttachment};
+use crate::theme::ActiveHullTheme as _;
 
 use super::{MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget};
 
@@ -114,13 +117,13 @@ impl SeatView {
             }
             // The view or window may already be closed.
             window_handle
-                .update(cx, |_, _, cx| {
+                .update(cx, |_, window, cx| {
                     // The view may have been released before the window.
                     this.update(cx, |this, cx| {
                         if this.target != target {
                             return;
                         }
-                        this.apply_send_result(result, submitted_run, cx);
+                        this.apply_send_result(result, submitted_run, window, cx);
                     })
                     .ok();
                 })
@@ -185,6 +188,7 @@ impl SeatView {
         &mut self,
         result: Result<crate::runtime_data::SeatMessageResult, String>,
         run: RunId,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.composer_sending = false;
@@ -207,8 +211,23 @@ impl SeatView {
             }
             Ok(crate::runtime_data::SeatMessageResult::Cleared) => {
                 self.complete_pending_sent_draft(run, cx);
-                self.composer_notice =
-                    Some("Context cleared. Transcript history and work are unchanged.".to_owned());
+                let message = "Context cleared. Transcript history and work are unchanged.";
+                window.push_notification(
+                    crate::theme::toast(false)
+                        .id1::<Self>("context-cleared")
+                        .placement(gpui::Anchor::TopCenter)
+                        .bg(cx.hull_theme().bg)
+                        .content(move |_, _, _| {
+                            div()
+                                .id("context-cleared-message")
+                                .role(gpui::Role::Status)
+                                .aria_label(message)
+                                .child(message)
+                                .test_support()
+                                .into_any_element()
+                        }),
+                    cx,
+                );
             }
             Err(error) => {
                 self.pending_sent_drafts
