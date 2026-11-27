@@ -22,16 +22,14 @@ impl AppShell {
                     use gpui_component::WindowExt as _;
                     let retry = this.clone();
                     window.push_notification(
-                        gpui_component::notification::Notification::new()
+                        crate::theme::toast(true)
                             .message("Couldn’t open folder.")
-                            .h(px(crate::theme::ERROR_TOAST_HEIGHT))
                             .bg(cx.hull_theme().bg)
                             .action(move |_, _, cx| {
                                 let retry = retry.clone();
                                 let notification = cx.weak_entity();
-                                gpui_component::button::Button::new("retry-folder-picker")
-                                    .label("Retry")
-                                    .on_click(move |_, window, cx| {
+                                crate::theme::toast_retry("retry-folder-picker").on_click(
+                                    move |_, window, cx| {
                                         notification
                                             .update(cx, |notice, cx| notice.dismiss(window, cx))
                                             .ok();
@@ -40,7 +38,8 @@ impl AppShell {
                                                 shell.create_project_from_picker(cx)
                                             })
                                             .ok();
-                                    })
+                                    },
+                                )
                             }),
                         cx,
                     );

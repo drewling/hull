@@ -15,19 +15,18 @@ impl AppShell {
             AwayEvent::Dismissed => self.dismiss_away_briefing(window, cx),
             AwayEvent::BriefingFailed => {
                 use crate::theme::ActiveHullTheme as _;
-                use gpui::{prelude::*, px};
-                use gpui_component::{WindowExt as _, button::Button};
+                use gpui::Styled as _;
+                use gpui_component::WindowExt as _;
                 let away = self.away.downgrade();
                 window.push_notification(
-                    gpui_component::notification::Notification::new()
+                    crate::theme::toast(true)
                         .id::<crate::away::AwayView>()
                         .message("Couldn’t load the briefing.")
-                        .h(px(crate::theme::ERROR_TOAST_HEIGHT))
                         .bg(cx.hull_theme().bg)
                         .action(move |_, _, cx| {
                             let away = away.clone();
                             let notification = cx.weak_entity();
-                            Button::new("retry-away-briefing").label("Retry").on_click(
+                            crate::theme::toast_retry("retry-away-briefing").on_click(
                                 move |_, window, cx| {
                                     notification
                                         .update(cx, |notice, cx| notice.dismiss(window, cx))

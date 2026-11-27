@@ -393,12 +393,8 @@ impl ProviderProfiles {
     ) {
         let weak = cx.weak_entity();
         window.push_notification(
-            gpui_component::notification::Notification::new()
+            crate::theme::toast(true)
                 .id::<DefaultModelToast>()
-                .placement(gpui::Anchor::BottomRight)
-                .w(px(crate::theme::ERROR_TOAST_WIDTH))
-                .h(px(crate::theme::ERROR_TOAST_HEIGHT))
-                .px(px(spacing::XS))
                 .bg(cx.hull_theme().bg)
                 .content(|_, _, _| {
                     use gpui_kit::TestSupportExt as _;
@@ -415,10 +411,7 @@ impl ProviderProfiles {
                 .action(move |_, _, _| {
                     let weak = weak.clone();
                     let route = route.clone();
-                    Button::new("settings-default-model-retry")
-                        .label("Retry")
-                        .w(px(crate::theme::ERROR_TOAST_RETRY_WIDTH))
-                        .h(px(crate::theme::CONTROL_HEIGHT_SM))
+                    crate::theme::toast_retry("settings-default-model-retry")
                         .outline()
                         .on_click(move |_, window, cx| {
                             weak.update(cx, |view, cx| {
