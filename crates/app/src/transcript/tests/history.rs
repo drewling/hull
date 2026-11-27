@@ -1192,7 +1192,7 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
         });
         window
             .condition(&view, |view, _| {
-                view.loaded_runs.len() >= expected && view.rows.len() >= expected
+                view.loaded_runs.len() >= expected && view.rows.len() >= 2 * expected
             })
             .await;
         window.update(|window, cx| {
@@ -1202,8 +1202,17 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
         });
     }
     window.update(|_, cx| {
-        let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
-        assert_eq!(actual, ids);
+        let actual: Vec<_> = view
+            .read(cx)
+            .rows
+            .iter()
+            .map(|row| (row.run, row.message().role()))
+            .collect();
+        let expected: Vec<_> = ids
+            .into_iter()
+            .flat_map(|run| [(run, Role::User), (run, Role::Assistant)])
+            .collect();
+        assert_eq!(actual, expected);
     });
 }
 
