@@ -2,12 +2,8 @@ use crate::shell::ProjectSelection;
 use crate::sidebar::PROJECT_PAGE_SIZE;
 use crate::test_wait::RealCondition as _;
 use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
-use hull_core::{
-    Actor, BlockedWorkContext, CommandId, DecisionId, DecisionOption, DecisionOptionId,
-    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
-    DecisionRouteHop, DecisionState, DecisionUrgency, ProjectId, Scope, SeatId, Timestamp,
-};
-use hull_runtime::{Runtime, ShutdownMode, Store};
+use hull_core::{CommandId, DecisionId, ProjectId, Scope, SeatId};
+use hull_runtime::{Runtime, ShutdownMode};
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},
@@ -107,64 +103,6 @@ fn open_test_project(
         .block_on(runtime.create_project(project, name.to_owned(), project_root))
         .expect("project is created in the Runtime");
     project
-}
-
-fn create_routed_decision(store: &Store, project: ProjectId, name: &str) -> DecisionId {
-    let requester = SeatId::new();
-    store
-        .create_seat(project, requester, &format!("{name} requester"), "worker")
-        .expect("decision requester is created");
-
-    let task = hull_core::TaskId::new();
-    store
-        .create_work(hull_core::CreateWorkInput {
-            task,
-            scope: Scope::new(project, None, None).expect("project scope is valid"),
-            title: name.to_owned(),
-            outcome: "The question is answered".to_owned(),
-            done_condition: "The selected option is recorded".to_owned(),
-            owner: requester,
-        })
-        .expect("decision work is created");
-
-    let now = Timestamp::now();
-    let mut request = inbox_decision_request(project);
-    request.created_at = now;
-    request.origin = DecisionOrigin {
-        task: Some(task),
-        requester,
-    };
-    request.route = vec![
-        DecisionRouteHop {
-            holder: Actor::Seat(requester),
-            entered_at: now,
-            state: hull_core::DecisionHopState::Current,
-        },
-        DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: now,
-            state: hull_core::DecisionHopState::Waiting,
-        },
-    ];
-    request.current_hop = Some(0);
-    let decision = request.id;
-    store
-        .create_decision(hull_runtime::CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner: requester,
-            request,
-        })
-        .expect("decision is created in Runtime");
-    store
-        .advance_decision_route(hull_runtime::AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(requester),
-            user_override_reason: None,
-        })
-        .expect("decision is routed to the user");
-    decision
 }
 
 fn shell_harness_view(
@@ -279,44 +217,6 @@ fn runtime_data(
         project,
         name,
     )
-}
-
-fn inbox_decision_request(project: ProjectId) -> DecisionRequest {
-    let scope = Scope::new(project, None, None).expect("project scope is valid");
-    let now = Timestamp::now();
-    DecisionRequest {
-        id: DecisionId::new(),
-        revision: DecisionRevision::FIRST,
-        scope: hull_core::DecisionScope::Project(scope),
-        created_at: now,
-        origin: DecisionOrigin {
-            task: None,
-            requester: SeatId::new(),
-        },
-        route: vec![DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: now,
-            state: hull_core::DecisionHopState::Current,
-        }],
-        current_hop: Some(0),
-        state: DecisionState::Open,
-        urgency: DecisionUrgency::Normal,
-        blocked: BlockedWorkContext {
-            items: Vec::new(),
-            summary: String::new(),
-        },
-        question_kind: DecisionQuestionKind::Choose,
-        question: "Choose a route".into(),
-        response_options: vec![DecisionOption {
-            id: DecisionOptionId::new(),
-            response: DecisionResponseKind::Choose,
-            label: "Continue".into(),
-            constraints: Vec::new(),
-        }],
-        evidence: Vec::new(),
-        proposal: None,
-        review_links: Vec::new(),
-    }
 }
 
 #[gpui::test]
@@ -930,15 +830,16 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let executor = event_executor();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let project = seed_test_project(&store, root.path(), "Folder recovery");
-    create_routed_decision(&store, project, "Keep this work");
-    drop(store);
-    let runtime = executor.block_on(async {
-        let runtime = Runtime::open_local(root.path()).await.unwrap();
-        runtime.pin_project_roots().await.unwrap();
-        runtime
-    });
+    use crate::runtime_data::test_support::{
+        ask_routed_question, routed_question_provider, scripted_host_runtime,
+    };
+    let runtime = executor.block_on(scripted_host_runtime(
+        root.path(),
+        routed_question_provider(),
+    ));
+    let project = open_test_project(&executor, &runtime, root.path(), "Folder recovery");
+    let fixture = runtime_data(runtime.clone(), &executor, project, "Folder recovery");
+    let _ = ask_routed_question(&fixture);
     let folder = root.path().join(project.as_uuid().to_string());
     let moved = root.path().join("moved-project");
     std::fs::rename(&folder, &moved).unwrap();
@@ -990,7 +891,7 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
                 home.project == project
                     && home.root_recovery_issue.is_none()
                     && matches!(&home.active_work, ProjectHomeSection::Ready(work)
-                if work.items.iter().any(|item| item.title == "Keep this work"))
+                if work.items.iter().any(|item| item.title == "Choose a route"))
             })
         })
         .await;
@@ -1581,55 +1482,6 @@ async fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui
     });
 }
 
-fn seed_test_project(store: &Store, root: &std::path::Path, name: &str) -> ProjectId {
-    let project = ProjectId::new();
-    let project_root = root.join(project.to_string());
-    std::fs::create_dir(&project_root).unwrap();
-    store
-        .create_project(project, name, &project_root.canonicalize().unwrap())
-        .unwrap();
-    project
-}
-
-fn create_race_result(store: &Store, project: ProjectId) -> hull_core::TaskId {
-    let owner = SeatId::new();
-    store
-        .create_seat(project, owner, "Owner", "worker")
-        .unwrap();
-    let task = hull_core::TaskId::new();
-    store
-        .create_work(hull_core::CreateWorkInput {
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Race result".into(),
-            outcome: "Done".into(),
-            done_condition: "Reviewed".into(),
-            owner,
-        })
-        .unwrap();
-    let run = hull_core::RunId::new();
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "test-route".into(),
-            model: "test-model".into(),
-        })
-        .unwrap();
-    store
-        .declare_work_completed(
-            task,
-            run,
-            hull_core::AttemptId::FIRST,
-            owner,
-            "Done".into(),
-            Vec::new(),
-        )
-        .unwrap();
-    task
-}
-
 #[gpui::test]
 async fn deferred_palette_navigation_is_cancelled_on_destination_change(
     test_cx: &mut gpui::TestAppContext,
@@ -1732,10 +1584,65 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
         .enable_all()
         .build()
         .unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let project = seed_test_project(&store, root.path(), "Request races");
-    let task = create_race_result(&store, project);
-    drop(store);
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
+    use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId, ToolRegistration};
+    let project = ProjectId::new();
+    let project_root = root.path().join(project.as_uuid().to_string());
+    std::fs::create_dir(&project_root).unwrap();
+    let task = hull_core::TaskId::new();
+    let owner = SeatId::new();
+    let scope = Scope::of_project(project);
+    executor.block_on(async {
+        let provider = ScriptedProvider::new(vec![
+            tool_calls_turn(&[(
+                "finish-race-result",
+                "project.complete_work",
+                serde_json::json!({"result": "Done"}),
+            )]),
+            text_turn("Result recorded"),
+        ]);
+        let provider_id = ProviderId::from("race-result-fixture");
+        let runtime = Runtime::open_with_tools(
+            root.path(),
+            vec![Route::new(
+                RouteId::from("completed-result"),
+                provider_id.clone(),
+                "https://example.invalid",
+                "fixture",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Race result fixture".into(),
+                adapter: std::sync::Arc::new(provider),
+            }],
+            vec![ToolRegistration::project_complete_work(project)],
+            None,
+        )
+        .await
+        .unwrap();
+        runtime
+            .create_project(project, "Request races".into(), project_root)
+            .await
+            .unwrap();
+        runtime
+            .create_seat(project, owner, "Owner".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_work(hull_core::CreateWorkInput {
+                task,
+                scope,
+                title: "Race result".into(),
+                outcome: "Done".into(),
+                done_condition: "Reviewed".into(),
+                owner,
+            })
+            .await
+            .unwrap();
+        complete_fixture_work(&runtime, scope, task, owner).await;
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
 
     use super::super::startup_tests::{controlled_shell, scratch_launch};
     use crate::test_wait::RealCondition as _;
