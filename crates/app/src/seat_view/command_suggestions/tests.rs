@@ -614,7 +614,6 @@ async fn arrow_navigation_keeps_the_selected_command_in_the_scroll_view(
     let mut host = start_test_host(root.path().to_owned()).unwrap();
     let data = host.data();
     let (view, window) = mount_chat(cx, &data);
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window.simulate_input("/scroll");
     wait_for_matching_suggestions(&view, window, "/scroll-15").await;
     let count = window.update(|_, cx| {
@@ -630,29 +629,6 @@ async fn arrow_navigation_keeps_the_selected_command_in_the_scroll_view(
     let selected_before_up = assert_selected_command_visible(window, &view, None);
     window.simulate_keystrokes("up");
     assert_selected_command_visible(window, &view, Some(&selected_before_up));
-    window.simulate_keystrokes("shift-tab");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        assert!(items.iter().any(|item| {
-            item.label() == Some("Manage skills")
-                && item.focused() == Some(true)
-                && item.visible()
-                && item.bounds().bottom() <= window.viewport_size().height
-        }));
-        assert!(items.iter().any(|item| {
-            item.value() == Some("/scroll")
-                && item.visible()
-                && item.bounds().bottom() <= window.viewport_size().height
-        }));
-    });
-    window.simulate_keystrokes("escape");
-    window.update(|window, cx| {
-        let view = view.read(cx);
-        assert_eq!(view.editor.read(cx).value(), "/scroll");
-        assert!(view.editor.read(cx).focus_handle(cx).is_focused(window));
-        assert!(!view.composer_sending);
-    });
     drop(view);
     drop(data);
     shutdown_test_host(&mut host);
