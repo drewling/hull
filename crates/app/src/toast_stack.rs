@@ -134,7 +134,7 @@ impl Render for Notice {
                 .border_color(if self.error {
                     theme.status_error.opacity(0.30)
                 } else {
-                    theme.border
+                    theme.accent.opacity(0.22)
                 })
                 .bg(theme.bg)
                 .text_color(theme.text)
