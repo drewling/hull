@@ -188,7 +188,9 @@ fn project_list_persists_roots_and_mutations() {
     store.rename_project(first, "\n  Renamed  \t").unwrap();
     assert!(matches!(
         store.rename_project(first, "bad\nname"),
-        Err(StoreError::InvalidProjectName)
+        Err(StoreError::InvalidProjectInput(
+            hull_store::ProjectInputKind::Name
+        ))
     ));
     store.set_project_archived(second, true).unwrap();
 

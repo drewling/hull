@@ -43,10 +43,12 @@ impl Store {
         name: &str,
         root: &Path,
     ) -> Result<ProjectCreationOutcome, StoreError> {
-        let root_text = root
-            .to_str()
-            .filter(|_| root.is_absolute())
-            .ok_or(StoreError::InvalidProjectRoot)?;
+        let root_text =
+            root.to_str()
+                .filter(|_| root.is_absolute())
+                .ok_or(StoreError::InvalidProjectInput(
+                    crate::ProjectInputKind::Root,
+                ))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
