@@ -212,12 +212,25 @@ async fn check_pagination(
             .any(|item| item.path().last() == Some(&next_page)),
         "Return must append just one page"
     );
-    assert!(
-        appended
-            .iter()
-            .any(|item| reachable(item) && item.focused() == Some(true)),
-        "Load more must remain visibly focused after the append"
-    );
+    let footer = appended
+        .iter()
+        .find(|item| reachable(item) && item.focused() == Some(true))
+        .expect("Load more must remain visibly focused after the append");
+    window.simulate_click(footer.bounds().center(), gpui::Modifiers::default());
+    let last_step = step(19);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.path().last() == Some(&last_step))
+                && !items
+                    .iter()
+                    .any(|item| item.label() == Some("Load more saved steps"))
+        },
+    )
+    .await;
 }
 
 #[gpui::test]
