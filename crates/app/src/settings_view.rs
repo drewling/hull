@@ -86,6 +86,7 @@ pub(crate) struct SettingsView {
     selected: Option<ActionId>,
     /// A message and the shortcut row it is about; `None` means it concerns the page, not a row.
     notice: Option<(Option<ActionId>, String)>,
+    reported_keymap_error: Option<usize>,
     provider_profiles: providers::ProviderProfiles,
     window_handle: gpui::AnyWindowHandle,
     runtime_starting: bool,
@@ -142,6 +143,7 @@ impl SettingsView {
             recording: None,
             selected: None,
             notice: None,
+            reported_keymap_error: None,
             provider_profiles: providers::ProviderProfiles::default(),
             window_handle,
             runtime_starting: false,

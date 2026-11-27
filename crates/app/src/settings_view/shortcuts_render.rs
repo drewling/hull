@@ -9,6 +9,7 @@ use gpui_component::{
 
 use crate::settings_view::SHORTCUT_ROW_HEIGHT;
 use crate::theme::ActiveHullTheme as _;
+use crate::toast_stack::{Notice, ToastWindowExt as _};
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SURFACE_RADIUS, spacing},
@@ -32,6 +33,8 @@ const SHORTCUT_FIELD_RADIUS: f32 = 5.0;
 const SHORTCUT_KEY_MIN_WIDTH: f32 = 34.0;
 const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
 
+struct KeymapErrorToast;
+
 impl SettingsView {
     pub(super) fn render_shortcuts(
         &mut self,
@@ -43,10 +46,23 @@ impl SettingsView {
         let conflicts = keymap.conflicts();
         let groups = render_shortcut_groups(self, &keymap, &weak, window, cx, &conflicts);
         let no_results = groups.is_empty();
-        let trailing = keymap
-            .file_error_line
-            .is_none()
-            .then(|| open_keymap_file_button(cx, "open-keymap-file").into_any_element());
+        if self.reported_keymap_error != keymap.file_error_line {
+            self.reported_keymap_error = keymap.file_error_line;
+            cx.defer_in(window, |view, window, cx| {
+                if let Some(line) = view.reported_keymap_error {
+                    window.push_toast(
+                        Notice::error()
+                            .id::<KeymapErrorToast>()
+                            .top()
+                            .message(format!("Keymap error on line {line}; using defaults.")),
+                        cx,
+                    );
+                } else {
+                    window.remove_toast::<KeymapErrorToast>(cx);
+                }
+            });
+        }
+        let trailing = Some(open_keymap_file_button(cx).into_any_element());
         let content = div()
             .debug_selector(|| "settings-shortcuts-page".to_owned())
             .w_full()
@@ -54,9 +70,6 @@ impl SettingsView {
             .flex_col()
             .gap(px(spacing::MD))
             .child(Input::new(&self.filter).w_full())
-            .when_some(keymap.file_error_line, |content, line| {
-                content.child(render_keymap_file_error(line, cx))
-            })
             .when(no_results, |content| {
                 content.child(render_no_shortcut_matches(&self.filter, cx))
             })
@@ -183,38 +196,13 @@ pub(super) fn ordered_shortcut_sections() -> Vec<(&'static str, Vec<&'static Act
     sections
 }
 
-/// `show_open_file` is false while the keymap file is malformed, because the
-/// error banner below already offers the same action next to the problem.
-pub(super) fn open_keymap_file_button(
-    cx: &mut Context<SettingsView>,
-    id: &'static str,
-) -> impl IntoElement {
-    Button::new(id)
+fn open_keymap_file_button(cx: &mut Context<SettingsView>) -> impl IntoElement {
+    Button::new("open-keymap-file")
         .label("Open keymap file")
         .small()
         .outline()
         .flex_shrink_0()
         .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
-}
-
-pub(super) fn render_keymap_file_error(
-    line: usize,
-    cx: &mut Context<SettingsView>,
-) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(spacing::SM))
-        .px(px(spacing::SM))
-        .py(px(spacing::XS))
-        .bg(theme.raised)
-        .text_color(theme.text)
-        .child(format!(
-            "Your keymap file has an error on line {line}. Hull is using the default shortcuts."
-        ))
-        .child(open_keymap_file_button(cx, "open-keymap-file-error"))
 }
 
 pub(super) fn render_no_shortcut_matches(

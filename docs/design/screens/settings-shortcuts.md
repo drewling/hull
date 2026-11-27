@@ -19,7 +19,7 @@ Reached from the sidebar footer, Cmd-comma, and the palette ("Open settings", "O
 | Conflict from file | Both rows show "Conflict"; tooltip and detail name the other action and the winner, which dispatch follows. |
 | Customized | Ghost "Reset" before the chip; "Restore defaults" in footer, applies at once, no confirm. |
 | No filter match | Muted "No shortcuts match "{query}"." with a "Clear filter" link. |
-| File error | Banner: "Your keymap file has an error on line {line}. Hull is using the default shortcuts." plus "Open keymap file" (hidden from the heading meanwhile). Never claim an edit saved. |
+| File error | Shared error toast: "Keymap error on line {line}; using defaults." The header keeps "Open keymap file" available. Never claim an edit saved. |
 | Long content | Names and scope lines truncate with a tooltip; chip stays visible. |
 | Providers row | Shows "Connected. Access is checked when a request runs.", "Not connected." or "Checking saved credentials…". Never says access is verified. Each row names its provider in text; there is no logo tile because the marks have no verified permission to ship. |
 | Providers partial | "Connected, but Hull could not refresh provider models. Refresh models." with a Refresh models button (route refresh only; selected route and default model unchanged). Reconnect reuses the existing profile and never adds a duplicate. |
