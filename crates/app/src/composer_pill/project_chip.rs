@@ -1,11 +1,14 @@
 use super::{Composer, ComposerEvent, ProjectScopeChooser};
-use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, META_SIZE, spacing};
 use gpui::{Anchor, Context, IntoElement, ParentElement as _, Styled as _, div, px};
 use gpui_component::{
     Disableable as _, Icon, IconName,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
 };
+
+const PROJECT_CHIP_WIDTH: f32 = 140.0;
+const PROJECT_CHOOSER_WIDTH: f32 = 280.0;
 
 impl Composer {
     pub(super) fn project_chip(
@@ -24,6 +27,8 @@ impl Composer {
         let theme = cx.hull_theme();
         let ink = if unavailable {
             theme.status_error
+        } else if selected.is_some() {
+            theme.text
         } else {
             theme.text_muted
         };
@@ -35,32 +40,58 @@ impl Composer {
             .accessibility_label(format!("Project for this message: {label}"))
             .ghost()
             .disabled(self.status.sending)
-            .h(px(24.))
-            .max_w(px(180.))
-            .rounded(px(12.))
+            .h(px(CONTROL_HEIGHT_SM))
+            .w(px(PROJECT_CHIP_WIDTH))
+            .rounded(px(CONTROL_HEIGHT_SM / 2.))
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .w_full()
                     .min_w_0()
-                    .gap(px(spacing::XS))
+                    .gap(px(spacing::XXS))
                     .text_size(px(META_SIZE))
-                    .text_color(ink)
-                    .child(Icon::new(IconName::Folder).size(px(14.)).flex_shrink_0())
-                    .child(div().min_w_0().truncate().child(label))
                     .child(
-                        Icon::new(IconName::ChevronDown)
-                            .size(px(10.))
+                        Icon::new(IconName::Folder)
+                            .size(px(INLINE_ICON_SIZE))
+                            .text_color(theme.text_muted)
                             .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(ink)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .w(px(spacing::XS))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                Icon::new(IconName::ChevronDown)
+                                    .size(px(spacing::MD))
+                                    .text_color(theme.text_muted)
+                                    .flex_shrink_0(),
+                            ),
                     ),
             )
             .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
                 let clear = clear.clone();
-                let menu = menu.min_w(px(280.)).scrollable(true).item(
-                    PopupMenuItem::new("No project")
-                        .checked(selected.is_none())
-                        .on_click(move |event, window, cx| clear(event, window, cx)),
-                );
+                let menu = menu
+                    .min_w(px(PROJECT_CHOOSER_WIDTH))
+                    .max_w(px(PROJECT_CHOOSER_WIDTH))
+                    .scrollable(true)
+                    .label("Project for this message")
+                    .item(
+                        PopupMenuItem::new("No project")
+                            .checked(selected.is_none())
+                            .on_click(move |event, window, cx| clear(event, window, cx)),
+                    );
                 projects.iter().fold(menu, |menu, (id, name)| {
                     let id = *id;
                     let chooser = chooser.clone();
