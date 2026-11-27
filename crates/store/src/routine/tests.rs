@@ -276,7 +276,9 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
             run,
             seat,
         ),
-        Err(StoreError::Conflict("routine ID already exists"))
+        Err(StoreError::Command(crate::CommandErrorKind::Conflict(
+            "routine ID already exists"
+        )))
     ));
     drop(fixture.store);
     let reopened = Store::open(&fixture.database).unwrap();
@@ -420,7 +422,9 @@ fn routine_reads_and_mutations_preserve_revision_and_pause_state_across_reopen()
             scheduled_at: Timestamp::now(),
             definition: revision.clone(),
         }),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict
+        ))
     ));
 
     fixture
@@ -645,9 +649,9 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     changed.task = Some(TaskId::new());
     assert!(matches!(
         fixture.run_now(changed),
-        Err(StoreError::Conflict(
+        Err(StoreError::Command(crate::CommandErrorKind::Conflict(
             "a caller-supplied routine run identifier is already in use"
-        ))
+        )))
     ));
 
     let mut task_collision = fixture.input.clone();
@@ -659,9 +663,9 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     task_collision.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.run_now(task_collision),
-        Err(StoreError::Conflict(
+        Err(StoreError::Command(crate::CommandErrorKind::Conflict(
             "a caller-supplied routine run identifier is already in use"
-        ))
+        )))
     ));
 
     let mut wake_collision = fixture.input.clone();
@@ -673,9 +677,9 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     wake_collision.wake = created.wake;
     assert!(matches!(
         fixture.run_now(wake_collision),
-        Err(StoreError::Conflict(
+        Err(StoreError::Command(crate::CommandErrorKind::Conflict(
             "a caller-supplied routine run identifier is already in use"
-        ))
+        )))
     ));
 
     let mut occurrence_collision = fixture.input.clone();
@@ -687,9 +691,9 @@ fn run_now_rejects_reused_identifiers_even_for_changed_payload() {
     occurrence_collision.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.run_now(occurrence_collision),
-        Err(StoreError::Conflict(
+        Err(StoreError::Command(crate::CommandErrorKind::Conflict(
             "a caller-supplied routine run identifier is already in use"
-        ))
+        )))
     ));
 }
 

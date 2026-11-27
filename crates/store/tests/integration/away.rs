@@ -53,7 +53,9 @@ fn public_store_presence_is_revisioned_and_durable() {
             mode: PresenceMode::Away,
             interval: Some(AwayIntervalId::new()),
         }),
-        Err(StoreError::Conflict(_))
+        Err(StoreError::Command(hull_store::CommandErrorKind::Conflict(
+            _
+        )))
     ));
     assert!(matches!(
         store.set_presence(SetPresenceInput {
@@ -62,9 +64,9 @@ fn public_store_presence_is_revisioned_and_durable() {
             mode: PresenceMode::Present,
             interval: Some(interval),
         }),
-        Err(StoreError::Conflict(
+        Err(StoreError::Command(hull_store::CommandErrorKind::Conflict(
             "presence changes require the user actor"
-        ))
+        )))
     ));
     assert!(matches!(
         store.set_presence(SetPresenceInput {
@@ -73,7 +75,9 @@ fn public_store_presence_is_revisioned_and_durable() {
             mode: PresenceMode::Present,
             interval: Some(interval),
         }),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
 
     let close = SetPresenceInput {
@@ -104,7 +108,9 @@ fn public_store_presence_is_revisioned_and_durable() {
             mode: PresenceMode::Present,
             interval: Some(interval),
         }),
-        Err(StoreError::Conflict(_))
+        Err(StoreError::Command(hull_store::CommandErrorKind::Conflict(
+            _
+        )))
     ));
     drop(store);
 
@@ -119,7 +125,9 @@ fn public_store_presence_is_revisioned_and_durable() {
             mode: PresenceMode::Away,
             interval: Some(interval),
         }),
-        Err(StoreError::Conflict(_))
+        Err(StoreError::Command(hull_store::CommandErrorKind::Conflict(
+            _
+        )))
     ));
 }
 

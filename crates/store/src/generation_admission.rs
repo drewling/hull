@@ -114,7 +114,7 @@ impl Store {
                                 messages: vec![message.clone()],
                             })?;
                             if revision != 1 || artifact.content_hash != hull_core::ContentHash::sha256(&bytes) {
-                                return Err(StoreError::RevisionConflict);
+                                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
                             }
                             true
                         }
@@ -339,7 +339,9 @@ fn admit_wake(
     let artifact: ArtifactRef =
         serde_json::from_str(&pin.ok_or(StoreError::WorkExecutionInputNotFound)?)?;
     if &artifact != input {
-        return Err(StoreError::RevisionConflict);
+        return Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict,
+        ));
     }
     Ok(())
 }

@@ -187,7 +187,7 @@ pub(crate) async fn cancel_own_routine(
         Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Routine(hull_store::RoutineErrorKind::NotFound)))) => {
             own_routine_not_found()
         }
-        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::RevisionConflict))) => {
+        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Command(hull_store::CommandErrorKind::RevisionConflict)))) => {
             ToolOutcome::Error {
                 code: "routine_changed".into(),
                 message: "routine changed before cancellation; no change was applied; list your routines and retry".into(),

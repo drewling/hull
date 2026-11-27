@@ -295,8 +295,8 @@ fn answer_rejection_distinguishes_decision_payload_from_state_and_wrapped_failur
         );
     }
     for error in [
-        StoreError::RevisionConflict,
-        StoreError::CommandPayloadConflict,
+        StoreError::Command(hull_store::CommandErrorKind::RevisionConflict),
+        StoreError::Command(hull_store::CommandErrorKind::PayloadConflict),
         StoreError::Persistence(hull_store::PersistenceError::Poisoned),
     ] {
         let wrapped = StoreError::caused(error, std::io::Error::other("wrapped store failure"));

@@ -567,7 +567,9 @@ fn runtime_store_error_kind_distinguishes_cursor_and_revision_failures() {
         StoreError::InvalidCursor,
         std::io::Error::other("cursor context"),
     ));
-    let revision = RuntimeError::from(StoreError::RevisionConflict);
+    let revision = RuntimeError::from(StoreError::Command(
+        hull_store::CommandErrorKind::RevisionConflict,
+    ));
     assert_eq!(
         wrapped.store_error_kind(),
         Some(RuntimeStoreErrorKind::InvalidContinuationCursor)

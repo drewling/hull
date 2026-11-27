@@ -143,8 +143,8 @@ pub enum StoreError {
     CoordinatorAlreadyRunning,
     #[error(transparent)]
     Persistence(PersistenceError),
-    #[error("command ID was previously used with a different payload")]
-    CommandPayloadConflict,
+    #[error("{}", .0.message())]
+    Command(CommandErrorKind),
     #[error("project does not exist")]
     ProjectNotFound,
     #[error("{}", .0.message())]
@@ -197,14 +197,10 @@ pub enum StoreError {
     },
     #[error("{}", .0.message())]
     Run(RunErrorKind),
-    #[error("stored revision does not match the caller's expected revision")]
-    RevisionConflict,
     #[error("{}", .0.message())]
     Decision(DecisionErrorKind),
     #[error("{}", .0.message())]
     Routine(RoutineErrorKind),
-    #[error("{0}")]
-    Conflict(&'static str),
     #[error("{}", .0.message())]
     Todo(TodoErrorKind),
 }
@@ -212,6 +208,25 @@ pub enum StoreError {
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct PoisonedStoreMutex(String);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommandErrorKind {
+    PayloadConflict,
+    RevisionConflict,
+    Conflict(&'static str),
+}
+
+impl CommandErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::PayloadConflict => "command ID was previously used with a different payload",
+            Self::RevisionConflict => {
+                "stored revision does not match the caller's expected revision"
+            }
+            Self::Conflict(message) => message,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub enum StoreOpenError {
@@ -493,6 +508,9 @@ impl StoreError {
 
         match (base(self), base(expected)) {
             (Self::Persistence(actual), Self::Persistence(expected)) => {
+                std::mem::discriminant(actual) == std::mem::discriminant(expected)
+            }
+            (Self::Command(actual), Self::Command(expected)) => {
                 std::mem::discriminant(actual) == std::mem::discriminant(expected)
             }
             (Self::AwayBriefing(actual), Self::AwayBriefing(expected)) => actual == expected,

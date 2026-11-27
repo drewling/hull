@@ -64,7 +64,7 @@ impl Store {
                 return Err(StoreError::Team(crate::TeamErrorKind::ProjectLead(crate::ProjectLeadErrorKind::Unavailable)));
             };
             if current_lead != expected_current {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             validate_member(&transaction, project, next_lead)?;
             if current_lead == next_lead {
@@ -107,7 +107,7 @@ fn provision_lead(
             |row| row.get(0),
         )?;
         if seat_exists {
-            return Err(StoreError::Conflict("seat already exists"));
+            return Err(StoreError::Command(crate::CommandErrorKind::Conflict("seat already exists")));
         }
         let model = initial_model
             .map(|route| {
