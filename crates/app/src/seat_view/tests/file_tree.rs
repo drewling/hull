@@ -196,12 +196,19 @@ async fn narrow_source_view_scrolls_long_lines_and_many_rows(cx: &mut gpui::Test
 }
 
 #[gpui::test]
-async fn project_tree_expands_directory_and_opens_file(cx: &mut gpui::TestAppContext) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "One mounted tree journey from opener through keyboard navigation and back."
+)]
+async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = TempDir::new().unwrap();
-    let folder = root.path().join("nested");
+    let folder = root.path().join("00-folder");
+    let sibling = root.path().join("01-sibling");
     std::fs::create_dir(&folder).unwrap();
+    std::fs::create_dir(&sibling).unwrap();
+    let sibling = sibling.canonicalize().unwrap();
     std::fs::write(folder.join("note.md"), "# Tree file").unwrap();
     let folder = folder.canonicalize().unwrap();
     let unsafe_folder = root.path().join("unsafe\u{202e}name");
@@ -228,8 +235,15 @@ async fn project_tree_expands_directory_and_opens_file(cx: &mut gpui::TestAppCon
             .is_err()
     );
     let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
-    window.update(|window, cx| view.update(cx, |view, cx| view.open_project_files(window, cx)));
+    let opener = window.update(|window, cx| {
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+        let opener = window.focused(cx).expect("composer opener has focus");
+        view.update(cx, |view, cx| view.open_project_files(window, cx));
+        opener
+    });
     let folder_label = folder.to_string_lossy().to_string();
+    let sibling_label = sibling.to_string_lossy().to_string();
+    let file_label = folder.join("note.md").to_string_lossy().to_string();
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
@@ -245,13 +259,35 @@ async fn project_tree_expands_directory_and_opens_file(cx: &mut gpui::TestAppCon
             .iter()
             .any(|item| item.label().is_some_and(|label| label.ends_with("note.md")))
     );
-    let row = snapshots
-        .iter()
-        .find(|item| item.label() == Some(folder_label.as_str()))
-        .unwrap();
-    window.simulate_click(row.bounds().center(), Modifiers::default());
-    let file_label = folder.join("note.md").to_string_lossy().to_string();
-    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+    let focused_label = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.visible() && item.focused() == Some(true))
+                .and_then(|item| item.label().map(str::to_owned))
+        })
+    };
+    let tab_to_folder = |window: &mut gpui::VisualTestContext| {
+        for _ in 0..32 {
+            if focused_label(window).as_deref() == Some(folder_label.as_str()) {
+                return;
+            }
+            window.simulate_keystrokes("tab");
+        }
+        panic!("Tab did not reach the project tree folder");
+    };
+    tab_to_folder(window);
+    for (key, expected) in [("down", &sibling_label), ("up", &folder_label)] {
+        window.simulate_keystrokes(key);
+        assert_eq!(focused_label(window).as_deref(), Some(expected.as_str()));
+        assert!(window.update(|_, cx| matches!(
+            view.read(cx).file_viewer.as_ref().unwrap().content,
+            super::super::file_viewer::FileContent::Browse
+        )));
+    }
+    window.simulate_keystrokes("right");
+    crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
         |snapshots| {
@@ -261,12 +297,62 @@ async fn project_tree_expands_directory_and_opens_file(cx: &mut gpui::TestAppCon
         },
     )
     .await;
-    let row = snapshots
-        .iter()
-        .find(|item| item.label() == Some(file_label.as_str()))
-        .unwrap();
-    window.simulate_click(row.bounds().center(), Modifiers::default());
+    assert_eq!(
+        focused_label(window).as_deref(),
+        Some(folder_label.as_str())
+    );
+    for (key, expected) in [
+        ("right", &file_label),
+        ("left", &folder_label),
+        ("left", &folder_label),
+    ] {
+        window.simulate_keystrokes(key);
+        assert_eq!(focused_label(window).as_deref(), Some(expected.as_str()));
+    }
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible() && item.label() == Some(file_label.as_str()))
+        );
+    });
+    window.simulate_keystrokes("tab");
+    let root_path = root.path().canonicalize().unwrap();
+    assert!(
+        !focused_label(window)
+            .is_some_and(|label| label.starts_with(root_path.to_string_lossy().as_ref()))
+    );
+    tab_to_folder(window);
+    window.simulate_keystrokes("right");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|item| item.visible() && item.label() == Some(file_label.as_str()))
+        },
+    )
+    .await;
+    window.simulate_keystrokes("right");
+    assert_eq!(focused_label(window).as_deref(), Some(file_label.as_str()));
+    window.simulate_keystrokes("enter");
     window.condition(&view, |view, _| view.file_viewer.as_ref().is_some_and(|viewer| matches!(&viewer.content, super::super::file_viewer::FileContent::Markdown(text) if text == "# Tree file"))).await;
+    window.simulate_keystrokes("escape");
+    for _ in 0..3 {
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+    window.update(|window, cx| {
+        assert!(view.read(cx).file_viewer.is_none());
+        assert!(
+            opener.is_focused(window),
+            "Close returns focus to the opener"
+        );
+    });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
