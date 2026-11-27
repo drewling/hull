@@ -386,10 +386,6 @@ impl AppShell {
     }
 
     pub(super) fn request_project_load(&mut self, cx: &mut Context<Self>) {
-        #[cfg(test)]
-        if self.capture_mode {
-            return;
-        }
         let Some(data) = self.runtime_data.clone() else {
             self.snapshot = SeatRoster::loading("Hull".to_owned());
             self.start_runtime_host(cx);
