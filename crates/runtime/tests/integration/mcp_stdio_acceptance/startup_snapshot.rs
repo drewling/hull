@@ -39,19 +39,19 @@ fn assert_snapshot_hides_config_values(snapshot: &hull_runtime::ProjectMcpStartu
     }
 }
 
-fn make_runtime(
+async fn make_runtime(
     data_dir: &Path,
     shell_environment: Option<hull_runtime::ShellEnvironment>,
 ) -> Runtime {
     fs::create_dir_all(data_dir).unwrap();
-    Runtime::new_with_tools(
-        Store::open(data_dir.join("hull.sqlite")).unwrap(),
-        data_dir.join("artifacts"),
+    Runtime::open_with_tools(
+        data_dir,
         Vec::new(),
         Vec::new(),
         Vec::new(),
         shell_environment,
     )
+    .await
     .unwrap()
 }
 
@@ -78,7 +78,7 @@ async fn project_snapshot_reports_safe_scoped_startup_outcomes() {
     fs::create_dir_all(&project_root).unwrap();
     write_snapshot_config(root.path(), &project_root);
     let project = ProjectId::new();
-    let runtime = make_runtime(&data_dir, Some(shell_environment(root.path()).await));
+    let runtime = make_runtime(&data_dir, Some(shell_environment(root.path()).await)).await;
     runtime
         .create_project(project, "MCP snapshot".into(), project_root)
         .await
@@ -125,7 +125,7 @@ async fn project_snapshot_distinguishes_empty_unobserved_and_parse_failure() {
     fs::create_dir_all(&empty_root).unwrap();
     fs::create_dir_all(&invalid_root).unwrap();
     fs::write(invalid_root.join(".mcp.json"), "{").unwrap();
-    let runtime = make_runtime(&data_dir, None);
+    let runtime = make_runtime(&data_dir, None).await;
     let empty_project = ProjectId::new();
     let invalid_project = ProjectId::new();
     runtime
