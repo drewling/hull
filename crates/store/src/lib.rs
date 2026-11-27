@@ -163,12 +163,8 @@ pub enum StoreError {
     InvalidProjectDefinition,
     #[error("project is archived")]
     ProjectArchived,
-    #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
-    InvalidSeatRole,
-    #[error("seat icon or role instructions are invalid")]
-    InvalidSeatIdentity,
-    #[error("seat name must be non-empty and contain no control characters")]
-    InvalidSeatName,
+    #[error("{}", .0.message())]
+    InvalidSeatInput(SeatInputKind),
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
     #[error("project lead designation is malformed or points outside its project")]
@@ -288,6 +284,25 @@ impl WorkInputKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SeatInputKind {
+    Name,
+    Role,
+    Identity,
+}
+
+impl SeatInputKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Name => "seat name must be non-empty and contain no control characters",
+            Self::Role => {
+                "seat role must be a non-empty descriptive value of at most 128 characters"
+            }
+            Self::Identity => "seat icon or role instructions are invalid",
+        }
+    }
+}
+
 impl StoreError {
     /// Attaches the original typed failure while preserving the existing context text.
     pub fn caused<E>(context: Self, source: E) -> Self
@@ -312,6 +327,9 @@ impl StoreError {
 
         match (base(self), base(expected)) {
             (Self::InvalidWorkInput(actual), Self::InvalidWorkInput(expected)) => {
+                actual == expected
+            }
+            (Self::InvalidSeatInput(actual), Self::InvalidSeatInput(expected)) => {
                 actual == expected
             }
             (actual, expected) => {

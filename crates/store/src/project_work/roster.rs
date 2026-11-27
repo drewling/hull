@@ -17,7 +17,7 @@ pub(crate) fn validate_seat_identity(
             prompt.trim().is_empty() || prompt.len() > hull_core::MAX_SEAT_ROLE_PROMPT_BYTES
         })
     {
-        return Err(StoreError::InvalidSeatIdentity);
+        return Err(StoreError::InvalidSeatInput(crate::SeatInputKind::Identity));
     }
     Ok(())
 }
@@ -45,7 +45,7 @@ fn insert_seat(
         })
         .transpose()?;
     if !crate::valid_team_text(&role) {
-        return Err(StoreError::InvalidSeatRole);
+        return Err(StoreError::InvalidSeatInput(crate::SeatInputKind::Role));
     }
     validate_seat_identity(&icon, &role_prompt)?;
     validate_project_exists(transaction, project)?;

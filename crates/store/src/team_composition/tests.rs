@@ -333,7 +333,7 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
             name: " \n".to_owned(),
             ..rename.clone()
         }),
-        Err(StoreError::InvalidSeatName)
+        Err(StoreError::InvalidSeatInput(crate::SeatInputKind::Name))
     ));
     assert!(matches!(
         store.rename_seat(RenameSeatInput {
