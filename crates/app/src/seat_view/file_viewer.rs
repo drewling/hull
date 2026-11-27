@@ -23,10 +23,17 @@ use super::{SeatView, file_resize::FileDivider};
 #[cfg(test)]
 mod tests;
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, FILE_VIEWER_HEADER_HEIGHT,
-    FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_RETRY_GAP, FILE_VIEWER_RETRY_WIDTH,
-    FILE_VIEWER_STATUS_ICON_SIZE, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, ICON_SIZE,
+    INLINE_ICON_SIZE, META_SIZE, spacing,
 };
+
+const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
+const FILE_VIEWER_HEADER_ICON_RADIUS: f32 = 7.0;
+const FILE_VIEWER_RETRY_GAP: f32 = 11.0;
+const FILE_VIEWER_RETRY_WIDTH: f32 = 64.0;
+const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
+const FILE_VIEWER_MARKDOWN_LINE_HEIGHT: f32 = 22.0;
+const FILE_VIEWER_STATUS_ICON_SIZE: f32 = 24.0;
 
 pub(super) enum FileContent {
     Browse,
@@ -544,7 +551,7 @@ impl SeatView {
                 .appearance(false)
                 .bordered(false)
                 .text_size(px(META_SIZE))
-                .line_height(px(crate::theme::FILE_VIEWER_SOURCE_LINE_HEIGHT))
+                .line_height(px(FILE_VIEWER_SOURCE_LINE_HEIGHT))
                 .size_full()
                 .into_any_element(),
             FileContent::Markdown(text) => {
@@ -576,7 +583,7 @@ impl SeatView {
                     })
                     .selectable(true)
                     .text_size(px(crate::theme::LARGE_BODY_SIZE))
-                    .line_height(px(crate::theme::FILE_VIEWER_MARKDOWN_LINE_HEIGHT))
+                    .line_height(px(FILE_VIEWER_MARKDOWN_LINE_HEIGHT))
                     .into_any_element()
             }
         }

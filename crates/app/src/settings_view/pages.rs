@@ -13,9 +13,12 @@ use crate::hull_row::HullRow;
 use crate::sidebar::{
     SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_SIZE, settings_layout, spacing,
-};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_SIZE, spacing};
+
+/// The "Settings" heading above the Settings page list.
+const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
+const BACK_BUTTON_TOP_SHIFT: f32 = 11.0;
+const NAV_ROWS_EXTRA_TOP_INSET: f32 = 3.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SettingsPage {
@@ -113,7 +116,7 @@ impl SettingsView {
             .font_weight(gpui::FontWeight::NORMAL)
             .text_color(theme.text_faint)
             .relative()
-            .top(px(settings_layout::BACK_BUTTON_TOP_SHIFT))
+            .top(px(BACK_BUTTON_TOP_SHIFT))
             .accessibility_label("Back to Hull")
             .child(
                 Icon::new(IconName::ArrowLeft)
@@ -160,7 +163,7 @@ impl SettingsView {
                     .px(px(SIDEBAR_ROW_PAD_X))
                     .pt(px(spacing::MD))
                     .pb(px(spacing::XS))
-                    .text_size(px(crate::theme::SETTINGS_NAV_TITLE_SIZE))
+                    .text_size(px(SETTINGS_NAV_TITLE_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
                     .child("Settings"),
@@ -170,7 +173,7 @@ impl SettingsView {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .pt(px(spacing::XXXS + settings_layout::NAV_ROWS_EXTRA_TOP_INSET))
+                    .pt(px(spacing::XXXS + NAV_ROWS_EXTRA_TOP_INSET))
                     .children(items),
             )
             .into_any_element()

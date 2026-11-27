@@ -5,14 +5,23 @@ use hull_core::UserProfileSnapshot;
 
 use super::{ProfileChange, UserModelView};
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, LARGE_BODY_SIZE, META_SIZE, SURFACE_RADIUS, learned_layout,
-    spacing,
+    ActiveHullTheme as _, BODY_SIZE, LARGE_BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
 };
 
 mod empty;
 mod evidence_text;
 use empty::render_empty_state_body;
 use evidence_text::format_evidence_text;
+
+const LEARNING_HELPER_TOP_SHIFT: f32 = 1.0;
+const LEARNING_SWITCH_TOP_SHIFT: f32 = -5.0;
+const LEARNING_SWITCH_LEFT_SHIFT: f32 = 1.0;
+const BODY_TOP_SHIFT: f32 = 19.0;
+const EVIDENCE_ROW_HEIGHT: f32 = 60.0;
+const EVIDENCE_TEXT_INSET: f32 = 20.0;
+const FORGET_BUTTON_WIDTH: f32 = 70.0;
+const RESET_BUTTON_WIDTH: f32 = 100.0;
+const RESET_BUTTON_Y_SHIFT: f32 = 6.0;
 
 /// Section headings in the approved Learned frames: 16px semibold, with 13px muted explanations.
 const SECTION_HEADING_SIZE: f32 = 16.0;
@@ -164,7 +173,7 @@ impl UserModelView {
         let learning = profile.learning_enabled;
         let mut body = div()
             .w_full()
-            .mt(px(-learned_layout::BODY_TOP_SHIFT))
+            .mt(px(-BODY_TOP_SHIFT))
             .flex_1()
             .flex()
             .flex_col()
@@ -238,7 +247,7 @@ impl UserModelView {
                     .child(
                         div()
                             .relative()
-                            .top(px(learned_layout::LEARNING_HELPER_TOP_SHIFT))
+                            .top(px(LEARNING_HELPER_TOP_SHIFT))
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .child("Pause learning to stop new updates to this profile."),
@@ -248,8 +257,8 @@ impl UserModelView {
                 crate::components::toggle("profile-learning", learning, self.busy, cx)
                     .self_start()
                     .relative()
-                    .top(px(learned_layout::LEARNING_SWITCH_TOP_SHIFT))
-                    .left(px(learned_layout::LEARNING_SWITCH_LEFT_SHIFT))
+                    .top(px(LEARNING_SWITCH_TOP_SHIFT))
+                    .left(px(LEARNING_SWITCH_LEFT_SHIFT))
                     .accessibility_label("Learn from answers and overrides")
                     .on_change(move |_, _, _, cx| {
                         weak.update(cx, |view, cx| {
@@ -348,10 +357,10 @@ impl UserModelView {
         let reset = Button::new("profile-reset")
             .label("Reset profile")
             .small()
-            .w(px(learned_layout::RESET_BUTTON_WIDTH))
+            .w(px(RESET_BUTTON_WIDTH))
             .h(px(crate::theme::CONTROL_HEIGHT_SM))
             .relative()
-            .top(px(-learned_layout::RESET_BUTTON_Y_SHIFT))
+            .top(px(-RESET_BUTTON_Y_SHIFT))
             .tab_stop(false)
             .disabled(reset_disabled)
             .on_click(move |_, window, cx| {
@@ -368,7 +377,7 @@ impl UserModelView {
         h_flex()
             .w_full()
             .relative()
-            .top(px(-learned_layout::FOOTER_ROW_SHIFT))
+            .top(px(-spacing::XS))
             .justify_between()
             .items_center()
             .gap(px(spacing::MD))
@@ -378,7 +387,7 @@ impl UserModelView {
             .child(
                 div()
                     .relative()
-                    .top(px(learned_layout::FOOTER_COPY_TOP_SHIFT))
+                    .top(px(spacing::XXXS))
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XXXS))
@@ -478,8 +487,8 @@ impl UserModelView {
             .items_center()
             .justify_between()
             .gap(px(spacing::MD))
-            .min_h(px(learned_layout::EVIDENCE_ROW_HEIGHT))
-            .pl(px(learned_layout::EVIDENCE_TEXT_INSET))
+            .min_h(px(EVIDENCE_ROW_HEIGHT))
+            .pl(px(EVIDENCE_TEXT_INSET))
             .pr(px(spacing::MD))
             .py(px(spacing::SM))
             .when(position > 0, |row| {
@@ -496,7 +505,7 @@ impl UserModelView {
             let button = Button::new(format!("profile-forget-{evidence_id}"))
                 .label("Forget")
                 .small()
-                .w(px(learned_layout::FORGET_BUTTON_WIDTH))
+                .w(px(FORGET_BUTTON_WIDTH))
                 .h(px(crate::theme::CONTROL_HEIGHT_SM))
                 .outline()
                 .tab_stop(false)

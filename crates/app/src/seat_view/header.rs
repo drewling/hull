@@ -7,9 +7,11 @@ use gpui_component::{
 };
 
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, SEAT_ACTIONS_MENU_WIDTH, spacing};
+use crate::theme::{BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 use super::{RuntimeSeatView, SeatView};
+
+const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
 
 const HEADER_HEIGHT: f32 = 49.0;
 const HEADER_ACTION_SIZE: f32 = 32.0;

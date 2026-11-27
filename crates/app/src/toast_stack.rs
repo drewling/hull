@@ -10,7 +10,9 @@ use gpui_kit::base::{
 };
 use std::{any::TypeId, rc::Rc, time::Duration};
 
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, WIDE_TOAST_WIDTH, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
+
+const WIDE_TOAST_WIDTH: f32 = 400.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Key {
