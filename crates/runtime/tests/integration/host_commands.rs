@@ -10,7 +10,7 @@ use hull_runtime::{
 use hull_store::Store;
 use std::sync::Arc;
 
-fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
+async fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("done")]));
     let route = Route::new(
         RouteId::from("route"),
@@ -19,9 +19,8 @@ fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
         "model",
         None,
     );
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root,
         vec![route],
         vec![ProviderRegistration {
             id: ProviderId::from("provider"),
@@ -31,6 +30,7 @@ fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
         vec![ToolRegistration::skill(root)],
         None,
     )
+    .await
     .unwrap();
     (runtime, provider)
 }
@@ -112,7 +112,7 @@ async fn host_command_expands_arguments_and_preserves_original_user_message() {
     let commands = root.path().join(".agents/commands");
     std::fs::create_dir_all(&commands).unwrap();
     std::fs::write(commands.join("review.md"), "Review $ARGUMENTS carefully.").unwrap();
-    let (runtime, provider) = setup(root.path());
+    let (runtime, provider) = setup(root.path()).await;
     let run = RunId::new();
     runtime
         .send_to_seat_with_cancellation(
@@ -152,7 +152,7 @@ async fn host_discovers_user_skill_and_pins_invoked_source_and_content() {
     .unwrap();
     // TempDir may use macOS's /var alias while Runtime returns the canonical path.
     let canonical_skill = skill.canonicalize().unwrap();
-    let (runtime, provider) = setup(root.path());
+    let (runtime, provider) = setup(root.path()).await;
     let registry = runtime
         .host_command_registry(Some(root.path()))
         .await
@@ -227,9 +227,8 @@ async fn host_model_can_load_user_skill_without_project_authority() {
         "model",
         None,
     );
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: ProviderId::from("provider"),
@@ -239,6 +238,7 @@ async fn host_model_can_load_user_skill_without_project_authority() {
         vec![ToolRegistration::skill(root.path())],
         None,
     )
+    .await
     .unwrap();
     let run = RunId::new();
     runtime
@@ -295,9 +295,8 @@ async fn hull_can_discover_and_load_built_in_work_guidance_without_user_files() 
         "model",
         None,
     );
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: ProviderId::from("provider"),
@@ -307,6 +306,7 @@ async fn hull_can_discover_and_load_built_in_work_guidance_without_user_files() 
         vec![ToolRegistration::skill(root.path())],
         None,
     )
+    .await
     .unwrap();
     let registry = runtime.host_command_registry(None).await.unwrap();
     assert!(
@@ -352,7 +352,7 @@ async fn hull_can_discover_and_load_built_in_work_guidance_without_user_files() 
 #[tokio::test]
 async fn built_in_skill_shortcut_pins_hull_source_and_content() {
     let root = tempfile::tempdir().unwrap();
-    let (runtime, provider) = setup(root.path());
+    let (runtime, provider) = setup(root.path()).await;
     let run = RunId::new();
     runtime
         .send_to_seat_with_cancellation(
@@ -437,9 +437,8 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
         "model",
         None,
     );
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: ProviderId::from("provider"),
@@ -449,6 +448,7 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
         vec![ToolRegistration::skill(root.path())],
         None,
     )
+    .await
     .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -527,7 +527,7 @@ async fn project_skill_overrides_host_skill_without_duplicate_tool_schemas() {
 #[tokio::test]
 async fn missing_home_discovery_does_not_invent_a_user_skill_root() {
     let root = tempfile::tempdir().unwrap();
-    let (runtime, provider) = setup(root.path());
+    let (runtime, provider) = setup(root.path()).await;
     let registry = runtime.host_command_registry(None).await.unwrap();
     assert!(registry.entries().iter().any(|entry| entry.name == "help"));
     assert!(registry.entries().iter().all(|entry| {
@@ -547,7 +547,7 @@ async fn host_command_file_reference_is_rejected_without_project_and_does_not_di
     let commands = root.path().join(".agents/commands");
     std::fs::create_dir_all(&commands).unwrap();
     std::fs::write(commands.join("review.md"), "Review @notes.txt").unwrap();
-    let (runtime, provider) = setup(root.path());
+    let (runtime, provider) = setup(root.path()).await;
     assert!(
         runtime
             .send_to_seat_with_cancellation(
