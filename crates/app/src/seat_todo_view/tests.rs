@@ -1,7 +1,7 @@
 use super::*;
 use crate::runtime_data::test_support::generate_saved_plan;
 use hull_core::RunId;
-use hull_runtime::{Runtime, ShutdownMode};
+use hull_runtime::ShutdownMode;
 
 #[test]
 fn waiting_plan_copy_uses_one_plain_reason() {
