@@ -1,4 +1,5 @@
 use super::PROJECT_SEAT_LOOKUP_LIMIT;
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{
     ProjectId, ProjectSeatCursor, RunId, Runtime, RuntimeError, SeatId, StoreError, TaskId,
     ToolCall, ToolOutcome,
@@ -92,12 +93,12 @@ async fn seat_page_outcome(
         Ok(page) => page,
         Err(error) => {
             let (code, message) = match error {
-                RuntimeError::Store(
+                RuntimeError::Store(RuntimeStoreFailure(
                     StoreError::ProjectNotFound | StoreError::WrongOwner | StoreError::RunNotFound,
-                ) if caller.is_some() => {
+                )) if caller.is_some() => {
                     ("project_unavailable", "The target project is unavailable.")
                 }
-                RuntimeError::Store(StoreError::InvalidCursor) => (
+                RuntimeError::Store(RuntimeStoreFailure(StoreError::InvalidCursor)) => (
                     "invalid_project_roster_cursor",
                     "pass the previous project.list_seats next_cursor unchanged",
                 ),
@@ -333,7 +334,9 @@ pub(crate) async fn list_project_active_work(
         .await
     {
         Ok(page) => page,
-        Err(crate::RuntimeError::Store(hull_store::StoreError::LimitExceeded)) => {
+        Err(crate::RuntimeError::Store(RuntimeStoreFailure(
+            hull_store::StoreError::LimitExceeded,
+        ))) => {
             return crate::tools::tool_error(
                 "active_work_item_too_large",
                 "An active work item is too large to return without losing details.",

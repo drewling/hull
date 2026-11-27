@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
     Actor, ContentHash, Message, TodoItem, TodoPlanContent, TodoPlanCursor, TodoPlanPage, ToolCall,
     ToolOutcome, ToolSchema,
@@ -46,7 +47,7 @@ impl Runtime {
         cursor: Option<TodoPlanCursor>,
     ) -> Result<TodoPlanPage, RuntimeError> {
         if project.is_none() && (!context.include_host || seat != self.hull_seat_id()) {
-            return Err(RuntimeError::Store(StoreError::Todo(
+            return Err(RuntimeError::from(StoreError::Todo(
                 hull_store::TodoErrorKind::NotAuthorized,
             )));
         }
@@ -305,7 +306,7 @@ impl TodoTool {
                 store
                     .get_seat_todo_plan_page_for_run_owner(run, attempt, owner, seat, cursor)
                     .map(TodoToolResult::Page)
-                    .map_err(RuntimeError::Store)
+                    .map_err(RuntimeError::from)
             },
         )
         .await
@@ -325,7 +326,7 @@ impl TodoTool {
             move |store| {
                 let plan = store
                     .replace_seat_todo_plan(input)
-                    .map_err(RuntimeError::Store)?;
+                    .map_err(RuntimeError::from)?;
                 drop(changes.send(crate::RuntimeChange::Data {
                     project: plan.project,
                     decision: None,
@@ -351,7 +352,9 @@ fn todo_store_outcome(result: TodoStoreCall<TodoToolResult>) -> Result<ToolOutco
             "runtime_unavailable",
             "The todo store is no longer available.",
         )),
-        TodoStoreCall::Completed(Err(RuntimeError::Store(error))) => Ok(store_error(&error)),
+        TodoStoreCall::Completed(Err(RuntimeError::Store(RuntimeStoreFailure(error)))) => {
+            Ok(store_error(&error))
+        }
         TodoStoreCall::Completed(Err(_)) => Err(ToolFailure),
         TodoStoreCall::Completed(Ok(result)) => {
             let text = match &result {

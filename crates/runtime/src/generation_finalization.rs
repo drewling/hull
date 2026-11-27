@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{Runtime, RuntimeError};
 use hull_core::{ArtifactRef, AttemptId, ProjectId, RunContext, RunId, RunState, SeatId, TaskId};
 
@@ -63,7 +64,9 @@ pub(super) async fn source_work_to_complete(
         .await
     {
         Ok(item) => item,
-        Err(RuntimeError::Store(hull_store::StoreError::WrongOwner)) => return Ok(None),
+        Err(RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::WrongOwner))) => {
+            return Ok(None);
+        }
         Err(error) => return Err(error),
     };
     Ok(source_task.filter(|source_task| *source_task == task))

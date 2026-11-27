@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use crate::tools::{tool_error, tool_success as success};
 use crate::{
@@ -615,34 +616,34 @@ fn invalid_seat_arguments() -> ToolOutcome {
 
 fn command_failure(error: RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(crate::StoreError::Pod(hull_store::PodErrorKind::InvalidName)) => {
-            tool_error(
-                "invalid_pod_name",
-                "pod names must be nonempty, contain no control characters, and be at most 128 characters",
-            )
-        }
-        RuntimeError::Store(crate::StoreError::Pod(
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Pod(
+            hull_store::PodErrorKind::InvalidName,
+        ))) => tool_error(
+            "invalid_pod_name",
+            "pod names must be nonempty, contain no control characters, and be at most 128 characters",
+        ),
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Pod(
             hull_store::PodErrorKind::NameAlreadyExists,
-        )) => tool_error(
+        ))) => tool_error(
             "pod_name_already_exists",
             "a pod with that name already exists in this project; choose a different name",
         ),
-        RuntimeError::Store(crate::StoreError::InvalidSeatInput(
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::InvalidSeatInput(
             hull_store::SeatInputKind::Name,
-        )) => tool_error(
+        ))) => tool_error(
             "invalid_seat_name",
             "seat names must be nonempty and contain no control characters",
         ),
-        RuntimeError::Store(crate::StoreError::SeatNotFound) => tool_error(
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::SeatNotFound)) => tool_error(
             "seat_not_found",
             "the seat was not found in this project; read the project seat list and use one of its IDs",
         ),
-        RuntimeError::Store(crate::StoreError::Pod(hull_store::PodErrorKind::NotFound)) => {
-            tool_error(
-                "pod_not_found",
-                "the pod was not found in this project; read the project roster and use one of its pod IDs",
-            )
-        }
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Pod(
+            hull_store::PodErrorKind::NotFound,
+        ))) => tool_error(
+            "pod_not_found",
+            "the pod was not found in this project; read the project roster and use one of its pod IDs",
+        ),
         error => tool_error("team_command_failed", error.to_string()),
     }
 }
@@ -653,7 +654,7 @@ fn invalid_mission_command(message: &str) -> ToolOutcome {
 
 fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(crate::StoreError::ProjectArchived) => tool_error(
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::ProjectArchived)) => tool_error(
             "project_archived",
             "missions cannot be created in an archived project",
         ),
@@ -670,13 +671,13 @@ fn invalid_slice_arguments() -> ToolOutcome {
 
 fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(crate::StoreError::WorkParentNotFound(
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::WorkParentNotFound(
             hull_store::WorkParentKind::Mission,
-        )) => tool_error(
+        ))) => tool_error(
             "mission_not_found",
             "the mission was not found in this project; read the project mission list and use one of its IDs",
         ),
-        RuntimeError::Store(crate::StoreError::ProjectArchived) => tool_error(
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::ProjectArchived)) => tool_error(
             "project_archived",
             "slices cannot be created in an archived project",
         ),
@@ -699,7 +700,7 @@ mod command_failure_tests {
     #[test]
     fn duplicate_pod_name_suggests_a_distinct_project_name() {
         assert_eq!(
-            error_fields(command_failure(RuntimeError::Store(StoreError::Pod(
+            error_fields(command_failure(RuntimeError::from(StoreError::Pod(
                 hull_store::PodErrorKind::NameAlreadyExists
             )))),
             (
@@ -713,21 +714,21 @@ mod command_failure_tests {
     #[test]
     fn missing_team_references_point_to_the_project_scoped_lists() {
         assert!(
-            error_fields(command_failure(RuntimeError::Store(
+            error_fields(command_failure(RuntimeError::from(
                 StoreError::SeatNotFound
             )))
             .1
             .contains("project seat list")
         );
         assert!(
-            error_fields(command_failure(RuntimeError::Store(StoreError::Pod(
+            error_fields(command_failure(RuntimeError::from(StoreError::Pod(
                 hull_store::PodErrorKind::NotFound
             ))))
             .1
             .contains("project roster")
         );
         assert!(
-            error_fields(slice_command_failure(RuntimeError::Store(
+            error_fields(slice_command_failure(RuntimeError::from(
                 StoreError::WorkParentNotFound(hull_store::WorkParentKind::Mission)
             )))
             .1
@@ -738,14 +739,14 @@ mod command_failure_tests {
     #[test]
     fn archived_project_rejection_names_the_blocked_operation() {
         assert!(
-            error_fields(mission_command_failure(RuntimeError::Store(
+            error_fields(mission_command_failure(RuntimeError::from(
                 StoreError::ProjectArchived
             )))
             .1
             .contains("missions cannot be created")
         );
         assert!(
-            error_fields(slice_command_failure(RuntimeError::Store(
+            error_fields(slice_command_failure(RuntimeError::from(
                 StoreError::ProjectArchived
             )))
             .1

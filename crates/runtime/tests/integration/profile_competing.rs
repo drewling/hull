@@ -70,9 +70,7 @@ async fn competing_profile_rewrites_publish_only_one_revision() {
         .unwrap();
     assert!(matches!(
         stale,
-        Err(RuntimeError::Store(
-            hull_runtime::StoreError::RevisionConflict
-        ))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::RevisionConflict
     ));
     assert_eq!(runtime.user_profile().await.unwrap().text, "First rewrite");
     assert_eq!(provider.request_count(), 2);

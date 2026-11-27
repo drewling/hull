@@ -141,9 +141,7 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
     assert!(
         matches!(
             duplicate_started,
-            Ok(Err(hull_runtime::RuntimeError::Store(
-                hull_store::StoreError::InvalidTransition
-            )))
+            Ok(Err(hull_runtime::RuntimeError::Store(failure))) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidTransition
         ),
         "an existing run ID must reject admission at the Store run insert"
     );
@@ -1416,9 +1414,7 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         runtime
             .request_seat_model_change(project, seat, pending.revision, target.clone())
             .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::RevisionConflict
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::RevisionConflict
     ));
     let replaced = runtime
         .request_seat_model_change(project, seat, cleared.revision, target.clone())
