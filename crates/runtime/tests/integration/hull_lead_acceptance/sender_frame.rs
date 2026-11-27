@@ -210,7 +210,7 @@ async fn reopened_runtime(
     root: &std::path::Path,
     provider: Arc<ScriptedProvider>,
 ) -> (Runtime, Store) {
-    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let store = Store::open(root.join("hull.sqlite")).unwrap();
     let (route, id) = route("lead-route");
     let runtime = Runtime::new_with_tools(
         store.clone(),
