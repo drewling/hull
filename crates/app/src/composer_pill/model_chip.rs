@@ -44,7 +44,11 @@ fn model_trigger(
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
         .small()
         .ghost()
-        .rounded(px(CONTROL_RADIUS))
+        .rounded(px(if no_model {
+            CONTROL_HEIGHT_SM / 2.0
+        } else {
+            CONTROL_RADIUS
+        }))
         .h(px(CONTROL_HEIGHT_SM))
         .when(provider.is_some(), |button| {
             button.rounded(px(CONTROL_HEIGHT_SM / 2.0))
