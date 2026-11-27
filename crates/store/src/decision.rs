@@ -82,13 +82,13 @@ fn canonical_projects(
 fn validate_read_context(
     transaction: &Transaction<'_>,
     projects: &[ProjectId],
-) -> Result<(), StoreError> {
+) -> Result<String, StoreError> {
     let project_ids = serde_json::to_string(projects)?;
     let found: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM projects WHERE id IN (
             SELECT value FROM json_each(?1)
         )",
-        [project_ids],
+        [&project_ids],
         |row| row.get(0),
     )?;
     let found = usize::try_from(found)
@@ -96,7 +96,7 @@ fn validate_read_context(
     if found != projects.len() {
         return Err(StoreError::ProjectNotFound);
     }
-    Ok(())
+    Ok(project_ids)
 }
 
 fn validate_snapshot_scope(
