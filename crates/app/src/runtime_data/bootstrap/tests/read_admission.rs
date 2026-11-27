@@ -1,13 +1,28 @@
 use super::*;
 
 #[test]
-fn real_sqlite_snapshot_runs_from_a_non_tokio_executor_and_drains_on_shutdown() {
+fn project_snapshot_waits_for_read_capacity_outside_tokio() {
     let root = std::env::temp_dir().join(format!("hull-u2b-{}", Uuid::now_v7()));
     let mut host = crate::runtime_data::test_support::start_test_host(root.clone())
         .expect("runtime host starts");
     let data = super::super::test_support::create_host_project(&host);
     let selection = ProjectSelection::new(data.project(), CommandId::new());
-    let loaded = block_on_without_tokio(data.load_project(selection));
+    let loaded = block_on_without_tokio(async {
+        let mut held: Vec<_> = (0..MAX_ACTIVE_READS)
+            .map(|_| match data.tracker.begin() {
+                ReadAdmission::Acquired(guard) => guard,
+                _ => panic!("read slot is available"),
+            })
+            .collect();
+        let mut load = Box::pin(data.load_project(selection));
+        assert!(
+            futures_util::future::poll_immediate(&mut load)
+                .await
+                .is_none()
+        );
+        drop(held.pop());
+        load.await
+    });
     assert!(loaded.result.is_ok());
     assert_eq!(loaded.selection, selection);
 
@@ -102,40 +117,6 @@ fn shutdown_cancels_a_shared_token_until_every_operation_finishes() {
             futures_util::future::poll_immediate(&mut shutdown)
                 .await
                 .is_some()
-        );
-    });
-}
-
-#[test]
-fn a_freed_read_slot_reaches_the_load_waiting_behind_a_capacity_waiter() {
-    let tracker = std::sync::Arc::new(super::super::read_admission::ReadTracker::new());
-    let mut held: Vec<_> = (0..super::super::MAX_ACTIVE_READS)
-        .map(|_| block_on_without_tokio(tracker.begin_when_available()).expect("tracker is open"))
-        .collect();
-    block_on_without_tokio(async {
-        // The project loader waits for capacity first and reserves nothing; the model load queues behind it.
-        let mut capacity = Box::pin(tracker.wait_for_capacity());
-        let mut load = Box::pin(tracker.begin_when_available());
-        assert!(
-            futures_util::future::poll_immediate(&mut capacity)
-                .await
-                .is_none()
-        );
-        assert!(
-            futures_util::future::poll_immediate(&mut load)
-                .await
-                .is_none()
-        );
-        drop(held.pop());
-        assert_eq!(
-            futures_util::future::poll_immediate(&mut capacity).await,
-            Some(true)
-        );
-        assert!(
-            futures_util::future::poll_immediate(&mut load)
-                .await
-                .is_some(),
-            "the freed slot is still free, so the waiting load must not stay asleep"
         );
     });
 }

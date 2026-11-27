@@ -108,28 +108,6 @@ impl ReadTracker {
         })
     }
 
-    pub(super) async fn wait_for_capacity(&self) -> bool {
-        loop {
-            let changed = self.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let (accepting, has_capacity) = {
-                let reads = self
-                    .reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                (reads.accepting, reads.foreground < MAX_ACTIVE_READS)
-            };
-            if !accepting {
-                return false;
-            }
-            if has_capacity {
-                return true;
-            }
-            changed.await;
-        }
-    }
-
     pub(super) async fn close_and_drain(&self) {
         let cancellations = {
             let mut reads = self
@@ -187,8 +165,6 @@ impl Drop for ReadGuard {
         if self.foreground {
             reads.foreground -= 1;
         }
-        // Every waiter rechecks under the lock. Waking one is not enough: a capacity waiter reserves
-        // nothing, so it could take the only wake and leave a load asleep beside a free slot.
         self.tracker.changed.notify_waiters();
     }
 }
