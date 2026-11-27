@@ -62,9 +62,10 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
             shell.snapshot.seats.iter().any(|item| item.seat == seat)
         })
         .await;
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
+            shell.ui.roster.wide_sidebar_visibility = crate::shell::WideSidebarVisibility::Visible;
             assert!(matches!(
                 shell
                     .host_runtime_data()
@@ -127,7 +128,7 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
     }));
     let button = connect.iter().find(|item| is_connect(item)).unwrap();
     window.simulate_click(button.bounds().center(), Modifiers::default());
-    let providers = crate::notification_test_support::wait_for_rendered_view(
+    crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
         |items| {
@@ -137,11 +138,10 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
         },
     )
     .await;
-    let back = providers
-        .iter()
-        .find(|item| item.label() == Some("Back to Hull") && item.visible())
-        .unwrap();
-    window.simulate_click(back.bounds().center(), Modifiers::default());
+    let back = window
+        .debug_bounds("settings-back")
+        .expect("the wide Settings sidebar is mounted");
+    window.simulate_click(back.center(), Modifiers::default());
     crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
@@ -158,6 +158,13 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
             && shell.seat_view.as_ref() == Some(&chat)
     }));
     assert_eq!(sends.load(Ordering::SeqCst), 0);
+    assert!(
+        hull_runtime::Store::open(root.path().join("hull.sqlite"))
+            .unwrap()
+            .latest_run_for_seat(Some(project), seat)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[gpui::test]
