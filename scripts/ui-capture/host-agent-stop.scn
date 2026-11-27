@@ -1,0 +1,9 @@
+# Open the host Hull chat from the compact rail at 760x480.
+sleep:1200
+click:23,60
+text:Reply with the word ready.
+wait-for-button Send message
+shot hull-host-send
+enter
+wait-for-button Stop response
+shot hull-host-agent-stop
