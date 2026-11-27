@@ -1,15 +1,145 @@
-use gpui::{Anchor, Context, DismissEvent, Focusable as _, IntoElement, prelude::*, px};
-use gpui_component::{
-    Disableable as _, Sizable as _,
-    button::Button,
-    menu::{PopupMenu, PopupMenuItem},
+use gpui::{
+    Anchor, Context, DismissEvent, EventEmitter, FocusHandle, IntoElement, WeakEntity, Window,
+    prelude::*, px,
 };
+use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, button::Button};
 use hull_runtime::{ProviderEffort, RouteId};
 
 use super::{Composer, ComposerEvent};
-use crate::theme::{CONTROL_HEIGHT_SM, META_SIZE, spacing};
+use crate::theme::{
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE,
+    META_SIZE, spacing,
+};
 
 const EFFORT_MENU_WIDTH: f32 = 160.0;
+const EFFORT_CHOICES: [(Option<ProviderEffort>, &str); 4] = [
+    (None, "Default"),
+    (Some(ProviderEffort::Low), "Low"),
+    (Some(ProviderEffort::Medium), "Medium"),
+    (Some(ProviderEffort::High), "High"),
+];
+
+struct EffortMenu {
+    focus: FocusHandle,
+    highlighted: Option<usize>,
+    effort: Option<ProviderEffort>,
+    route: RouteId,
+    composer: WeakEntity<Composer>,
+}
+
+impl EventEmitter<DismissEvent> for EffortMenu {}
+
+impl EffortMenu {
+    fn choose(&self, choice: Option<ProviderEffort>, cx: &mut Context<Self>) {
+        let route = self.route.clone();
+        drop(self.composer.update(cx, |composer, cx| {
+            if !composer.status.effort_saving
+                && !composer.status.sending
+                && composer
+                    .status
+                    .effort
+                    .as_ref()
+                    .is_some_and(|(current, _)| *current == route)
+            {
+                cx.emit(ComposerEvent::EffortChanged(route, choice));
+            }
+        }));
+        cx.emit(DismissEvent);
+    }
+
+    fn key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.modifiers != gpui::Modifiers::default() {
+            return;
+        }
+        let last = EFFORT_CHOICES.len() - 1;
+        match event.keystroke.key.as_str() {
+            "up" => {
+                self.highlighted = Some(
+                    self.highlighted
+                        .map_or(last, |index| index.checked_sub(1).unwrap_or(last)),
+                );
+                cx.notify();
+            }
+            "down" => {
+                self.highlighted = Some(
+                    self.highlighted
+                        .map_or(0, |index| (index + 1) % EFFORT_CHOICES.len()),
+                );
+                cx.notify();
+            }
+            "enter" | "space" => {
+                if let Some(&(choice, _)) =
+                    self.highlighted.and_then(|index| EFFORT_CHOICES.get(index))
+                {
+                    self.choose(choice, cx);
+                }
+            }
+            "escape" => cx.emit(DismissEvent),
+            _ => return,
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+}
+
+impl Render for EffortMenu {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        crate::components::composer_menu_shell("effort-menu", window.viewport_size().height, cx)
+            .w(px(EFFORT_MENU_WIDTH))
+            .gap(px(spacing::XXS))
+            .role(gpui::Role::Menu)
+            .aria_label("Reasoning effort")
+            .track_focus(&self.focus)
+            .focusable()
+            .capture_key_down(cx.listener(Self::key_down))
+            .shadow(vec![crate::theme::menu_shadow()])
+            .children(
+                EFFORT_CHOICES
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (choice, label))| {
+                        let checked = self.effort == choice;
+                        gpui_kit::base::Button::new(("effort-choice", index))
+                            .role(gpui::Role::MenuItemRadio)
+                            .aria_toggled(checked.into())
+                            .accessibility_label(label)
+                            .focusable(false)
+                            .tab_stop(false)
+                            .w_full()
+                            .h(px(CONTROL_HEIGHT))
+                            .pl(px(spacing::XS))
+                            .pr(px(spacing::COMPACT))
+                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .text_size(px(BODY_SIZE))
+                            .text_color(theme.text)
+                            .when(
+                                self.highlighted == Some(index) && window.last_input_was_keyboard(),
+                                |row| row.bg(theme.hover),
+                            )
+                            .hover(|row| row.bg(theme.hover))
+                            .active(|row| row.bg(theme.selected))
+                            .child(label)
+                            .when(checked, |row| {
+                                row.child(
+                                    Icon::new(IconName::Check)
+                                        .with_size(px(INLINE_ICON_SIZE))
+                                        .text_color(theme.text_muted),
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| this.choose(choice, cx)))
+                    }),
+            )
+    }
+}
 
 impl Composer {
     pub(super) fn effort_chip(
@@ -18,13 +148,7 @@ impl Composer {
         effort: Option<ProviderEffort>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let choices = [
-            (None, "Default"),
-            (Some(ProviderEffort::Low), "Low"),
-            (Some(ProviderEffort::Medium), "Medium"),
-            (Some(ProviderEffort::High), "High"),
-        ];
-        let current = choices
+        let current = EFFORT_CHOICES
             .iter()
             .find_map(|(choice, label)| (*choice == effort).then_some(*label))
             .unwrap_or("Default");
@@ -58,31 +182,17 @@ impl Composer {
                 let popover = cx.entity().downgrade();
                 window
                     .use_keyed_state(format!("{id}.menu"), cx, |window, cx| {
-                        let menu = PopupMenu::build(window, cx, |menu, _, _| {
-                            let menu = menu
-                                .min_w(px(EFFORT_MENU_WIDTH))
-                                .max_w(px(EFFORT_MENU_WIDTH));
-                            choices.into_iter().fold(menu, |menu, (choice, label)| {
-                                let route = route.clone();
-                                let composer = composer.clone();
-                                menu.item(
-                                    PopupMenuItem::new(label)
-                                        .checked(choice == effort)
-                                        .on_click(move |_, _, cx| {
-                                            let route = route.clone();
-                                            // The composer can close before an open menu is activated.
-                                            drop(composer.update(cx, |_, cx| {
-                                                cx.emit(ComposerEvent::EffortChanged(
-                                                    route, choice,
-                                                ));
-                                            }));
-                                        }),
-                                )
-                            })
+                        let menu = cx.new(|cx| EffortMenu {
+                            focus: cx.focus_handle(),
+                            highlighted: None,
+                            effort,
+                            route,
+                            composer,
                         });
                         let focus_menu = menu.clone();
                         window.on_next_frame(move |window, cx| {
-                            focus_menu.focus_handle(cx).focus(window, cx);
+                            let focus = focus_menu.read(cx).focus.clone();
+                            focus.focus(window, cx);
                         });
                         window
                             .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
