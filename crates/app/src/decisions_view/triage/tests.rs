@@ -1,6 +1,80 @@
 use super::*;
 use gpui::Focusable as _;
 
+fn unconfirmed_questions(
+    count: usize,
+) -> (
+    tempfile::TempDir,
+    tokio::runtime::Runtime,
+    crate::runtime_data::RuntimeProjectData,
+) {
+    use hull_core::{
+        DecisionHopState, DecisionOrigin, DecisionRevision, DecisionRouteHop, Scope, Timestamp,
+    };
+    use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput, Runtime, Store};
+
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let project = hull_core::ProjectId::new();
+    store
+        .create_project(project, "Inbox", &root.path().canonicalize().unwrap())
+        .unwrap();
+    let requester = hull_core::SeatId::new();
+    store
+        .create_seat(project, requester, "Requester", "worker")
+        .unwrap();
+    // Successful ask_user hooks make questions Ready and hide Ask Hull again.
+    for _ in 0..count {
+        let (mut snapshot, _) = crate::decisions::test_support::fixture();
+        let request = &mut snapshot.request;
+        request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
+        request.origin = DecisionOrigin {
+            task: None,
+            requester,
+        };
+        let now = Timestamp::now();
+        request.route = vec![
+            DecisionRouteHop {
+                holder: Actor::Seat(requester),
+                entered_at: now,
+                state: DecisionHopState::Current,
+            },
+            DecisionRouteHop {
+                holder: Actor::User,
+                entered_at: now,
+                state: DecisionHopState::Waiting,
+            },
+        ];
+        let decision = request.id;
+        store
+            .create_decision(CreateDecisionInput {
+                actor: Actor::Seat(requester),
+                owner: requester,
+                request: snapshot.request,
+            })
+            .unwrap();
+        store
+            .advance_decision_route(AdvanceDecisionRouteInput {
+                decision,
+                expected_revision: DecisionRevision::FIRST,
+                actor: Actor::Seat(requester),
+                owner: Some(requester),
+                user_override_reason: None,
+            })
+            .unwrap();
+    }
+    drop(store);
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime,
+        executor.handle().clone(),
+        project,
+        "Inbox",
+    );
+    (root, executor, data)
+}
+
 async fn press_retry_during_history(
     window: &mut gpui::VisualTestContext,
     view: &gpui::Entity<DecisionsView>,
@@ -102,10 +176,7 @@ async fn history_arriving_during_retry_click_keeps_controls_and_manual_draft(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (_root, _runtime, _executor, data) =
-        crate::runtime_data::test_support::routed_question_runtime_fixture();
-    crate::runtime_data::test_support::ask_routed_question(&data);
-    crate::runtime_data::test_support::ask_routed_question(&data);
+    let (_root, _executor, data) = unconfirmed_questions(2);
     let initial_data = data.clone();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new(
@@ -158,9 +229,7 @@ async fn narrow_detail_scroll_reaches_manual_answer_with_retry_visible(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (_root, _runtime, _executor, data) =
-        crate::runtime_data::test_support::routed_question_runtime_fixture();
-    crate::runtime_data::test_support::ask_routed_question(&data);
+    let (_root, _executor, data) = unconfirmed_questions(1);
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new(
             &data,
