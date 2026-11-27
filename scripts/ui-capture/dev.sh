@@ -95,6 +95,7 @@ build)
   ;;
 shot|recording)
   MODE=$1
+  DISCOVERY_PORT_PID=
   trap 'if [[ -n ${DISCOVERY_PORT_PID:-} ]]; then kill "$DISCOVERY_PORT_PID" 2>/dev/null || true; wait "$DISCOVERY_PORT_PID" 2>/dev/null || true; fi; [[ -z ${SEED_DIR:-} ]] || rm -rf -- "$SEED_DIR"; [[ -z ${HOME_DIR:-} ]] || rm -rf -- "$HOME_DIR"' EXIT
   OUT=${2:?out dir} SCEN=${3:?scenario file}
   shift 3
