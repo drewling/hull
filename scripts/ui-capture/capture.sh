@@ -33,7 +33,7 @@ while (($#)); do
   HAS_ENV_ARGS=1
   shift
 done
-BIN=${HULL_APP_BIN:-$HOME/.hull-target-dev/release/hull-app}
+BIN=${HULL_APP_BIN:-$HOME/.hull-target-dev/signed/hull-app}
 
 python3 - "${APP_ARGS[@]}" <<'PYTHON'
 import os

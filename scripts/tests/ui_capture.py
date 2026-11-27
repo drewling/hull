@@ -17,8 +17,8 @@ with tempfile.TemporaryDirectory() as temporary:
     tools = root / "bin"
     tools.mkdir()
     target = root / "target"
-    (target / "release").mkdir(parents=True)
-    binary = target / "release/hull-app"
+    (target / "signed").mkdir(parents=True)
+    binary = target / "signed/hull-app"
     binary.write_text('''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
