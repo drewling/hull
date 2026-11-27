@@ -3,7 +3,6 @@ use gpui_component::{
     Sizable as _,
     button::Button,
     menu::{DropdownMenu as _, PopupMenuItem},
-    switch::Switch,
 };
 
 use super::{SettingsEvent, SettingsView};
@@ -54,17 +53,20 @@ impl SettingsView {
     pub(super) fn render_appearance(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let select = self.appearance_select(cx);
         let weak = cx.weak_entity();
-        let contrast = Switch::new("settings-increase-contrast")
-            .accessibility_label("Increase contrast")
-            .checked(cx.hull_theme().increase_contrast)
-            .tab_stop(true)
-            .on_change(move |checked, _, cx| {
-                weak.update(cx, |_, cx| {
-                    cx.emit(SettingsEvent::ContrastChanged(*checked));
-                    cx.notify();
-                })
-                .ok();
-            });
+        let contrast = crate::components::toggle(
+            "settings-increase-contrast",
+            cx.hull_theme().increase_contrast,
+            false,
+            cx,
+        )
+        .accessibility_label("Increase contrast")
+        .on_change(move |checked, _, _, cx| {
+            weak.update(cx, |_, cx| {
+                cx.emit(SettingsEvent::ContrastChanged(checked));
+                cx.notify();
+            })
+            .ok();
+        });
         let content = div()
             .flex()
             .flex_col()

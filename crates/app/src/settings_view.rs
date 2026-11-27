@@ -2,10 +2,7 @@ use gpui::{
     Context, FocusHandle, InteractiveElement, Render, Subscription, Window, actions, div,
     prelude::*, px,
 };
-use gpui_component::{
-    input::{InputEvent, InputState},
-    switch::Switch,
-};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_kit::TestSupportExt as _;
 
 use crate::components::settings_section;
@@ -458,16 +455,14 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
                         ),
                 )
                 .child(
-                    Switch::new("hold-to-talk-switch")
+                    crate::components::toggle("hold-to-talk-switch", enabled, false, cx)
                         .accessibility_label("Hold to talk")
-                        .checked(enabled)
-                        .tab_stop(true)
-                        .on_change(move |checked, _, cx| {
+                        .on_change(move |checked, _, _, cx| {
                             // The view or window may already be closed.
                             weak.update(cx, |view, cx| {
                                 let result = cx
                                     .global_mut::<crate::voice_preferences::VoicePreferences>()
-                                    .set_hold_to_talk(*checked);
+                                    .set_hold_to_talk(checked);
                                 view.notice = result.err().map(|error| {
                                     (None, format!("Could not save Hold to talk: {error}"))
                                 });
