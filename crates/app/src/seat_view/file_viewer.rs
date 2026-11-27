@@ -308,7 +308,18 @@ impl SeatView {
                             .min_w_0()
                             .min_h_0()
                             .when(!matches!(viewer.content, FileContent::Source(_)), |body| {
-                                body.overflow_y_scroll().p(px(spacing::LG))
+                                body.overflow_y_scroll().p(px(spacing::LG)).when(
+                                    !narrow
+                                        && self.file_browser_visible()
+                                        && matches!(viewer.content, FileContent::Markdown(_)),
+                                    |body| {
+                                        // The resize hit area already contributes to the leading inset.
+                                        body.pl(px(
+                                            spacing::MD - crate::theme::FILE_DIVIDER_HIT_WIDTH
+                                        ))
+                                        .pr(px(spacing::MD))
+                                    },
+                                )
                             })
                             .when(
                                 matches!(
