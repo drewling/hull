@@ -1272,45 +1272,6 @@ async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::Tes
     });
 }
 
-struct OversizedOnlyTranscriptFixture {
-    _root: tempfile::TempDir,
-    _executor: tokio::runtime::Runtime,
-    data: RuntimeProjectData,
-    run: RunId,
-    message: Message,
-}
-
-fn oversized_only_transcript_fixture() -> OversizedOnlyTranscriptFixture {
-    let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let run = RunId::new();
-    let message = oversized_mixed_message();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
-    store
-        .append_transcript(run, AttemptId::FIRST, &message)
-        .unwrap();
-    store
-        .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
-        .unwrap();
-    drop(store);
-    let (executor, data) = open_fragmented_history_project(root.path());
-    OversizedOnlyTranscriptFixture {
-        _root: root,
-        _executor: executor,
-        data,
-        run,
-        message,
-    }
-}
-
 struct OversizedTranscriptFixture {
     root: tempfile::TempDir,
     _executor: tokio::runtime::Runtime,
@@ -1705,15 +1666,32 @@ async fn oversized_mixed_message_is_validated_before_one_row_is_inserted(
 }
 
 #[gpui::test]
-async fn initial_oversized_only_message_requires_visible_fragment_continuation(
+async fn initial_oversized_message_requires_visible_fragment_continuation(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let fixture = oversized_only_transcript_fixture();
-    let run = fixture.run;
-    let message = fixture.message.id();
-    let (view, window) = host_transcript_view(test_cx, &fixture.data);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let prompt = "Unicode transcript: café 🥐\n".repeat(40_000);
+    let (executor, host) = send_host_history(root.path(), &[(run, &prompt)], "Acknowledged");
+    let head = executor
+        .block_on(
+            host.runtime
+                .transcript_content_page(None, run, None, 50, 1_048_576),
+        )
+        .unwrap();
+    let message = head
+        .fragment
+        .expect("first record requires continuation")
+        .message;
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
     wait_for_first_fragment_page(window, &view).await;
     window.update(|_, cx| {
         let view = view.read(cx);
@@ -1734,7 +1712,15 @@ async fn initial_oversized_only_message_requires_visible_fragment_continuation(
     });
     load_fragmented_message_to_completion(window, &view, run, message).await;
     window.update(|_, cx| {
-        assert_one_transcript_message(view.read(cx), run, message, &fixture.message)
+        let view = view.read(cx);
+        let mut visible = view
+            .rows
+            .iter()
+            .filter(|row| row.run == run && row.message().id() == message);
+        let row = visible.next().expect("assembled prompt is visible");
+        assert_eq!(row.message().role(), Role::User);
+        assert_eq!(message_text(row.message()), prompt);
+        assert!(visible.next().is_none());
     });
 }
 
