@@ -4,7 +4,7 @@ use super::oauth_file_lock::{OAuthFileLock, ProfileLock, profile_lock as shared_
 use super::{
     Secret,
     oauth_callback::wait_for_callback,
-    oauth_common::{KeychainService, OAuthError, pkce_challenge, random_value},
+    oauth_common::{KeychainService, OAuthError, pkce_challenge, random_value, token_expiry},
     shared::parse_scope_tokens,
     unix_now,
 };
@@ -723,10 +723,6 @@ fn require_plan_scopes(scopes: &BTreeSet<String>) -> Result<(), OAuthError> {
     } else {
         Err(OAuthError::Other)
     }
-}
-
-fn token_expiry(expires_in: u64) -> Result<u64, OAuthError> {
-    unix_now().checked_add(expires_in).ok_or(OAuthError::Other)
 }
 
 fn validate_access_token(token: &str, token_type: &str, expires_in: u64) -> Result<(), OAuthError> {
