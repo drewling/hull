@@ -97,19 +97,30 @@ async fn check_fragment_scope_and_append(
         .unwrap();
 }
 
-#[tokio::test]
-async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_page() {
-    let directory = TempDir::new().unwrap();
+async fn open_transcript_fixture(
+    directory: &TempDir,
+    messages: Vec<Message>,
+) -> (Runtime, ProjectId, SeatId, RunId) {
     let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
-    let expected = mixed_transcript_message();
-    let initial = expected.clone();
-    let root = directory.path().canonicalize().unwrap();
+    runtime
+        .create_project(
+            project,
+            "Seat view acceptance".into(),
+            directory.path().into(),
+        )
+        .await
+        .unwrap();
+    runtime
+        .create_seat(project, seat, "Builder".into(), "implementer".into())
+        .await
+        .unwrap();
+    runtime
+        .create_task(project, task, "Transcript page facade".into(), seat)
+        .await
+        .unwrap();
     runtime
         .store_call(move |store| {
-            store.create_project(project, "Seat view acceptance", &root)?;
-            store.create_seat(project, seat, "Builder", "implementer")?;
-            store.create_task(project, task, "Large transcript", seat)?;
             store.begin_run(&hull_store::NewRun {
                 id: run,
                 target: hull_core::RunTarget::Project { project, task },
@@ -117,11 +128,22 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
                 route_id: "route".into(),
                 model: "model".into(),
             })?;
-            store.append_transcript(run, AttemptId::FIRST, &initial)?;
+            for message in messages {
+                store.append_transcript(run, AttemptId::FIRST, &message)?;
+            }
             Ok(())
         })
         .await
         .unwrap();
+    (runtime, project, seat, run)
+}
+
+#[tokio::test]
+async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_page() {
+    let directory = TempDir::new().unwrap();
+    let expected = mixed_transcript_message();
+    let (runtime, project, _, run) =
+        open_transcript_fixture(&directory, vec![expected.clone()]).await;
     assert!(matches!(
         runtime
             .transcript_page(Some(project), run, None, 1, 1047)
@@ -174,25 +196,6 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
 )]
 async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking() {
     let directory = TempDir::new().unwrap();
-    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
-    runtime
-        .create_project(
-            project,
-            "Seat view acceptance".into(),
-            directory.path().into(),
-        )
-        .await
-        .unwrap();
-    runtime
-        .create_seat(project, seat, "Builder".into(), "implementer".into())
-        .await
-        .unwrap();
-    runtime
-        .create_task(project, task, "Transcript page facade".into(), seat)
-        .await
-        .unwrap();
-    let attempt = AttemptId::FIRST;
     let message = |sequence| {
         Message::new(
             MessageId::new(),
@@ -202,22 +205,8 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
             }],
         )
     };
-    runtime
-        .store_call(move |store| {
-            store.begin_run(&hull_store::NewRun {
-                id: run,
-                target: hull_core::RunTarget::Project { project, task },
-                seat,
-                route_id: "route".to_owned(),
-                model: "model".to_owned(),
-            })?;
-            for sequence in 0..2 {
-                store.append_transcript(run, attempt, &message(sequence))?;
-            }
-            Ok(())
-        })
-        .await
-        .unwrap();
+    let (runtime, project, seat, run) =
+        open_transcript_fixture(&directory, vec![message(0), message(1)]).await;
     let wakes_before_read = pending_wakes(&runtime, project).await;
     let first = runtime
         .transcript_page(Some(project), run, None, 1, 4096)
@@ -257,7 +246,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         [ContentBlock::Text { text }] if text == "transcript message 0"
     ));
     runtime
-        .store_call(move |store| store.append_transcript(run, attempt, &message(2)))
+        .store_call(move |store| store.append_transcript(run, AttemptId::FIRST, &message(2)))
         .await
         .unwrap();
 
