@@ -1660,7 +1660,7 @@ mod tests {
         );
         assert_eq!(
             registration.schema().schema["properties"]["schedule_kind"]["enum"],
-            serde_json::json!(["one_off", "daily", "weekly"])
+            serde_json::json!(["one_off", "daily", "weekly", "monthly"])
         );
         assert_eq!(
             registration.schema().schema["properties"]["weekdays"]["description"],
@@ -1668,7 +1668,7 @@ mod tests {
         );
         assert_eq!(
             registration.schema().schema["properties"]["time"]["description"],
-            "Required for daily and weekly: local 24-hour time in HH:MM form, for example 09:30."
+            "Required for daily, weekly, and monthly: local 24-hour time in HH:MM form, for example 09:30."
         );
         assert_eq!(
             registration.schema().schema["properties"]["at"]["description"],

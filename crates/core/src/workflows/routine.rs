@@ -40,6 +40,23 @@ pub enum Recurrence {
         at_local: jiff::civil::Time,
         zone: ValidatedZone,
     },
+    Monthly {
+        day_of_month: u8,
+        at_local: jiff::civil::Time,
+        zone: ValidatedZone,
+    },
+}
+
+impl Recurrence {
+    #[must_use]
+    pub fn matches_civil_date(&self, date: jiff::civil::Date) -> bool {
+        match self {
+            Self::OneOff { .. } => false,
+            Self::Daily { .. } => true,
+            Self::Weekly { weekdays, .. } => weekdays.contains(&date.weekday()),
+            Self::Monthly { day_of_month, .. } => i16::from(date.day()) == i16::from(*day_of_month),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -132,6 +149,8 @@ pub enum RoutineError {
     DuplicateWeekday,
     #[error("weekly weekdays are not in canonical order")]
     NonCanonicalWeekdays,
+    #[error("monthly recurrence day must be between 1 and 31")]
+    InvalidMonthDay,
     #[error("civil time is invalid")]
     InvalidCivilTime,
     #[error("time zone is invalid")]
@@ -189,7 +208,15 @@ impl RoutineDefinition {
         }
         match &self.recurrence {
             Recurrence::OneOff { .. } => {}
-            Recurrence::Daily { at_local, .. } => {
+            Recurrence::Daily { at_local, .. } => validate_local_time(*at_local)?,
+            Recurrence::Monthly {
+                day_of_month,
+                at_local,
+                ..
+            } => {
+                if !(1..=31).contains(day_of_month) {
+                    return Err(RoutineError::InvalidMonthDay);
+                }
                 validate_local_time(*at_local)?;
             }
             Recurrence::Weekly {
