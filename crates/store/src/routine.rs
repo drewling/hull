@@ -484,13 +484,23 @@ fn load_routine_optional(
         )
         .optional()?;
     row.map(|(json, deleted_at)| {
-        Ok(RoutineListItem {
-            last_run: latest_terminal_run(transaction, project, routine)?,
-            definition: serde_json::from_str(&json)?,
-            deleted_at: deleted_at.as_deref().map(parse_timestamp).transpose()?,
-        })
+        decode_routine(transaction, project, routine, &json, deleted_at.as_deref())
     })
     .transpose()
+}
+
+fn decode_routine(
+    transaction: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    routine: RoutineId,
+    definition: &str,
+    deleted_at: Option<&str>,
+) -> Result<RoutineListItem, StoreError> {
+    Ok(RoutineListItem {
+        last_run: latest_terminal_run(transaction, project, routine)?,
+        definition: serde_json::from_str(definition)?,
+        deleted_at: deleted_at.map(parse_timestamp).transpose()?,
+    })
 }
 
 fn routine_project(

@@ -40,6 +40,12 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
         history: Vec::new(),
     };
 
+    assert!(matches!(
+        fixture
+            .store
+            .admit_scheduled_occurrence(input.clone(), ProjectId::new()),
+        Err(StoreError::ProjectNotFound)
+    ));
     let mut stale = input.clone();
     let revision = RoutineRevision::FIRST.next().unwrap();
     stale.occurrence.routine_revision = revision;
