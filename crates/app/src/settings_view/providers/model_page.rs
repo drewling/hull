@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, Icon, Sizable,
-    button::{Button, ButtonVariants},
+    button::Button,
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -586,16 +586,12 @@ impl ModelPage {
                 .into_any_element();
         }
         let radius = crate::theme::CONTROL_HEIGHT / 2.;
-        let save = Button::new("save-provider-models")
+        let save = crate::components::primary_action("save-provider-models")
             .label("Save")
             .disabled(self.saving)
-            .small()
-            .primary()
             .bg(theme.accent)
             .text_color(theme.on_accent)
             .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
-            .h(px(crate::theme::CONTROL_HEIGHT))
-            .rounded(px(radius))
             .on_click(
                 cx.listener(|view, _, window, cx| view.provider_profiles.save_models(window, cx)),
             );
