@@ -15,6 +15,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, KeyDownEvent, KeyUpEvent, Subscription, Task, Window,
 };
 use gpui_component::{
+    WindowExt as _,
     input::TextareaState,
     speech::{SpeechError, SpeechEvent, SpeechState, SpeechStatus},
 };
@@ -22,6 +23,7 @@ use gpui_component::{
 use crate::{
     keymap::{self, ActionId, KeymapState},
     runtime_data::RuntimeHostData,
+    theme::ActiveHullTheme as _,
     voice_controls::{
         DictateKeyPhase, HOLD_TO_TALK_THRESHOLD, MODEL_MISSING_MESSAGE, VoiceControlState,
     },
@@ -320,7 +322,12 @@ impl Dictation {
     }
 
     /// The Dictate shortcut, and Escape while dictating. Returns whether the key was used.
-    pub(crate) fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.control_state(cx) == VoiceControlState::Hidden {
             return false;
         }
@@ -353,7 +360,14 @@ impl Dictation {
             VoiceControlState::Starting => self.cancel(cx),
             VoiceControlState::Recording | VoiceControlState::Transcribing => {
                 self.cancel(cx);
-                self.notice = Some("Dictation discarded".to_owned());
+                struct DictationDiscarded;
+                window.push_notification(
+                    crate::theme::toast(false)
+                        .id::<DictationDiscarded>()
+                        .message("Dictation discarded")
+                        .bg(cx.hull_theme().bg),
+                    cx,
+                );
             }
             _ => return false,
         }
