@@ -170,9 +170,9 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
     )
     .await;
     window.update(|window, cx| {
-        use gpui_component::WindowExt as _;
+        use crate::toast_stack::ToastWindowExt as _;
         assert_eq!(view.read(cx).state.handling_next, Some(cursor));
-        assert_eq!(window.notifications(cx).len(), 1);
+        assert_eq!(window.toasts(cx).len(), 1);
     });
 }
 

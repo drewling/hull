@@ -1,10 +1,9 @@
 //! Model selection for seat chat.
-use crate::theme::ActiveHullTheme as _;
+use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
-use gpui_component::WindowExt as _;
 use gpui_kit::TestSupportExt as _;
 use hull_core::SeatId;
 use hull_runtime::{
@@ -99,10 +98,10 @@ impl ModelPicker {
         }
         self.cancel_reload();
         if self.retry_choice.is_some() {
-            window.remove_notification::<Self>(cx);
+            window.remove_toast::<Self>(cx);
         }
         if self.discovery_error {
-            window.remove_notification::<discovery::DiscoveryToast>(cx);
+            window.remove_toast::<discovery::DiscoveryToast>(cx);
             self.discovery_error = false;
         }
         self.save_cancellation.cancel();
@@ -131,7 +130,7 @@ impl ModelPicker {
         }
         if open && !self.saving {
             if self.discovery_error {
-                window.remove_notification::<discovery::DiscoveryToast>(cx);
+                window.remove_toast::<discovery::DiscoveryToast>(cx);
                 self.discovery_error = false;
             }
             self.reload_selection(true, Some(window.window_handle()), cx);
@@ -183,7 +182,7 @@ impl ModelPicker {
         let data = self.data.clone();
         let retry_choice = target.clone();
         if self.retry_choice.take().is_some() {
-            window.remove_notification::<Self>(cx);
+            window.remove_toast::<Self>(cx);
         }
         let window_handle = window.window_handle();
         self.saving = true;
@@ -229,12 +228,11 @@ impl ModelPicker {
             Err(()) => {
                 self.retry_choice = Some(retry_choice.clone());
                 let weak = cx.weak_entity();
-                window.push_notification(
-                    crate::theme::toast(true)
+                window.push_toast(
+                    crate::toast_stack::Notice::default()
                         .id::<Self>()
-                        .placement(gpui::Anchor::TopCenter)
-                        .bg(cx.hull_theme().bg)
-                        .content(|_, _, _| {
+                        .top()
+                        .content(|| {
                             div()
                                 .id("model-picker-save-error")
                                 .role(gpui::Role::Status)
@@ -244,7 +242,7 @@ impl ModelPicker {
                                 .test_support()
                                 .into_any_element()
                         })
-                        .action(move |_, _, _| {
+                        .action(move |_, _| {
                             let weak = weak.clone();
                             let choice = retry_choice.clone();
                             crate::theme::toast_retry("model-picker-save-retry")

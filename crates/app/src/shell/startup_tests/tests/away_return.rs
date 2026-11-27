@@ -20,7 +20,7 @@ fn question_provider(
 
 #[gpui::test]
 async fn reopening_failed_briefing_restores_explicit_retry(cx: &mut gpui::TestAppContext) {
-    use gpui_component::WindowExt as _;
+    use crate::toast_stack::ToastWindowExt as _;
     cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
@@ -51,11 +51,7 @@ async fn reopening_failed_briefing_restores_explicit_retry(cx: &mut gpui::TestAp
     });
     window.run_until_parked();
     window.update(|window, cx| {
-        let notification = window
-            .notifications(cx)
-            .first()
-            .cloned()
-            .expect("failure toast");
+        let notification = window.toasts(cx).first().cloned().expect("failure toast");
         notification.update(cx, |notice, cx| notice.dismiss(window, cx));
         shell.update(cx, |shell, cx| {
             shell.dismiss_away_briefing(window, cx);

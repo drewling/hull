@@ -3,23 +3,6 @@ use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*,
 pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
 pub(crate) const WIDE_TOAST_WIDTH: f32 = 400.0;
 
-pub(crate) fn toast(has_retry: bool) -> gpui_component::notification::Notification {
-    gpui_component::notification::Notification::new()
-        .w_auto()
-        .max_w_full()
-        .mx_auto()
-        .min_h(px(48.))
-        .pl(px(19.))
-        .pr(px(if has_retry { 9. } else { 19. }))
-        .py(px(if has_retry { 9. } else { 10. }))
-        .gap(px(20.))
-        .items_center()
-        .text_center()
-        .rounded(px(24.))
-        .text_size(px(BODY_SIZE))
-        .line_height(px(18.))
-}
-
 pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::button::Button {
     gpui_component::button::Button::new(id)
         .label("Retry")
@@ -332,14 +315,6 @@ impl Theme {
             kit.radius = gpui::px(CONTROL_RADIUS);
             kit.radius_lg = gpui::px(SURFACE_RADIUS);
             kit.list.active_highlight = true;
-            kit.notification.width = px(WIDE_TOAST_WIDTH);
-            kit.notification.placement = gpui::Anchor::BottomCenter;
-            kit.notification.margins.top =
-                gpui_component::notification::NotificationSettings::default()
-                    .margins
-                    .top
-                    + px(spacing::XXS);
-            kit.notification.margins.bottom = px(spacing::LG);
         });
     }
 
