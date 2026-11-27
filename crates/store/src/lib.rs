@@ -122,10 +122,6 @@ const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 pub enum StoreError {
     #[error(transparent)]
     Open(StoreOpenError),
-    #[error(
-        "This Hull data folder is already in use. Close the other Hull window or choose another data folder."
-    )]
-    CoordinatorAlreadyRunning,
     #[error(transparent)]
     Persistence(PersistenceError),
     #[error("{}", .0.message())]
@@ -202,6 +198,7 @@ impl ReadErrorKind {
 
 #[derive(Debug)]
 pub enum StoreOpenError {
+    CoordinatorAlreadyRunning,
     DataReset {
         backup: String,
         source: Box<StoreError>,
@@ -214,6 +211,9 @@ pub enum StoreOpenError {
 impl std::fmt::Display for StoreOpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::CoordinatorAlreadyRunning => f.write_str(
+                "This Hull data folder is already in use. Close the other Hull window or choose another data folder.",
+            ),
             Self::DataReset { backup, source } => {
                 write!(
                     f,
@@ -231,7 +231,7 @@ impl std::error::Error for StoreOpenError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::DataReset { source, .. } => Some(source.as_ref()),
-            Self::SqliteTooOld { .. } => None,
+            Self::CoordinatorAlreadyRunning | Self::SqliteTooOld { .. } => None,
         }
     }
 }

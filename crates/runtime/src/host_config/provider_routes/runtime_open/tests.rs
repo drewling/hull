@@ -162,7 +162,9 @@ async fn public_host_open_reports_coordinator_contention_with_original_source() 
         error
             .source()
             .and_then(|source| source.downcast_ref::<hull_store::StoreError>()),
-        Some(hull_store::StoreError::CoordinatorAlreadyRunning)
+        Some(hull_store::StoreError::Open(
+            hull_store::StoreOpenError::CoordinatorAlreadyRunning
+        ))
     ));
     drop(store);
 }
@@ -171,7 +173,7 @@ async fn public_host_open_reports_coordinator_contention_with_original_source() 
 fn startup_domain_errors_preserve_wrapped_causes_and_reset_backups() {
     use std::error::Error;
     let wrapped = hull_store::StoreError::caused(
-        hull_store::StoreError::CoordinatorAlreadyRunning,
+        hull_store::StoreError::Open(hull_store::StoreOpenError::CoordinatorAlreadyRunning),
         std::io::Error::other("wrapped-busy"),
     );
     let error = OpenHostRuntimeError::from_store_open(hull_store::StoreError::Open(
@@ -204,7 +206,9 @@ fn startup_domain_errors_preserve_wrapped_causes_and_reset_backups() {
     let context_error = OpenHostRuntimeError::data_open(hull_store::StoreError::Open(
         hull_store::StoreOpenError::DataReset {
             backup: "context-backup".into(),
-            source: Box::new(hull_store::StoreError::CoordinatorAlreadyRunning),
+            source: Box::new(hull_store::StoreError::Open(
+                hull_store::StoreOpenError::CoordinatorAlreadyRunning,
+            )),
         },
     ));
     assert!(matches!(

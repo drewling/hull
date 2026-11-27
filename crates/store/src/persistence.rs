@@ -118,9 +118,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::CoordinatorAlreadyRunning`] if the lock remains held for `lock_wait`,
-    /// the linked `SQLite` version or durability settings are unsupported, or opening the database
-    /// fails.
+    /// Returns [`crate::StoreOpenError::CoordinatorAlreadyRunning`] in [`StoreError::Open`]
+    /// if the lock remains held for `lock_wait`. Also fails when the linked `SQLite` version
+    /// or durability settings are unsupported, or the database cannot be opened.
     fn open_with_lock_wait(
         path: impl AsRef<Path>,
         lock_wait: Duration,
@@ -386,7 +386,9 @@ fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), Stor
     let mut attempted = false;
     loop {
         if attempted && started.elapsed() >= lock_wait {
-            return Err(StoreError::CoordinatorAlreadyRunning);
+            return Err(StoreError::Open(
+                crate::StoreOpenError::CoordinatorAlreadyRunning,
+            ));
         }
         attempted = true;
 
@@ -395,7 +397,9 @@ fn acquire_coordinator_lock(lock: &File, lock_wait: Duration) -> Result<(), Stor
             Err(TryLockError::WouldBlock) => {
                 let remaining = lock_wait.saturating_sub(started.elapsed());
                 if remaining.is_zero() {
-                    return Err(StoreError::CoordinatorAlreadyRunning);
+                    return Err(StoreError::Open(
+                        crate::StoreOpenError::CoordinatorAlreadyRunning,
+                    ));
                 }
                 std::thread::sleep(COORDINATOR_LOCK_RETRY_INTERVAL.min(remaining));
             }
