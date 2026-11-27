@@ -279,7 +279,11 @@ impl CompletedResults {
         let mut content = div()
             .flex()
             .flex_col()
-            .gap(px(crate::theme::spacing::SM))
+            .gap(px(if unsupported {
+                crate::theme::spacing::XS
+            } else {
+                crate::theme::spacing::SM
+            }))
             .child(row);
         if let Some(state) = state
             && let Some(text) = &state.text
