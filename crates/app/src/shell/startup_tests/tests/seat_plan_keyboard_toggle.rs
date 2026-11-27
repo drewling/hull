@@ -7,15 +7,39 @@ use hull_runtime::{NewRun, ReplaceSeatTodoPlanInput, Store};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+const PROJECT_NAME: &str =
+    "Plan test for a long project name describing a rollout across multiple teams and milestones";
+const POD_NAME: &str =
+    "Builder pod for verifying long project seat breadcrumbs and persistent header actions";
+const BUILDER_NAME: &str =
+    "Builder responsible for the complete narrow window work plan and review journey";
+
 fn seed_seat_plan(root: &std::path::Path, steps: &[TodoItemId]) -> (ProjectId, SeatId) {
     let store = Store::open(root.join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    store.create_project(project, "Plan test", root).unwrap();
+    store.create_project(project, PROJECT_NAME, root).unwrap();
     store
-        .create_seat(project, seat, "Builder", "worker")
+        .create_seat(project, seat, BUILDER_NAME, "worker")
+        .unwrap();
+    let pod = hull_core::PodId::new();
+    store
+        .create_pod(hull_core::CreatePodInput {
+            project,
+            pod,
+            name: POD_NAME.into(),
+            actor: hull_core::Actor::User,
+        })
+        .unwrap();
+    store
+        .set_seat_pod(hull_core::SetSeatPodInput {
+            project,
+            seat,
+            pod: Some(pod),
+            actor: hull_core::Actor::User,
+        })
         .unwrap();
     for name in ["Reviewer", "Designer", "Researcher", "Lead"] {
         store
@@ -277,12 +301,22 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         .await;
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
-            shell.switch_project(project, "Plan test".into(), true, cx)
+            shell.switch_project(project, PROJECT_NAME.into(), true, cx);
+            shell.request_project_home_load(cx);
         })
     });
     window
         .condition(&shell, |shell, _| {
-            shell.snapshot.seats.iter().any(|item| item.seat == seat)
+            shell
+                .snapshot
+                .seats
+                .iter()
+                .find(|item| item.seat == seat)
+                .is_some_and(|seat| {
+                    shell.project_home.as_ref().is_some_and(|home| {
+                        home.header_details_for_seat(seat).1.as_deref() == Some(POD_NAME)
+                    })
+                })
         })
         .await;
     window.simulate_keystrokes("cmd-k");
@@ -304,7 +338,7 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         })
         .await;
     let chat = window.update(|_, cx| shell.read(cx).seat_view.clone().unwrap());
-    crate::notification_test_support::wait_for_rendered_view(
+    let header = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
         |items| {
@@ -314,6 +348,16 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         },
     )
     .await;
+    for label in ["Show work plan", "Seat actions"] {
+        let action = header
+            .iter()
+            .find(|item| item.label() == Some(label))
+            .unwrap();
+        assert!(
+            action.visible() && action.bounds().right() <= gpui::px(760.),
+            "{label} stays in bounds with the long breadcrumb"
+        );
+    }
     let (_subscription, sends) =
         window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
