@@ -33,7 +33,7 @@ fn route(id: &str) -> (Route, ProviderId) {
 #[tokio::test]
 async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("store.sqlite");
+    let path = root.path().join("hull.sqlite");
     let store = Store::open(&path).unwrap();
     let previous = store.hull_seat_id();
     drop(store);
@@ -46,13 +46,7 @@ async fn host_message_rejects_previous_uuid_when_store_selects_another_seat() {
         )
         .unwrap();
     drop(connection);
-    let runtime = Runtime::new(
-        Store::open(&path).unwrap(),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
     assert_eq!(runtime.hull_seat_id(), alternate);
     let result = runtime
         .send_to_seat_with_cancellation(
@@ -97,9 +91,8 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
         text_turn("second done"),
     ]));
     let (route, provider_id) = route("history-order");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -107,6 +100,7 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     for text in ["First request", "Second request"] {
         runtime
@@ -1769,7 +1763,7 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
 #[tokio::test]
 async fn seat_display_escapes_stored_controls_without_changing_names() {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("store.sqlite");
+    let path = root.path().join("hull.sqlite");
     let project = ProjectId::new();
     let control = SeatId::new();
     let literal = SeatId::new();
@@ -1789,8 +1783,7 @@ async fn seat_display_escapes_stored_controls_without_changing_names() {
     }
     drop(store);
     let store = Store::open(&path).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
     let snapshot = runtime.seat_view_snapshot(project, 10).await.unwrap();
     let view = |seat| {
         snapshot
