@@ -903,12 +903,19 @@ impl SeatView {
         let window_handle = self.window_handle;
         let editor = self.editor.clone();
         self.provider_recovery_busy = true;
-        self.provider_recovery = Some(provider_recovery::Feedback {
-            message: "Refreshing provider settings…".to_owned(),
-            action_label: String::new(),
-            actions: Vec::new(),
-            blocks_send: true,
-        });
+        let failed_check = self
+            .provider_recovery
+            .as_ref()
+            .filter(|feedback| feedback.actions == [provider_recovery::Action::Recheck])
+            .cloned();
+        if failed_check.is_none() {
+            self.provider_recovery = Some(provider_recovery::Feedback {
+                message: "Refreshing provider settings…".to_owned(),
+                action_label: String::new(),
+                actions: Vec::new(),
+                blocks_send: true,
+            });
+        }
         self.provider_recovery_task = Some(cx.spawn(async move |this, cx| {
             let result = provider_recovery::refresh_provider_settings(data.clone()).await;
             let updated = this.update(cx, |this, cx| {
@@ -924,7 +931,9 @@ impl SeatView {
                 this.provider_recovery = Some(match result {
                     Ok(()) => provider_recovery::load(&data)
                         .unwrap_or_else(provider_recovery::refresh_success_feedback),
-                    Err(error) => provider_recovery::operation_error(error),
+                    Err(error) => {
+                        failed_check.unwrap_or_else(|| provider_recovery::operation_error(error))
+                    }
                 });
                 cx.notify();
                 true
