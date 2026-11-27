@@ -128,6 +128,7 @@ pub use project_definition::{
     ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
 };
 pub use project_home::ProjectHomeSnapshot;
+pub use project_root::{RootHealth, canonical_project_root};
 pub use prompt_context::{
     PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
     TokenMeasurement,
@@ -156,7 +157,10 @@ pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
 pub use team_definition_file::ProjectTeamDefinitionIssueKind;
 pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 mod tools;
+#[doc(hidden)]
+pub mod wake_diagnostics;
 mod wake_runtime;
+mod wake_scan;
 
 pub use hull_core::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DueWakePage,
@@ -257,12 +261,22 @@ impl DecisionReadContext {
         authorized_projects: Vec<ProjectId>,
         include_host: bool,
     ) -> Result<Self, RuntimeError> {
+        Self::for_local_inbox(authorized_projects, include_host)
+            .ok_or(RuntimeError::InvalidDecisionReadContext)
+    }
+
+    /// Builds the authorized Inbox scope, or returns None when there is nothing to query.
+    #[must_use]
+    pub fn for_local_inbox(
+        authorized_projects: Vec<ProjectId>,
+        include_host: bool,
+    ) -> Option<Self> {
         if authorized_projects.is_empty() && !include_host {
-            return Err(RuntimeError::InvalidDecisionReadContext);
+            return None;
         }
         let mut context = Self::for_local_user_including_host(authorized_projects);
         context.include_host = include_host;
-        Ok(context)
+        Some(context)
     }
 
     /// Creates a local-user context that also authorizes project-free Hull decisions.

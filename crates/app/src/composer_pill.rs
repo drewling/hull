@@ -17,13 +17,14 @@ use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 pub(crate) const COMPOSER_ACTION_SIZE: f32 = 28.0;
 
 mod chips;
+#[cfg(target_os = "macos")]
+mod control_glass;
 mod focus;
 mod model_chip;
 mod model_menu;
 mod model_warning;
 mod outline;
-#[cfg(target_os = "macos")]
-mod send_glass;
+mod project_chip;
 mod status;
 mod surface;
 
@@ -164,6 +165,7 @@ pub(crate) enum ComposerEvent {
     Retry,
     ModelMenuOpen(bool),
     ModelChanged(ModelChoiceTarget),
+    ProjectScopeChanged(Option<hull_core::ProjectId>),
     RecoveryAction(usize),
 }
 
@@ -231,6 +233,13 @@ pub(crate) struct ComposerStatus {
     pub progress: Option<String>,
     pub sending: bool,
     pub context_usage: Option<hull_runtime::ContextUsageState>,
+    pub project_scope: Option<ProjectScopeChooser>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ProjectScopeChooser {
+    pub projects: Vec<(hull_core::ProjectId, String)>,
+    pub selected: Option<hull_core::ProjectId>,
 }
 
 /// A single-surface, multiline composer. It owns no project, seat, or runtime state.

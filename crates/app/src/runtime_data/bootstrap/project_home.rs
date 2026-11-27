@@ -145,15 +145,10 @@ impl RuntimeProjectData {
         let project = self.project;
         self.tracker
             .wait_and_drain(&self.executor, async move {
-                let totals = runtime
-                    .usage_totals(project, hull_core::UsageBy::Mission)
+                runtime
+                    .mission_usage_totals(project, mission)
                     .await
-                    .map_err(ProjectLoadError::from)?;
-                let subject = hull_core::UsageSubject::Mission(mission);
-                Ok(totals
-                    .into_iter()
-                    .find(|totals| totals.subject == subject)
-                    .unwrap_or(hull_core::UsageTotals::empty(subject)))
+                    .map_err(ProjectLoadError::from)
             })
             .await
             .map_err(ProjectLoadError::from)?
@@ -171,21 +166,6 @@ impl RuntimeProjectData {
     }
 }
 
-async fn observed_project_root_issue(
-    roster: &ProjectRoster,
-) -> (Option<ProjectRecoveryIssue>, bool) {
-    match super::project_contexts::canonical_project_root(roster.project.root.clone()).await {
-        Ok(_) => (None, true),
-        Err(super::project_contexts::RootHealth::Missing) => {
-            (Some(ProjectRecoveryIssue::MissingRoot), true)
-        }
-        Err(super::project_contexts::RootHealth::Unavailable) => {
-            (Some(ProjectRecoveryIssue::RootUnavailable), true)
-        }
-        Err(super::project_contexts::RootHealth::Unknown) => (None, false),
-    }
-}
-
 async fn load_project_home_sources(
     runtime: Runtime,
     selection: super::ProjectSelection,
@@ -200,20 +180,24 @@ async fn load_project_home_sources(
         completed_work,
         lead_designation,
         needs_you,
+        folder_health,
+        suppress_folder_issues,
         mcp_failures,
     } = runtime
-        .project_home_snapshot(project, super::PROJECT_SEAT_LIMIT)
+        .project_home_snapshot(project, super::PROJECT_SEAT_LIMIT, cached_issue.is_some())
         .await;
-    let (folder_issue, folder_health_confirmed) = match &roster {
-        Ok(roster) if roster.project.id == project => observed_project_root_issue(roster).await,
-        _ => (None, false),
+    let (folder_issue, folder_health_confirmed) = match folder_health {
+        Ok(()) => (None, true),
+        Err(hull_runtime::RootHealth::Missing) => (Some(ProjectRecoveryIssue::MissingRoot), true),
+        Err(hull_runtime::RootHealth::Unavailable) => {
+            (Some(ProjectRecoveryIssue::RootUnavailable), true)
+        }
+        Err(hull_runtime::RootHealth::Unknown) => (None, false),
     };
-    let archived = (folder_issue.is_some() || cached_issue.is_some())
-        && matches!(runtime.project_is_archived(project).await, Ok(true));
-    let folder_issue = (!archived).then_some(folder_issue).flatten();
+    let folder_issue = (!suppress_folder_issues).then_some(folder_issue).flatten();
     // Only Runtime's context/reconciliation state proves wake admission is paused. A filesystem
     // observation is useful to show, but is not itself evidence that scheduler recovery ran.
-    let recovery_issue = (!archived).then_some(cached_issue).flatten();
+    let recovery_issue = (!suppress_folder_issues).then_some(cached_issue).flatten();
     ProjectHomeLoadOutcome {
         selection,
         roster: roster.map_err(ProjectLoadError::from),

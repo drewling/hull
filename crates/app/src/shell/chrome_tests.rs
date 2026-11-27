@@ -297,8 +297,8 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
     });
     window.simulate_keystrokes("cmd-n");
     window.update(|window, cx| {
-        use gpui_component::WindowExt as _;
-        assert_eq!(window.notifications(cx).len(), 1);
+        use crate::toast_stack::ToastWindowExt as _;
+        assert_eq!(window.toasts(cx).len(), 1);
     });
     window
         .condition(&shell, |shell, _| {
@@ -1317,13 +1317,9 @@ fn assert_switcher_failure(window: &mut gpui::VisualTestContext, label: &str) {
 }
 
 #[gpui::test]
-fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(KeymapState::default());
-    });
-    let (_shell, window) = cx.add_window_view(fixture);
-    window.simulate_resize(size(px(760.), px(800.)));
+async fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (_, window) = mount_normal_narrow_shell(cx, root.path()).await;
     let switchers = project_switcher_bounds(window);
     assert_eq!(
         switchers.len(),
@@ -1334,14 +1330,31 @@ fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) 
     assert!(f32::from(switchers[0].size.width) <= crate::sidebar::SIDEBAR_RAIL_WIDTH);
 }
 
-#[gpui::test]
-fn narrow_sidebar_toggle_opens_overlay_and_escape_closes_it(cx: &mut gpui::TestAppContext) {
+async fn mount_normal_narrow_shell<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    root: &std::path::Path,
+) -> (gpui::Entity<AppShell>, &'a mut gpui::VisualTestContext) {
+    cx.executor().allow_parking();
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let shell_path = super::startup_tests::controlled_shell(root, "exec /bin/sh -c \"$3\"");
+    let launch = super::startup_tests::scratch_launch(root, &shell_path);
+    let (shell, window) = cx.add_window_view(move |window, cx| AppShell::new(window, cx, launch));
     window.simulate_resize(size(px(760.), px(800.)));
+    window
+        .real_condition(&shell, "normal scratch startup finishes", |shell, _| {
+            shell.runtime_host.is_some() && shell.destination_restore_finished
+        })
+        .await;
+    (shell, window)
+}
+
+#[gpui::test]
+async fn narrow_sidebar_toggle_opens_overlay_and_escape_closes_it(cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (shell, window) = mount_normal_narrow_shell(cx, root.path()).await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
     });

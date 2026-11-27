@@ -15,7 +15,7 @@ pub enum McpTransportConfig {
     },
 }
 
-/// Project-scoped MCP server configuration consumed by `Runtime::new_with_mcp_servers`.
+/// Project-scoped MCP server configuration consumed by `Runtime::open_with_mcp_servers`.
 ///
 /// The Runtime owns the resulting session and never returns its handle to the caller.
 pub struct McpServerRegistration {

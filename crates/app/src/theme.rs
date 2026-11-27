@@ -3,23 +3,6 @@ use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*,
 pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
 pub(crate) const WIDE_TOAST_WIDTH: f32 = 400.0;
 
-pub(crate) fn toast(has_retry: bool) -> gpui_component::notification::Notification {
-    gpui_component::notification::Notification::new()
-        .w_auto()
-        .max_w_full()
-        .mx_auto()
-        .min_h(px(48.))
-        .pl(px(19.))
-        .pr(px(if has_retry { 9. } else { 19. }))
-        .py(px(if has_retry { 9. } else { 10. }))
-        .gap(px(20.))
-        .items_center()
-        .text_center()
-        .rounded(px(24.))
-        .text_size(px(BODY_SIZE))
-        .line_height(px(18.))
-}
-
 pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::button::Button {
     gpui_component::button::Button::new(id)
         .label("Retry")
@@ -332,14 +315,6 @@ impl Theme {
             kit.radius = gpui::px(CONTROL_RADIUS);
             kit.radius_lg = gpui::px(SURFACE_RADIUS);
             kit.list.active_highlight = true;
-            kit.notification.width = px(WIDE_TOAST_WIDTH);
-            kit.notification.placement = gpui::Anchor::BottomCenter;
-            kit.notification.margins.top =
-                gpui_component::notification::NotificationSettings::default()
-                    .margins
-                    .top
-                    + px(spacing::XXS);
-            kit.notification.margins.bottom = px(spacing::LG);
         });
     }
 
@@ -435,6 +410,7 @@ pub(crate) const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
 pub(crate) const COMMAND_MENU_WIDTH: f32 = 360.0;
 pub(crate) const COMMAND_MENU_MAX_HEIGHT: f32 = 398.0;
 pub(crate) const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
+pub(crate) const COMMAND_MENU_CONTENT_INSET: f32 = 10.0;
 pub(crate) const COMMAND_FOOTER_FOCUS_STROKE: f32 = 2.0;
 pub(crate) const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_WIDTH: f32 = 280.0;
@@ -514,6 +490,7 @@ pub(crate) const COLLAPSED_TOOL_ROW_HEIGHT: f32 = 32.0;
 /// Minimum height of an expanded tool-result panel in the live component frames.
 pub(crate) const RESULT_EVIDENCE_WIDTH: f32 = 320.0;
 pub(crate) const RESULT_EVIDENCE_HEIGHT: f32 = 36.0;
+pub(crate) const RESULT_EVIDENCE_ROW_INSET: f32 = 10.0;
 pub(crate) const RESULT_EVIDENCE_MORE_WIDTH: f32 = 132.0;
 /// Approved Follow latest shadow, shared by its light and dark variants.
 /// The cleaned picker's drop shadow: black at 7.84%, 2px down, 6px blur.
@@ -617,10 +594,12 @@ pub fn effective_appearance(system: WindowAppearance, cx: &gpui::App) -> WindowA
 #[cfg(test)]
 pub(crate) fn init_test_app(cx: &mut gpui::App) {
     gpui_kit::init(cx);
+    crate::toast_stack::ToastLayer::register(cx);
     cx.bind_keys(crate::decisions_view::tab_bindings());
     cx.bind_keys(crate::settings_view::tab_bindings());
     cx.bind_keys(crate::seat_view::command_footer_bindings());
     cx.bind_keys(crate::seat_view::file_divider_bindings());
+    cx.bind_keys(crate::seat_view::file_tree_bindings());
     Theme::set_active(WindowAppearance::Light, false, cx);
 }
 

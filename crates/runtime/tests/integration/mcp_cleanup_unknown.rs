@@ -3,7 +3,6 @@
 use hull_core::{ContentHash, ProjectId};
 use hull_mcp::StdioServer;
 use hull_runtime::{McpServerRegistration, Runtime, ShutdownMode};
-use hull_store::Store;
 use std::{fs, path::Path, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -110,9 +109,8 @@ async fn start_runtime_with_blocked_candidate(
     )
     .await
     .unwrap();
-    Runtime::new_with_mcp_servers(
-        Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
+    Runtime::open_with_mcp_servers(
+        root,
         Vec::new(),
         Vec::new(),
         Vec::new(),

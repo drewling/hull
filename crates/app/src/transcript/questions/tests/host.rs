@@ -3,7 +3,7 @@ use crate::runtime_data::{InboxQuery, test_support};
 use hull_core::{CommandId, DecisionScope, DecisionState, MessageId, SeatId, Timestamp};
 use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput, ProviderId,
-    ProviderRegistration, Route, RouteId, Runtime, SeatMessageExecution, Store,
+    ProviderRegistration, Route, RouteId, Runtime, SeatMessageExecution,
     testing::{ScriptedProvider, text_turn, tool_calls_turn},
 };
 use std::{sync::Arc, time::Duration};
@@ -30,26 +30,26 @@ async fn inline_host_question_retries_same_command_and_host_consumer_continues_o
     ]));
     let route = RouteId::from("host-inline");
     let provider_id = ProviderId::from("host-inline");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "Scripted".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(Runtime::open_with_providers(
+            root.path(),
+            vec![Route::new(
+                route.clone(),
+                provider_id.clone(),
+                "https://example.invalid",
+                "model",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Scripted".into(),
+                adapter: provider.clone(),
+            }],
+        ))
         .unwrap();
     let data = test_support::host_without_projects(runtime.clone(), executor.handle().clone());
     let run = RunId::new();

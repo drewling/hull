@@ -5,10 +5,12 @@ mod command_suggestions;
 mod file_resize;
 pub(crate) use file_resize::file_divider_bindings;
 mod file_tree;
+pub(crate) use file_tree::file_tree_bindings;
 mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;
 mod header;
 mod presentation;
+mod project_scope;
 mod provider_recovery;
 mod send;
 mod welcome;
@@ -94,6 +96,7 @@ struct PendingSentDraft {
     text: String,
     attachment: Option<Arc<PendingAttachment>>,
     schedule: bool,
+    host_mcp_project: Option<hull_core::ProjectId>,
     previous_failures: Vec<RunId>,
 }
 
@@ -155,6 +158,9 @@ pub(crate) struct SeatView {
     composer_sending: bool,
     project_lead: Option<bool>,
     schedule_selected: bool,
+    host_mcp_project: Option<hull_core::ProjectId>,
+    host_project_choices: Vec<(hull_core::ProjectId, String)>,
+    host_project_task: Option<Task<()>>,
     latest_submitted_run: Option<RunId>,
     pending_sent_drafts: Vec<PendingSentDraft>,
     failed_sent_drafts: Vec<(PendingSentDraft, String)>,
@@ -462,6 +468,9 @@ impl SeatView {
             composer_sending: false,
             project_lead: None,
             schedule_selected: initial_draft.schedule,
+            host_mcp_project: None,
+            host_project_choices: Vec::new(),
+            host_project_task: None,
             latest_submitted_run: None,
             pending_sent_drafts: Vec::new(),
             failed_sent_drafts: Vec::new(),
@@ -476,6 +485,7 @@ impl SeatView {
             unread: false,
             away: false,
         };
+        view.refresh_host_project_choices(cx);
         view.observe_run_changes(cx);
         view.refresh_run_state(cx);
         view
@@ -529,14 +539,14 @@ impl SeatView {
         });
         let target_changed = self.target != target;
         if target_changed {
-            use gpui_component::WindowExt as _;
+            use crate::toast_stack::ToastWindowExt as _;
             self.file_request_task = None;
             self.file_viewer_task = None;
             self.file_tree_task = None;
             self.file_tree = None;
             self.file_viewer = None;
             self.file_viewer_focus = None;
-            window.remove_notification1::<Self>("attachment", cx);
+            window.remove_toast1::<Self>("attachment", cx);
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
             }
@@ -563,6 +573,9 @@ impl SeatView {
             let (draft, error) =
                 load_seat_composer_draft(&self.draft_preferences_path, data.data_dir(), target);
             self.schedule_selected = draft.schedule;
+            self.host_mcp_project = None;
+            self.host_project_choices.clear();
+            self.host_project_task = None;
             self.restoring_draft = Some(draft.text.clone());
             self.send_blocked_placeholder = false;
             self.editor.update(cx, |editor, cx| {
@@ -614,6 +627,9 @@ impl SeatView {
         }
         self.data = data;
         self.project_seat = project_seat;
+        if target_changed {
+            self.refresh_host_project_choices(cx);
+        }
         self.provider_recovery = provider_recovery::load(&self.data);
         self.refresh_run_state(cx);
         cx.notify();

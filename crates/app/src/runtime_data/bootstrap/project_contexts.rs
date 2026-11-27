@@ -1,12 +1,11 @@
-use super::wake_consumer::runtime_diagnostics::{Severity, report_runtime_error};
 use super::{HostProviderRouteSettings, Runtime};
 use hull_core::ProjectId;
-use hull_runtime::ShutdownMode;
+use hull_runtime::{RootHealth, ShutdownMode};
 #[cfg(test)]
 pub(super) mod test_support;
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tokio::sync::{Notify, RwLock};
@@ -129,40 +128,28 @@ impl ProjectRuntimeContexts {
             .data_dir
             .as_deref()
             .ok_or(ProjectRecoveryIssue::ContextUnavailable)?;
-        let roster = self
+        let project_root = self
             .root_runtime
-            .project_roster(project, 1)
-            .await
-            .map_err(|_| ProjectRecoveryIssue::ContextUnavailable)?;
-        let project_root = canonical_project_root(roster.project.root)
+            .observe_project_context_root(project)
             .await
             .map_err(ProjectRecoveryIssue::from_root_health)?;
-        let registration = self
+        match self
             .root_runtime
-            .register_host_project_context(data_dir, project)
-            .await;
-        match registration {
-            Ok(()) => {}
-            Err(hull_runtime::OpenHostRuntimeError::ProjectRoot(_)) => {
-                return Err(ProjectRecoveryIssue::RootUnavailable);
+            .register_observed_project_context(data_dir, project, &project_root)
+            .await
+        {
+            Ok(true) => self.cache_registered_context(project).await,
+            Ok(false) | Err(hull_runtime::OpenHostRuntimeError::ProjectRoot(_)) => {
+                Err(ProjectRecoveryIssue::RootUnavailable)
             }
-            Err(_) => return Err(ProjectRecoveryIssue::ContextUnavailable),
+            Err(_) => Err(ProjectRecoveryIssue::ContextUnavailable),
         }
-        self.cache_registered_context(project, &project_root).await
     }
 
     async fn cache_registered_context(
         &self,
         project: ProjectId,
-        project_root: &Path,
     ) -> Result<(), ProjectRecoveryIssue> {
-        let verified_root = match self.root_runtime.project_roster(project, 1).await {
-            Ok(roster) => canonical_project_root(roster.project.root).await.ok(),
-            Err(_) => None,
-        };
-        if verified_root.as_deref() != Some(project_root) {
-            return Err(ProjectRecoveryIssue::RootUnavailable);
-        }
         let route_settings = self.route_settings.clone();
 
         let context = ProjectRuntimeContext {
@@ -194,11 +181,11 @@ impl ProjectRuntimeContexts {
         if self.closed.load(Ordering::SeqCst) {
             return ProjectRootRecoveryOutcome::CouldNotCheck;
         }
-        let roster = match self.root_runtime.project_roster(project, 1).await {
-            Ok(roster) if roster.project.id == project => roster,
-            Ok(_) | Err(_) => return ProjectRootRecoveryOutcome::CouldNotCheck,
-        };
-        let project_root = match canonical_project_root(roster.project.root).await {
+        let project_root = match self
+            .root_runtime
+            .observe_project_context_root(project)
+            .await
+        {
             Ok(root) => root,
             Err(RootHealth::Missing) => {
                 self.record_reconciliation(project, Some(ProjectRecoveryIssue::MissingRoot))
@@ -220,10 +207,15 @@ impl ProjectRuntimeContexts {
         };
         let registration = self
             .root_runtime
-            .register_host_project_context(data_dir, project)
+            .register_observed_project_context(data_dir, project, &project_root)
             .await;
         match registration {
-            Ok(()) => {}
+            Ok(true) => {}
+            Ok(false) => {
+                self.record_reconciliation(project, Some(ProjectRecoveryIssue::RootUnavailable))
+                    .await;
+                return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
+            }
             Err(hull_runtime::OpenHostRuntimeError::ProjectRoot(_)) => {
                 self.record_reconciliation(project, Some(ProjectRecoveryIssue::RootUnavailable))
                     .await;
@@ -236,7 +228,7 @@ impl ProjectRuntimeContexts {
             }
         }
 
-        if let Err(issue) = self.cache_registered_context(project, &project_root).await {
+        if let Err(issue) = self.cache_registered_context(project).await {
             self.recovery_issues.write().await.insert(project, issue);
             return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
         }
@@ -278,8 +270,8 @@ impl ProjectRuntimeContexts {
         {
             Ok(page) => page,
             Err(error) => {
-                report_runtime_error(
-                    Severity::Warning,
+                hull_runtime::wake_diagnostics::report_runtime_error(
+                    hull_runtime::wake_diagnostics::Severity::Warning,
                     None,
                     "project_wake_discovery_page",
                     &error,
@@ -320,8 +312,8 @@ impl ProjectRuntimeContexts {
             {
                 Ok(page) => !page.wakes.is_empty(),
                 Err(error) => {
-                    report_runtime_error(
-                        Severity::Warning,
+                    hull_runtime::wake_diagnostics::report_runtime_error(
+                        hull_runtime::wake_diagnostics::Severity::Warning,
                         Some(project.id),
                         "project_wake_due_query",
                         &error,
@@ -362,31 +354,6 @@ impl ProjectRuntimeContexts {
             tracing::warn!("Could not drain the root runtime during shutdown");
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum RootHealth {
-    Missing,
-    Unavailable,
-    Unknown,
-}
-
-pub(super) async fn canonical_project_root(root: PathBuf) -> Result<PathBuf, RootHealth> {
-    tokio::task::spawn_blocking(move || {
-        let canonical = match std::fs::canonicalize(root) {
-            Ok(root) => root,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(RootHealth::Missing);
-            }
-            Err(_) => return Err(RootHealth::Unavailable),
-        };
-        if !canonical.is_dir() || std::fs::read_dir(&canonical).is_err() {
-            return Err(RootHealth::Unavailable);
-        }
-        Ok(canonical)
-    })
-    .await
-    .map_err(|_| RootHealth::Unknown)?
 }
 
 #[cfg(test)]

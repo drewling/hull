@@ -55,8 +55,8 @@ use crate::{
     notices::Notices,
     runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData},
     theme::{
-        ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE,
-        PAGE_TITLE_LINE, TITLE_SIZE, spacing,
+        BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, TITLE_SIZE,
+        spacing,
     },
 };
 
@@ -108,12 +108,12 @@ fn retry_toast(
     message: &'static str,
     retry: impl Fn(&mut DecisionsView, &mut Window, &mut Context<DecisionsView>) + 'static,
 ) {
-    use gpui_component::WindowExt as _;
+    use crate::toast_stack::ToastWindowExt as _;
     let retry = Rc::new(retry);
-    window.push_notification(
-        crate::theme::toast(true)
+    window.push_toast(
+        crate::toast_stack::Notice::error()
             .id1::<DecisionsView>(message)
-            .content(move |_, _, _| {
+            .content(move || {
                 div()
                     .id("inbox-toast-message")
                     .role(gpui::Role::Status)
@@ -122,8 +122,7 @@ fn retry_toast(
                     .test_support()
                     .into_any_element()
             })
-            .bg(cx.hull_theme().bg)
-            .action(move |_, _, cx| {
+            .action(move |_, cx| {
                 let retry = retry.clone();
                 let view = view.clone();
                 let notification = cx.weak_entity();
