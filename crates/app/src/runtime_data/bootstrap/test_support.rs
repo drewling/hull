@@ -411,12 +411,10 @@ impl ContinuationConflictFixture {
 
         let page = self
             .executor
-            .block_on(self.runtime.project_task_title_page_for_user(
-                &self.context,
-                self.project,
-                self.task,
-                None,
-            ))
+            .block_on(
+                self.runtime
+                    .project_task_title_page(self.project, self.task, None),
+            )
             .unwrap();
         let cursor = ProjectTaskTitleCursor {
             project: self.project,
@@ -424,14 +422,11 @@ impl ContinuationConflictFixture {
             task_revision: page.task_revision.saturating_add(1),
             byte_offset: 0,
         };
-        match self
-            .executor
-            .block_on(self.runtime.project_task_title_page_for_user(
-                &self.context,
-                self.project,
-                self.task,
-                Some(cursor),
-            )) {
+        match self.executor.block_on(self.runtime.project_task_title_page(
+            self.project,
+            self.task,
+            Some(cursor),
+        )) {
             Err(error) => super::ProjectLoadError::from(error),
             Ok(_) => panic!("stale title continuation must conflict"),
         }
