@@ -209,10 +209,7 @@ impl SeatView {
             model_menu_status: picker.and_then(|picker| picker.menu_status()),
             recovery_notice,
             error_action: self.failed_sent_drafts.first().map(|_| {
-                if self.editor.read(cx).value().is_empty()
-                    && attachment.is_none()
-                    && self.host_mcp_project.is_none()
-                {
+                if self.can_restore_failed_draft(attachment.is_some(), cx) {
                     "Edit"
                 } else {
                     "Copy message"
@@ -308,16 +305,23 @@ impl SeatView {
 }
 
 impl SeatView {
+    fn can_restore_failed_draft(&self, has_attachment: bool, cx: &Context<Self>) -> bool {
+        !has_attachment
+            && self.attachment_task.is_none()
+            && !self.composer_sending
+            && !self.dictation_active(cx)
+            && self.host_mcp_project.is_none()
+            && self.editor.read(cx).value().is_empty()
+    }
+
     fn restore_failed_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((failed, _)) = self.failed_sent_drafts.first() {
-            if self.editor.read(cx).value().is_empty()
-                && self.host_mcp_project.is_none()
-                && self
-                    .data
-                    .composer_attachments()
-                    .get(self.target.project, self.target.seat)
-                    .is_none()
-            {
+            let has_attachment = self
+                .data
+                .composer_attachments()
+                .get(self.target.project, self.target.seat)
+                .is_some();
+            if self.can_restore_failed_draft(has_attachment, cx) {
                 let text = failed.text.clone();
                 let attachment = failed.attachment.clone();
                 self.schedule_selected = failed.schedule;
