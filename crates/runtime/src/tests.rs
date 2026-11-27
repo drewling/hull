@@ -656,16 +656,24 @@ fn command_failure_rejects_an_answer_only_for_a_direct_revision_conflict() {
 
     let revision = StoreError::Command(CommandErrorKind::RevisionConflict);
     assert_eq!(
-        RuntimeError::from(revision).answer_rejection(),
+        RuntimeError::from_store(revision).answer_rejection(),
         Some(crate::AnswerRejection::QuestionChanged)
     );
     let wrapped = StoreError::caused(
         StoreError::Command(CommandErrorKind::RevisionConflict),
         std::io::Error::other("wrapped store failure"),
     );
-    assert!(RuntimeError::from(wrapped).answer_rejection().is_none());
+    assert!(
+        RuntimeError::from_store(wrapped)
+            .answer_rejection()
+            .is_none()
+    );
     let payload = StoreError::Command(CommandErrorKind::PayloadConflict);
-    assert!(RuntimeError::from(payload).answer_rejection().is_none());
+    assert!(
+        RuntimeError::from_store(payload)
+            .answer_rejection()
+            .is_none()
+    );
 }
 
 #[test]
@@ -734,4 +742,92 @@ fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
         ))
         .is_project_archived()
     );
+}
+
+#[test]
+fn wrapped_invalid_answer_keeps_generic_store_diagnostic() {
+    let error = RuntimeError::from_store(StoreError::caused(
+        StoreError::Decision(hull_store::DecisionErrorKind::InvalidPayload),
+        std::io::Error::other("sensitive-path-sentinel"),
+    ));
+    assert_eq!(
+        error.answer_rejection(),
+        Some(AnswerRejection::InvalidAnswer)
+    );
+    assert_eq!(error.store_error_kind(), Some(RuntimeStoreErrorKind::Other));
+}
+
+#[test]
+fn runtime_store_error_kind_distinguishes_cursor_and_revision_failures() {
+    let invalid =
+        RuntimeError::from_store(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor));
+    let wrapped = RuntimeError::from_store(StoreError::caused(
+        StoreError::Read(hull_store::ReadErrorKind::InvalidCursor),
+        std::io::Error::other("cursor context"),
+    ));
+    let revision = RuntimeError::from_store(StoreError::Command(
+        hull_store::CommandErrorKind::RevisionConflict,
+    ));
+    assert_eq!(
+        wrapped.store_error_kind(),
+        Some(RuntimeStoreErrorKind::InvalidContinuationCursor)
+    );
+    assert_eq!(
+        invalid.store_error_kind(),
+        Some(RuntimeStoreErrorKind::InvalidContinuationCursor)
+    );
+    assert_eq!(
+        revision.store_error_kind(),
+        Some(RuntimeStoreErrorKind::RevisionConflict)
+    );
+}
+
+#[test]
+fn answer_rejection_distinguishes_decision_payload_from_state_and_wrapped_failures() {
+    use hull_store::DecisionErrorKind::{
+        BlockerChanged, InvalidPayload, InvalidState, NotAuthorized, NotFound,
+    };
+
+    for (kind, expected) in [
+        (NotFound, Some(AnswerRejection::QuestionUnavailable)),
+        (NotAuthorized, Some(AnswerRejection::NotAuthorized)),
+        (BlockerChanged, Some(AnswerRejection::BlockerChanged)),
+        (InvalidPayload, Some(AnswerRejection::InvalidAnswer)),
+        (InvalidState, None),
+    ] {
+        assert_eq!(
+            RuntimeError::from_store(StoreError::Decision(kind)).answer_rejection(),
+            expected
+        );
+        let wrapped = StoreError::caused(
+            StoreError::Decision(kind),
+            std::io::Error::other("wrapped store failure"),
+        );
+        let wrapped_expected = if kind == InvalidPayload {
+            expected
+        } else {
+            None
+        };
+        assert_eq!(
+            RuntimeError::from_store(wrapped).answer_rejection(),
+            wrapped_expected
+        );
+    }
+    assert_eq!(
+        RuntimeError::from_store(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
+        .answer_rejection(),
+        Some(AnswerRejection::QuestionChanged)
+    );
+    for error in [
+        StoreError::Command(hull_store::CommandErrorKind::RevisionConflict),
+        StoreError::Command(hull_store::CommandErrorKind::PayloadConflict),
+        StoreError::Persistence(hull_store::PersistenceError::Poisoned),
+    ] {
+        let wrapped = StoreError::caused(error, std::io::Error::other("wrapped store failure"));
+        assert_eq!(RuntimeError::from_store(wrapped).answer_rejection(), None);
+    }
+    assert_eq!(RuntimeError::ShuttingDown.answer_rejection(), None);
+    assert_eq!(RuntimeError::StoreWorkerFailed.answer_rejection(), None);
 }

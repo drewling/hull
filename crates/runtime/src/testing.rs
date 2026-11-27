@@ -129,30 +129,39 @@ pub fn seed_inbox_questions(
     requests: impl IntoIterator<Item = hull_core::DecisionRequest>,
     advance_to_user: bool,
 ) -> Result<(), crate::RuntimeError> {
-    let store = hull_store::Store::open(root.path().join("hull.sqlite"))?;
+    let store = hull_store::Store::open(root.path().join("hull.sqlite"))
+        .map_err(crate::RuntimeError::from_store)?;
     for &(project, name, path) in projects {
-        store.create_project(project, name, path)?;
+        store
+            .create_project(project, name, path)
+            .map_err(crate::RuntimeError::from_store)?;
     }
     for &(project, seat, name) in seats {
-        store.create_seat(project, seat, name, "worker")?;
+        store
+            .create_seat(project, seat, name, "worker")
+            .map_err(crate::RuntimeError::from_store)?;
     }
     for request in requests {
         let decision = request.id;
         let owner = request.origin.requester;
         let actor = Actor::Seat(owner);
-        store.create_decision(hull_core::CreateDecisionInput {
-            actor,
-            owner,
-            request,
-        })?;
-        if advance_to_user {
-            store.advance_decision_route(hull_core::AdvanceDecisionRouteInput {
-                decision,
-                expected_revision: hull_core::DecisionRevision::FIRST,
+        store
+            .create_decision(hull_core::CreateDecisionInput {
                 actor,
-                owner: Some(owner),
-                user_override_reason: None,
-            })?;
+                owner,
+                request,
+            })
+            .map_err(crate::RuntimeError::from_store)?;
+        if advance_to_user {
+            store
+                .advance_decision_route(hull_core::AdvanceDecisionRouteInput {
+                    decision,
+                    expected_revision: hull_core::DecisionRevision::FIRST,
+                    actor,
+                    owner: Some(owner),
+                    user_override_reason: None,
+                })
+                .map_err(crate::RuntimeError::from_store)?;
         }
     }
     Ok(())

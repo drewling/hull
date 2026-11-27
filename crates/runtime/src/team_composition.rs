@@ -734,9 +734,9 @@ mod command_failure_tests {
             .contains("project roster")
         );
         assert!(
-            error_fields(slice_command_failure(RuntimeError::from_store(StoreError::Work(
-                hull_store::WorkErrorKind::MissionNotFound
-            ))))
+            error_fields(slice_command_failure(RuntimeError::from_store(
+                StoreError::Work(hull_store::WorkErrorKind::MissionNotFound)
+            )))
             .1
             .contains("project mission list")
         );
