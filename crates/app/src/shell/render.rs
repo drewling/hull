@@ -131,6 +131,17 @@ impl Render for AppShell {
             }),
         )
         .on_action(cx.listener(
+            |this, _: &crate::seat_view::OpenProviderSettings, window, cx| {
+                this.open_settings(window, cx);
+                if let Some(view) = &this.settings_view {
+                    view.update(cx, |view, cx| {
+                        view.select_page(crate::settings_view::SettingsPage::Providers, cx);
+                        view.focus_page_entry(window, cx);
+                    });
+                }
+            },
+        ))
+        .on_action(cx.listener(
             |this, _: &crate::seat_view::OpenSkillsSettings, window, cx| {
                 this.open_settings(window, cx);
                 if let Some(view) = &this.settings_view {

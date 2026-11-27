@@ -365,7 +365,7 @@ impl SeatView {
                     .actions
                     .iter()
                     .map(|action| match action {
-                        super::provider_recovery::Action::OpenSettings => "Connect".to_owned(),
+                        super::provider_recovery::Action::OpenProviders => "Connect".to_owned(),
                         super::provider_recovery::Action::Refresh => "Refresh settings".to_owned(),
                         super::provider_recovery::Action::Recheck => "Try again".to_owned(),
                     })
@@ -375,7 +375,7 @@ impl SeatView {
                 inline: matches!(
                     self.data.provider_recovery_status(),
                     hull_runtime::ProviderRecoveryStatus::NoRoute
-                ) && recovery.actions == [super::provider_recovery::Action::OpenSettings],
+                ) && recovery.actions == [super::provider_recovery::Action::OpenProviders],
             })
     }
 }

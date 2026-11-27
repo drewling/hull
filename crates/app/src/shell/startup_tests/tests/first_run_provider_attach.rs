@@ -20,6 +20,123 @@ const SECOND_PROMPT: &str = "Continue the same conversation";
 const SECOND_REPLY: &str = "Second local response";
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Mounts one complete seat-to-Settings round trip."
+)]
+async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    {
+        let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
+        store
+            .create_project(project, "Test project", root.path())
+            .unwrap();
+        store
+            .create_seat(project, seat, "Builder", "worker")
+            .unwrap();
+    }
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (handle, shell) = test_cx.update(|cx| {
+        gpui_kit::open_window(gpui::WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AppShell::new(window, cx, launch))
+        })
+        .unwrap()
+    });
+    let window = gpui::VisualTestContext::from_window(handle, test_cx).into_mut();
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.switch_project(project, "Test project".into(), true, cx);
+        })
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell.snapshot.seats.iter().any(|item| item.seat == seat)
+        })
+        .await;
+    let chat = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let sidebar = shell.sidebar.clone();
+            shell.on_sidebar_event(
+                &sidebar,
+                &crate::sidebar::SidebarEvent::OpenSeat(seat),
+                window,
+                cx,
+            );
+            shell.open_settings(window, cx);
+            shell
+                .settings_view
+                .as_ref()
+                .unwrap()
+                .update(cx, |view, cx| {
+                    view.select_page(crate::settings_view::SettingsPage::Shortcuts, cx);
+                });
+            assert!(shell.return_from_settings(window, cx));
+            shell.seat_view.clone().unwrap()
+        })
+    });
+    let connect = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Connect") && item.visible())
+        },
+    )
+    .await;
+    let (_subscription, sends) =
+        window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("Keep this draft");
+    let button = connect
+        .iter()
+        .find(|item| item.label() == Some("Connect") && item.visible())
+        .unwrap();
+    window.simulate_click(button.bounds().center(), Modifiers::default());
+    let providers = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Add provider") && item.visible())
+        },
+    )
+    .await;
+    let back = providers
+        .iter()
+        .find(|item| item.label() == Some("Back to Hull") && item.visible())
+        .unwrap();
+    window.simulate_click(back.bounds().center(), Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.value() == Some("Keep this draft") && item.visible())
+        },
+    )
+    .await;
+    assert!(window.update(|_, cx| {
+        shell
+            .read(cx)
+            .seat_view_target
+            .is_some_and(|target| target.seat == seat)
+    }));
+    assert_eq!(sends.load(Ordering::SeqCst), 0);
+}
+
+#[gpui::test]
 async fn disconnected_no_project_hull_chat_attaches_and_continues_locally(
     test_cx: &mut gpui::TestAppContext,
 ) {
