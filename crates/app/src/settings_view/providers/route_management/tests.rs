@@ -245,10 +245,9 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     test_cx.update(crate::theme::init_test_app);
     let (root, _store, runtime, executor, project_data) =
         crate::runtime_data::test_support::decision_runtime_fixture();
-    let (endpoint, server) = model_list_server(
-        1,
+    let (endpoint, server) = model_list_server(&[
         r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"}]}"#,
-    );
+    ]);
     let config = serde_json::json!({"default_route":"a","routes":[
         {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-haiku-5-5"},
         {"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-b"},
@@ -395,12 +394,15 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 }
 
 #[gpui::test]
-async fn failed_model_discovery_retries_from_the_toast(test_cx: &mut TestAppContext) {
+async fn failed_model_discovery_shows_new_models_after_retry(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, _store, runtime, executor, project_data) =
         crate::runtime_data::test_support::decision_runtime_fixture();
-    let (endpoint, server) = model_list_server(2, "invalid model response");
+    let (endpoint, server) = model_list_server(&[
+        "invalid model response",
+        r#"{"data":[{"id":"model-a"},{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"}]}"#,
+    ]);
     let config = serde_json::json!({"default_route":"a","routes":[
         {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
     ]});
@@ -447,10 +449,23 @@ async fn failed_model_discovery_retries_from_the_toast(test_cx: &mut TestAppCont
         },
     )
     .await;
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(3),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|row| row.label() == Some("Model Haiku 5.5"))
+                && !snapshots
+                    .iter()
+                    .any(|row| row.label() == Some("Couldn’t load OpenAI-compatible 1 models."))
+        },
+    )
+    .await;
     assert!(
-        rendered_labels(&mut window)
+        !snapshots
             .iter()
-            .any(|label| label == "Couldn’t load OpenAI-compatible 1 models.")
+            .any(|row| row.label() == Some("Model Haiku 4.5"))
     );
     server.join().unwrap();
 }
@@ -465,8 +480,7 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
         crate::runtime_data::test_support::decision_runtime_fixture();
     let route_path = hull_runtime::host_provider_routes_path(root.path());
     let (endpoint, server) = model_list_server(
-        2,
-        r#"{"data":[{"id":"model-a"},{"id":"model-a2"},{"id":"model-b"},{"id":"model-b2"}]}"#,
+        &[r#"{"data":[{"id":"model-a"},{"id":"model-a2"},{"id":"model-b"},{"id":"model-b2"}]}"#; 2],
     );
     let config = serde_json::to_vec(&serde_json::json!({"default_route":"a","routes":[
         {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"},
@@ -877,7 +891,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     );
     let data = host.data();
     let (endpoint, server) =
-        model_list_server(1, r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#);
+        model_list_server(&[r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#]);
     let (settings, mut window) = open_provider_settings(test_cx, data);
     assert!(
         route_path.exists(),
@@ -1151,14 +1165,14 @@ fn append_openrouter_route(data_dir: &std::path::Path) {
     .expect("write test route");
 }
 
-fn model_list_server(requests: usize, body: &'static str) -> (String, std::thread::JoinHandle<()>) {
+fn model_list_server(bodies: &'static [&'static str]) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind local model endpoint");
     let endpoint = format!(
         "http://{}/v1",
         listener.local_addr().expect("endpoint address")
     );
     let server = std::thread::spawn(move || {
-        for _ in 0..requests {
+        for body in bodies {
             let (mut socket, _) = listener.accept().expect("preview request reaches server");
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
