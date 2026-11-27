@@ -1,15 +1,19 @@
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Context, Focusable, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
-    Window, div, px,
+    Window, div, px, svg,
 };
 use gpui_component::{
-    Icon, Selectable,
+    FocusableExt as _, Icon, Selectable,
     button::{Button, ButtonVariants},
 };
 use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, CommandScope};
 
-use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
+use crate::theme::{
+    ActiveHullTheme as _, COMMAND_FOOTER_FOCUS_STROKE, CONTROL_RADIUS, INLINE_ICON_SIZE, META_SIZE,
+    spacing,
+};
 
 use super::SeatView;
 
@@ -241,6 +245,19 @@ impl SeatView {
                                     },
                                 ))
                                 .accessibility_label("Manage skills")
+                                .rounded(px(CONTROL_RADIUS))
+                                .focus_ring(false)
+                                .focus(|style| {
+                                    style.shadow(vec![
+                                        gpui::BoxShadow::new(
+                                            px(0.),
+                                            px(0.),
+                                            cx.hull_theme().accent.into(),
+                                        )
+                                        .spread_radius(px(COMMAND_FOOTER_FOCUS_STROKE))
+                                        .inset(),
+                                    ])
+                                })
                                 .w_full()
                                 .h(px(crate::theme::CONTROL_HEIGHT))
                                 .px(px(spacing::XXS))
@@ -292,6 +309,7 @@ impl SeatView {
             .justify_start()
             .ghost()
             .selected(selected)
+            .when(selected, |row| row.pr(px(spacing::XS)))
             .child(
                 div()
                     .w_full()
@@ -316,7 +334,16 @@ impl SeatView {
                             .text_color(cx.hull_theme().text_muted)
                             .truncate()
                             .child(entry.description.clone()),
-                    ),
+                    )
+                    .when(selected, |row| {
+                        row.child(
+                            svg()
+                                .path("icons/corner-down-left.svg")
+                                .size(px(INLINE_ICON_SIZE))
+                                .flex_shrink_0()
+                                .text_color(cx.hull_theme().text_faint),
+                        )
+                    }),
             )
             .accessibility_label(accessibility_label)
             .tooltip(source_path)
