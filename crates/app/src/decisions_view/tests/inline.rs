@@ -28,7 +28,7 @@ fn definitive_answer_rejection_keeps_draft_and_restores_editing_after_refresh() 
 }
 
 #[gpui::test]
-async fn inbox_answered_segment_can_be_reached_by_tab_and_activated_by_enter(
+async fn inbox_segments_switch_with_arrows_without_changing_tab_or_enter(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -49,6 +49,8 @@ async fn inbox_answered_segment_can_be_reached_by_tab_and_activated_by_enter(
         focus.focus(window, cx);
         window.draw(cx).clear(cx);
     });
+    window.simulate_keystrokes("right");
+    window.update(|_, cx| assert_eq!(view.read(cx).state.filter, InboxTab::NeedsYou));
     let reached_answered = (0..8).any(|_| {
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
@@ -71,6 +73,31 @@ async fn inbox_answered_segment_can_be_reached_by_tab_and_activated_by_enter(
     });
     window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
     window.update(|_, cx| assert_eq!(view.read(cx).state.filter, InboxTab::Answered));
+    for (key, filter, label) in [
+        ("left", InboxTab::NeedsYou, "Needs you"),
+        ("right", InboxTab::Answered, "Answered"),
+    ] {
+        window.simulate_keystrokes(key);
+        window.update(|window, cx| {
+            assert_eq!(view.read(cx).state.filter, filter);
+            window.draw(cx).clear(cx);
+            assert!(
+                view.read(cx)
+                    .segment_group_focus
+                    .contains_focused(window, cx)
+            );
+            assert!(
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| {
+                        item.visible()
+                            && item.focused() == Some(true)
+                            && item.label().is_some_and(|text| text.starts_with(label))
+                    }),
+                "{label} receives focus after {key}"
+            );
+        });
+    }
 }
 
 #[gpui::test]

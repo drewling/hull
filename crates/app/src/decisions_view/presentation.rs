@@ -1,6 +1,7 @@
 use super::*;
 use crate::components::page_title;
-use crate::theme::ActiveHullTheme as _;
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT};
+use gpui_component::FocusableExt as _;
 
 pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
     match payload {
@@ -55,15 +56,17 @@ impl DecisionsView {
             .items_center()
             .border_b_1()
             .border_color(theme.border);
+        let track_height = CONTROL_HEIGHT_SM + spacing::XXS * 2.;
         let mut segments = div()
+            .track_focus(&self.segment_group_focus)
+            .in_focus(|style| style.border_color(theme.focus))
             .w_full()
-            .h(px(CONTROL_HEIGHT_SM + spacing::XXS * 2.))
-            .p(px(spacing::XXS))
+            .h(px(track_height))
             .flex()
             .items_center()
             .gap(px(spacing::XXS))
-            .rounded(px(SURFACE_RADIUS))
-            .border_1()
+            .rounded(px(track_height / 2.))
+            .border_2()
             .border_color(theme.border)
             .bg(theme.surface);
         let count = self.inbox_count(cx);
@@ -109,6 +112,7 @@ impl DecisionsView {
                                         .items_center()
                                         .justify_center()
                                         .text_size(px(crate::theme::LABEL_SIZE))
+                                        .text_color(theme.text_muted)
                                         .child(count.to_string()),
                                 )
                             },
@@ -117,7 +121,9 @@ impl DecisionsView {
                 .small()
                 .ghost()
                 .flex_1()
-                .rounded(px(CONTROL_RADIUS))
+                .h(px(CONTROL_HEIGHT))
+                .rounded(px(CONTROL_HEIGHT / 2.))
+                .focus_ring(false)
                 .text_color(if selected {
                     theme.text
                 } else {
@@ -126,7 +132,30 @@ impl DecisionsView {
                 .disabled(self.state.answer_in_flight)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_filter(filter, window, cx);
-                }));
+                }))
+                .on_key_down(
+                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                        if this.state.answer_in_flight
+                            || event.keystroke.modifiers != gpui::Modifiers::default()
+                        {
+                            return;
+                        }
+                        // The two segment buttons are adjacent tab stops.
+                        match (filter, event.keystroke.key.as_str()) {
+                            (InboxTab::NeedsYou, "right") => {
+                                this.select_filter(InboxTab::Answered, window, cx);
+                                window.focus_next(cx);
+                            }
+                            (InboxTab::Answered, "left") => {
+                                this.select_filter(InboxTab::NeedsYou, window, cx);
+                                window.focus_prev(cx);
+                            }
+                            _ => return,
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                );
             if selected {
                 button = button.custom(
                     gpui_component::button::ButtonCustomVariant::new(cx)

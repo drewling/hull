@@ -55,8 +55,8 @@ use crate::{
     notices::Notices,
     runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData},
     theme::{
-        ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, LIST_ROW_HEIGHT,
-        META_SIZE, PAGE_TITLE_LINE, SURFACE_RADIUS, TITLE_SIZE, spacing,
+        ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE,
+        PAGE_TITLE_LINE, TITLE_SIZE, spacing,
     },
 };
 
@@ -167,6 +167,7 @@ pub(crate) struct DecisionsView {
     escape_key_down: bool,
     _escape_focus_out: Subscription,
     _escape_focus_lost: Subscription,
+    segment_group_focus: FocusHandle,
     detail_focus_handle: FocusHandle,
     row_focus_handle: FocusHandle,
     list_scroll: gpui::ScrollHandle,
@@ -404,6 +405,7 @@ impl DecisionsView {
             escape_key_down: false,
             _escape_focus_out: escape_focus_out,
             _escape_focus_lost: escape_focus_lost,
+            segment_group_focus: cx.focus_handle(),
             detail_focus_handle: cx.focus_handle(),
             row_focus_handle: cx.focus_handle().tab_stop(true),
             choice_focus_handle: cx.focus_handle().tab_stop(true),
