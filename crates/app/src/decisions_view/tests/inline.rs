@@ -28,6 +28,52 @@ fn definitive_answer_rejection_keeps_draft_and_restores_editing_after_refresh() 
 }
 
 #[gpui::test]
+async fn inbox_answered_segment_can_be_reached_by_tab_and_activated_by_enter(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _store, _runtime, _executor, data) = test_support::decision_runtime_fixture();
+    let mounted = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = mounted.clone();
+    let (_root_view, window) = test_cx.add_window_view(move |window, cx| {
+        let view =
+            cx.new(|cx| DecisionsView::new(&data, DecisionInboxFilter::WaitingOnYou, window, cx));
+        *slot.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = mounted.borrow().clone().expect("mounted Inbox view");
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(900.)));
+    window.update(|window, cx| {
+        let focus = view.read(cx).focus_handle.clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    let reached_answered = (0..8).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Answered")
+                        && item.visible()
+                        && item.focused() == Some(true)
+                })
+        })
+    });
+    assert!(reached_answered, "Answered is reachable by Tab");
+    let enter = gpui::Keystroke::parse("enter").expect("Enter parses");
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    window.update(|_, cx| assert_eq!(view.read(cx).state.filter, InboxTab::Answered));
+}
+
+#[gpui::test]
 async fn definitive_retry_rejection_removes_the_old_retry_toast(
     test_cx: &mut gpui::TestAppContext,
 ) {
