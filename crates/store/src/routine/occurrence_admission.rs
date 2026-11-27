@@ -199,12 +199,15 @@ impl Store {
             let mut advanced = definition.clone();
             advanced.next_due.clone_from(&input.following_due);
             validate_routine_definition(&advanced)?;
+            let project_id = project.to_string();
+            let routine_id = routine.to_string();
+            let created_at = timestamp_text(input.occurrence.created_at);
             transaction.execute(
                 "UPDATE routines SET definition_json=?2,updated_at=?3 WHERE routine_id=?1",
                 params![
-                    routine.to_string(),
+                    routine_id,
                     serde_json::to_string(&advanced)?,
-                    timestamp_text(input.occurrence.created_at),
+                    created_at,
                 ],
             )?;
 
@@ -216,14 +219,14 @@ impl Store {
             )?;
             for row in std::iter::once(&occurrence).chain(&input.history) {
                 insert_occurrence.execute(params![
-                    project.to_string(),
+                    project_id,
                     row.id.to_string(),
-                    routine.to_string(),
+                    routine_id,
                     revision,
                     serde_json::to_string(&row.key)?,
                     occurrence_disposition_label(&row.disposition),
                     serde_json::to_string(row)?,
-                    timestamp_text(input.occurrence.created_at),
+                    created_at,
                 ])?;
             }
             drop(insert_occurrence);
