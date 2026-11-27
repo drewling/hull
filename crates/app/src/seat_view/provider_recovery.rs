@@ -73,32 +73,26 @@ impl super::SeatView {
                 let weak = cx.weak_entity();
                 let target = view.target;
                 notice = notice.action(move |_, _| {
-                    let button = crate::theme::toast_retry("provider-recovery-action");
+                    let button = crate::theme::toast_retry("provider-recovery-action")
+                        .label(feedback.action_label.clone());
                     if busy {
                         return button
-                            .label(if feedback.action_label.is_empty() {
-                                "Working…".to_owned()
-                            } else {
-                                feedback.action_label.clone()
-                            })
                             .loading(true)
                             .accessibility_label("Refreshing provider settings")
                             .disabled(true);
                     }
                     let weak = weak.clone();
                     let feedback = feedback.clone();
-                    button
-                        .label(feedback.action_label.clone())
-                        .on_click(move |_, window, cx| {
-                            // A retained toast can outlive the seat that created it.
-                            drop(weak.update(cx, |view, cx| {
-                                if view.target == target
-                                    && view.provider_toast_feedback(cx) == Some((&feedback, false))
-                                {
-                                    view.run_recovery_action(0, true, window, cx);
-                                }
-                            }));
-                        })
+                    button.on_click(move |_, window, cx| {
+                        // A retained toast can outlive the seat that created it.
+                        drop(weak.update(cx, |view, cx| {
+                            if view.target == target
+                                && view.provider_toast_feedback(cx) == Some((&feedback, false))
+                            {
+                                view.run_recovery_action(0, true, window, cx);
+                            }
+                        }));
+                    })
                 });
             }
             window.push_toast(notice, cx);
@@ -135,9 +129,13 @@ impl super::SeatView {
             return;
         };
         match action {
-            Action::OpenProviders => window.defer(cx, |window, cx| {
+            Action::OpenProviders => {
+                // GPUI dispatches along the focused path. A toast lives outside AppShell.
+                if restore_focus {
+                    self.focus_composer(window, cx);
+                }
                 window.dispatch_action(Box::new(super::OpenProviderSettings), cx);
-            }),
+            }
             Action::Refresh | Action::Recheck => {
                 self.run_provider_settings_refresh(restore_focus, cx);
             }
