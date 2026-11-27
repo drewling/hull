@@ -207,37 +207,24 @@ impl RuntimeProjectData {
         request: CommandId,
         offset: usize,
     ) -> RoutineListLoadOutcome {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => {
-                return RoutineListLoadOutcome {
-                    selection,
-                    request,
-                    offset,
-                    result: Err(ProjectLoadError::Busy),
-                };
+        let result = match self.tracker.begin() {
+            ReadAdmission::Acquired(guard) => {
+                let runtime = self.runtime.clone();
+                let project = selection.project();
+                self.executor
+                    .spawn(async move {
+                        let _guard = guard;
+                        runtime
+                            .list_routines(project, offset, ROUTINE_PAGE_SIZE)
+                            .await
+                    })
+                    .await
+                    .map_err(super::map_join_error)
+                    .and_then(|result| result.map_err(ProjectLoadError::from))
             }
-            ReadAdmission::Closed => {
-                return RoutineListLoadOutcome {
-                    selection,
-                    request,
-                    offset,
-                    result: Err(ProjectLoadError::ExecutorStopped),
-                };
-            }
+            ReadAdmission::Busy => Err(ProjectLoadError::Busy),
+            ReadAdmission::Closed => Err(ProjectLoadError::ExecutorStopped),
         };
-        let runtime = self.runtime.clone();
-        let project = selection.project();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            runtime
-                .list_routines(project, offset, ROUTINE_PAGE_SIZE)
-                .await
-        });
-        let result = task
-            .await
-            .map_err(super::map_join_error)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
         RoutineListLoadOutcome {
             selection,
             request,
