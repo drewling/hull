@@ -210,8 +210,8 @@ fn render_suggestion(
                 .label("Add and scan")
                 .outline()
                 .disabled(!enabled)
-                .on_click(move |_, _, cx| {
-                    weak.update(cx, |view, cx| view.add_suggestion(&click_id, cx))
+                .on_click(move |_, window, cx| {
+                    weak.update(cx, |view, cx| view.add_suggestion(&click_id, window, cx))
                         .ok();
                 }),
         )
@@ -422,12 +422,12 @@ fn render_add_dialog(
                     ),
                 ),
         )
-        .on_ok(move |_, _, cx| {
+        .on_ok(move |_, window, cx| {
             let repository = button_input.read(cx).value().trim().to_owned();
             if repository.is_empty() || !enabled {
                 return false;
             }
-            weak.update(cx, |view, cx| view.add_and_scan(repository, cx))
+            weak.update(cx, |view, cx| view.add_and_scan(repository, window, cx))
                 .ok();
             true
         })
@@ -528,10 +528,10 @@ fn render_repository_row(
                 .label("Scan")
                 .outline()
                 .disabled(busy)
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     let id = id.clone();
                     scan_weak
-                        .update(cx, |view, cx| view.scan_repository(id, cx))
+                        .update(cx, |view, cx| view.scan_repository(id, window, cx))
                         .ok();
                 }),
         )
