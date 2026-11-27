@@ -189,6 +189,122 @@ pub(crate) fn create_routed_question(
     super::decisions::tests::create_routed_question(data, store)
 }
 
+pub(crate) fn routed_question_runtime_fixture() -> (
+    tempfile::TempDir,
+    Runtime,
+    tokio::runtime::Runtime,
+    RuntimeProjectData,
+) {
+    use hull_runtime::testing::{ScriptedProvider, tool_calls_turn};
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_responder(|turn, _| {
+        tool_calls_turn(&[(
+            &format!("fixture-question-{turn}"),
+            "project.ask_user",
+            serde_json::json!({"question": "Choose a route", "options": ["Keep", "Change"]}),
+        )])
+    }));
+    let runtime = executor.block_on(scripted_host_runtime(root.path(), provider));
+    let project = ProjectId::new();
+    executor
+        .block_on(runtime.create_project(project, "Test project".into(), root.path().to_owned()))
+        .unwrap();
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Test project",
+    );
+    (root, runtime, executor, data)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises work admission and asks and reads a real routed question through Runtime."
+)]
+pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionInput {
+    use hull_core::{
+        ContentBlock, CreateWorkInput, Message, MessageId, Role, RunId, Scope, SeatId, TaskId,
+    };
+    use hull_runtime::{DecisionInboxFilter, DecisionReadContext, RouteId, SeatMessageExecution};
+    let project = data.project();
+    let runtime = data.runtime.clone();
+    let setup = data.executor.spawn(async move {
+        let seat = SeatId::new();
+        let task = TaskId::new();
+        let scope = Scope::of_project(project);
+        runtime
+            .create_seat(project, seat, "Requester".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_work(CreateWorkInput {
+                task,
+                scope,
+                title: "Choose a route".into(),
+                outcome: "Continue work".into(),
+                done_condition: "Answer received".into(),
+                owner: seat,
+            })
+            .await
+            .unwrap();
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Choose a route".into(),
+            }],
+        )];
+        let artifact = runtime
+            .write_work_execution_input_artifact(project, task, messages.clone())
+            .await
+            .unwrap();
+        runtime
+            .set_work_execution_input(project, task, 0, artifact)
+            .await
+            .unwrap();
+        runtime
+            .generate(
+                seat,
+                SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((scope, task)),
+                    route: RouteId::from("host-wake-test"),
+                    max_output_tokens: None,
+                },
+                messages,
+                None,
+            )
+            .await
+            .unwrap();
+        let context = DecisionReadContext::for_local_user_including_host(vec![project]);
+        let page = runtime
+            .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 100)
+            .await
+            .unwrap();
+        let request = page
+            .decisions
+            .into_iter()
+            .find(|snapshot| snapshot.request.origin.task == Some(task))
+            .unwrap()
+            .request;
+        let (_, mut input) = crate::decisions::test_support::fixture();
+        input.answer.decision = request.id;
+        input.answer.selected_option = request
+            .response_options
+            .into_iter()
+            .find(|option| option.label == "Keep")
+            .unwrap()
+            .id;
+        input
+    });
+    super::tests::block_on_without_tokio(setup).unwrap()
+}
+
 pub(crate) fn decision_runtime_fixture() -> (
     tempfile::TempDir,
     Store,
