@@ -311,6 +311,7 @@ impl CompletedResults {
                         .child(
                             div()
                                 .text_size(px(crate::theme::BODY_SIZE))
+                                .line_height(px(crate::theme::TRANSCRIPT_RESULT_LINE_HEIGHT))
                                 .child("Show more text"),
                         )
                         .w(px(crate::theme::RESULT_EVIDENCE_MORE_WIDTH))
