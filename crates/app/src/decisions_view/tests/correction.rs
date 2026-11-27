@@ -14,9 +14,9 @@ async fn correcting_away_answer_records_user_evidence_without_replaying_it(
     use crate::runtime_data::test_support;
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
     let project = data.project();
-    let mut automatic = test_support::create_routed_question(&data, &store);
+    let mut automatic = test_support::ask_routed_question(&data);
     let decision = automatic.answer.decision;
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     executor.block_on(async {

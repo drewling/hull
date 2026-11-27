@@ -189,9 +189,7 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().expect("scratch data");
-    let store = Store::open(root.path().join("inbox.sqlite")).expect("store");
-    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
-        .expect("runtime");
+    let store = Store::open(root.path().join("hull.sqlite")).expect("scratch store");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -206,11 +204,15 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
     ] {
         let project_root = root.path().join(project.as_uuid().to_string());
         std::fs::create_dir_all(&project_root).expect("project root exists");
-        executor
-            .block_on(runtime.create_project(project, name.into(), project_root))
+        store
+            .create_project(
+                project,
+                name,
+                &project_root.canonicalize().expect("scratch root"),
+            )
             .expect("project");
-        executor
-            .block_on(runtime.create_seat(project, seat, name.into(), "worker".into()))
+        store
+            .create_seat(project, seat, name, "worker")
             .expect("seat");
     }
     for (project, seat, count) in [
@@ -231,6 +233,13 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
                 .expect("decision");
         }
     }
+    drop(store);
+    let runtime = executor
+        .block_on(Runtime::open_local(root.path()))
+        .expect("runtime");
+    executor
+        .block_on(runtime.pin_project_roots())
+        .expect("pin scratch project roots");
     let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime,
         executor.handle().clone(),

@@ -1,7 +1,7 @@
 use super::*;
 use gpui::Focusable as _;
 use hull_core::{Actor, DecisionScope};
-use hull_runtime::CreateDecisionInput;
+use hull_runtime::{CreateDecisionInput, Runtime, Store};
 
 fn answer_host_question(
     window: &mut gpui::VisualTestContext,
@@ -57,9 +57,9 @@ async fn host_seat_held_question_allows_manual_answer_but_not_retry(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (_root, store, runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let hull = runtime.hull_seat_id();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let hull = store.hull_seat_id();
     let (mut snapshot, _) = crate::decisions::test_support::fixture();
     snapshot.request.scope = DecisionScope::Host;
     snapshot.request.origin.requester = hull;
@@ -76,13 +76,21 @@ async fn host_seat_held_question_allows_manual_answer_but_not_retry(
             request: snapshot.request,
         })
         .unwrap();
+    drop(store);
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let data = crate::runtime_data::test_support::host_without_projects(
+        runtime.clone(),
+        executor.handle().clone(),
+    );
     let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let view_for_window = view_slot.clone();
     let (_root, window) = test_cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| {
-            DecisionsView::new(
-                &data,
+            DecisionsView::new_host(
+                data.clone(),
                 hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                None,
                 window,
                 cx,
             )
@@ -107,7 +115,7 @@ async fn host_seat_held_question_allows_manual_answer_but_not_retry(
         })
         .await;
     let context = hull_runtime::DecisionReadContext::for_local_user_including_host(Vec::new());
-    let record = _executor
+    let record = executor
         .block_on(runtime.get_decision(&context, None, decision))
         .unwrap()
         .unwrap();
