@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::{
-    COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_RADIUS, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE,
-    SURFACE_RADIUS, spacing,
+    COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, INLINE_ICON_SIZE,
+    LABEL_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::AnyElement;
 use gpui_component::{
@@ -154,7 +154,7 @@ impl Composer {
             &self.focus.remove_attachment,
             window,
             cx,
-            CONTROL_HEIGHT,
+            (CONTROL_HEIGHT, CONTROL_HEIGHT_SM),
         );
         let remove_control = if disabled {
             remove_control
