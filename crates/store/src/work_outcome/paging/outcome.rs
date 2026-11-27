@@ -4,7 +4,7 @@ use hull_core::{
     WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomeKind, WorkOutcomePage,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
-use serde::de::{DeserializeSeed, SeqAccess, Visitor};
+use serde::de::{DeserializeSeed, IgnoredAny, SeqAccess, Visitor};
 use std::{fmt, io::BufReader};
 
 struct OutcomeHeader {
@@ -308,9 +308,14 @@ impl<'de> Visitor<'de> for EvidencePage {
     fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
         let mut evidence = Vec::new();
         let mut count = 0_u64;
-        while let Some(artifact) = sequence.next_element::<ArtifactRef>()? {
+        loop {
             if count >= self.offset && evidence.len() < self.limit {
+                let Some(artifact) = sequence.next_element::<ArtifactRef>()? else {
+                    break;
+                };
                 evidence.push(artifact);
+            } else if sequence.next_element::<IgnoredAny>()?.is_none() {
+                break;
             }
             count = count
                 .checked_add(1)
