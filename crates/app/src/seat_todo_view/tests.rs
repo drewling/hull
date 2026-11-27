@@ -329,7 +329,7 @@ async fn saved_seat_plan_refresh_shows_new_plan_data(test_cx: &mut gpui::TestApp
         seat: hull_core::SeatId::new(),
     };
     store
-        .create_project(project, "Todo plan", root.path())
+        .create_project(project, "Todo plan", &root.path().canonicalize().unwrap())
         .unwrap();
     store
         .create_seat(project, target.seat, "Builder", "implementer")
@@ -419,7 +419,20 @@ async fn saved_seat_plan_refresh_shows_new_plan_data(test_cx: &mut gpui::TestApp
     });
 
     executor.block_on(async {
-        use hull_core::{ContentBlock, Message, MessageId, Role, Scope};
+        use hull_core::{ContentBlock, CreateWorkInput, Message, MessageId, Role, Scope, TaskId};
+        let task = TaskId::new();
+        let scope = Scope::of_project(project);
+        runtime
+            .create_work(CreateWorkInput {
+                task,
+                scope,
+                title: "Refresh the visible todo plan".into(),
+                outcome: "Save the revised plan".into(),
+                done_condition: "The revised plan is visible".into(),
+                owner: target.seat,
+            })
+            .await
+            .unwrap();
         let messages = vec![Message::new(
             MessageId::new(),
             Role::User,
@@ -440,7 +453,7 @@ async fn saved_seat_plan_refresh_shows_new_plan_data(test_cx: &mut gpui::TestApp
                 target.seat,
                 hull_runtime::SeatMessageExecution {
                     run: RunId::new(),
-                    work: Some((Scope::of_project(project), task)),
+                    work: Some((scope, task)),
                     route: hull_runtime::RouteId::from("host-wake-test"),
                     max_output_tokens: None,
                 },
