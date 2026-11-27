@@ -113,9 +113,10 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let project = data.project();
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
@@ -130,6 +131,10 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
     let distinct = Message::new(MessageId::new(), Role::User, relayed.content().to_vec())
         .with_sender_label("Hull".into());
     executor.block_on(async {
+        runtime
+            .create_project(project, "Test project".into(), root.path().to_owned())
+            .await
+            .unwrap();
         runtime
             .create_seat(project, seat, "Reviewer".into(), "reviewer".into())
             .await
@@ -148,7 +153,13 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
             )
             .await
             .unwrap();
+        runtime
+            .shutdown(hull_runtime::ShutdownMode::Drain)
+            .await
+            .unwrap();
     });
+    drop(runtime);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     store
         .begin_run(&NewRun {
             id: run,
@@ -170,9 +181,13 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
         project: Some(project),
         seat,
     };
+    drop(store);
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let snapshot = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap();
+    let data =
+        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test project");
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         let selected = snapshot
             .seats
