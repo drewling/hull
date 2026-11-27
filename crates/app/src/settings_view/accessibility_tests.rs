@@ -549,8 +549,8 @@ async fn recording_grows_only_the_recording_row_and_the_rows_below_reflow(
 async fn leaving_settings_drops_a_pending_voice_focus_restore(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, _store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let (settings, window) = test_cx.add_window_view(|window, cx| {
         let mut view = SettingsView::new(window, cx);
         view.set_runtime_state(Some(data.host_data()), false, cx);
