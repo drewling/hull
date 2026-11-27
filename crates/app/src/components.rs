@@ -19,6 +19,17 @@ pub(crate) use list_state::{
     empty_state, empty_state_note, error_state, error_state_with_button, loading_state,
 };
 
+pub(crate) fn primary_action(id: &'static str) -> Button {
+    use crate::theme::{CONTROL_HEIGHT, spacing};
+
+    Button::new(id)
+        .primary()
+        .small()
+        .h(px(CONTROL_HEIGHT))
+        .rounded(px(CONTROL_HEIGHT / 2.))
+        .px(px(spacing::SM))
+}
+
 pub(crate) fn primary_inline_retry(
     button: Button,
     checking: bool,
