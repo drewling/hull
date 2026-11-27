@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn missing_snapshot_denies_stdio_without_disabling_other_runtime_operations() {
+async fn project_home_reports_scoped_mcp_failure_even_when_roster_is_unavailable() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let calls = root.path().join("calls");
@@ -23,8 +23,12 @@ async fn missing_snapshot_denies_stdio_without_disabling_other_runtime_operation
     )
     .await
     .unwrap();
-    let failures = runtime.project_mcp_failures(project).unwrap();
+    let home = runtime.project_home_snapshot(project, 10).await;
+    assert!(home.roster.is_err());
+    let failures = home.mcp_failures.unwrap();
     assert_eq!(failures.len(), 1);
+    let other_home = runtime.project_home_snapshot(ProjectId::new(), 10).await;
+    assert!(other_home.mcp_failures.unwrap().is_empty());
     assert!(
         failures[0]
             .reason
