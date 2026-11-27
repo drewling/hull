@@ -907,6 +907,7 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
             model: "configured-model".to_owned(),
             provider_name: "OpenAI",
             oauth_provider: None,
+            supports_effort: true,
             allows_keyless: false,
             has_credential_metadata: true,
         }],

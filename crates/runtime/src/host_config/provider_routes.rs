@@ -130,6 +130,8 @@ pub struct ConfiguredRouteSummary {
     /// Whether the configured adapter explicitly accepts requests without a credential.
     pub allows_keyless: bool,
     pub has_credential_metadata: bool,
+    /// Whether the route's adapter sends a provider effort parameter.
+    pub supports_effort: bool,
 }
 
 /// A Store-backed Runtime opened with the host's configured provider routes.
@@ -379,6 +381,7 @@ fn load_host_provider_routes_with_sources(
             allows_keyless: matches!(entry.provider, ProviderKind::ChatCompletions)
                 && entry.api_key_env.is_none(),
             has_credential_metadata,
+            supports_effort: entry.provider.supports_effort(),
         });
         providers.push(ProviderRegistration {
             id: provider_id,
