@@ -15,18 +15,14 @@ impl RuntimeHostData {
     }
 
     pub async fn set_away_presence(&self, input: SetPresenceInput) -> Result<(), ProjectLoadError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime.set_presence(input).await
-            })
+        self.tracker
+            .drain_operation(
+                &self.executor,
+                async move { runtime.set_presence(input).await },
+            )
             .await
-            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)?
             .map_err(ProjectLoadError::from)
     }
 
