@@ -135,28 +135,7 @@ impl Runtime {
             return dispatch_host_tool(self, execution_context, call, cancellation, native_search)
                 .await;
         }
-        let host_mcp_registration = execution_context
-            .host_mcp_tool
-            .as_ref()
-            .filter(|_| context.project().is_none() && !targetable_tool)
-            .and_then(|tool| match &tool.backend {
-                ToolBackend::Mcp { project, .. } if tool.schema().name == call.name() => {
-                    Some((*project, tool.clone()))
-                }
-                _ => None,
-            });
-        let host_mcp_project = host_mcp_registration.as_ref().map(|(project, _)| *project);
-        if let Some(project) = host_mcp_project {
-            let caller = (context.run, attempt, context.owner);
-            self.store_call(move |store| {
-                store.validate_project_target_for_run_owner(project, caller)
-            })
-            .await?;
-        }
-        let project = match targeted_project
-            .or_else(|| context.project())
-            .or(host_mcp_project)
-        {
+        let project = match targeted_project.or_else(|| context.project()) {
             Some(project) => project,
             None if targetable_tool => {
                 return finish_tool_call(
@@ -257,15 +236,12 @@ impl Runtime {
                         .get(&project)
                         .and_then(|context| context.tools.get(call.name()).cloned())
                 });
-        let registration = host_mcp_registration
-            .map(|(_, tool)| tool)
-            .or(project_registration)
-            .or_else(|| {
-                self.inner
-                    .tools
-                    .get(&(Some(project), call.name().to_owned()))
-                    .cloned()
-            });
+        let registration = project_registration.or_else(|| {
+            self.inner
+                .tools
+                .get(&(Some(project), call.name().to_owned()))
+                .cloned()
+        });
         let registration = if registration.is_none() && call.name() == "skill" {
             self.project_skill_registration(project).await
         } else {
@@ -386,7 +362,7 @@ impl Runtime {
             }
         }
         if let ToolBackend::Mcp { project, .. } = &registration.backend
-            && Some(*project) != context.project().or(host_mcp_project)
+            && Some(*project) != context.project()
         {
             return finish_tool_call(
                 call,
@@ -457,29 +433,6 @@ impl Runtime {
                     registration.schema().schema_hash.clone(),
                     deadline,
                 );
-                let request = if let Some(project) = host_mcp_project {
-                    self.bound_project_root(project).await?;
-                    let caller = (context.run, attempt, context.owner);
-                    self.store_call(move |store| {
-                        store.validate_project_target_for_run_owner(project, caller)
-                    })
-                    .await?;
-                    let current = self.inner.project_host_contexts.read().is_ok_and(|contexts| {
-                        contexts.get(&project).and_then(|context| context.tools.get(call.name())).is_some_and(|tool| {
-                            tool.schema().schema_hash == registration.schema().schema_hash
-                                && matches!(&tool.backend, ToolBackend::Mcp { project: bound, session: current_session, catalog_revision: current_revision }
-                                    if *bound == project && std::sync::Arc::ptr_eq(current_session, session) && current_revision == catalog_revision)
-                        })
-                    });
-                    if !current {
-                        return finish_tool_call(call, ToolOutcome::Denied {
-                            reason: "MCP tools changed. Send a new message to use the current catalog.".into(),
-                        });
-                    }
-                    request.with_host_mcp_project(project)
-                } else {
-                    request
-                };
                 mcp::invoke_mcp_tool(&request, session, cancellation, move || {
                     activity_registry.begin(activity_run, attempt, activity_call, None)
                 })

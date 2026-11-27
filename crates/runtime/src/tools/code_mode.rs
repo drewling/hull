@@ -151,7 +151,6 @@ async fn invoke(
     native_search: Option<NativeSearchContext>,
 ) -> Result<(String, &'static str), String> {
     let state = context.code_mode.take().ok_or("code mode unavailable")?;
-    context.host_mcp_tool = None;
     let arguments = serde_json::from_str(&input.1).map_err(|error| error.to_string())?;
     let call = ToolCall::new(ToolCallId::new(), input.0, arguments)
         .map_err(|error| error.to_string())?
