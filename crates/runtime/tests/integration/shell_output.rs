@@ -85,9 +85,8 @@ async fn scripted_runtime(
     )
     .await
     .unwrap();
-    let runtime = Runtime::new_with_tools(
-        hull_store::Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root,
         vec![Route::new(
             RouteId::from("scripted"),
             provider_id.clone(),
@@ -103,6 +102,7 @@ async fn scripted_runtime(
         vec![ToolRegistration::project_shell(project)],
         Some(environment),
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Project".into(), project_root)
