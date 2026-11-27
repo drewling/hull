@@ -76,7 +76,7 @@ impl SeatView {
                             path,
                             content: FileContent::ResolutionError,
                         });
-                        window.focus(&this.file_panel_focus, cx);
+                        this.focus_file_preview(window, cx);
                         cx.notify();
                     }
                 }
@@ -91,7 +91,7 @@ impl SeatView {
             content: FileContent::Loading,
         });
         let data = self.data.clone();
-        window.focus(&self.file_panel_focus, cx);
+        self.focus_file_preview(window, cx);
         self.file_viewer_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = data.read_user_confirmed_file(path.clone()).await;
             // The seat or window may close before the read finishes.
