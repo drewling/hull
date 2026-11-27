@@ -269,7 +269,9 @@ impl Store {
         authority: Option<(RunId, Option<&str>)>,
     ) -> Result<(), StoreError> {
         if input.is_some() && work.is_none() {
-            return Err(StoreError::InvalidWorkExecutionInput);
+            return Err(StoreError::InvalidWorkInput(
+                crate::WorkInputKind::Execution,
+            ));
         }
         self.with_connection(|connection| {
             let transaction =
@@ -287,7 +289,7 @@ impl Store {
             }
             if let Some(work) = work {
                 if message.work != Some((work.scope.project(), work.task)) || message.seat != work.owner {
-                    return Err(StoreError::InvalidWorkExecutionInput);
+                    return Err(StoreError::InvalidWorkInput(crate::WorkInputKind::Execution));
                 }
                 persist_create_work(&transaction, work)?;
                 if let Some(input) = input {
@@ -305,7 +307,7 @@ impl Store {
                     if input.content_hash != ContentHash::sha256(&serde_json::to_vec(&with_sender)?)
                         && input.content_hash != ContentHash::sha256(&serde_json::to_vec(&unlabelled)?)
                     {
-                        return Err(StoreError::InvalidWorkExecutionInput);
+                        return Err(StoreError::InvalidWorkInput(crate::WorkInputKind::Execution));
                     }
                     transaction.execute(
                         "UPDATE tasks SET execution_input_revision=1,execution_input_json=?2 WHERE id=?1",

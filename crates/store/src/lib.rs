@@ -201,10 +201,8 @@ pub enum StoreError {
     InvalidCursor,
     #[error("Away briefing authorization scope changed; restart from the first page")]
     AwayBriefingScopeChanged,
-    #[error("work execution input is invalid for the requested project")]
-    InvalidWorkExecutionInput,
-    #[error("work outcome needs bounded nonblank text and valid evidence")]
-    InvalidWorkOutcomeInput,
+    #[error("{}", .0.message())]
+    InvalidWorkInput(WorkInputKind),
     #[error("work obligation is blocked")]
     WorkBlocked,
     #[error("work evidence does not match an attached artifact")]
@@ -275,6 +273,21 @@ pub enum StoreError {
 #[error("{0}")]
 struct PoisonedStoreMutex(String);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkInputKind {
+    Execution,
+    Outcome,
+}
+
+impl WorkInputKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Execution => "work execution input is invalid for the requested project",
+            Self::Outcome => "work outcome needs bounded nonblank text and valid evidence",
+        }
+    }
+}
+
 impl StoreError {
     /// Attaches the original typed failure while preserving the existing context text.
     pub fn caused<E>(context: Self, source: E) -> Self
@@ -297,7 +310,14 @@ impl StoreError {
             }
         }
 
-        std::mem::discriminant(base(self)) == std::mem::discriminant(base(expected))
+        match (base(self), base(expected)) {
+            (Self::InvalidWorkInput(actual), Self::InvalidWorkInput(expected)) => {
+                actual == expected
+            }
+            (actual, expected) => {
+                std::mem::discriminant(actual) == std::mem::discriminant(expected)
+            }
+        }
     }
 }
 
