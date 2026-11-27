@@ -347,23 +347,24 @@ impl RoutinesView {
             DeclaredResultValue::Text(text) => text.len() as u64,
             _ => return None,
         };
-        let evidence_offset = pages.evidence.len() as u64;
-        let request = DeclaredResultPageRequest {
-            selection,
-            routine,
-            last_run,
-            outcome_revision,
-            text_offset,
-            evidence_offset,
-            cursor,
-        };
-        if !declared_result_cursor_matches(&request) {
+        if cursor.project != selection.project()
+            || cursor.task != last_run.task
+            || cursor.kind != hull_core::WorkOutcomeKind::Completion
+            || cursor.outcome_revision != outcome_revision
+            || cursor.text_offset != text_offset
+            || cursor.evidence_offset != pages.evidence.len() as u64
+        {
             clear_stale_declared_result(pages);
             return None;
         }
         pages.loading_more = true;
         pages.error = None;
-        Some(request)
+        Some(DeclaredResultPageRequest {
+            selection,
+            routine,
+            last_run,
+            cursor,
+        })
     }
 
     pub(super) fn retry_declared_result(
@@ -401,9 +402,6 @@ struct DeclaredResultPageRequest {
     selection: ProjectSelection,
     routine: RoutineId,
     last_run: hull_core::RoutineLastRun,
-    outcome_revision: u64,
-    text_offset: u64,
-    evidence_offset: u64,
     cursor: hull_core::WorkOutcomeCursor,
 }
 
@@ -414,15 +412,6 @@ fn declared_result_request_matches(
     detail.selection == request.selection
         && detail.routine == request.routine
         && detail.last_run == request.last_run
-}
-
-fn declared_result_cursor_matches(request: &DeclaredResultPageRequest) -> bool {
-    request.cursor.project == request.selection.project()
-        && request.cursor.task == request.last_run.task
-        && request.cursor.kind == hull_core::WorkOutcomeKind::Completion
-        && request.cursor.outcome_revision == request.outcome_revision
-        && request.cursor.text_offset == request.text_offset
-        && request.cursor.evidence_offset == request.evidence_offset
 }
 
 fn apply_declared_result_page_response(
@@ -501,22 +490,22 @@ fn append_declared_result_page(
     let evidence_end = page
         .evidence_offset
         .saturating_add(page.evidence.len() as u64);
+    let cursor = &request.cursor;
     let cursor_matches = page.next_cursor.as_ref().is_none_or(|next| {
-        next.project == request.selection.project()
-            && next.task == request.last_run.task
-            && next.kind == hull_core::WorkOutcomeKind::Completion
-            && next.outcome_revision == request.outcome_revision
+        next.project == cursor.project
+            && next.task == cursor.task
+            && next.kind == cursor.kind
+            && next.outcome_revision == cursor.outcome_revision
             && next.text_offset == text_end
             && next.evidence_offset == evidence_end
     });
-    let valid = declared_result_cursor_matches(request)
-        && page.project == request.selection.project()
-        && page.task == request.last_run.task
-        && page.source_task == request.last_run.task
-        && page.kind == hull_core::WorkOutcomeKind::Completion
-        && page.outcome_revision == request.outcome_revision
-        && page.text_offset == request.text_offset
-        && page.evidence_offset == request.evidence_offset
+    let valid = page.project == cursor.project
+        && page.task == cursor.task
+        && page.source_task == cursor.task
+        && page.kind == cursor.kind
+        && page.outcome_revision == cursor.outcome_revision
+        && page.text_offset == cursor.text_offset
+        && page.evidence_offset == cursor.evidence_offset
         && page.total_text_bytes == pages.total_text_bytes
         && page.total_evidence == pages.total_evidence
         && page.text_has_more == (text_end < page.total_text_bytes)
