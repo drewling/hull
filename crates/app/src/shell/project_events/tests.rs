@@ -1586,7 +1586,6 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
         .unwrap();
     use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
     use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId, ToolRegistration};
-    let executor = event_executor();
     let project = ProjectId::new();
     let project_root = root.path().join(project.as_uuid().to_string());
     std::fs::create_dir(&project_root).unwrap();
@@ -1644,7 +1643,6 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
         complete_fixture_work(&runtime, scope, task, owner).await;
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
-    drop(executor);
 
     use super::super::startup_tests::{controlled_shell, scratch_launch};
     use crate::test_wait::RealCondition as _;
