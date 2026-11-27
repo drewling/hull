@@ -3,7 +3,7 @@ use hull_core::{
     Actor, AttemptId, ProjectId, ReplaceSeatTodoPlanInput, RunId, SeatId, TODO_PLAN_PAGE_SIZE,
     TodoPlan, TodoPlanContent, TodoPlanCursor, TodoPlanPage,
 };
-use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Transaction, TransactionBehavior, params};
 
 impl Store {
     /// Reads the plan owned by a seat or reads any authorized project plan as a trusted user.
@@ -87,9 +87,8 @@ impl Store {
     ) -> Result<TodoPlanPage, StoreError> {
         self.with_connection(move |connection| {
             let transaction = connection.unchecked_transaction()?;
-            let project = validate_target(&transaction, run, attempt, owner, seat)?;
-            validate_cursor_scope(cursor.as_ref(), project, seat)?;
-            let plan = load_plan(&transaction, project, seat)?;
+            let plan =
+                load_run_target_plan(&transaction, (run, attempt, owner), seat, cursor.as_ref())?;
             let page = todo_plan_page(&plan, cursor.as_ref())?;
             transaction.commit()?;
             Ok(page)
@@ -116,14 +115,12 @@ impl Store {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let project = validate_target(
+            let current = load_run_target_plan(
                 &transaction,
-                input.run,
-                input.attempt,
-                input.owner,
+                (input.run, input.attempt, input.owner),
                 input.seat,
+                None,
             )?;
-            let current = load_plan(&transaction, project, input.seat)?;
             if current.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
@@ -132,7 +129,7 @@ impl Store {
                 .checked_add(1)
                 .ok_or(StoreError::MalformedRecord)?;
             let plan = TodoPlan {
-                project,
+                project: current.project,
                 seat: input.seat,
                 revision,
                 items: input.content.items,
@@ -154,29 +151,33 @@ impl Store {
     }
 }
 
-fn validate_target(
+fn load_run_target_plan(
     transaction: &Transaction<'_>,
-    run: RunId,
-    attempt: AttemptId,
-    owner: SeatId,
+    (run, attempt, owner): (RunId, AttemptId, SeatId),
     seat: SeatId,
-) -> Result<Option<ProjectId>, StoreError> {
+    cursor: Option<&TodoPlanCursor>,
+) -> Result<TodoPlan, StoreError> {
     let source = crate::runs::load_run(transaction, run)?;
     crate::runs::validate_live_run(transaction, &source, owner)?;
     if source.attempt != attempt {
         return Err(StoreError::WrongOwner);
     }
     crate::seat_view::validate_seat_scope(transaction, source.context.project(), owner)?;
-    let project: Option<String> = transaction
-        .query_row(
-            "SELECT s.project_id FROM seats s LEFT JOIN projects p ON p.id=s.project_id \
-             WHERE s.id=?1 AND (s.project_id IS NULL OR p.archived_at IS NULL AND p.id IS NOT NULL)",
-            [seat.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or(StoreError::SeatNotFound)?;
-    project.map(|id| crate::parse_id(&id)).transpose()
+    let mut statement = transaction.prepare(
+        "SELECT s.todo_revision, s.todo_items_json, s.project_id
+         FROM seats s LEFT JOIN projects p ON p.id=s.project_id
+         WHERE s.id=?1 AND (s.project_id IS NULL OR p.archived_at IS NULL AND p.id IS NOT NULL)",
+    )?;
+    let mut rows = statement.query([seat.to_string()])?;
+    let row = rows.next()?.ok_or(StoreError::SeatNotFound)?;
+    let saved_project: Option<String> = row.get(2)?;
+    let project: Option<ProjectId> = saved_project.as_deref().map(crate::parse_id).transpose()?;
+    validate_cursor_scope(cursor, project, seat)?;
+    // Match the ordinary plan lookup, which binds the canonical project ID.
+    if saved_project != project.map(|id| id.to_string()) {
+        return Err(StoreError::SeatNotFound);
+    }
+    decode_plan(row, project, seat)
 }
 
 fn validate_cursor_scope(
@@ -243,14 +244,20 @@ fn load_plan(
     project: Option<ProjectId>,
     seat: SeatId,
 ) -> Result<TodoPlan, StoreError> {
-    let row: Option<(i64, String)> = transaction
-        .query_row(
-            "SELECT todo_revision,todo_items_json FROM seats WHERE project_id IS ?1 AND id=?2",
-            params![project.map(|id| id.to_string()), seat.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let (revision, items_json) = row.ok_or(StoreError::SeatNotFound)?;
+    let mut statement = transaction.prepare(
+        "SELECT todo_revision,todo_items_json FROM seats WHERE project_id IS ?1 AND id=?2",
+    )?;
+    let mut rows = statement.query(params![project.map(|id| id.to_string()), seat.to_string()])?;
+    decode_plan(rows.next()?.ok_or(StoreError::SeatNotFound)?, project, seat)
+}
+
+fn decode_plan(
+    row: &rusqlite::Row<'_>,
+    project: Option<ProjectId>,
+    seat: SeatId,
+) -> Result<TodoPlan, StoreError> {
+    let revision: i64 = row.get(0)?;
+    let items_json: String = row.get(1)?;
     let revision = u64::try_from(revision)
         .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
     let content = TodoPlanContent {
