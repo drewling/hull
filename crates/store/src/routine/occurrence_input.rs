@@ -282,11 +282,8 @@ fn scheduled_nominal_matches(
                 && zone.name() == zone_name
         }
         (
-            hull_core::Recurrence::Weekly {
-                weekdays,
-                at_local,
-                zone,
-            },
+            hull_core::Recurrence::Weekly { at_local, zone, .. }
+            | hull_core::Recurrence::Monthly { at_local, zone, .. },
             NominalScheduledOccurrenceKey::Recurring {
                 routine,
                 revision,
@@ -297,7 +294,7 @@ fn scheduled_nominal_matches(
             *routine == definition.id
                 && *revision == definition.revision
                 && local.time() == *at_local
-                && weekdays.contains(&local.date().weekday())
+                && definition.recurrence.matches_civil_date(local.date())
                 && zone.name() == zone_name
         }
         _ => false,

@@ -3,10 +3,19 @@ use hull_core::{CreateRoutineInput, EditRoutineInput, RoutineRevision, Validated
 
 #[test]
 fn daily_catch_up_runs_once_after_scheduler_restart() {
+    assert_catch_up_runs_once(false);
+}
+
+#[test]
+fn monthly_catch_up_runs_once_after_scheduler_restart() {
+    assert_catch_up_runs_once(true);
+}
+
+fn assert_catch_up_runs_once(monthly: bool) {
     let fixture = RoutineProofFixture::with_declared_result(true);
     fixture.executor.block_on(async {
         let routine = create_routine_via_lead(&fixture).await;
-        make_daily_overdue(&fixture, routine).await;
+        make_overdue(&fixture, routine, monthly).await;
         let interval = AwayIntervalId::new();
         set_routine_test_presence(&fixture.runtime, PresenceMode::Away, interval).await;
         fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
@@ -40,7 +49,7 @@ fn daily_catch_up_runs_once_after_scheduler_restart() {
     });
 }
 
-async fn make_daily_overdue(fixture: &RoutineProofFixture, routine: RoutineId) {
+async fn make_overdue(fixture: &RoutineProofFixture, routine: RoutineId, monthly: bool) {
     let item = fixture
         .runtime
         .routine(fixture.project, routine)
@@ -54,9 +63,17 @@ async fn make_daily_overdue(fixture: &RoutineProofFixture, routine: RoutineId) {
     let recent = now.as_utc() - jiff::SignedDuration::from_mins(1);
     let old =
         Timestamp::from_utc(now.as_utc() - jiff::SignedDuration::from_hours(131 * 24)).unwrap();
-    definition.recurrence = Recurrence::Daily {
-        at_local: recent.to_zoned(jiff::tz::TimeZone::UTC).time(),
-        zone: ValidatedZone::parse("UTC").unwrap(),
+    let local = recent.to_zoned(jiff::tz::TimeZone::UTC);
+    let at_local = local.time();
+    let zone = ValidatedZone::parse("UTC").unwrap();
+    definition.recurrence = if monthly {
+        Recurrence::Monthly {
+            day_of_month: local.date().day().try_into().unwrap(),
+            at_local,
+            zone,
+        }
+    } else {
+        Recurrence::Daily { at_local, zone }
     };
     fixture
         .runtime
@@ -75,7 +92,10 @@ async fn make_daily_overdue(fixture: &RoutineProofFixture, routine: RoutineId) {
         .unwrap()
         .unwrap();
     let first = stored.definition.next_due.unwrap().resolved_at.unwrap();
-    assert!(first.as_utc() < now.as_utc() - jiff::SignedDuration::from_hours(128 * 24));
+    let minimum_days_overdue = if monthly { 60 } else { 128 };
+    assert!(
+        first.as_utc() < now.as_utc() - jiff::SignedDuration::from_hours(minimum_days_overdue * 24)
+    );
 }
 
 async fn reopen(fixture: &RoutineProofFixture) -> Runtime {

@@ -66,6 +66,7 @@ fn weekly_recurrence_requires_distinct_weekdays() {
         time: Some("09:30".into()),
         timezone: Some("America/Chicago".into()),
         weekdays: Some(Vec::new()),
+        day_of_month: None,
     };
     assert!(recurrence(&arguments).is_none());
 
