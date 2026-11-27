@@ -993,20 +993,11 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     click_label(&mut window, "Add selected provider route");
     wait_for_route_management_state(&mut window, &settings, "provider save fails", |view| {
         let management = &view.provider_profiles.route_management;
-        management.operation == super::RouteOperation::Idle
-            && management
-                .notice
-                .as_ref()
-                .is_some_and(|notice| notice.is_error)
+        management.operation == super::RouteOperation::Idle && management.retry_add.is_some()
     })
     .await;
-    assert!(
-        rendered_labels(&mut window)
-            .iter()
-            .any(|label| label == "Retry")
-    );
     std::fs::write(&route_path, original_routes).unwrap();
-    click_label(&mut window, "Retry");
+    click_toast_retry(&mut window).await;
 
     wait_for_route_management_state(
         &mut window,
