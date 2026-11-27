@@ -17,7 +17,8 @@ use super::SeatView;
 #[cfg(test)]
 mod tests;
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, FILE_VIEWER_HEADER_HEIGHT, FILE_VIEWER_WIDTH, ICON_SIZE,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, FILE_VIEWER_HEADER_HEIGHT,
+    FILE_VIEWER_HEADER_ICON_GAP, FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_WIDTH, ICON_SIZE,
     META_SIZE, spacing,
 };
 
@@ -184,7 +185,20 @@ impl SeatView {
                     .gap(px(spacing::XS))
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(Icon::new(IconName::FileText).size(px(ICON_SIZE)))
+                    .child(
+                        div()
+                            .size(px(CONTROL_HEIGHT))
+                            .flex_shrink_0()
+                            .mr(px(FILE_VIEWER_HEADER_ICON_GAP - spacing::XS))
+                            .rounded(px(FILE_VIEWER_HEADER_ICON_RADIUS))
+                            .bg(theme.bg)
+                            .border_1()
+                            .border_color(theme.border)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(Icon::new(IconName::FileText).size(px(ICON_SIZE))),
+                    )
                     .child(
                         div()
                             .id("file-viewer-path")
