@@ -243,7 +243,7 @@ impl RuntimeTool for AskUserTool {
                 let source_task = if project.is_some() {
                     store
                         .run_source_task(run, attempt, input.owner)
-                        .map_err(RuntimeError::from)?
+                        .map_err(RuntimeError::from_store)?
                 } else {
                     None
                 };
@@ -251,7 +251,7 @@ impl RuntimeTool for AskUserTool {
                 input.request.origin.task = source_task;
                 store
                     .create_decision_for_run(input)
-                    .map_err(RuntimeError::from)?;
+                    .map_err(RuntimeError::from_store)?;
                 drop(changes.send(crate::RuntimeChange::Data {
                     project,
                     decision: Some(decision_id),
@@ -295,7 +295,9 @@ async fn load_referenced_run_artifacts(
         return Some(Vec::new());
     }
     let records = crate::store_workers::call(&store_workers, store, move |store| {
-        store.transcripts_for_run(run).map_err(RuntimeError::from)
+        store
+            .transcripts_for_run(run)
+            .map_err(RuntimeError::from_store)
     })
     .await
     .ok()?;

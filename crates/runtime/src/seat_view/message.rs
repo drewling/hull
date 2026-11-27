@@ -250,10 +250,14 @@ impl Runtime {
         let run = input_ref.execution.run;
         let key = (input_ref.project(), input_ref.seat);
         let active = self.inner.active.lock().map_err(|_| {
-            hull_store::StoreError::Persistence(hull_store::PersistenceError::Poisoned)
+            RuntimeError::from_store(hull_store::StoreError::Persistence(
+                hull_store::PersistenceError::Poisoned,
+            ))
         })?;
         let mut queues = self.inner.queued_seat_messages.lock().map_err(|_| {
-            hull_store::StoreError::Persistence(hull_store::PersistenceError::Poisoned)
+            RuntimeError::from_store(hull_store::StoreError::Persistence(
+                hull_store::PersistenceError::Poisoned,
+            ))
         })?;
         let seat_is_active = active
             .values()

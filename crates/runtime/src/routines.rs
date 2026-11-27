@@ -273,11 +273,11 @@ impl Runtime {
                 move |store| store.routine_with_project(routine)
             })
             .await?
-            .ok_or(RuntimeError::from(hull_store::StoreError::Routine(
+            .ok_or(RuntimeError::from_store(hull_store::StoreError::Routine(
                 hull_store::RoutineErrorKind::NotFound,
             )))?;
         if routine_project != project {
-            return Err(RuntimeError::from(hull_store::StoreError::Project(
+            return Err(RuntimeError::from_store(hull_store::StoreError::Project(
                 hull_store::ProjectErrorKind::NotFound,
             )));
         }
@@ -342,7 +342,7 @@ impl Runtime {
             .routine(project, routine)
             .await?
             .filter(|item| item.deleted_at.is_none())
-            .ok_or(RuntimeError::from(hull_store::StoreError::Routine(
+            .ok_or(RuntimeError::from_store(hull_store::StoreError::Routine(
                 hull_store::RoutineErrorKind::NotFound,
             )))?;
         let revision = item.definition.revision;
@@ -535,7 +535,7 @@ impl Runtime {
                 move |store| store.routine_with_project(routine)
             })
             .await?
-            .ok_or(RuntimeError::from(hull_store::StoreError::Routine(
+            .ok_or(RuntimeError::from_store(hull_store::StoreError::Routine(
                 hull_store::RoutineErrorKind::NotFound,
             )))?;
         if item.definition.revision == occurrence.routine_revision && item.deleted_at.is_none() {

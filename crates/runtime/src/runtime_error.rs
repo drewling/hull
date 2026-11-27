@@ -141,8 +141,8 @@ impl RuntimeStoreFailure {
     }
 }
 
-impl From<StoreError> for RuntimeError {
-    fn from(error: StoreError) -> Self {
+impl RuntimeError {
+    pub(crate) fn from_store(error: StoreError) -> Self {
         Self::Store(RuntimeStoreFailure(error))
     }
 }
