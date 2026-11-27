@@ -137,6 +137,7 @@ shot|recording)
     [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] && FIXTURES+=(--empty-hull-fixture)
     [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} == 1 ]] && FIXTURES+=(--project-home-fixture)
     [[ ${HULL_CAPTURE_COMPLETED_RESULTS:-} == 1 ]] && FIXTURES+=(--completed-results-fixture)
+    [[ ${HULL_CAPTURE_ROUTINE_INSTRUCTION_ERROR:-} == 1 ]] && FIXTURES+=(--routine-instruction-error-fixture)
     [[ ${HULL_CAPTURE_INBOX_HANDLING_FIXTURE:-} == 1 ]] && FIXTURES+=(--inbox-handling-fixture)
     case "${HULL_AWAY_CAPTURE:-}" in
       long) FIXTURES+=(--away-long-fixture) ;;
