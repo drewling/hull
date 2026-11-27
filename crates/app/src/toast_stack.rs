@@ -107,7 +107,13 @@ impl Render for Notice {
         #[cfg(target_os = "macos")]
         let glass_id = (self.front && crate::composer_pill::control_glass::enabled(window))
             .then(|| format!("hull-toast-glass-{:?}", cx.entity_id()));
-        div().w_full().flex().justify_center().child(
+        let row = div().w_full().flex();
+        let row = if self.top {
+            row.justify_end()
+        } else {
+            row.justify_center()
+        };
+        row.child(
             card.flex()
                 .items_center()
                 .max_w_full()
@@ -277,20 +283,25 @@ impl ToastLayer {
 impl Render for ToastLayer {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
         let viewport = window.viewport_size();
-        let width = (viewport.width - px(2. * spacing::MD))
-            .max(px(0.))
-            .min(px(WIDE_TOAST_WIDTH));
-        let stack = |lane: &Lane, id, anchor| {
-            lane.render(id, anchor)
+        let stack = |lane: &Lane, id, anchor, gutter| {
+            let width = (viewport.width - px(2. * gutter))
+                .max(px(0.))
+                .min(px(WIDE_TOAST_WIDTH));
+            let stack = lane
+                .render(id, anchor)
                 .absolute()
-                .left((viewport.width - width) / 2.)
                 .w(width)
-                .max_h(viewport.height)
+                .max_h(viewport.height);
+            if anchor == Anchor::TopRight {
+                stack.right(px(gutter))
+            } else {
+                stack.left((viewport.width - width) / 2.)
+            }
         };
         div()
             .size_full()
             .children((!self.top.notices.is_empty()).then(|| {
-                stack(&self.top, "hull-toasts-top", Anchor::TopCenter).top(
+                stack(&self.top, "hull-toasts-top", Anchor::TopRight, spacing::LG).top(
                     gpui_component::notification::NotificationSettings::default()
                         .margins
                         .top
@@ -298,8 +309,13 @@ impl Render for ToastLayer {
                 )
             }))
             .children((!self.bottom.notices.is_empty()).then(|| {
-                stack(&self.bottom, "hull-toasts-bottom", Anchor::BottomCenter)
-                    .bottom(px(spacing::LG))
+                stack(
+                    &self.bottom,
+                    "hull-toasts-bottom",
+                    Anchor::BottomCenter,
+                    spacing::MD,
+                )
+                .bottom(px(spacing::LG))
             }))
     }
 }
