@@ -512,7 +512,7 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
     clippy::too_many_lines,
     reason = "Covers the real Runtime-backed routine list pagination path."
 )]
-async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppContext) {
+async fn refreshing_routines_discards_a_late_page_two(test_cx: &mut gpui::TestAppContext) {
     use std::collections::HashMap;
 
     use hull_core::CreateRoutineInput;
@@ -601,7 +601,58 @@ async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::Tes
         std::time::Duration::from_secs(90),
     )
     .await;
-    window.update(|_, cx| view.update(cx, super::RoutinesView::load_more_routines));
+    let old_page = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
+    let new_page = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
+    for (refresh_first, gate) in [(false, &old_page), (true, &new_page)] {
+        if refresh_first {
+            window.update(|_, cx| view.update(cx, super::RoutinesView::reload));
+            wait_for_routine_rows(
+                window,
+                &view,
+                crate::runtime_data::routines::ROUTINE_PAGE_SIZE,
+                std::time::Duration::from_secs(30),
+            )
+            .await;
+        }
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.routine_load_gate = Some(gate.clone());
+                view.load_more_routines(cx);
+            });
+        });
+        assert!(
+            matches!(
+                futures_util::future::select(
+                    Box::pin(gate.0.notified()),
+                    Box::pin(window.executor().timer(std::time::Duration::from_secs(30))),
+                )
+                .await,
+                futures_util::future::Either::Left(_)
+            ),
+            "page two did not reach the response gate"
+        );
+    }
+    old_page.1.notify_one();
+    assert!(
+        matches!(
+            futures_util::future::select(
+                Box::pin(old_page.0.notified()),
+                Box::pin(window.executor().timer(std::time::Duration::from_secs(5))),
+            )
+            .await,
+            futures_util::future::Either::Left(_)
+        ),
+        "old page two did not finish its update"
+    );
+    window.update(|_, cx| {
+        let state = &view.read(cx).state;
+        assert_eq!(
+            state.rows.len(),
+            crate::runtime_data::routines::ROUTINE_PAGE_SIZE
+        );
+        assert_eq!(state.paging_state, RoutinePagingState::Loading);
+    });
+    new_page.1.notify_one();
     wait_for_routine_rows(
         window,
         &view,
