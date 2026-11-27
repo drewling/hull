@@ -6,7 +6,7 @@ use hull_core::{
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, CredentialRef, HostProviderRouteSettings, ProviderId,
-    ProviderRegistration, Route, RouteId, RunChange, Runtime, RuntimeChange, ShutdownMode, Store,
+    ProviderRegistration, Route, RouteId, RunChange, Runtime, RuntimeChange, ShutdownMode,
     ToolRegistration, WakeDispatchInput, WakeDispatchOutcome,
 };
 use std::{path::Path, sync::Arc, time::Duration};
@@ -39,16 +39,21 @@ impl RoutineProofFixture {
         let route = RouteId::from("routine-proof-route");
         let scheduled_at = Timestamp::now();
         let provider = scripted_provider(target, scheduled_at, declare_result);
-        let runtime = runtime_with_routine_tool(&root, project, route.clone(), provider.clone());
-        let settings = route_settings(route.clone());
-        runtime
-            .set_initial_host_provider_route_settings(settings.clone())
-            .expect("initial host route settings");
         let executor = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .expect("Tokio executor");
+        let runtime = executor.block_on(runtime_with_routine_tool(
+            &root,
+            project,
+            route.clone(),
+            provider.clone(),
+        ));
+        let settings = route_settings(route.clone());
+        runtime
+            .set_initial_host_provider_route_settings(settings.clone())
+            .expect("initial host route settings");
         executor.block_on(async {
             runtime
                 .create_project(project, "Routine proof".into(), root.clone())
@@ -126,16 +131,14 @@ fn scripted_provider(
     )
 }
 
-fn runtime_with_routine_tool(
+async fn runtime_with_routine_tool(
     root: &Path,
     project: ProjectId,
     route: RouteId,
     provider: Arc<ScriptedProvider>,
 ) -> Runtime {
-    let store = Store::open(root.join("hull.sqlite")).expect("scratch store");
-    Runtime::new_with_tools(
-        store,
-        root.join("artifacts"),
+    Runtime::open_with_tools(
+        root,
         vec![Route::new(
             route,
             ProviderId::from("routine-proof-provider"),
@@ -154,6 +157,7 @@ fn runtime_with_routine_tool(
         ],
         None,
     )
+    .await
     .expect("runtime with project routine tool")
 }
 

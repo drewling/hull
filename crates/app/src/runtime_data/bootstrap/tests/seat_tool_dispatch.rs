@@ -426,10 +426,8 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         "fixture-model",
         Some(CredentialRef::from("fixture-credential")),
     );
-    let store = Store::open(temp.path().join("store.sqlite")).unwrap();
-    let runtime = Runtime::new_with_tools(
-        store.clone(),
-        temp.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        temp.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -446,6 +444,7 @@ async fn different_seats_start_while_a_long_shell_tool_is_running() {
         host_tool_registrations(project, &project_root, &data_dir),
         Some(crate::runtime_data::test_support::test_shell_environment(temp.path()).await),
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Parallel seat test".into(), project_root.clone())
