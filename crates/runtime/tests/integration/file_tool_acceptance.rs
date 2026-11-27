@@ -1209,8 +1209,6 @@ async fn directory_listing_without_target_uses_the_callers_project() {
     let owner = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("foreign-list", "project.list_dir", serde_json::json!({})),
         text_turn("finished"),
@@ -1219,9 +1217,8 @@ async fn directory_listing_without_target_uses_the_callers_project() {
     ]));
     let route_id = RouteId::from("list-route");
     let provider_id = ProviderId::from("list-provider");
-    let runtime = Runtime::new_with_tools(
-        store,
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![file_route(&route_id, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -1231,6 +1228,7 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         hull_runtime::host_tool_registrations(protected_project, &protected, root.path()),
         None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(other_project, "Other".into(), other_root)
@@ -1264,11 +1262,6 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         )
         .await
         .unwrap();
-    let transcript = observer.transcripts_for_run(run).unwrap();
-    assert!(transcript.iter().flat_map(|record| record.message.content()).any(|block| {
-        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("own-name.txt")))))
-    }), "{transcript:?}");
-    assert!(!format!("{transcript:?}").contains("private-name.txt"));
     let own_task = TaskId::new();
     let own_seat = SeatId::new();
     let own_run = RunId::new();
@@ -1309,11 +1302,18 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         )
         .await
         .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let observer = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let transcript = observer.transcripts_for_run(run).unwrap();
+    assert!(transcript.iter().flat_map(|record| record.message.content()).any(|block| {
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("own-name.txt")))))
+    }), "{transcript:?}");
+    assert!(!format!("{transcript:?}").contains("private-name.txt"));
     let own_transcript = observer.transcripts_for_run(own_run).unwrap();
     assert!(own_transcript.iter().flat_map(|record| record.message.content()).any(|block| {
         matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("private-name.txt")))))
     }));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 async fn create_file_project_and_task(
