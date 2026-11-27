@@ -18,20 +18,44 @@ impl SeatView {
                 let Ok(page) = data.load_projects(offset, PROJECT_PAGE_SIZE).await else {
                     return;
                 };
-                projects.extend(page.projects.into_iter().filter_map(|project| {
-                    project
-                        .archived_at
-                        .is_none()
-                        .then_some((project.id, project.name))
-                }));
+                projects.extend(
+                    page.projects
+                        .into_iter()
+                        .filter(|project| project.archived_at.is_none()),
+                );
                 let Some(next) = page.next_offset else {
                     break;
                 };
                 offset = next;
             }
+            let choices = projects
+                .iter()
+                .map(|project| {
+                    let mut duplicates = projects
+                        .iter()
+                        .filter(|other| other.id != project.id && other.name == project.name)
+                        .peekable();
+                    let label = if duplicates.peek().is_none() {
+                        project.name.clone()
+                    } else {
+                        // Start at the folder name, adding parents only to distinguish a collision.
+                        let qualifier = project
+                            .root
+                            .ancestors()
+                            .skip(1)
+                            .filter_map(|parent| project.root.strip_prefix(parent).ok())
+                            .find(|suffix| {
+                                !duplicates.clone().any(|other| other.root.ends_with(suffix))
+                            })
+                            .unwrap_or(&project.root);
+                        format!("{} · {}", qualifier.display(), project.name)
+                    };
+                    (project.id, label)
+                })
+                .collect();
             view.update(cx, |view, cx| {
                 if view.target == target {
-                    view.host_project_choices = projects;
+                    view.host_project_choices = choices;
                     cx.notify();
                 }
             })
