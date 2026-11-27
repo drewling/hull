@@ -87,7 +87,7 @@ impl Store {
                     || pending_message.is_some()
                     || !initial_user_turn.is_some_and(|message| message.role() == hull_core::Role::User)
                 {
-                    return Err(StoreError::InvalidTransition);
+                    return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
                 }
                 let active: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND archived_at IS NULL)",
@@ -108,7 +108,7 @@ impl Store {
                     match pin {
                         Some((Some(revision), Some(pin))) => {
                             let artifact: ArtifactRef = serde_json::from_str(&pin)?;
-                            let message = initial_user_turn.ok_or(StoreError::InvalidTransition)?;
+                            let message = initial_user_turn.ok_or(StoreError::Run(crate::RunErrorKind::InvalidTransition))?;
                             let bytes = serde_json::to_vec(&hull_core::WorkExecutionInputV1 {
                                 version: 1,
                                 messages: vec![message.clone()],
@@ -119,7 +119,7 @@ impl Store {
                             true
                         }
                         Some((None, None)) => false,
-                        _ => return Err(StoreError::InvalidTransition),
+                        _ => return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition)),
                     }
                 } else {
                     false
@@ -135,7 +135,7 @@ impl Store {
                     | (WakeAdmissionTarget::ProjectChat { .. }, Some(_)) => {
                         admit_chat_wake(&transaction, wake, run, initial_user_turn)?;
                     }
-                    _ => return Err(StoreError::WakeNotEligible),
+                    _ => return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible)),
                 }
             }
             if let Some(seat_model_admission) = selection {
@@ -192,11 +192,11 @@ fn consume_pending_message(
                 || message.display_text() != pending.display_text.as_deref()
         })
     {
-        return Err(StoreError::InvalidTransition);
+        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     // Typed claims and superseded ambiguous rows must not race generic recovery.
     if !crate::pending_messages::pending_matches_triage_claim(transaction, pending)? {
-        return Err(StoreError::InvalidTransition);
+        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     if !has_pin {
         let (expected, sender) =
@@ -205,7 +205,7 @@ fn consume_pending_message(
             message.sender_label().is_some_and(|label| label != sender)
                 || !matches!(message.content(), [hull_core::ContentBlock::Text { text }] if text == &expected)
         }) {
-            return Err(StoreError::InvalidTransition);
+            return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
         }
     }
     let changed = transaction.execute(
@@ -213,7 +213,7 @@ fn consume_pending_message(
         params![pending.id.to_string(), pending.seat.to_string(), pending.work.map(|(_, task)| task.to_string()), pending.from_seat.to_string(), pending.text, pending.display_text, seat_view::timestamp_text(pending.created_at), pending.work.map(|(project, _)| project.to_string())],
     )?;
     if changed != 1 {
-        return Err(StoreError::InvalidTransition);
+        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     Ok(())
 }
@@ -233,7 +233,9 @@ fn admit_chat_wake(
             source_run,
             context,
         } => (source_run, context),
-        WakeAdmissionTarget::Project { .. } => return Err(StoreError::WakeNotEligible),
+        WakeAdmissionTarget::Project { .. } => {
+            return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
+        }
     };
     let source = crate::load_run(transaction, *source_run)?;
     if source.context.target != run.target
@@ -241,7 +243,7 @@ fn admit_chat_wake(
         || source.source_task_id.is_some()
         || source.state != hull_core::RunState::Completed
     {
-        return Err(StoreError::WakeNotEligible);
+        return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
     }
     let project = source.context.project();
     let owner = run.seat;
@@ -249,14 +251,14 @@ fn admit_chat_wake(
     let expected = format!(
         "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
     );
-    let message = initial_user_turn.ok_or(StoreError::WakeNotEligible)?;
+    let message = initial_user_turn.ok_or(StoreError::Run(crate::RunErrorKind::WakeNotEligible))?;
     if message.role() != hull_core::Role::User
         || message.display_text().is_some()
         || message.sender_label().is_some()
         || message.covered_up_to().is_some()
         || !matches!(message.content(), [hull_core::ContentBlock::Text { text }] if text == &expected)
     {
-        return Err(StoreError::WakeNotEligible);
+        return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
     }
     seat_view::validate_seat_scope(transaction, project, owner)?;
     let valid: bool = transaction.query_row(
@@ -282,7 +284,7 @@ fn admit_chat_wake(
     if valid {
         Ok(())
     } else {
-        Err(StoreError::WakeNotEligible)
+        Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible))
     }
 }
 
@@ -299,7 +301,7 @@ fn admit_wake(
         expected_source_task,
     } = &wake.target
     else {
-        return Err(StoreError::WakeNotEligible);
+        return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
     };
     seat_view::ensure_project_active(transaction, project)?;
     let source_task = super::runs::execution_source_task_id(transaction, task, owner, None)?;
@@ -317,14 +319,14 @@ fn admit_wake(
         )
         .optional()?;
     let Some((wake_task, target, state)) = wake_row else {
-        return Err(StoreError::WakeNotEligible);
+        return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
     };
     if state != "pending"
         || parse_id::<TaskId>(&wake_task)? != task
         || parse_id::<SeatId>(&target)? != owner
         || source_task != *expected_source_task
     {
-        return Err(StoreError::WakeNotEligible);
+        return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
     }
     let pin: Option<String> = transaction
         .query_row(

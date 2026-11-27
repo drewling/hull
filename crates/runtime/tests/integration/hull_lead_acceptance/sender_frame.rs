@@ -335,7 +335,9 @@ fn assert_replay_rejected(store: &Store, pending: &hull_store::PendingMessage, f
                 ..Default::default()
             }
         ),
-        Err(hull_store::StoreError::InvalidTransition)
+        Err(hull_store::StoreError::Run(
+            hull_store::RunErrorKind::InvalidTransition
+        ))
     ));
     assert!(
         store

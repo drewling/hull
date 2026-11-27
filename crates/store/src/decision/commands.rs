@@ -116,7 +116,7 @@ impl Store {
             let mut record = latest_decision(&transaction, input.decision)?;
             let request = &mut record.request;
             if request.state != DecisionState::Open {
-                return Err(StoreError::InvalidTransition);
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             if request.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
@@ -132,7 +132,7 @@ impl Store {
             let next_hop = *request
                 .route
                 .get(next)
-                .ok_or(StoreError::InvalidTransition)?;
+                .ok_or(StoreError::Run(crate::RunErrorKind::InvalidTransition))?;
             let is_override = input.actor == Actor::User && current_holder != Actor::User;
             if input.actor == current_holder {
                 match (input.actor, input.owner) {

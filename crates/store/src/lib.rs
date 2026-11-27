@@ -193,8 +193,6 @@ pub enum StoreError {
     TaskNotActive,
     #[error("task owner does not match the command")]
     WrongOwner,
-    #[error("seat already has an active owner")]
-    OwnerBusy,
     #[error("snapshot or event query exceeded the configured limit")]
     LimitExceeded,
     #[error("{context}")]
@@ -203,12 +201,8 @@ pub enum StoreError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync + 'static>,
     },
-    #[error("run does not exist")]
-    RunNotFound,
-    #[error("run or attempt is not in a state that permits this operation")]
-    InvalidTransition,
-    #[error("wake intent does not exist or is not eligible")]
-    WakeNotEligible,
+    #[error("{}", .0.message())]
+    Run(RunErrorKind),
     #[error("stored revision does not match the caller's expected revision")]
     RevisionConflict,
     #[error("{}", .0.message())]
@@ -257,6 +251,27 @@ impl std::error::Error for StoreOpenError {
         match self {
             Self::DataReset { source, .. } => Some(source.as_ref()),
             Self::SqliteTooOld { .. } => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RunErrorKind {
+    NotFound,
+    InvalidTransition,
+    WakeNotEligible,
+    OwnerBusy,
+}
+
+impl RunErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::NotFound => "run does not exist",
+            Self::InvalidTransition => {
+                "run or attempt is not in a state that permits this operation"
+            }
+            Self::WakeNotEligible => "wake intent does not exist or is not eligible",
+            Self::OwnerBusy => "seat already has an active owner",
         }
     }
 }
@@ -476,6 +491,7 @@ impl StoreError {
             (Self::Todo(actual), Self::Todo(expected)) => actual == expected,
             (Self::Decision(actual), Self::Decision(expected)) => actual == expected,
             (Self::Routine(actual), Self::Routine(expected)) => actual == expected,
+            (Self::Run(actual), Self::Run(expected)) => actual == expected,
             (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
                 actual == expected
             }

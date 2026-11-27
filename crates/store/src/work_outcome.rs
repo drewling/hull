@@ -87,7 +87,7 @@ fn validate_declaration(
     validate_work_not_cancelled(transaction, declaration.task)?;
     let (completed, _) = validate_active_declaration(transaction, declaration, project)?;
     if completed {
-        return Err(StoreError::InvalidTransition);
+        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     crate::work_validation::persist_work_evidence(
         transaction,
@@ -122,7 +122,7 @@ fn validate_active_declaration(
         )
         .optional()?;
     let Some((source_task, source_task_id)) = source else {
-        return Err(StoreError::RunNotFound);
+        return Err(StoreError::Run(crate::RunErrorKind::NotFound));
     };
     if parse_id::<TaskId>(&source_task)? != declaration.task
         || source_task_id != declaration.task.to_string()

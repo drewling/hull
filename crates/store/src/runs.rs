@@ -79,7 +79,7 @@ pub(crate) fn load_run(connection: &Connection, run: RunId) -> Result<RunRecord,
             raw_run,
         )
         .optional()?
-        .ok_or(StoreError::RunNotFound)
+        .ok_or(StoreError::Run(crate::RunErrorKind::NotFound))
         .and_then(parse_run)
 }
 
@@ -228,8 +228,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::InvalidTransition`] for an illegal transition,
-    /// [`StoreError::RunNotFound`] for an unknown run, or an owner/database error.
+    /// Returns [`StoreError::Run(crate::RunErrorKind::InvalidTransition)`] for an illegal transition,
+    /// [`StoreError::Run(crate::RunErrorKind::NotFound)`] for an unknown run, or an owner/database error.
     pub fn finish_run(
         &self,
         run: RunId,
@@ -238,7 +238,7 @@ impl Store {
         error: Option<&str>,
     ) -> Result<(), StoreError> {
         if state == RunState::Running {
-            return Err(StoreError::InvalidTransition);
+            return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
         }
         self.with_connection(|connection| {
             let transaction =
@@ -276,7 +276,7 @@ pub(crate) fn validate_live_run(
     owner: SeatId,
 ) -> Result<(), StoreError> {
     if record.state != RunState::Running {
-        return Err(StoreError::InvalidTransition);
+        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     if record.context.owner != owner {
         return Err(StoreError::WrongOwner);
@@ -359,7 +359,7 @@ fn validate_run_terminal_owner(
 ) -> Result<RunContext, StoreError> {
     let record = load_run(transaction, run)?;
     if record.state != RunState::Running {
-        return Err(StoreError::InvalidTransition);
+        return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
     }
     if record.context.owner != owner {
         return Err(StoreError::WrongOwner);
@@ -470,13 +470,13 @@ fn run_conflict(error: rusqlite::Error) -> StoreError {
             if failure.code == rusqlite::ErrorCode::ConstraintViolation
                 && message.contains("runs.seat_id") =>
         {
-            StoreError::OwnerBusy
+            StoreError::Run(crate::RunErrorKind::OwnerBusy)
         }
         rusqlite::Error::SqliteFailure(failure, Some(message))
             if failure.code == rusqlite::ErrorCode::ConstraintViolation
                 && message.contains("runs.id") =>
         {
-            StoreError::InvalidTransition
+            StoreError::Run(crate::RunErrorKind::InvalidTransition)
         }
         _ => error.into(),
     }

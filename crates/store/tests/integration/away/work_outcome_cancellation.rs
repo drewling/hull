@@ -69,7 +69,9 @@ fn declared_work_cancellation_is_durable_after_reopen() -> Result<(), Box<dyn st
             "Work is no longer needed".to_owned(),
             Vec::new(),
         ),
-        Err(hull_store::StoreError::InvalidTransition)
+        Err(hull_store::StoreError::Run(
+            hull_store::RunErrorKind::InvalidTransition
+        ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), declared);
     drop(store);

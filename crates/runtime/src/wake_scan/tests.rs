@@ -37,7 +37,7 @@ async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
     defer_host_dispatch_error(
         &runtime,
         &wake,
-        &RuntimeError::from(StoreError::WakeNotEligible),
+        &RuntimeError::from(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible)),
     )
     .await;
     let pending = runtime
@@ -47,7 +47,7 @@ async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
     assert_eq!(pending.wakes[0].attempts, 0);
 
     let wrapped = RuntimeError::from(StoreError::caused(
-        StoreError::WakeNotEligible,
+        StoreError::Run(hull_store::RunErrorKind::WakeNotEligible),
         std::io::Error::other("wrapped wake error"),
     ));
     defer_host_dispatch_error(&runtime, &wake, &wrapped).await;

@@ -96,8 +96,8 @@ fn read_failure(error: &RuntimeError) -> ToolOutcome {
             StoreError::WorkNotAuthorized
             | StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized)
             | StoreError::WrongOwner
-            | StoreError::RunNotFound
-            | StoreError::InvalidTransition,
+            | StoreError::Run(hull_store::RunErrorKind::NotFound)
+            | StoreError::Run(hull_store::RunErrorKind::InvalidTransition),
         )) => tool_error(
             "not_authorized",
             "The current run cannot read that work outcome.",
