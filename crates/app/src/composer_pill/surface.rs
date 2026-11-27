@@ -142,7 +142,13 @@ impl Composer {
             .on_click(move |event, window, cx| click_handler(event, window, cx))
             .into_any_element();
         let remove_control = Self::focusable_control(
-            crate::theme::focus_ring(button, &self.focus.remove_attachment, window, cx),
+            crate::theme::round_focus_ring(
+                button,
+                &self.focus.remove_attachment,
+                window,
+                cx,
+                super::COMPOSER_ACTION_SIZE,
+            ),
             &listener,
         );
         let remove_selector = format!("{}.attachment-remove", self.config.id_prefix);
