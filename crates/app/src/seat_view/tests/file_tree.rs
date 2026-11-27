@@ -268,14 +268,23 @@ async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui:
                 .and_then(|item| item.label().map(str::to_owned))
         })
     };
+    let root_path = root.path().canonicalize().unwrap();
+    let in_tree = |label: &str| std::path::Path::new(label).starts_with(&root_path);
     let tab_to_folder = |window: &mut gpui::VisualTestContext| {
         for _ in 0..32 {
-            if focused_label(window).as_deref() == Some(folder_label.as_str()) {
-                return;
+            if focused_label(window).as_deref().is_some_and(in_tree) {
+                // The tree has one tab stop; the scratch project's .hull row may precede the folder.
+                for _ in 0..8 {
+                    if focused_label(window).as_deref() == Some(folder_label.as_str()) {
+                        return;
+                    }
+                    window.simulate_keystrokes("down");
+                }
+                panic!("Down did not reach the folder from the tree's Tab stop");
             }
             window.simulate_keystrokes("tab");
         }
-        panic!("Tab did not reach the project tree folder");
+        panic!("Tab did not reach any project tree row");
     };
     tab_to_folder(window);
     for (key, expected) in [("down", &sibling_label), ("up", &folder_label)] {
@@ -318,11 +327,7 @@ async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui:
         );
     });
     window.simulate_keystrokes("tab");
-    let root_path = root.path().canonicalize().unwrap();
-    assert!(
-        !focused_label(window)
-            .is_some_and(|label| label.starts_with(root_path.to_string_lossy().as_ref()))
-    );
+    assert!(!focused_label(window).as_deref().is_some_and(in_tree));
     tab_to_folder(window);
     window.simulate_keystrokes("right");
     crate::notification_test_support::wait_for_rendered_view(
