@@ -298,7 +298,7 @@ impl CompletedResults {
                     .role(gpui::Role::Label)
                     .aria_label(visible.clone())
                     .text_size(px(crate::theme::BODY_SIZE))
-                    .line_height(px(crate::theme::TRANSCRIPT_RESULT_LINE_HEIGHT))
+                    .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                     .text_color(cx.hull_theme().text)
                     .child(visible)
                     .test_support(),
@@ -311,7 +311,7 @@ impl CompletedResults {
                         .child(
                             div()
                                 .text_size(px(crate::theme::BODY_SIZE))
-                                .line_height(px(crate::theme::TRANSCRIPT_RESULT_LINE_HEIGHT))
+                                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                                 .child("Show more text"),
                         )
                         .w(px(crate::theme::RESULT_EVIDENCE_MORE_WIDTH))

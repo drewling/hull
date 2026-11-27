@@ -140,14 +140,14 @@ fn render_tool_call_card(
             .w_full()
             .min_w_0()
             .max_w(px(crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH))
-            .h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
+            .h(px(crate::theme::LIST_ROW_HEIGHT))
             .px(px(crate::theme::spacing::XS))
     } else {
         button
             .w_full()
             .min_w_0()
             .when(failed_or_denied, |this| {
-                this.h(px(crate::theme::COLLAPSED_TOOL_ROW_HEIGHT))
+                this.h(px(crate::theme::LIST_ROW_HEIGHT))
             })
             .when(!expanded && failed_or_denied, |this| {
                 this.pr(px(crate::theme::spacing::XS))
@@ -281,7 +281,7 @@ fn render_tool_result_block(
         } else {
             crate::theme::META_SIZE
         }))
-        .line_height(px(crate::theme::TRANSCRIPT_RESULT_LINE_HEIGHT))
+        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(theme.text);
     if failed_or_denied || message {

@@ -91,7 +91,7 @@ impl SeatView {
                         .id("hull-first-run-subtitle")
                         .role(gpui::Role::Label)
                         .aria_label("Your AI team starts here.")
-                        .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
+                        .text_size(px(crate::theme::BODY_SIZE))
                         .text_color(theme.text_muted)
                         .text_center()
                         .mb(px(crate::theme::WELCOME_COMPOSER_GAP))
@@ -181,7 +181,7 @@ impl SeatView {
             .with_size(px(crate::theme::ICON_SIZE))
             .text_color(theme.text_muted);
         let title_line = div()
-            .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
+            .text_size(px(crate::theme::BODY_SIZE))
             .line_height(px(spacing::MD))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .child(title);

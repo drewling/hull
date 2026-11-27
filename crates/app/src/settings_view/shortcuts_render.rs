@@ -12,8 +12,8 @@ use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_FIELD_LINE_HEIGHT, SHORTCUT_FIELD_RADIUS,
-        SHORTCUT_KEY_MIN_WIDTH, SHORTCUT_RECORDING_FIELD_WIDTH, SURFACE_RADIUS, spacing,
+        BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_FIELD_RADIUS, SHORTCUT_KEY_MIN_WIDTH,
+        SHORTCUT_RECORDING_FIELD_WIDTH, SURFACE_RADIUS, spacing,
     },
 };
 use gpui_kit::TestSupportExt as _;
@@ -518,7 +518,7 @@ fn render_shortcut_key(stroke: &Keystroke, text_color: gpui::Rgba) -> gpui::AnyE
         .outline()
         .text_color(text_color)
         .text_size(px(BODY_SIZE))
-        .line_height(px(SHORTCUT_FIELD_LINE_HEIGHT))
+        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
         .min_w(px(SHORTCUT_KEY_MIN_WIDTH))
         .h(px(CONTROL_HEIGHT_SM))
         .rounded(px(SHORTCUT_FIELD_RADIUS))
@@ -545,7 +545,7 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
                 .child(
                     div()
                         .text_size(px(BODY_SIZE))
-                        .line_height(px(SHORTCUT_FIELD_LINE_HEIGHT))
+                        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                         .child("Type shortcut"),
                 )
         })

@@ -3,9 +3,9 @@ use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
-    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, INBOX_ANSWER_INPUT_SIZE, INBOX_CHOICE_HEIGHT,
-    INBOX_DETAIL_RADIUS, INBOX_DETAIL_WIDTH, INBOX_QUESTION_SIZE, INBOX_RETRY_BUTTON_WIDTH,
-    INBOX_RETRY_STATUS_GAP, LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
+    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, INBOX_CHOICE_HEIGHT, INBOX_DETAIL_RADIUS,
+    INBOX_DETAIL_WIDTH, INBOX_QUESTION_SIZE, INBOX_RETRY_BUTTON_WIDTH, INBOX_RETRY_STATUS_GAP,
+    LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::IconName;
@@ -568,7 +568,7 @@ impl DecisionsView {
                             .bg(gpui::transparent_black())
                             .border_color(gpui::transparent_black())
                             .w_full()
-                            .text_size(px(INBOX_ANSWER_INPUT_SIZE))
+                            .text_size(px(crate::theme::BODY_SIZE))
                             .aria_label("Your answer")
                             .readonly(self.state.selected_has_pending_answer())
                             .h(px(INBOX_ANSWER_INPUT_HEIGHT)),

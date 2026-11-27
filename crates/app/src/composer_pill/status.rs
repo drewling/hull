@@ -338,7 +338,7 @@ impl Composer {
                             .rounded(px(SURFACE_RADIUS))
                             .bg(theme.bg)
                             .text_color(theme.text)
-                            .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
+                            .text_size(px(crate::theme::BODY_SIZE))
                             .focus_visible(|style| style.border_2().border_color(theme.focus))
                             .active(|style| style.bg(theme.selected))
                             .hover(|style| style.bg(theme.hover))

@@ -836,8 +836,8 @@ fn render_message_row_labels(
         .gap(px(crate::theme::spacing::XS))
         .child(
             div()
-                .text_size(px(crate::theme::TRANSCRIPT_SENDER_SIZE))
-                .line_height(px(crate::theme::TRANSCRIPT_SENDER_LINE_HEIGHT))
+                .text_size(px(crate::theme::LABEL_SIZE))
+                .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
                 .font_weight(if is_user {
                     gpui::FontWeight::SEMIBOLD
                 } else {
