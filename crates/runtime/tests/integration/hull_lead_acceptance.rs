@@ -1441,7 +1441,6 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
         project,
         lead,
         runtime,
-        store,
         ..
     } = garden_with_providers(root.path(), hull_provider, lead_provider.clone()).await;
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
@@ -1557,7 +1556,6 @@ async fn lead_user_reply_keeps_the_delegated_conversation_in_context() {
         );
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    drop(store);
 }
 
 #[tokio::test]
@@ -1606,7 +1604,6 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
         project,
         lead,
         runtime,
-        store,
         ..
     } = garden_with_providers(root.path(), hull_provider.clone(), lead_provider.clone()).await;
     let mut changes = runtime.subscribe_changes();
@@ -1757,7 +1754,6 @@ async fn delegated_lead_question_resumes_after_inbox_answer_and_reports_to_hull(
     hull_provider.requests(|requests| {
         assert!(format!("{:?}", requests[2].messages).contains("Tomatoes planted"));
     });
-    drop(store);
 }
 
 #[tokio::test]
@@ -2780,7 +2776,6 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
             project,
             lead,
             runtime,
-            store,
             ..
         } = garden_with_providers(root.path(), host, lead_provider).await;
         if away {
@@ -2831,7 +2826,6 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
         release.notify_one();
         turn.await.unwrap().unwrap();
         shutdown.await.unwrap();
-        drop(store);
         let store = Store::open(root.path().join("hull.sqlite")).unwrap();
         let inbox = store
             .decision_inbox_page(
@@ -3244,9 +3238,9 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         project,
         lead,
         runtime,
-        store,
         hull_provider,
         lead_provider,
+        ..
     } = garden(root.path()).await;
 
     assert!(runtime.active_seat_run(None, lead).await.is_err());
@@ -3376,6 +3370,7 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
             "the Hull lead keeps one conversation across its runs"
         );
     });
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     assert_eq!(store.host_chat_history().unwrap().len(), 2);
     drop(store);
     assert_shared_host_transcript(root.path(), project, lead).await;
