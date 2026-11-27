@@ -893,6 +893,8 @@ async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_
         release_receiver.recv().unwrap();
     });
     started_receiver.recv().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(480.0)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
 
     let trigger = window
         .debug_bounds("model-menu-trigger-button")
@@ -901,12 +903,41 @@ async fn dismissing_model_menu_during_selection_load_does_not_leave_a_discovery_
     window
         .condition(&picker, |picker, _| picker.open && picker.is_loading())
         .await;
+    let (popup_visible, cached_row_visible) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let label = crate::model_display::name("base-model");
+        let items = gpui_kit::base::test_support::snapshots(window);
+        (
+            items.iter().any(|item| {
+                item.visible()
+                    && item.role() == Some(gpui::Role::MenuItem)
+                    && item.label() == Some("Manage providers…")
+            }),
+            items.iter().any(|item| {
+                item.visible()
+                    && item.role() == Some(gpui::Role::MenuItemRadio)
+                    && item
+                        .label()
+                        .is_some_and(|name| name.starts_with(label.as_str()))
+            }),
+        )
+    });
     window.update(|window, cx| picker.update(cx, |picker, cx| picker.set_open(false, window, cx)));
     window.condition(&picker, |picker, _| !picker.open).await;
     assert!(window.update(|_, cx| picker.read(cx).is_loading()));
 
     release_sender.send(()).unwrap();
     executor.block_on(blocked_worker).unwrap();
+    assert!(
+        popup_visible,
+        "clicking the model chip must render the narrow seat picker"
+    );
+    assert!(
+        cached_row_visible,
+        "opening the narrow seat picker must keep the cached model row visible while selection reload is held"
+    );
     window
         .condition(&picker, |picker, _| !picker.is_loading())
         .await;

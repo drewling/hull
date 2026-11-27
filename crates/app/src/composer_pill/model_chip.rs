@@ -212,7 +212,10 @@ impl Composer {
         let presentation = self.model_chip_presentation();
         let quiet = self.status.model_status_quiet
             || self.unavailable_picker_policy() == UnavailablePickerPolicy::KeepPicker;
-        if !presentation.can_open {
+        // Opening the picker starts a reload, but that must not replace the open popover.
+        let refreshing_open_menu =
+            self.status.model_menu_open && self.status.model_chip_state == ModelChipState::Loading;
+        if !presentation.can_open && !refreshing_open_menu {
             let mut chip = inactive_model_chip(
                 id,
                 &presentation.label,
