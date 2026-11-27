@@ -165,10 +165,15 @@ impl ProviderProfiles {
             cx.notify();
             return;
         }
-        if self.model_drafts.contains_key(&base) {
+        if let Some(page) = self.model_drafts.get(&base) {
+            let loading = page.loading;
             self.model_page = Some(base);
-            self.refresh_model_toast(window, cx);
-            cx.notify();
+            if loading {
+                self.refresh_model_toast(window, cx);
+                cx.notify();
+            } else {
+                self.find_models(window, cx);
+            }
             return;
         }
         let routes: Vec<_> = settings
