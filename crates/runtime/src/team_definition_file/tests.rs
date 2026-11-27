@@ -116,7 +116,7 @@ fn team_file_reader_and_writer_reject_a_replaced_project_root() {
 
     assert!(matches!(
         read_project_team_file(&bound).status,
-        ProjectTeamFileStatus::Invalid(_)
+        ProjectTeamFileStatus::Unavailable(_)
     ));
     assert!(write_project_team_file(&bound, &definition(), None).is_err());
     assert_eq!(
@@ -139,7 +139,7 @@ fn team_file_reader_and_writer_do_not_follow_a_symlink() {
     symlink(&outside_file, &path).expect("team file symlink");
 
     let read = read_project_team_file(&bound_root(root.path()));
-    assert!(matches!(read.status, ProjectTeamFileStatus::Invalid(_)));
+    assert!(matches!(read.status, ProjectTeamFileStatus::Unavailable(_)));
     assert!(read.expected_hash.is_none());
     assert!(write_project_team_file(&bound_root(root.path()), &definition(), None).is_err());
     assert_eq!(
@@ -371,7 +371,21 @@ async fn invalid_team_file_falls_back_to_store_and_preserves_bytes() {
         .expect("invalid file must not block roster");
     assert_eq!(roster.project.name, "Store graph");
     assert_eq!(issue, Some(ProjectTeamDefinitionIssueKind::InvalidFile));
-    assert_eq!(fs::read(path).expect("preserved team file"), original);
+    assert_eq!(fs::read(&path).expect("preserved team file"), original);
+    let home = runtime.project_home_snapshot(project, 10, false).await;
+    assert_eq!(home.team_file_rejected, Some(true));
+    assert_eq!(home.roster.unwrap().project.name, "Store graph");
+
+    write_authored_team_file(&root, project, "Updated team");
+    let home = runtime.project_home_snapshot(project, 10, false).await;
+    assert_eq!(home.team_file_rejected, Some(false));
+    assert_eq!(home.roster.unwrap().project.name, "Updated team");
+
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    let home = runtime.project_home_snapshot(project, 10, false).await;
+    assert_eq!(home.team_file_rejected, Some(false));
+    assert_eq!(home.roster.unwrap().project.name, "Updated team");
     runtime
         .shutdown(ShutdownMode::Drain)
         .await

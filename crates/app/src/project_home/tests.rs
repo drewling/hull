@@ -235,6 +235,7 @@ fn home_outcome(
         folder_issue: None,
         folder_health_confirmed: false,
         recovery_issue: None,
+        team_file_rejected: None,
         mcp_failures: None,
     }
 }
