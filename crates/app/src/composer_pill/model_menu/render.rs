@@ -64,7 +64,7 @@ impl Render for ModelMenu {
             .flex()
             .flex_col()
             .min_w_0()
-            .rounded(px(crate::theme::SURFACE_RADIUS))
+            .rounded(px(crate::theme::MENU_RADIUS))
             .bg(cx.hull_theme().raised)
             .border_1()
             .border_color(cx.hull_theme().border)

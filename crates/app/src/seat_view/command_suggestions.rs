@@ -217,7 +217,7 @@ impl SeatView {
                 .max_w_full()
                 .min_h_0()
                 .p(px(spacing::XXS))
-                .rounded(px(crate::theme::COMMAND_MENU_RADIUS))
+                .rounded(px(crate::theme::MENU_RADIUS))
                 .border_1()
                 .border_color(cx.hull_theme().border)
                 .bg(cx.hull_theme().raised)
