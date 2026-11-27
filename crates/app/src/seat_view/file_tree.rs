@@ -278,12 +278,10 @@ impl SeatView {
         let theme = cx.hull_theme();
         let mut rows = Vec::new();
         append_rows(tree, &tree.root, 0, &mut rows);
+        let tree_width = self.file_panel_width(super::file_resize::FileDivider::Tree, window);
         let mut body = div()
             .id("project-file-tree")
-            .w(px(self.file_panel_width(
-                super::file_resize::FileDivider::Tree,
-                window,
-            )))
+            .w(px(tree_width))
             .h_full()
             .flex_shrink_0()
             .flex()
@@ -291,9 +289,12 @@ impl SeatView {
             .child(
                 div()
                     .h(px(FILE_TREE_HEADER_HEIGHT))
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(theme.border)
                     .px(px(spacing::SM))
-                    .flex()
-                    .items_center()
+                    .pt(px(spacing::SM))
+                    .text_size(px(BODY_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Files"),
             );
@@ -304,6 +305,7 @@ impl SeatView {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&tree.scroll)
+            .pt(px(spacing::XS))
             .flex()
             .flex_col()
             .on_action(
@@ -338,17 +340,23 @@ impl SeatView {
             } else {
                 "Unsupported file name".to_owned()
             };
+            // At narrow widths, keep a label slot even for deeply nested files.
+            let indent = (depth as f32 * spacing::SM)
+                .min((tree_width - ICON_SIZE_SM - INLINE_ICON_SIZE - 4. * spacing::SM).max(0.));
             list = list.child(
                 crate::hull_row::HullRow::new(format!("project-file-{}", path.display()))
                     .selected(selected)
                     .filled_focus()
                     .items_center()
                     .w_auto()
-                    .mx(px(spacing::XXS))
+                    .ml(px(spacing::XXS + indent))
+                    .mr(px(spacing::XXS))
                     .rounded(px(crate::theme::CONTROL_RADIUS))
                     .h(px(FILE_TREE_ROW_HEIGHT))
+                    .flex_shrink_0()
                     .justify_start()
-                    .pl(px(spacing::XXS + depth as f32 * spacing::SM))
+                    .pl(px(spacing::XXS))
+                    .pr(px(spacing::XS))
                     .text_size(px(BODY_SIZE))
                     .when(focus.is_none(), |row| row.text_color(theme.text_faint))
                     .accessibility_label(tooltip.clone())
@@ -366,9 +374,10 @@ impl SeatView {
                                     gpui_component::IconName::ChevronRight
                                 })
                                 .size(px(ICON_SIZE_SM))
+                                .flex_shrink_0()
                                 .into_any_element()
                             } else {
-                                div().w(px(ICON_SIZE_SM)).into_any_element()
+                                div().w(px(ICON_SIZE_SM)).flex_shrink_0().into_any_element()
                             })
                             .child(
                                 Icon::new(if is_directory {
@@ -376,9 +385,16 @@ impl SeatView {
                                 } else {
                                     IconName::FileText
                                 })
-                                .size(px(INLINE_ICON_SIZE)),
+                                .size(px(INLINE_ICON_SIZE))
+                                .flex_shrink_0(),
                             )
-                            .child(div().min_w_0().truncate().child(label)),
+                            .child(
+                                div()
+                                    .ml(px(spacing::XXXS))
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(label),
+                            ),
                     )
                     .tooltip(tooltip)
                     .when_some(focus, |row, focus| {
