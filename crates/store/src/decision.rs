@@ -83,6 +83,9 @@ fn validate_read_context(
     transaction: &Transaction<'_>,
     projects: &[ProjectId],
 ) -> Result<String, StoreError> {
+    if projects.is_empty() {
+        return Ok("[]".into());
+    }
     let project_ids = serde_json::to_string(projects)?;
     let found: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM projects WHERE id IN (
