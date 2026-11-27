@@ -1367,7 +1367,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
     );
     assert!(window.update(|_, cx| view.read(cx).editor_open));
     window.update(|_, cx| {
-        let mut draft = view.read(cx).conflict_draft_snapshot(cx).unwrap();
+        let mut draft = view.update(cx, |view, cx| view.conflict_draft_snapshot(cx).unwrap());
         draft.editing.recurrence = Recurrence::OneOff {
             at: Timestamp::now(),
         };
