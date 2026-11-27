@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 #[tokio::test]
 async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let (project, seat, first) =
         super::profile_cadence::seed_profile(&store, root.path(), "Original");
     let revision = store.user_profile().unwrap().revision;
@@ -26,9 +26,8 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
     );
     let provider_id = ProviderId::from("shutdown-profile-provider");
     let route = RouteId::from("shutdown-profile-route");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -42,6 +41,7 @@ async fn shutdown_cancels_and_joins_a_pending_forget_rebuild() {
             adapter: provider,
         }],
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
