@@ -909,7 +909,7 @@ fn render_compaction_divider(
             .w_full()
             .flex()
             .items_center()
-            .gap(px(crate::theme::spacing::SM))
+            .gap(px(crate::theme::spacing::LG))
             .py(px(crate::theme::spacing::XS))
             .child(div().flex_1().border_t_1().border_color(theme.border))
             .child(
