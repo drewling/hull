@@ -2,7 +2,7 @@ use super::{
     ComposerAttachments, ProjectRuntimeContexts, ReadTracker, RuntimeHostData, RuntimeProjectData,
 };
 use hull_core::ProjectId;
-use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime, Store};
+use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime};
 use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Handle;
 
@@ -475,7 +475,6 @@ impl ContinuationConflictFixture {
         use hull_core::ProjectId;
 
         let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path().join("hull.sqlite")).unwrap();
         let executor = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -485,9 +484,12 @@ impl ContinuationConflictFixture {
             hull_core::SeatId::new(),
             hull_core::TaskId::new(),
         );
-        Self::create_completed_task(&store, root.path(), project, seat, task);
-        drop(store);
-        let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+        let runtime = executor.block_on(Self::create_completed_task(
+            root.path(),
+            project,
+            seat,
+            task,
+        ));
         Self {
             _root: root,
             runtime,
@@ -497,70 +499,116 @@ impl ContinuationConflictFixture {
         }
     }
 
-    fn create_completed_task(
-        store: &Store,
+    async fn create_completed_task(
         root: &std::path::Path,
-        project: hull_core::ProjectId,
+        project: ProjectId,
         seat: hull_core::SeatId,
         task: hull_core::TaskId,
-    ) {
+    ) -> Runtime {
         use hull_core::{
-            ArtifactRef, AttemptId, ContentHash, CreateWorkInput, ProjectRelativePath, RunId,
-            RunState, RunTarget, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
+            ArtifactRef, ContentBlock, ContentHash, CreateWorkInput, Message, MessageId,
+            ProjectRelativePath, Role, RunId, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
         };
-        use hull_runtime::NewRun;
+        use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
+        use hull_runtime::{
+            ProviderId, ProviderRegistration, Route, RouteId, SeatMessageExecution,
+            ToolRegistration,
+        };
 
-        let run = RunId::new();
-        store
-            .create_project(
-                project,
-                "Continuation conflict test",
-                &root.canonicalize().unwrap(),
-            )
-            .unwrap();
-        store
-            .create_seat(project, seat, "Worker", "worker")
-            .unwrap();
-        store
-            .create_work(CreateWorkInput {
-                task,
-                scope: Scope::of_project(project),
-                title: "Current title".into(),
-                outcome: "Initial work".into(),
-                done_condition: "Record the result".into(),
-                owner: seat,
-            })
-            .unwrap();
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Project { project, task },
-                seat,
-                route_id: "test-route".into(),
-                model: "test-model".into(),
-            })
-            .unwrap();
-        let evidence = (0..=WORK_OUTCOME_EVIDENCE_PAGE_SIZE)
-            .map(|index| ArtifactRef {
-                path: ProjectRelativePath::new(format!("{project}/evidence-{index}.txt")).unwrap(),
-                content_hash: ContentHash::sha256(format!("evidence {index}").as_bytes()),
-                media_type: Some("text/plain".into()),
-                integrity_commitment: None,
+        let artifacts = root.join("artifacts");
+        std::fs::create_dir_all(artifacts.join(project.to_string())).unwrap();
+        let evidence: Vec<_> = (0..=WORK_OUTCOME_EVIDENCE_PAGE_SIZE)
+            .map(|index| {
+                let path =
+                    ProjectRelativePath::new(format!("{project}/evidence-{index}.txt")).unwrap();
+                let text = format!("evidence {index}");
+                std::fs::write(artifacts.join(path.as_str()), &text).unwrap();
+                ArtifactRef {
+                    path,
+                    content_hash: ContentHash::sha256(text.as_bytes()),
+                    media_type: Some("text/plain".into()),
+                    integrity_commitment: None,
+                }
             })
             .collect();
-        store
-            .declare_work_completed(
-                task,
-                run,
-                AttemptId::FIRST,
-                seat,
-                "Recorded work".into(),
-                evidence,
+        let provider = ScriptedProvider::new(vec![
+            tool_calls_turn(&[(
+                "complete",
+                "project.complete_work",
+                serde_json::json!({"result": "Recorded work", "evidence": evidence}),
+            )]),
+            text_turn("Result recorded"),
+        ]);
+        let route = RouteId::from("continuation-conflict");
+        let provider_id = ProviderId::from("continuation-conflict");
+        let runtime = Runtime::open_with_tools(
+            root,
+            vec![Route::new(
+                route.clone(),
+                provider_id.clone(),
+                "https://example.invalid",
+                "fixture",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Continuation conflict fixture".into(),
+                adapter: Arc::new(provider),
+            }],
+            vec![ToolRegistration::project_complete_work(project)],
+            None,
+        )
+        .await
+        .unwrap();
+        runtime
+            .create_project(
+                project,
+                "Continuation conflict test".into(),
+                root.to_owned(),
             )
+            .await
             .unwrap();
-        store
-            .finish_run(run, RunState::Completed, seat, None)
+        runtime
+            .create_seat(project, seat, "Worker".into(), "worker".into())
+            .await
             .unwrap();
+        let scope = Scope::of_project(project);
+        let message = Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Record the result".into(),
+            }],
+        );
+        runtime
+            .create_work_with_message(
+                CreateWorkInput {
+                    task,
+                    scope,
+                    title: "Current title".into(),
+                    outcome: "Initial work".into(),
+                    done_condition: "Record the result".into(),
+                    owner: seat,
+                },
+                message.clone(),
+            )
+            .await
+            .unwrap();
+        runtime
+            .generate(
+                seat,
+                SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((scope, task)),
+                    route,
+                    max_output_tokens: None,
+                },
+                vec![message],
+                None,
+            )
+            .await
+            .unwrap();
+        runtime
     }
 
     fn stale_title_error(&self) -> super::ProjectLoadError {
