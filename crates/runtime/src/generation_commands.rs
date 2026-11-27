@@ -1,6 +1,6 @@
 use super::{Runtime, RuntimeError};
 use crate::{ProvisionalOutput, RunAdmitted, generation_payload};
-use hull_core::{Message, RunId, Scope, SeatId, TaskId};
+use hull_core::{Message, ProjectId, RunId, Scope, SeatId, TaskId};
 use hull_providers::ProviderEffort;
 use tokio::sync::{mpsc, oneshot};
 
@@ -97,6 +97,7 @@ impl Runtime {
             seat_model_admission: None,
             persist_user_turn: false,
             pending_message: None,
+            host_mcp_project: None,
             admission_receipt: None,
             submission_receipt: None,
             provisional_events: None,
@@ -134,6 +135,7 @@ impl Runtime {
             seat_model_admission: None,
             persist_user_turn: false,
             pending_message: None,
+            host_mcp_project: None,
             admission_receipt: Some(admission_receipt),
             submission_receipt: None,
             provisional_events: Some(provisional_events),
@@ -180,6 +182,7 @@ impl Runtime {
             seat_model_admission: None,
             persist_user_turn: false,
             pending_message: None,
+            host_mcp_project: None,
             admission_receipt: None,
             submission_receipt: None,
             provisional_events: None,
@@ -267,6 +270,7 @@ impl Runtime {
         &self,
         input: crate::DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
+        host_mcp_project: Option<ProjectId>,
         receipts: SeatMessageGenerationReceipts,
     ) -> Result<(), RuntimeError> {
         let execution = input.execution;
@@ -291,6 +295,7 @@ impl Runtime {
             seat_model_admission: None,
             persist_user_turn: true,
             pending_message,
+            host_mcp_project,
             admission_receipt: receipts.admission,
             submission_receipt: receipts.submission,
             provisional_events: Some(receipts.provisional_events),

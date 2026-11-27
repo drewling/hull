@@ -32,6 +32,7 @@ impl DeliverSeatMessageInput {
 
 struct SeatMessageRun {
     input: DeliverSeatMessageInput,
+    host_mcp_project: Option<ProjectId>,
     pending_message: Option<hull_store::PendingMessage>,
     started: oneshot::Sender<Result<RunAdmitted, RuntimeError>>,
     completion: oneshot::Sender<Result<(), RuntimeError>>,
@@ -59,6 +60,32 @@ impl Runtime {
         input: DeliverSeatMessageInput,
         cancellation: CancellationToken,
     ) -> Result<RunHandle, RuntimeError> {
+        self.send_user_seat_message(input, None, cancellation).await
+    }
+
+    /// Sends a Hull message with a project selected explicitly for this turn.
+    ///
+    /// # Errors
+    /// Rejects non-Hull targets, invalid messages, and closed Runtime admission.
+    pub async fn send_hull_message_with_project_mcp(
+        &self,
+        input: DeliverSeatMessageInput,
+        project: ProjectId,
+        cancellation: CancellationToken,
+    ) -> Result<RunHandle, RuntimeError> {
+        if input.project().is_some() || input.seat != self.hull_seat_id() {
+            return Err(RuntimeError::InvalidSeatMessage);
+        }
+        self.send_user_seat_message(input, Some(project), cancellation)
+            .await
+    }
+
+    async fn send_user_seat_message(
+        &self,
+        input: DeliverSeatMessageInput,
+        host_mcp_project: Option<ProjectId>,
+        cancellation: CancellationToken,
+    ) -> Result<RunHandle, RuntimeError> {
         if cancellation.is_cancelled() {
             return Err(hull_providers::ProviderError::Cancelled.into());
         }
@@ -66,7 +93,7 @@ impl Runtime {
             cancellation,
             finished: CancellationToken::new(),
         };
-        self.send_to_seat_with_pending_and_cancellation(input, None, Some(watch))
+        self.send_to_seat_with_pending_and_cancellation(input, None, Some(watch), host_mcp_project)
             .await
     }
 
@@ -75,7 +102,7 @@ impl Runtime {
         input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
     ) -> Result<RunHandle, RuntimeError> {
-        self.send_to_seat_with_pending_and_cancellation(input, pending_message, None)
+        self.send_to_seat_with_pending_and_cancellation(input, pending_message, None, None)
             .await
     }
 
@@ -84,6 +111,7 @@ impl Runtime {
         mut input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
         cancellation: Option<SeatMessageCancellation>,
+        host_mcp_project: Option<ProjectId>,
     ) -> Result<RunHandle, RuntimeError> {
         let project = input.project();
         if project.is_none() != (input.seat == self.hull_seat_id())
@@ -108,7 +136,7 @@ impl Runtime {
         {
             return Err(hull_providers::ProviderError::Cancelled.into());
         }
-        self.deliver_seat_message_inner(input, pending_message, cancellation)
+        self.deliver_seat_message_inner(input, pending_message, cancellation, host_mcp_project)
             .await
     }
 
@@ -207,6 +235,7 @@ impl Runtime {
         mut input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
         cancellation: Option<SeatMessageCancellation>,
+        host_mcp_project: Option<ProjectId>,
     ) -> Result<RunHandle, RuntimeError> {
         let operation = self.begin_public_operation()?;
         input.execution.max_output_tokens = None;
@@ -218,6 +247,7 @@ impl Runtime {
             &mut input,
             &mut pending_message,
             &mut cancellation,
+            host_mcp_project,
             &operation,
         )? {
             return Ok(queued);
@@ -229,6 +259,7 @@ impl Runtime {
             .submit_seat_message(
                 input.ok_or(RuntimeError::StoreWorkerFailed)?,
                 pending_message,
+                host_mcp_project,
                 cancellation_finished,
                 operation,
             )
@@ -244,6 +275,7 @@ impl Runtime {
         input: &mut Option<DeliverSeatMessageInput>,
         pending_message: &mut Option<hull_store::PendingMessage>,
         cancellation: &mut Option<SeatMessageCancellation>,
+        host_mcp_project: Option<ProjectId>,
         operation: &tokio_util::task::task_tracker::TaskTrackerToken,
     ) -> Result<Option<RunHandle>, RuntimeError> {
         let input_ref = input.as_ref().ok_or(RuntimeError::StoreWorkerFailed)?;
@@ -281,6 +313,7 @@ impl Runtime {
         queue.messages.push_back(crate::QueuedSeatMessage {
             input: input.take().ok_or(RuntimeError::StoreWorkerFailed)?,
             pending_message: pending_message.take(),
+            host_mcp_project,
             started,
             completion,
             cancellation_finished,
@@ -313,6 +346,7 @@ impl Runtime {
         &self,
         input: DeliverSeatMessageInput,
         pending_message: Option<hull_store::PendingMessage>,
+        host_mcp_project: Option<ProjectId>,
         cancellation_finished: Option<DropGuard>,
         operation: tokio_util::task::task_tracker::TaskTrackerToken,
     ) -> Result<RunHandle, RuntimeError> {
@@ -327,6 +361,7 @@ impl Runtime {
                 .run_seat_message(SeatMessageRun {
                     input,
                     pending_message,
+                    host_mcp_project,
                     started,
                     completion,
                     submission: Some(submission),
@@ -406,6 +441,7 @@ impl Runtime {
         let crate::QueuedSeatMessage {
             input,
             pending_message,
+            host_mcp_project,
             started,
             completion,
             cancellation_finished,
@@ -414,6 +450,7 @@ impl Runtime {
         self.run_seat_message(SeatMessageRun {
             input,
             pending_message,
+            host_mcp_project,
             started,
             completion,
             submission: None,
@@ -427,6 +464,7 @@ impl Runtime {
         let SeatMessageRun {
             input,
             pending_message,
+            host_mcp_project,
             started,
             completion,
             submission,
@@ -438,6 +476,7 @@ impl Runtime {
         let generation = self.generate_for_seat_message(
             input,
             pending_message,
+            host_mcp_project,
             crate::generation_commands::SeatMessageGenerationReceipts {
                 admission: Some(admission_sender),
                 submission,

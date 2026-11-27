@@ -13,6 +13,7 @@ pub(super) struct GenerationActivation {
     pub(super) provider: ProviderRegistration,
     pub(super) fallbacks: std::vec::IntoIter<(Route, ProviderRegistration)>,
     pub(super) context: RunContext,
+    pub(super) host_mcp_project: Option<hull_core::ProjectId>,
     pub(super) transcript_history: Vec<Message>,
     pub(super) prior_chat_history: Vec<Message>,
     pub(super) prior_transcript_sequence: u64,
