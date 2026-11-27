@@ -374,8 +374,28 @@ async fn saved_seat_plan_refresh_shows_new_plan_data(test_cx: &mut gpui::TestApp
     store
         .finish_run(run, RunState::Completed, target.seat, None)
         .unwrap();
-    let observer = store.clone();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    drop(store);
+    let item = hull_core::TodoItem {
+        id: hull_core::TodoItemId::new(),
+        title: "Refreshed saved step".into(),
+        status: hull_core::TodoStatus::InProgress,
+        blocked_reason: None,
+    };
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
+    let provider = std::sync::Arc::new(ScriptedProvider::new(vec![
+        tool_calls_turn(&[(
+            "refresh-plan",
+            "todo",
+            serde_json::json!({"action": "replace", "expected_revision": 1, "items": [item]}),
+        )]),
+        text_turn("Plan refreshed"),
+    ]));
+    let runtime = executor.block_on(async {
+        let runtime =
+            crate::runtime_data::test_support::scripted_host_runtime(root.path(), provider).await;
+        runtime.pin_project_roots().await.unwrap();
+        runtime
+    });
     let data = RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
@@ -398,36 +418,38 @@ async fn saved_seat_plan_refresh_shows_new_plan_data(test_cx: &mut gpui::TestApp
         ));
     });
 
-    let next_run = RunId::new();
-    observer
-        .begin_run(&hull_runtime::NewRun {
-            id: next_run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: target.seat,
-            route_id: "test-route".into(),
-            model: "test-model".into(),
-        })
-        .unwrap();
-    observer
-        .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
-            seat: target.seat,
-            run: next_run,
-            attempt: hull_core::AttemptId::FIRST,
-            owner: target.seat,
-            expected_revision: 1,
-            content: hull_core::TodoPlanContent {
-                items: vec![hull_core::TodoItem {
-                    id: hull_core::TodoItemId::new(),
-                    title: "Refreshed saved step".into(),
-                    status: hull_core::TodoStatus::InProgress,
-                    blocked_reason: None,
-                }],
-            },
-        })
-        .unwrap();
-    observer
-        .finish_run(next_run, RunState::Completed, target.seat, None)
-        .unwrap();
+    executor.block_on(async {
+        use hull_core::{ContentBlock, Message, MessageId, Role, Scope};
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Refresh the saved plan".into(),
+            }],
+        )];
+        let artifact = runtime
+            .write_work_execution_input_artifact(project, task, messages.clone())
+            .await
+            .unwrap();
+        runtime
+            .set_work_execution_input(project, task, 0, artifact)
+            .await
+            .unwrap();
+        runtime
+            .generate(
+                target.seat,
+                hull_runtime::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((Scope::of_project(project), task)),
+                    route: hull_runtime::RouteId::from("host-wake-test"),
+                    max_output_tokens: None,
+                },
+                messages,
+                None,
+            )
+            .await
+            .unwrap();
+    });
     window.update(|window, cx| {
         assert!(
             matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan)
