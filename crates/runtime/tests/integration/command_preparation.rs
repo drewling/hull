@@ -6,7 +6,6 @@ use hull_runtime::{
     commands::CommandError,
     testing::{ScriptedProvider, text_turn},
 };
-use hull_store::Store;
 use std::sync::Arc;
 
 #[tokio::test]
@@ -22,9 +21,8 @@ async fn host_sends_path_like_and_malformed_builtin_text_literally() {
     ]));
     let route = RouteId::from("fixture");
     let provider_id = ProviderId::from("fixture");
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -40,6 +38,7 @@ async fn host_sends_path_like_and_malformed_builtin_text_literally() {
         vec![ToolRegistration::skill(root.path())],
         None,
     )
+    .await
     .unwrap();
     for text in ["/Users/x/file look", "/compact 'free form"] {
         let input = DeliverSeatMessageInput {
@@ -100,13 +99,7 @@ async fn project_command_preparation_uses_project_precedence_and_keeps_invocatio
         "User review: $1",
     )
     .unwrap();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
     let project = ProjectId::new();
     runtime
         .create_project(project, "Project".into(), project_root)
