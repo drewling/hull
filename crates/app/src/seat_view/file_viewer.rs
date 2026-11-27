@@ -544,6 +544,7 @@ impl SeatView {
                     })
                     .selectable(true)
                     .text_size(px(crate::theme::COMPOSER_INPUT_SIZE))
+                    .line_height(px(crate::theme::FILE_VIEWER_MARKDOWN_LINE_HEIGHT))
                     .into_any_element()
             }
         }
