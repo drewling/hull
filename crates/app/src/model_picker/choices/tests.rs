@@ -102,15 +102,14 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
         }],
         ..HostProviderRouteSettings::default()
     };
-    let route_names = route_display_names(&settings);
-    let (offered, _) = discovered_choices(
+    let offered = choices(
         &settings,
+        None,
+        true,
         &[
             (route_id.clone(), "gpt-offered".to_owned()),
             (route_id.clone(), "gpt-existing".to_owned()),
         ],
-        None,
-        &route_names,
     );
     assert_eq!(offered.len(), 2);
     assert_eq!(offered[0].label, "GPT-Offered");
@@ -131,17 +130,19 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
         }],
         ..settings
     };
-    let route_names = route_display_names(&signed_out);
-    assert!(
-        discovered_choices(
-            &signed_out,
-            &[(route_id, "not-connected".to_owned())],
-            None,
-            &route_names,
-        )
-        .0
-        .is_empty()
+    let offered = choices(
+        &signed_out,
+        None,
+        true,
+        &[(route_id, "not-connected".to_owned())],
     );
+    assert!(matches!(
+        offered.as_slice(),
+        [ModelPickerChoice {
+            target: Some(ModelChoiceTarget::OpenSettings),
+            ..
+        }]
+    ));
 }
 
 #[test]
