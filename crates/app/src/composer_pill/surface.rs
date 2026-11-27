@@ -174,7 +174,7 @@ impl Composer {
             .rounded(px(CONTROL_RADIUS))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.raised)
+            .bg(theme.surface)
             .aria_label(format!("Attached file: {name}"))
             .child(Icon::new(IconName::FileText).with_size(px(INLINE_ICON_SIZE)))
             .child(label)
