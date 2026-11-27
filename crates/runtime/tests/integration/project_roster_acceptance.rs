@@ -1076,8 +1076,8 @@ async fn worker_and_project_lead_both_use_team_tools() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[test]
-fn configured_tools_cannot_shadow_common_cross_project_tools() {
+#[tokio::test]
+async fn configured_tools_cannot_shadow_common_cross_project_tools() {
     let root = TempDir::new().unwrap();
     for name in [
         "list_projects",
@@ -1103,14 +1103,10 @@ fn configured_tools_cannot_shadow_common_cross_project_tools() {
             },
         )
         .unwrap();
-        let runtime = Runtime::new_with_tools(
-            Store::open(root.path().join(format!("{name}.sqlite"))).unwrap(),
-            root.path().join("artifacts"),
-            vec![],
-            vec![],
-            vec![registration],
-            None,
-        );
+        let data_dir = root.path().join(name);
+        std::fs::create_dir(&data_dir).unwrap();
+        let runtime =
+            Runtime::open_with_tools(&data_dir, vec![], vec![], vec![registration], None).await;
         assert!(matches!(
             runtime,
             Err(hull_runtime::RuntimeError::InvalidToolRegistration)
@@ -1524,9 +1520,8 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
     ]));
     let provider_id = ProviderId::from("list-target-provider");
     let route = RouteId::from("list-target-route");
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -1539,9 +1534,8 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![],
-        None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(source, "Source".into(), source_root)
