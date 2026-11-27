@@ -44,7 +44,7 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
         fixture
             .store
             .admit_scheduled_occurrence(input.clone(), ProjectId::new()),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
     ));
     let mut stale = input.clone();
     let revision = RoutineRevision::FIRST.next().unwrap();

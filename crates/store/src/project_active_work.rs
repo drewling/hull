@@ -49,7 +49,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if !active {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             let rows = {
                 let mut statement = transaction.prepare(

@@ -152,7 +152,7 @@ async fn read_task_result_page(
         }
         Err(RuntimeError::Store(RuntimeStoreFailure(
             StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized)
-            | StoreError::WrongOwner
+            | StoreError::Work(hull_store::WorkErrorKind::WrongOwner)
             | StoreError::Run(hull_store::RunErrorKind::NotFound)
             | StoreError::Run(hull_store::RunErrorKind::InvalidTransition),
         ))) => {

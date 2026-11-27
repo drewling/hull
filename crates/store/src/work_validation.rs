@@ -30,7 +30,7 @@ pub(super) fn validate_active_project(
         |row| row.get(0),
     )?;
     if !active {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     Ok(())
 }
@@ -63,11 +63,9 @@ pub(super) fn validate_scope_mission_and_slice(
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::WorkParentNotFound(
-            crate::WorkParentKind::Mission,
-        ))?;
+        .ok_or(StoreError::Work(crate::WorkErrorKind::MissionNotFound))?;
     if !slice_matches {
-        return Err(StoreError::WorkParentNotFound(crate::WorkParentKind::Slice));
+        return Err(StoreError::Work(crate::WorkErrorKind::SliceNotFound));
     }
     Ok(())
 }
@@ -81,7 +79,7 @@ pub(super) fn work_scope(transaction: &Transaction<'_>, task: TaskId) -> Result<
         )
         .optional()?;
     let Some((project, mission, slice)) = row else {
-        return Err(StoreError::WorkNotFound);
+        return Err(StoreError::Work(crate::WorkErrorKind::NotFound));
     };
     Scope::new(
         parse_id(&project)?,
@@ -127,16 +125,16 @@ pub(super) fn validate_evidence_obligation(
         )
         .optional()?;
     let Some((owner_text, state, blocked_reason, completed, cancelled)) = row else {
-        return Err(StoreError::TaskNotFound);
+        return Err(StoreError::Work(crate::WorkErrorKind::TaskNotFound));
     };
     if parse_id::<SeatId>(&owner_text)? != owner {
-        return Err(StoreError::WrongOwner);
+        return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     if state != "pending" {
-        return Err(StoreError::TaskNotActive);
+        return Err(StoreError::Work(crate::WorkErrorKind::TaskNotActive));
     }
     if blocked_reason.is_some() {
-        return Err(StoreError::WorkBlocked);
+        return Err(StoreError::Work(crate::WorkErrorKind::Blocked));
     }
     Ok((completed, cancelled))
 }
@@ -185,7 +183,7 @@ pub(super) fn persist_work_evidence(
     let mut records = super::work_snapshot::load_evidence(transaction, task)?;
     for artifact in evidence {
         if records.iter().any(|record| record.artifact == *artifact) {
-            return Err(StoreError::WorkEvidenceMismatch);
+            return Err(StoreError::Work(crate::WorkErrorKind::EvidenceMismatch));
         }
         records.push(super::WorkEvidenceRecord {
             task,

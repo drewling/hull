@@ -127,7 +127,7 @@ fn completion_rejects_wrong_owner_and_repeated_completion_without_mutation() {
     let before = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(
         store.complete_work_with_evidence(task, SeatId::new(), vec![evidence.clone()]),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     store
@@ -136,7 +136,7 @@ fn completion_rejects_wrong_owner_and_repeated_completion_without_mutation() {
     let completed = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(
         store.complete_work_with_evidence(task, owner, vec![evidence]),
-        Err(StoreError::TaskNotActive)
+        Err(StoreError::Work(crate::WorkErrorKind::TaskNotActive))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), completed);
 }

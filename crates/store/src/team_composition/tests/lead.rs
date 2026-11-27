@@ -138,11 +138,11 @@ fn live_run_cannot_create_seats_or_pods_in_an_archived_target() {
     assert!(matches!(
         f.store
             .create_pod_for_run_owner(pod_input.clone(), f.run, SeatId::new()),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     assert!(matches!(
         f.store.create_pod_for_run_owner(pod_input, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     assert!(matches!(
         f.store.create_seat_for_run(
@@ -150,7 +150,7 @@ fn live_run_cannot_create_seats_or_pods_in_an_archived_target() {
             None,
             &first_work(f.target, seat, f.run, f.owner)
         ),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     f.store
         .with_connection(|connection| {
@@ -190,12 +190,12 @@ fn live_run_cannot_create_missions_or_slices_in_an_archived_target() {
     assert!(matches!(
         f.store
             .create_mission_for_run_owner(mission_input, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     assert!(matches!(
         f.store
             .create_slice_for_run_owner(slice_input, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     f.store
         .with_connection(|connection| {
@@ -239,20 +239,20 @@ fn live_run_cannot_change_roster_in_an_archived_target() {
     assert!(matches!(
         f.store
             .rename_seat_for_run_owner(seat.clone(), f.run, SeatId::new()),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     assert!(matches!(
         f.store.rename_seat_for_run_owner(seat, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     assert!(matches!(
         f.store.rename_pod_for_run_owner(pod, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     assert!(matches!(
         f.store
             .set_seat_pod_for_run_owner(assignment, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     let roster = f.store.project_roster(f.target, 10).unwrap();
     assert_eq!(roster.seats[0].name, "Worker");
@@ -279,7 +279,7 @@ fn live_run_cannot_delegate_work_to_an_archived_target() {
     };
     assert!(matches!(
         f.store.create_seat_for_run(input, None, &work),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     f.store
         .with_connection(|connection| {
@@ -355,7 +355,7 @@ fn seat_creation_requires_a_live_project_member_run() {
             None,
             &first_work(project, new_seat, authority.run, lead)
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     store
         .finish_run(authority.run, hull_core::RunState::Cancelled, worker, None)
@@ -383,8 +383,8 @@ fn seat_creation_requires_a_live_project_member_run() {
     invalid_artifact.execution_input.media_type = Some("text/plain".into());
     assert!(matches!(
         store.create_seat_for_run(input.clone(), None, &invalid_artifact),
-        Err(StoreError::InvalidWorkInput(
-            crate::WorkInputKind::Execution
+        Err(StoreError::Work(
+            crate::WorkErrorKind::InvalidExecutionInput
         ))
     ));
     assert!(matches!(
@@ -395,8 +395,8 @@ fn seat_creation_requires_a_live_project_member_run() {
     wrong_target.work.owner = worker;
     assert!(matches!(
         store.create_seat_for_run(input.clone(), None, &wrong_target),
-        Err(StoreError::InvalidWorkInput(
-            crate::WorkInputKind::Execution
+        Err(StoreError::Work(
+            crate::WorkErrorKind::InvalidExecutionInput
         ))
     ));
     assert!(matches!(
@@ -687,9 +687,7 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
             authority.run,
             lead,
         ),
-        Err(StoreError::WorkParentNotFound(
-            crate::WorkParentKind::Mission
-        ))
+        Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound))
     ));
     assert_eq!(store.project_mission_snapshot(project).unwrap(), before);
 }

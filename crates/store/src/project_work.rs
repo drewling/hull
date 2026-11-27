@@ -25,7 +25,7 @@ pub(super) fn project_is_archived_in(
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::ProjectNotFound)
+        .ok_or(StoreError::Project(crate::ProjectErrorKind::NotFound))
 }
 
 impl Store {
@@ -43,12 +43,10 @@ impl Store {
         name: &str,
         root: &Path,
     ) -> Result<ProjectCreationOutcome, StoreError> {
-        let root_text =
-            root.to_str()
-                .filter(|_| root.is_absolute())
-                .ok_or(StoreError::InvalidProjectInput(
-                    crate::ProjectInputKind::Root,
-                ))?;
+        let root_text = root
+            .to_str()
+            .filter(|_| root.is_absolute())
+            .ok_or(StoreError::Project(crate::ProjectErrorKind::InvalidRoot))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -100,7 +98,7 @@ impl Store {
                 )
                 .optional()?
                 .map(PathBuf::from)
-                .ok_or(StoreError::ProjectNotFound)
+                .ok_or(StoreError::Project(crate::ProjectErrorKind::NotFound))
         })
     }
 
@@ -383,7 +381,7 @@ impl Store {
                 )
                 .optional()?;
             let Some(current) = current else {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             };
             if current.is_some() == archived {
                 transaction.commit()?;

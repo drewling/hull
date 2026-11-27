@@ -63,7 +63,7 @@ pub(super) async fn update(
                         ),
                     }],
                 },
-                Err(hull_store::StoreError::ProjectSourceFile(hull_store::ProjectSourceFileErrorKind::RevisionChanged)) => project_edit::error(
+                Err(hull_store::StoreError::Project(hull_store::ProjectErrorKind::SourceRevisionChanged)) => project_edit::error(
                     "source_revision_changed",
                     "seat instruction source changed before installation; newer workspace intent was preserved",
                 ),

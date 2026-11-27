@@ -101,7 +101,7 @@ fn validate_read_context(
         )
     })?;
     if found != projects.len() {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     Ok(project_ids)
 }
@@ -168,14 +168,14 @@ fn load_blocker_pin(
         )
         .optional()?;
     let Some((owner_text, state, reason)) = row else {
-        return Err(StoreError::TaskNotFound);
+        return Err(StoreError::Work(crate::WorkErrorKind::TaskNotFound));
     };
     if state != "pending"
         || reason
             .as_deref()
             .is_none_or(|reason| reason.trim().is_empty())
     {
-        return Err(StoreError::WorkBlocked);
+        return Err(StoreError::Work(crate::WorkErrorKind::Blocked));
     }
     let owner = crate::parse_id::<SeatId>(&owner_text)?;
     Ok(DecisionBlockerPin { task, owner })

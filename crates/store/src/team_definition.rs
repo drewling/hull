@@ -90,9 +90,9 @@ impl Store {
     ) -> Result<ProjectTeamDefinitionSyncOutcome, StoreError> {
         let name = validate_definition(root, definition)?;
         let root = super::project_paths::canonical_project_root(root)?;
-        let root_text = root.to_str().ok_or(StoreError::InvalidProjectInput(
-            crate::ProjectInputKind::Root,
-        ))?;
+        let root_text = root
+            .to_str()
+            .ok_or(StoreError::Project(crate::ProjectErrorKind::InvalidRoot))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -121,12 +121,10 @@ fn validate_definition(
     definition: &ProjectTeamDefinition,
 ) -> Result<String, StoreError> {
     if !root.is_absolute() || root.to_str().is_none() {
-        return Err(StoreError::InvalidProjectInput(
-            crate::ProjectInputKind::Root,
-        ));
+        return Err(StoreError::Project(crate::ProjectErrorKind::InvalidRoot));
     }
     const INVALID_DEFINITION: StoreError =
-        StoreError::InvalidProjectInput(crate::ProjectInputKind::Definition);
+        StoreError::Project(crate::ProjectErrorKind::InvalidDefinition);
     let name = normalize_project_name(&definition.name)?;
     let mut seat_ids = HashSet::new();
     for seat in &definition.seats {
@@ -194,7 +192,9 @@ fn ensure_project(
         .optional()?;
     if let Some((_, existing_root)) = existing {
         if existing_root != root {
-            return Err(StoreError::ProjectDefinitionConflict);
+            return Err(StoreError::Project(
+                crate::ProjectErrorKind::DefinitionConflict,
+            ));
         }
         transaction.execute(
             "UPDATE projects SET name=?2 WHERE id=?1",
@@ -208,7 +208,9 @@ fn ensure_project(
         })
         .optional()?;
     if root_project.is_some() {
-        return Err(StoreError::ProjectDefinitionConflict);
+        return Err(StoreError::Project(
+            crate::ProjectErrorKind::DefinitionConflict,
+        ));
     }
     let created_at = Timestamp::now();
     let sort_order: i64 = transaction.query_row(
@@ -244,7 +246,9 @@ fn upsert_pods(
             timestamp_text(Timestamp::now())
         ])?;
         if changed == 0 {
-            return Err(StoreError::ProjectDefinitionConflict);
+            return Err(StoreError::Project(
+                crate::ProjectErrorKind::DefinitionConflict,
+            ));
         }
     }
     Ok(())
@@ -265,7 +269,9 @@ fn upsert_seats(
             params![seat.id.to_string(), project, seat.name, seat.role, timestamp_text(Timestamp::now()), seat.pod.map(|id| id.to_string()), current_json, seat.icon, seat.role_prompt],
         )?;
         if changed == 0 {
-            return Err(StoreError::ProjectDefinitionConflict);
+            return Err(StoreError::Project(
+                crate::ProjectErrorKind::DefinitionConflict,
+            ));
         }
         sync_seat_model(transaction, definition.project, seat)?;
     }
@@ -337,7 +343,9 @@ fn upsert_missions(
             mission.done_condition
         ])?;
         if changed == 0 {
-            return Err(StoreError::ProjectDefinitionConflict);
+            return Err(StoreError::Project(
+                crate::ProjectErrorKind::DefinitionConflict,
+            ));
         }
         for slice in &mission.slices {
             let changed = write_slice.execute(params![
@@ -347,7 +355,9 @@ fn upsert_missions(
                 slice.name
             ])?;
             if changed == 0 {
-                return Err(StoreError::ProjectDefinitionConflict);
+                return Err(StoreError::Project(
+                    crate::ProjectErrorKind::DefinitionConflict,
+                ));
             }
         }
     }
@@ -366,7 +376,7 @@ fn load_definition(
         )
         .optional()?;
     let Some((name, root, _created, lead)) = project_row else {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     };
     let seats = load_seats(connection, project)?;
     let pods = load_pods(connection, project)?;

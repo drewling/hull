@@ -251,7 +251,7 @@ fn seat_created_routines_require_the_run_owner_and_persist_the_definition() {
         fixture
             .store
             .create_routine_for_seat(other_input.clone(), run, other_seat),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
     ));
     let mut missing_target = other_input.clone();
     missing_target.definition.target = SeatId::new();

@@ -114,7 +114,7 @@ pub(crate) async fn send_message(
                     StoreError::Team(hull_store::TeamErrorKind::ProjectLead(
                         hull_store::ProjectLeadErrorKind::Unavailable,
                     ))
-                    | StoreError::ProjectNotFound,
+                    | StoreError::Project(hull_store::ProjectErrorKind::NotFound),
                 ))) => {
                     return tool_error("unknown_recipient", "The project's lead is unavailable.");
                 }
@@ -368,9 +368,9 @@ impl Runtime {
                     _ => return Err(RuntimeError::InvalidWorkExecutionInput),
                 },
                 // Previously saved pending messages may not have a pin; preserve their delivery.
-                Err(RuntimeError::Store(RuntimeStoreFailure(
-                    hull_store::StoreError::WorkExecutionInputNotFound,
-                ))) => None,
+                Err(RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Work(
+                    hull_store::WorkErrorKind::ExecutionInputNotFound,
+                )))) => None,
                 Err(error) => return Err(error),
             }
         } else {

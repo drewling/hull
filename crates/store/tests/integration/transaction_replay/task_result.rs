@@ -615,7 +615,7 @@ fn task_result_requires_the_live_run_owner() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Start,
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     fixture
         .store
@@ -698,7 +698,7 @@ fn task_result_rejects_cross_project_access() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Start,
         ),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
     let (foreign_task, _) = create_run(&fixture.store, other_project, SeatId::new());
     assert!(

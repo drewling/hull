@@ -350,9 +350,9 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
     );
     assert!(matches!(
         runtime.accept_task(task, Actor::User).await,
-        Err(RuntimeError::Store(RuntimeStoreFailure(
-            StoreError::WorkIncomplete
-        )))
+        Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Work(
+            hull_store::WorkErrorKind::Incomplete
+        ))))
     ));
     let generation_result = generate_command(
         &runtime,
@@ -480,9 +480,9 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
     .unwrap();
     assert!(matches!(
         runtime.accept_task(task, Actor::User).await,
-        Err(RuntimeError::Store(RuntimeStoreFailure(
-            StoreError::WorkIncomplete
-        )))
+        Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Work(
+            hull_store::WorkErrorKind::Incomplete
+        ))))
     ));
     let evidence = runtime
         .write_work_evidence_artifact(
@@ -629,9 +629,9 @@ async fn accept_completed_task(
     );
     assert!(matches!(
         runtime.accept_task(task, Actor::Seat(seat)).await,
-        Err(RuntimeError::Store(RuntimeStoreFailure(
-            StoreError::WorkNotAuthorized
-        )))
+        Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Work(
+            hull_store::WorkErrorKind::NotAuthorized
+        ))))
     ));
     assert_eq!(
         runtime

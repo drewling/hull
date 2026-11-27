@@ -56,8 +56,11 @@ impl Runtime {
             .await
             .map_err(|error| match error {
                 RuntimeError::Store(RuntimeStoreFailure(
-                    hull_store::StoreError::InvalidProjectInput(hull_store::ProjectInputKind::Definition)
-                    | hull_store::StoreError::InvalidProjectInput(hull_store::ProjectInputKind::Name))) => ProjectFolderImportError::Definition(ProjectDefinitionError::Invalid),
+                    hull_store::StoreError::Project(
+                        hull_store::ProjectErrorKind::InvalidDefinition,
+                    )
+                    | hull_store::StoreError::Project(hull_store::ProjectErrorKind::InvalidName),
+                )) => ProjectFolderImportError::Definition(ProjectDefinitionError::Invalid),
                 error => ProjectFolderImportError::Runtime(error),
             })?;
         self.prepare_project_team_definition(project).await?;

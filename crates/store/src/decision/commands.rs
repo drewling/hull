@@ -33,7 +33,9 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let run = crate::load_run(&transaction, input.run)?;
             let context = &run.context;
-            let project = context.project().ok_or(StoreError::ProjectNotFound)?;
+            let project = context
+                .project()
+                .ok_or(StoreError::Project(crate::ProjectErrorKind::NotFound))?;
             let request = &input.decision;
             if request.state != DecisionState::Open
                 || request.revision != DecisionRevision::FIRST
@@ -70,7 +72,7 @@ impl Store {
             crate::validate_seat_membership(&transaction, project, input.owner)?;
             crate::runs::validate_live_run(&transaction, &run, input.owner)?;
             if run.attempt != input.attempt {
-                return Err(StoreError::WrongOwner);
+                return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
             }
 
             if request.scope != DecisionScope::Project(Scope::of_project(project)) {

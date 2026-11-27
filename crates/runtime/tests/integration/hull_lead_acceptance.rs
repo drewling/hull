@@ -2571,7 +2571,9 @@ async fn hull_pages_active_work_without_exposing_archived_projects() {
             1,
             (lead_run, hull_core::AttemptId::FIRST, lead)
         ),
-        Err(hull_store::StoreError::ProjectNotFound)
+        Err(hull_store::StoreError::Project(
+            hull_store::ProjectErrorKind::NotFound
+        ))
     ));
     tell_hull(&runtime, "Inspect work").await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

@@ -277,7 +277,9 @@ impl Runtime {
                 hull_store::RoutineErrorKind::NotFound,
             )))?;
         if routine_project != project {
-            return Err(RuntimeError::from(hull_store::StoreError::ProjectNotFound));
+            return Err(RuntimeError::from(hull_store::StoreError::Project(
+                hull_store::ProjectErrorKind::NotFound,
+            )));
         }
         if item.definition.revision == input.occurrence.routine_revision
             && matches!(input.occurrence.disposition, OccurrenceDisposition::Pending)

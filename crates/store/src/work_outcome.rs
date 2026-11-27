@@ -22,14 +22,14 @@ struct WorkOutcomeDeclaration {
 
 fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreError> {
     if result.trim().is_empty() || result.contains('\0') {
-        return Err(StoreError::InvalidWorkInput(crate::WorkInputKind::Outcome));
+        return Err(StoreError::Work(crate::WorkErrorKind::InvalidOutcome));
     }
     if evidence
         .iter()
         .enumerate()
         .any(|(index, reference)| evidence[..index].contains(reference))
     {
-        return Err(StoreError::WorkEvidenceMismatch);
+        return Err(StoreError::Work(crate::WorkErrorKind::EvidenceMismatch));
     }
     Ok(())
 }
@@ -110,7 +110,7 @@ fn validate_active_declaration(
         declaration.owner,
     )?;
     if project != run_project {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     let (completed, cancelled) =
         validate_evidence_obligation(transaction, declaration.task, declaration.owner)?;
@@ -127,7 +127,7 @@ fn validate_active_declaration(
     if parse_id::<TaskId>(&source_task)? != declaration.task
         || source_task_id != declaration.task.to_string()
     {
-        return Err(StoreError::WrongOwner);
+        return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     Ok((completed, cancelled))
 }
