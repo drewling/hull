@@ -8,9 +8,7 @@ fn unconfirmed_questions(
     tokio::runtime::Runtime,
     crate::runtime_data::RuntimeProjectData,
 ) {
-    use hull_core::{
-        DecisionHopState, DecisionOrigin, DecisionRevision, DecisionRouteHop, Scope, Timestamp,
-    };
+    use hull_core::{DecisionHopState, DecisionRevision, DecisionRouteHop, Scope};
     use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput, Runtime, Store};
 
     let root = tempfile::tempdir().unwrap();
@@ -28,23 +26,16 @@ fn unconfirmed_questions(
         let (mut snapshot, _) = crate::decisions::test_support::fixture();
         let request = &mut snapshot.request;
         request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
-        request.origin = DecisionOrigin {
-            task: None,
-            requester,
-        };
-        let now = Timestamp::now();
-        request.route = vec![
+        request.origin.requester = requester;
+        request.route[0].state = DecisionHopState::Waiting;
+        request.route.insert(
+            0,
             DecisionRouteHop {
                 holder: Actor::Seat(requester),
-                entered_at: now,
+                entered_at: request.created_at,
                 state: DecisionHopState::Current,
             },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Waiting,
-            },
-        ];
+        );
         let decision = request.id;
         store
             .create_decision(CreateDecisionInput {
