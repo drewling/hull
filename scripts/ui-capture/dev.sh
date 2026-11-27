@@ -95,8 +95,8 @@ build)
   ;;
 shot|recording)
   MODE=$1
-  DISCOVERY_PORT_PID=
-  trap 'if [[ -n ${DISCOVERY_PORT_PID:-} ]]; then kill "$DISCOVERY_PORT_PID" 2>/dev/null || true; wait "$DISCOVERY_PORT_PID" 2>/dev/null || true; fi; [[ -z ${SEED_DIR:-} ]] || rm -rf -- "$SEED_DIR"; [[ -z ${HOME_DIR:-} ]] || rm -rf -- "$HOME_DIR"' EXIT
+  CAPTURE_PROVIDER_PID=
+  trap 'if [[ -n ${CAPTURE_PROVIDER_PID:-} ]]; then kill "$CAPTURE_PROVIDER_PID" 2>/dev/null || true; wait "$CAPTURE_PROVIDER_PID" 2>/dev/null || true; fi; [[ -z ${SEED_DIR:-} ]] || rm -rf -- "$SEED_DIR"; [[ -z ${HOME_DIR:-} ]] || rm -rf -- "$HOME_DIR"' EXIT
   OUT=${2:?out dir} SCEN=${3:?scenario file}
   shift 3
   THEME=light SIZE=1280x900
@@ -201,7 +201,19 @@ PYTHON
     fi
     # A keyless route gives the Hull chat composer its model chip and a Message box. Seat composers still read
     # "Checking providers..." because they wait on a real provider check that the offscreen app cannot finish.
-    if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 1 ]]; then
+    if [[ ${SCEN##*/} == agent-stop.scn ]]; then
+      if (( ${#APP_ARGS[@]} )) || [[ -n ${HULL_VOICE_CAPTURE:-} || -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} ]]; then
+        echo "agent-stop.scn requires its scratch route and does not accept app arguments or voice fixtures" >&2
+        exit 2
+      fi
+      python3 "$HERE/agent-stop-provider.py" "$DATA" &
+      CAPTURE_PROVIDER_PID=$!
+      for attempt in {1..40}; do
+        [[ ! -s "$DATA/provider-routes.json" ]] || break
+        sleep .05
+      done
+      [[ -s "$DATA/provider-routes.json" ]] || { echo 'capture: agent Stop provider did not start' >&2; exit 1; }
+    elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 1 ]]; then
       printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"anthropic","provider":"chat_completions","preset":"lmstudio","model":"claude-haiku-4-5","effort":"medium"}]}' > "$DATA/provider-routes.json"
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 2 ]]; then
       printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"first","provider":"chat_completions","preset":"lmstudio","model":"claude-haiku-4-5"},{"id":"second","provider_id":"second","provider":"chat_completions","preset":"lmstudio","model":"gpt-5-1"}]}' > "$DATA/provider-routes.json"
@@ -215,7 +227,7 @@ with socket.socket() as reserved:
     Path(sys.argv[1]).write_text(str(reserved.getsockname()[1]))
     signal.pause()
 PYTHON
-      DISCOVERY_PORT_PID=$!
+      CAPTURE_PROVIDER_PID=$!
       for attempt in {1..40}; do
         [[ ! -s "$DATA/discovery-port" ]] || break
         sleep .05
@@ -277,6 +289,10 @@ PYTHON
   TMPDIR="$TMPDIR" HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX="$CAPTURE_RUN_KEYCHAIN_SUFFIX" \
     HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$BIN" "$HERE/capture.sh" \
     "$OUT" "$THEME" "$SIZE" "$SCEN" "${ENV_ARGS[@]}" -- "$@"
+  if [[ $MODE == shot && ${SCEN##*/} == agent-stop.scn && ! -f "$DATA/agent-stop-request-received" ]]; then
+    echo 'capture: no synthetic turn reached the loopback provider' >&2
+    exit 1
+  fi
   ls "$OUT"/*.png
   ;;
 *)

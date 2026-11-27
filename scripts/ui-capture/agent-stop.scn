@@ -1,0 +1,8 @@
+# Hull chat: capture enabled Send, then its real in-flight Stop replacement.
+cmd+n
+text:Reply with the word ready.
+wait-for-button Send message
+shot hull-send
+enter
+wait-for-button Stop response
+shot hull-agent-stop
