@@ -2,7 +2,7 @@ use super::oauth_file_lock::{OAuthFileLock, ProfileLock, profile_lock as shared_
 use super::{
     Secret,
     oauth_callback::wait_for_callback,
-    oauth_common::{KeychainService, OAuthError, pkce_challenge, random_value},
+    oauth_common::{KeychainService, OAuthError, pkce_challenge, random_value, token_expiry},
     shared::parse_scope_tokens,
     unix_now,
 };
@@ -221,9 +221,7 @@ impl AnthropicOAuthSessionManager {
         {
             return Err(OAuthError::Other);
         }
-        let expires_at = unix_now()
-            .checked_add(response.expires_in)
-            .ok_or(OAuthError::Other)?;
+        let expires_at = token_expiry(response.expires_in)?;
         let tokens = StoredTokens {
             access_token: response.access_token,
             refresh_token: response.refresh_token,
@@ -309,9 +307,7 @@ impl AnthropicOAuthSessionManager {
         let refreshed = StoredTokens {
             access_token: rotated.access_token,
             refresh_token: rotated.refresh_token.unwrap_or(tokens.refresh_token),
-            expires_at: unix_now()
-                .checked_add(rotated.expires_in)
-                .ok_or(OAuthError::Other)?,
+            expires_at: token_expiry(rotated.expires_in)?,
             scopes,
         };
         validate_tokens(&refreshed)?;
