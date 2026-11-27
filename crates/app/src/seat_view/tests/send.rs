@@ -1046,23 +1046,23 @@ impl HullChatResponseFixture {
             None => provider,
         };
         let provider = Arc::new(provider);
-        let runtime = Runtime::new(
-            Store::open(root.path().join("hull.sqlite")).unwrap(),
-            root.path().join("artifacts"),
-            vec![Route::new(
-                route_id.clone(),
-                provider_id.clone(),
-                "https://api.anthropic.com",
-                "claude-haiku-5-5",
-                Some(hull_runtime::CredentialRef::from("hull-focus-credential")),
-            )],
-            vec![ProviderRegistration {
-                id: provider_id,
-                name: "Anthropic".into(),
-                adapter: provider.clone(),
-            }],
-        )
-        .unwrap();
+        let runtime = executor
+            .block_on(Runtime::open_with_providers(
+                root.path(),
+                vec![Route::new(
+                    route_id.clone(),
+                    provider_id.clone(),
+                    "https://api.anthropic.com",
+                    "claude-haiku-5-5",
+                    Some(hull_runtime::CredentialRef::from("hull-focus-credential")),
+                )],
+                vec![ProviderRegistration {
+                    id: provider_id,
+                    name: "Anthropic".into(),
+                    adapter: provider.clone(),
+                }],
+            ))
+            .unwrap();
         runtime
             .set_initial_host_provider_route_settings(Self::host_route_settings(route_id))
             .unwrap();
@@ -2302,33 +2302,30 @@ async fn stop_button_cancels_an_externally_started_run_in_an_open_seat(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
-    let artifact_root = directory.path().join("artifacts");
-    let database = directory.path().join("hull.sqlite3");
+    let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     let project = hull_core::ProjectId::new();
     let seat_id = hull_core::SeatId::new();
     let task = hull_core::TaskId::new();
     let provider_started = Arc::new(Notify::new());
     let provider_release = Arc::new(Notify::new());
     let provider_stream_dropped = Arc::new(Notify::new());
-    let store = Store::open(&database).unwrap();
-    let runtime = Runtime::new(
-        store,
-        &artifact_root,
-        vec![seat_stop_test_route()],
-        vec![ProviderRegistration {
-            id: ProviderId::from("seat-stop-test-provider"),
-            name: "seat-stop-fixture".into(),
-            adapter: Arc::new(
-                ScriptedProvider::new(vec![text_turn("In-flight reply")])
-                    .with_gate(provider_started.clone(), provider_release)
-                    .with_gate_drop_observation(provider_stream_dropped.clone()),
-            ),
-        }],
-    )
-    .unwrap();
-    let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
+    let runtime = tokio_runtime
+        .block_on(Runtime::open_with_providers(
+            directory.path(),
+            vec![seat_stop_test_route()],
+            vec![ProviderRegistration {
+                id: ProviderId::from("seat-stop-test-provider"),
+                name: "seat-stop-fixture".into(),
+                adapter: Arc::new(
+                    ScriptedProvider::new(vec![text_turn("In-flight reply")])
+                        .with_gate(provider_started.clone(), provider_release)
+                        .with_gate_drop_observation(provider_stream_dropped.clone()),
+                ),
+            }],
+        ))
         .unwrap();
 
     tokio_runtime
