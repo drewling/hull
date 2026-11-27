@@ -171,10 +171,8 @@ pub enum StoreError {
         "pod name must be non-empty, contain no control characters, and be at most 128 characters"
     )]
     InvalidPodName,
-    #[error("mission does not belong to the requested project")]
-    MissionNotFound,
-    #[error("slice does not belong to the requested mission and project")]
-    SliceNotFound,
+    #[error("{}", .0.message())]
+    WorkParentNotFound(WorkParentKind),
     #[error("task does not contain active work")]
     WorkNotFound,
     #[error("task has no executable work input")]
@@ -296,6 +294,21 @@ impl ProjectInputKind {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkParentKind {
+    Mission,
+    Slice,
+}
+
+impl WorkParentKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Mission => "mission does not belong to the requested project",
+            Self::Slice => "slice does not belong to the requested mission and project",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkInputKind {
     Execution,
     Outcome,
@@ -357,6 +370,9 @@ impl StoreError {
 
         match (base(self), base(expected)) {
             (Self::ProjectLead(actual), Self::ProjectLead(expected)) => actual == expected,
+            (Self::WorkParentNotFound(actual), Self::WorkParentNotFound(expected)) => {
+                actual == expected
+            }
             (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
                 actual == expected
             }

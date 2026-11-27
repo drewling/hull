@@ -664,7 +664,9 @@ fn invalid_slice_arguments() -> ToolOutcome {
 
 fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(crate::StoreError::MissionNotFound) => tool_error(
+        RuntimeError::Store(crate::StoreError::WorkParentNotFound(
+            hull_store::WorkParentKind::Mission,
+        )) => tool_error(
             "mission_not_found",
             "the mission was not found in this project; read the project mission list and use one of its IDs",
         ),
@@ -720,7 +722,7 @@ mod command_failure_tests {
         );
         assert!(
             error_fields(slice_command_failure(RuntimeError::Store(
-                StoreError::MissionNotFound
+                StoreError::WorkParentNotFound(hull_store::WorkParentKind::Mission)
             )))
             .1
             .contains("project mission list")

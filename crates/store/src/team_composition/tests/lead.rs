@@ -679,7 +679,9 @@ fn lead_slice_creation_rejects_mission_from_another_project() {
             authority.run,
             lead,
         ),
-        Err(StoreError::MissionNotFound)
+        Err(StoreError::WorkParentNotFound(
+            crate::WorkParentKind::Mission
+        ))
     ));
     assert_eq!(store.project_mission_snapshot(project).unwrap(), before);
 }
