@@ -182,15 +182,10 @@ impl RuntimeProjectData {
         let project = self.project;
         self.tracker
             .wait_and_drain(&self.executor, async move {
-                let totals = runtime
-                    .usage_totals(project, hull_core::UsageBy::Mission)
+                runtime
+                    .mission_usage_totals(project, mission)
                     .await
-                    .map_err(ProjectLoadError::from)?;
-                let subject = hull_core::UsageSubject::Mission(mission);
-                Ok(totals
-                    .into_iter()
-                    .find(|totals| totals.subject == subject)
-                    .unwrap_or(hull_core::UsageTotals::empty(subject)))
+                    .map_err(ProjectLoadError::from)
             })
             .await
             .map_err(ProjectLoadError::from)?
