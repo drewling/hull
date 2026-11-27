@@ -196,7 +196,6 @@ impl SeatView {
         let note = crate::toast_stack::Notice::error()
             .id1::<Self>("attachment")
             .top()
-            .persistent()
             .content(move || {
                 div()
                     .id("attachment-error-message")

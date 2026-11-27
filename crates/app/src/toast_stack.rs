@@ -1,12 +1,9 @@
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId,
     Entity, EntityId, FocusHandle, InteractiveElement as _, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    SharedString, Styled as _, Window, div, px,
 };
-use gpui_component::{
-    Sizable as _,
-    button::{Button, ButtonVariants as _},
-};
+use gpui_component::button::Button;
 use gpui_kit::base::{
     Root, RootPlugin, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack, ToastStackState,
     ToastTransitionStatus,
@@ -29,7 +26,6 @@ type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
 pub(crate) struct Notice {
     key: Option<Key>,
     top: bool,
-    persistent: bool,
     error: bool,
     message: Option<SharedString>,
     content: Option<Builder<AnyElement>>,
@@ -58,11 +54,6 @@ impl Notice {
 
     pub(crate) fn top(mut self) -> Self {
         self.top = true;
-        self
-    }
-
-    pub(crate) fn persistent(mut self) -> Self {
-        self.persistent = true;
         self
     }
 
@@ -107,14 +98,6 @@ impl Render for Notice {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let theme = cx.hull_theme();
         let action = self.action.as_ref().map(|build| build(window, cx));
-        let has_action = action.is_some();
-        let close = div().absolute().top_1();
-        // Retry keeps its full hit area; Close fits inside the 20 pt leading inset.
-        let close = if has_action {
-            close.left_0()
-        } else {
-            close.right_1()
-        };
         let content = self.content.as_ref().map(|build| build(window, cx));
         let mut card = Toast::new("hull-toast");
         if let Some(status) = self.status {
@@ -130,7 +113,6 @@ impl Render for Notice {
                 .max_w_full()
                 .min_h(px(48.))
                 .relative()
-                .group("toast")
                 .occlude()
                 .pl(px(20.))
                 .pr(px(if action.is_some() { 10. } else { 20. }))
@@ -155,27 +137,6 @@ impl Render for Notice {
                         .children(content),
                 )
                 .children(action)
-                .child(
-                    close
-                        .invisible()
-                        .group_hover("toast", |this| this.visible())
-                        .child(
-                            Button::new("close-toast")
-                                .icon(gpui_component::IconName::Close)
-                                .ghost()
-                                .xsmall()
-                                .size(px(20.))
-                                .tooltip("Dismiss notification")
-                                .on_click(
-                                    cx.listener(|notice, _, window, cx| notice.dismiss(window, cx)),
-                                ),
-                        ),
-                )
-                .on_aux_click(cx.listener(|notice, event: &gpui::ClickEvent, window, cx| {
-                    if event.is_middle_click() {
-                        notice.dismiss(window, cx);
-                    }
-                }))
                 .with_animation(
                     ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
                     Animation::new(Duration::from_millis(if closing { 200 } else { 400 })),
@@ -357,7 +318,7 @@ impl ToastWindowExt for Window {
             return;
         };
         let top = notice.top;
-        let timeout = (!notice.persistent).then_some(Duration::from_secs(5));
+        let timeout = notice.action.is_none().then_some(Duration::from_secs(5));
         let key = notice.key.clone();
         let notice = cx.new(|_| notice);
         let key = key.unwrap_or(Key::Unique(notice.entity_id()));
