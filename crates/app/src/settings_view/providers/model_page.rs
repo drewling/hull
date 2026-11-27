@@ -7,7 +7,6 @@ use gpui::{
 use gpui_component::{
     Disableable, Icon, Sizable,
     button::Button,
-    checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
 };
@@ -16,7 +15,11 @@ use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
-use gpui_kit::{TestSupportExt, assets::IconName};
+use gpui_kit::{
+    TestSupportExt,
+    assets::IconName,
+    base::{Checkbox, CheckboxState},
+};
 
 pub(super) fn render_connection_list(
     profiles: &ProviderProfiles,
@@ -427,6 +430,7 @@ impl ModelPage {
                 let name = crate::model_display::name(model);
                 let id = model.clone();
                 let route = self.route.clone();
+                let weak = cx.weak_entity();
                 h_flex()
                     .w_full()
                     .min_h(px(crate::theme::PROVIDER_MODEL_ROW_HEIGHT))
@@ -441,44 +445,72 @@ impl ModelPage {
                                 .child("Default"),
                         )
                     })
-                    .child(if is_default {
-                        gpui_kit::base::Checkbox::new(format!("provider-model-{id}"))
+                    .child(
+                        Checkbox::new(format!("provider-model-{id}"))
                             .accessibility_label(name)
-                            .checked(true)
-                            .disabled(true)
-                            .size(px(crate::theme::PROVIDER_MODEL_CHECKBOX_SIZE))
-                            .rounded(px(spacing::XXS))
-                            .border_1()
-                            .border_color(theme.text_muted)
-                            .bg(theme.selected)
+                            .checked(selected || is_default)
+                            .disabled(is_default)
+                            .size(px(crate::theme::CONTROL_HEIGHT_SM))
+                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .border_2()
+                            .border_color(gpui::transparent_black())
+                            .when(!is_default, |checkbox| {
+                                checkbox
+                                    .hover(move |style| style.bg(theme.hover))
+                                    .active(move |style| style.bg(theme.selected))
+                                    .focus_visible(move |style| style.border_color(theme.focus))
+                            })
                             .flex()
                             .items_center()
                             .justify_center()
                             .child(
-                                Icon::new(IconName::Check)
-                                    .size(px(crate::theme::ICON_SIZE_SM))
-                                    .text_color(theme.text_muted),
-                            )
-                            .into_any_element()
-                    } else {
-                        Checkbox::new(format!("provider-model-{id}"))
-                            .large()
-                            .accessibility_label(name)
-                            .checked(selected)
-                            .on_change(cx.listener(move |view, checked, _, cx| {
-                                if let Some(page) =
-                                    view.provider_profiles.model_drafts.get_mut(&route)
-                                {
-                                    if *checked {
-                                        page.selected.insert(id.clone());
+                                div()
+                                    .size(px(crate::theme::PROVIDER_MODEL_CHECKBOX_SIZE))
+                                    .rounded(px(spacing::XXS))
+                                    .border_1()
+                                    .border_color(if selected && !is_default {
+                                        theme.accent
                                     } else {
-                                        page.selected.remove(&id);
+                                        theme.border_strong
+                                    })
+                                    .bg(if is_default {
+                                        theme.selected
+                                    } else if selected {
+                                        theme.accent
+                                    } else {
+                                        theme.bg
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .when(selected || is_default, |indicator| {
+                                        indicator.child(
+                                            Icon::new(IconName::Check)
+                                                .size(px(crate::theme::ICON_SIZE_SM))
+                                                .text_color(if is_default {
+                                                    theme.text_muted
+                                                } else {
+                                                    theme.on_accent
+                                                }),
+                                        )
+                                    }),
+                            )
+                            .on_change(move |state, _, _, cx| {
+                                weak.update(cx, |view, cx| {
+                                    if let Some(page) =
+                                        view.provider_profiles.model_drafts.get_mut(&route)
+                                    {
+                                        if state == CheckboxState::Checked {
+                                            page.selected.insert(id.clone());
+                                        } else {
+                                            page.selected.remove(&id);
+                                        }
                                     }
-                                }
-                                cx.notify();
-                            }))
-                            .into_any_element()
-                    })
+                                    cx.notify();
+                                })
+                                .ok();
+                            }),
+                    )
             })
             .collect::<Vec<_>>();
         let count = rows.len();
