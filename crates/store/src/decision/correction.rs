@@ -1,7 +1,4 @@
-use super::{
-    DecisionReadScope, canonical_projects, load_decision_record, validate_read_context,
-    validate_snapshot_scope,
-};
+use super::{DecisionReadScope, canonical_projects, load_decision_record, validate_read_context};
 use crate::{Store, StoreError};
 use hull_core::user_profile::{UserCorrection, UserCorrectionOutcome};
 use hull_core::{
@@ -39,7 +36,6 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_read_context(&transaction, &projects)?;
             let record = load_decision_record(&transaction, scope.project, correction.decision)?;
-            validate_snapshot_scope(&transaction, &record.snapshot)?;
             let Some(evidence) = correction_evidence(&record, correction)? else {
                 return Ok(UserCorrectionOutcome::InsufficientSpace);
             };
