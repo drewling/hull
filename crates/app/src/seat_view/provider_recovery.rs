@@ -16,25 +16,19 @@ struct ProviderRecoveryToast;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {
+    ConnectNoRoute,
     OpenProviders,
     Refresh,
     Recheck,
 }
 
 impl super::SeatView {
-    pub(super) fn inline_provider_recovery(&self, feedback: &Feedback) -> bool {
-        matches!(
-            self.data.provider_recovery_status(),
-            ProviderRecoveryStatus::NoRoute
-        ) && feedback.actions == [Action::OpenProviders]
-    }
-
     fn provider_toast_feedback(&self, cx: &Context<Self>) -> Option<(&Feedback, bool)> {
         self.provider_recovery
             .as_ref()
             .filter(|feedback| {
                 self.active
-                    && !self.inline_provider_recovery(feedback)
+                    && feedback.actions != [Action::ConnectNoRoute]
                     && (self.provider_recovery_busy || self.provider_feedback_visible(cx))
             })
             .map(|feedback| (feedback, self.provider_recovery_busy))
@@ -129,7 +123,7 @@ impl super::SeatView {
             return;
         };
         match action {
-            Action::OpenProviders => {
+            Action::ConnectNoRoute | Action::OpenProviders => {
                 // GPUI dispatches along the focused path. A toast lives outside AppShell.
                 if restore_focus {
                     self.focus_composer(window, cx);
@@ -228,7 +222,7 @@ pub(super) fn from_status(
         ProviderRecoveryStatus::NoRoute => Some(Feedback {
             message: "Connect a provider to start work.".to_owned(),
             action_label: "Connect".to_owned(),
-            actions: vec![Action::OpenProviders],
+            actions: vec![Action::ConnectNoRoute],
             blocks_send: true,
         }),
         ProviderRecoveryStatus::CredentialsMissing {

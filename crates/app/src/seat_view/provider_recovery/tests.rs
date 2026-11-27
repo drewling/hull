@@ -75,7 +75,7 @@ fn no_route_with_profiles_offers_one_connect_action_to_settings() {
 
     assert_eq!(feedback.message, "Connect a provider to start work.");
     assert_eq!(feedback.action_label, "Connect");
-    assert_eq!(feedback.actions, vec![Action::OpenProviders]);
+    assert_eq!(feedback.actions, vec![Action::ConnectNoRoute]);
     assert!(feedback.blocks_send);
 }
 
