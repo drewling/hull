@@ -1,7 +1,6 @@
 use super::*;
 use crate::runtime_data::{RuntimeProjectData, test_support};
 use hull_core::{DecisionActivityKind, DecisionState};
-use hull_runtime::{Runtime, Store};
 
 #[test]
 fn definitive_answer_rejection_keeps_draft_and_restores_editing_after_refresh() {
@@ -313,54 +312,37 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
             Some("Inbox && detail_open == true && !Input"),
         )]);
     });
-    let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("answers.sqlite")).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let project = ProjectId::new();
-    executor
-        .block_on(runtime.create_project(project, "Inline answers".into(), root.path().into()))
-        .unwrap();
-    let data = RuntimeProjectData::for_test(
-        runtime.clone(),
-        executor.handle().clone(),
-        project,
-        "Inline answers",
-    );
-    let input = test_support::create_routed_question(&data, &store);
+    let (_scratch, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let project = data.project();
+    let input = test_support::ask_routed_question(&data);
     let decision = input.answer.decision;
-    let seat = executor
+    let snapshot = executor
         .block_on(data.load_decision_snapshot(vec![project], project, decision))
         .unwrap()
         .unwrap()
-        .snapshot
-        .request
-        .origin
-        .requester;
+        .snapshot;
+    let seat = snapshot.request.origin.requester;
+    let Some(hull_core::DecisionSource::ToolCall {
+        run,
+        assistant_message,
+        call,
+        ..
+    }) = snapshot.source
+    else {
+        panic!("expected the real question tool source");
+    };
     let inline_data = data.clone();
     let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let view_for_window = view_slot.clone();
     let (_root, window) = test_cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| {
-            let mut view = DecisionsView::new_inline(
+            DecisionsView::new_inline(
                 inline_data.host_data(),
-                (
-                    Some(project),
-                    seat,
-                    hull_core::RunId::new(),
-                    hull_core::MessageId::new(),
-                    hull_core::ToolCallId::from_uuid(decision.as_uuid()),
-                ),
+                (Some(project), seat, run, assistant_message, call),
                 decision,
                 window,
                 cx,
-            );
-            view.inline_source = None;
-            view
+            )
         });
         *view_for_window.borrow_mut() = Some(view.clone());
         gpui_kit::base::Root::new(view, window, cx)
@@ -571,45 +553,30 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("external.sqlite")).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let project = ProjectId::new();
-    executor
-        .block_on(runtime.create_project(project, "External answer".into(), root.path().into()))
-        .unwrap();
-    let data = RuntimeProjectData::for_test(
-        runtime,
-        executor.handle().clone(),
-        project,
-        "External answer",
-    );
-    let input = test_support::create_routed_question(&data, &store);
+    let (_scratch, _runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let project = data.project();
+    let input = test_support::ask_routed_question(&data);
     let decision = input.answer.decision;
-    let seat = executor
+    let snapshot = executor
         .block_on(data.load_decision_snapshot(vec![project], project, decision))
         .unwrap()
         .unwrap()
-        .snapshot
-        .request
-        .origin
-        .requester;
+        .snapshot;
+    let seat = snapshot.request.origin.requester;
+    let Some(hull_core::DecisionSource::ToolCall {
+        run,
+        assistant_message,
+        call,
+        ..
+    }) = snapshot.source
+    else {
+        panic!("expected the real question tool source");
+    };
     let wrong_data = data.clone();
     let (wrong_view, wrong_window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new_inline(
             wrong_data.host_data(),
-            (
-                Some(project),
-                SeatId::new(),
-                hull_core::RunId::new(),
-                hull_core::MessageId::new(),
-                hull_core::ToolCallId::from_uuid(decision.as_uuid()),
-            ),
+            (Some(project), SeatId::new(), run, assistant_message, call),
             decision,
             window,
             cx,
@@ -627,8 +594,8 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
                 Some(project),
                 seat,
                 hull_core::RunId::new(),
-                hull_core::MessageId::new(),
-                hull_core::ToolCallId::from_uuid(decision.as_uuid()),
+                assistant_message,
+                call,
             ),
             decision,
             window,
@@ -641,21 +608,13 @@ async fn answer_elsewhere_makes_inline_question_read_only_without_losing_the_dra
     wrong_run_window.update(|_, cx| assert!(!wrong_run_view.read(cx).state.can_answer()));
     let inline_data = data.clone();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let mut view = DecisionsView::new_inline(
+        DecisionsView::new_inline(
             inline_data.host_data(),
-            (
-                Some(project),
-                seat,
-                hull_core::RunId::new(),
-                hull_core::MessageId::new(),
-                hull_core::ToolCallId::from_uuid(decision.as_uuid()),
-            ),
+            (Some(project), seat, run, assistant_message, call),
             decision,
             window,
             cx,
-        );
-        view.inline_source = None;
-        view
+        )
     });
     window
         .condition(&view, |view, _| view.state.can_answer())
