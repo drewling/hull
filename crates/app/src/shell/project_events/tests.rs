@@ -484,7 +484,14 @@ async fn opening_inbox_waits_for_busy_reads_instead_of_showing_an_error(
     }
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox contention");
     test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let mounted = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = mounted.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let harness = cx.new(|cx| shell_harness_view(window, cx));
+        *capture.borrow_mut() = Some(harness.clone());
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let harness = mounted.borrow().clone().expect("mounted shell harness");
     let shell = window.update(|_, cx| harness.read(cx).shell.clone());
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
@@ -522,6 +529,14 @@ async fn opening_inbox_waits_for_busy_reads_instead_of_showing_an_error(
         |inbox, _| crate::decisions_view::tests::has_row(inbox, first),
     )
     .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load the Inbox."))
+        );
+    });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
