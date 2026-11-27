@@ -17,6 +17,17 @@ pub(in crate::routines_view) fn recurrence_label(recurrence: &hull_core::Recurre
             let schedule = format!("Daily {}", clock_label(at_local.hour(), at_local.minute()));
             append_zone_label(&schedule, zone.name())
         }
+        hull_core::Recurrence::Monthly {
+            day_of_month,
+            at_local,
+            zone,
+        } => {
+            let schedule = format!(
+                "Monthly on day {day_of_month} {}",
+                clock_label(at_local.hour(), at_local.minute())
+            );
+            append_zone_label(&schedule, zone.name())
+        }
         hull_core::Recurrence::Weekly {
             weekdays,
             at_local,

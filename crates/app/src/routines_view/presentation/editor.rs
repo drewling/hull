@@ -389,6 +389,7 @@ pub(in crate::routines_view) fn editor_frequency_label(
         return match recurrence {
             Recurrence::OneOff { .. } => "One-time".to_owned(),
             Recurrence::Daily { .. } => "Daily".to_owned(),
+            Recurrence::Monthly { .. } => "Monthly".to_owned(),
             Recurrence::Weekly { weekdays, .. } => weekly_pattern_label(weekdays),
         };
     }
@@ -415,7 +416,9 @@ pub(in crate::routines_view) fn weekly_pattern_label(weekdays: &[jiff::civil::We
 
 pub(in crate::routines_view) fn recurrence_zone_name(recurrence: &Recurrence) -> Option<&str> {
     match recurrence {
-        Recurrence::Daily { zone, .. } | Recurrence::Weekly { zone, .. } => Some(zone.name()),
+        Recurrence::Daily { zone, .. }
+        | Recurrence::Weekly { zone, .. }
+        | Recurrence::Monthly { zone, .. } => Some(zone.name()),
         Recurrence::OneOff { .. } => None,
     }
 }
@@ -428,7 +431,9 @@ pub(in crate::routines_view) fn edited_recurring_recurrence(
     minute: i8,
 ) -> Option<Recurrence> {
     let at_local = match original {
-        Recurrence::Daily { at_local, .. } | Recurrence::Weekly { at_local, .. }
+        Recurrence::Daily { at_local, .. }
+        | Recurrence::Weekly { at_local, .. }
+        | Recurrence::Monthly { at_local, .. }
             if at_local.hour() == hour && at_local.minute() == minute =>
         {
             *at_local
@@ -436,19 +441,38 @@ pub(in crate::routines_view) fn edited_recurring_recurrence(
         _ => jiff::civil::time(hour, minute, 0, 0),
     };
     match (original, weekly, frequency_touched) {
-        (Recurrence::Daily { zone, .. } | Recurrence::Weekly { zone, .. }, false, _) => {
-            Some(Recurrence::Daily {
-                at_local,
-                zone: zone.clone(),
-            })
-        }
-        (Recurrence::Daily { zone, .. } | Recurrence::Weekly { zone, .. }, true, true) => {
-            Some(Recurrence::Weekly {
-                weekdays: standard_weekdays(),
-                at_local,
-                zone: zone.clone(),
-            })
-        }
+        (
+            Recurrence::Monthly {
+                day_of_month, zone, ..
+            },
+            _,
+            false,
+        ) => Some(Recurrence::Monthly {
+            day_of_month: *day_of_month,
+            at_local,
+            zone: zone.clone(),
+        }),
+        (
+            Recurrence::Daily { zone, .. }
+            | Recurrence::Weekly { zone, .. }
+            | Recurrence::Monthly { zone, .. },
+            false,
+            _,
+        ) => Some(Recurrence::Daily {
+            at_local,
+            zone: zone.clone(),
+        }),
+        (
+            Recurrence::Daily { zone, .. }
+            | Recurrence::Weekly { zone, .. }
+            | Recurrence::Monthly { zone, .. },
+            true,
+            true,
+        ) => Some(Recurrence::Weekly {
+            weekdays: standard_weekdays(),
+            at_local,
+            zone: zone.clone(),
+        }),
         (Recurrence::Weekly { weekdays, zone, .. }, true, false) => Some(Recurrence::Weekly {
             weekdays: weekdays.clone(),
             at_local,
@@ -494,7 +518,9 @@ pub(in crate::routines_view) fn recurrence_time(recurrence: &Recurrence) -> Stri
             let local = at.as_utc().to_zoned(jiff::tz::TimeZone::system());
             return local.strftime("%H:%M").to_string();
         }
-        Recurrence::Daily { at_local, .. } | Recurrence::Weekly { at_local, .. } => at_local,
+        Recurrence::Daily { at_local, .. }
+        | Recurrence::Weekly { at_local, .. }
+        | Recurrence::Monthly { at_local, .. } => at_local,
     };
     format!("{:02}:{:02}", time.hour(), time.minute())
 }
