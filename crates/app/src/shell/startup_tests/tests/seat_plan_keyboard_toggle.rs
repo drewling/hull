@@ -247,6 +247,9 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
             .unwrap()
     });
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    assert!(window.update(|window, _| window.is_window_active()));
     window
         .condition(&shell, |shell, _| {
             shell.destination_restore_finished && shell.hull_conversation.is_some()
