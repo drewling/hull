@@ -48,26 +48,26 @@ async fn live_question_continues(test_cx: &mut gpui::TestAppContext, project_sea
     ]));
     let route = RouteId::from("live-route");
     let provider_id = ProviderId::from("live-provider");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "fixture",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "Scripted".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(Runtime::open_with_providers(
+            root.path(),
+            vec![Route::new(
+                route.clone(),
+                provider_id.clone(),
+                "https://example.invalid",
+                "fixture",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Scripted".into(),
+                adapter: provider.clone(),
+            }],
+        ))
         .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
