@@ -1275,36 +1275,49 @@ async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::Tes
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    use hull_runtime::testing::{ScriptedProvider, text_turn};
+    use hull_runtime::{DeliverSeatMessageInput, RouteId, SeatMessageExecution};
     let run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Host,
-            seat: store.hull_seat_id(),
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
-    store
-        .append_transcript(
-            run,
-            AttemptId::FIRST,
-            &Message::new(
-                MessageId::new(),
-                Role::Assistant,
-                vec![ContentBlock::Text {
-                    text: "Host response\n\n```rust\nlet answer = 42;\n```".into(),
-                }],
-            ),
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = ScriptedProvider::new(vec![text_turn(
+        "Host response\n\n```rust\nlet answer = 42;\n```",
+    )]);
+    let runtime = executor.block_on(async {
+        let runtime = crate::runtime_data::test_support::scripted_host_runtime(
+            root.path(),
+            std::sync::Arc::new(provider),
         )
-        .unwrap();
-    drop(store);
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+        .await;
+        let handle = runtime
+            .send_to_seat_with_cancellation(
+                DeliverSeatMessageInput {
+                    seat: runtime.hull_seat_id(),
+                    message: Message::new(
+                        MessageId::new(),
+                        Role::User,
+                        vec![ContentBlock::Text {
+                            text: "Show a Rust example".into(),
+                        }],
+                    ),
+                    execution: SeatMessageExecution {
+                        run,
+                        work: None,
+                        route: RouteId::from("host-wake-test"),
+                        max_output_tokens: None,
+                    },
+                },
+                tokio_util::sync::CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        handle.completion.await.unwrap().unwrap();
+        runtime
+            .shutdown(hull_runtime::ShutdownMode::Drain)
+            .await
+            .unwrap();
+        drop(runtime);
+        Runtime::open_local(root.path()).await.unwrap()
+    });
     let project = ProjectId::new();
     executor
         .block_on(runtime.create_project(project, "Test".into(), root.path().to_owned()))
