@@ -30,7 +30,7 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
         .border_color(if !checked && !disabled {
             theme.border_strong
         } else {
-            gpui::transparent_black()
+            theme.border_strong.opacity(0.0)
         })
         .bg(track.opacity(if disabled { 0.5 } else { 1.0 }))
         .when(disabled, |switch| switch.cursor_not_allowed())
