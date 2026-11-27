@@ -208,7 +208,9 @@ impl Runtime {
         if !hull_core::json_size::serialized_json_fits(&evidence, MAX_WORK_EVIDENCE_BYTES)
             .unwrap_or(false)
         {
-            return Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded).into());
+            return Err(RuntimeError::from_store(StoreError::Read(
+                hull_store::ReadErrorKind::LimitExceeded,
+            )));
         }
         self.verify_work_artifacts(project_hint, task, evidence.clone())
             .await?;
