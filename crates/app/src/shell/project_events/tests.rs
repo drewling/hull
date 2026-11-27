@@ -167,53 +167,6 @@ fn create_routed_decision(store: &Store, project: ProjectId, name: &str) -> Deci
     decision
 }
 
-fn create_inbox_count_fixture_decision(
-    store: &Store,
-    project: ProjectId,
-    requester: SeatId,
-    name: &str,
-) -> DecisionId {
-    let mut request = inbox_decision_request(project);
-    let now = Timestamp::now();
-    request.created_at = now;
-    request.question = name.to_owned();
-    request.origin = DecisionOrigin {
-        task: None,
-        requester,
-    };
-    request.route = vec![
-        DecisionRouteHop {
-            holder: Actor::Seat(requester),
-            entered_at: now,
-            state: hull_core::DecisionHopState::Current,
-        },
-        DecisionRouteHop {
-            holder: Actor::User,
-            entered_at: now,
-            state: hull_core::DecisionHopState::Waiting,
-        },
-    ];
-    request.current_hop = Some(0);
-    let decision = request.id;
-    store
-        .create_decision(hull_runtime::CreateDecisionInput {
-            actor: Actor::Seat(requester),
-            owner: requester,
-            request,
-        })
-        .expect("inbox count fixture decision is created");
-    store
-        .advance_decision_route(hull_runtime::AdvanceDecisionRouteInput {
-            decision,
-            expected_revision: DecisionRevision::FIRST,
-            actor: Actor::Seat(requester),
-            owner: Some(requester),
-            user_override_reason: None,
-        })
-        .expect("inbox count fixture decision is routed to the user");
-    decision
-}
-
 fn shell_harness_view(
     window: &mut gpui::Window,
     cx: &mut gpui::Context<EventConsumerHarness>,
@@ -456,21 +409,13 @@ async fn opening_inbox_waits_for_busy_reads_instead_of_showing_an_error(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
-    let root = tempfile::tempdir().unwrap();
-    let executor = event_executor();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let project = seed_test_project(&store, root.path(), "Inbox contention");
-    let owner = SeatId::new();
-    store
-        .create_seat(project, owner, "Inbox count requester", "worker")
-        .unwrap();
-    let first = create_inbox_count_fixture_decision(&store, project, owner, "Question 0");
-    for index in 1..11 {
-        create_inbox_count_fixture_decision(&store, project, owner, &format!("Question {index}"));
+    use crate::runtime_data::test_support::{ask_routed_question, routed_question_runtime_fixture};
+    let (_root, runtime, executor, data) = routed_question_runtime_fixture();
+    let project = data.project();
+    let first = ask_routed_question(&data).answer.decision;
+    for _ in 1..11 {
+        let _ = ask_routed_question(&data);
     }
-    drop(store);
-    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
-    let data = runtime_data(runtime.clone(), &executor, project, "Inbox contention");
     test_cx.update(crate::theme::init_test_app);
     let mounted = std::rc::Rc::new(std::cell::RefCell::new(None));
     let capture = mounted.clone();
@@ -646,36 +591,30 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         .enable_all()
         .build()
         .expect("Runtime executor starts");
-    let store = Store::open(root.path().join("hull.sqlite")).expect("test Store opens");
-    for index in 0..PROJECT_PAGE_SIZE {
-        let project_root = root.path().join(format!("filler-{index:03}"));
-        std::fs::create_dir_all(&project_root).expect("filler root exists");
-        store
-            .create_project(
-                ProjectId::new(),
-                &format!("Filler {index:03}"),
-                &project_root,
-            )
-            .expect("filler project is persisted");
-    }
-    let project = seed_test_project(&store, root.path(), "Global Inbox");
-    let requester = SeatId::new();
-    store
-        .create_seat(project, requester, "Inbox count requester", "worker")
-        .unwrap();
-    let decisions: Vec<_> = (0..110)
-        .map(|index| {
-            create_inbox_count_fixture_decision(
-                &store,
-                project,
-                requester,
-                &format!("Question {index}"),
-            )
-        })
-        .collect();
-    drop(store);
-    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    use crate::runtime_data::test_support::{
+        ask_routed_question, routed_question_provider, scripted_host_runtime,
+    };
+    let project = ProjectId::new();
+    let runtime = executor.block_on(async {
+        let runtime = scripted_host_runtime(root.path(), routed_question_provider()).await;
+        for index in 0..PROJECT_PAGE_SIZE {
+            let project_root = root.path().join(format!("filler-{index:03}"));
+            std::fs::create_dir_all(&project_root).expect("filler root exists");
+            runtime
+                .create_project(ProjectId::new(), format!("Filler {index:03}"), project_root)
+                .await
+                .expect("filler project is persisted");
+        }
+        let project_root = root.path().join(project.as_uuid().to_string());
+        std::fs::create_dir_all(&project_root).unwrap();
+        runtime
+            .create_project(project, "Global Inbox".into(), project_root)
+            .await
+            .unwrap();
+        runtime
+    });
     let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
+    let decisions: Vec<_> = (0..110).map(|_| ask_routed_question(&data)).collect();
     test_cx.update(crate::theme::init_test_app);
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let mounted = slot.clone();
@@ -717,21 +656,8 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     });
 
     executor.block_on(async {
-        let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
-        for decision in decisions.into_iter().take(5) {
-            let (_, mut input) = crate::decisions::test_support::fixture();
-            let record = runtime
-                .get_decision(&context, project, decision)
-                .await
-                .unwrap()
-                .unwrap();
-            input.answer.decision = decision;
-            input.answer.selected_option = record.snapshot.request.response_options[0].id;
-            let label = record.snapshot.request.response_options[0].label.clone();
-            input.answer.payload = hull_core::DecisionResponsePayload::Choose {
-                value: hull_core::DecisionValue::Text(label),
-            };
-            runtime.answer_decision(input).await.unwrap();
+        for answer in decisions.into_iter().take(5) {
+            runtime.answer_decision(answer).await.unwrap();
         }
     });
     window.update(|_, cx| {
