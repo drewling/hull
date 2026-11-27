@@ -3,5 +3,9 @@ sleep:1200
 click:181,447
 sleep:300
 click:181,395
-sleep:8000
-shot discovery-retry-toast
+sleep:6000
+shot discovery-t06
+sleep:3000
+shot discovery-t09
+sleep:3000
+shot discovery-t12
