@@ -121,18 +121,7 @@ pub(crate) fn begin_run_in_transaction(
 ) -> Result<RunContext, StoreError> {
     let (project_text, task_text, source_task) = match new.target {
         RunTarget::Project { project, task } => {
-            let task_project: Option<String> = transaction
-                .query_row(
-                    "SELECT project_id FROM tasks WHERE id=?1",
-                    [task.to_string()],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let task_project = task_project.ok_or(StoreError::TaskNotFound)?;
-            if parse_id::<ProjectId>(&task_project)? != project {
-                return Err(StoreError::ProjectNotFound);
-            }
-            let source = execution_source_task_id(transaction, task, new.seat)?;
+            let source = execution_source_task_id(transaction, task, new.seat, Some(project))?;
             crate::work_validation::validate_seat_membership(transaction, project, new.seat)?;
             (Some(project.to_string()), Some(task.to_string()), source)
         }
@@ -391,17 +380,21 @@ pub(crate) fn execution_source_task_id(
     transaction: &Transaction<'_>,
     task: TaskId,
     owner: SeatId,
+    project: Option<ProjectId>,
 ) -> Result<Option<TaskId>, StoreError> {
-    let row: Option<(String, String, Option<String>)> = transaction
-        .query_row(
-            "SELECT owner,state,blocked_reason FROM tasks WHERE id=?1",
-            [task.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    let Some((task_owner, state, blocked_reason)) = row else {
-        return Err(StoreError::TaskNotFound);
-    };
+    let mut statement = transaction
+        .prepare("SELECT project_id,owner,state,blocked_reason FROM tasks WHERE id=?1")?;
+    let mut rows = statement.query([task.to_string()])?;
+    let row = rows.next()?.ok_or(StoreError::TaskNotFound)?;
+    if let Some(project) = project {
+        let task_project: String = row.get(0)?;
+        if parse_id::<ProjectId>(&task_project)? != project {
+            return Err(StoreError::ProjectNotFound);
+        }
+    }
+    let task_owner: String = row.get(1)?;
+    let state: String = row.get(2)?;
+    let blocked_reason: Option<String> = row.get(3)?;
     if parse_id::<SeatId>(&task_owner)? != owner {
         return Err(StoreError::WrongOwner);
     }
