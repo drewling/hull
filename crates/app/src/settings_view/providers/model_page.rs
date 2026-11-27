@@ -269,7 +269,7 @@ impl ProviderProfiles {
     }
 
     fn refresh_model_toast(&self, window: &mut Window, cx: &mut Context<SettingsView>) {
-        use gpui_component::WindowExt as _;
+        use crate::toast_stack::ToastWindowExt as _;
         let failed = self
             .model_page
             .as_ref()
@@ -289,7 +289,7 @@ impl ProviderProfiles {
                 .map(|(route, page)| (route, page, false))
         });
         let Some((route, page, save)) = failed else {
-            window.remove_notification::<ProviderProfiles>(cx);
+            window.remove_toast::<ProviderProfiles>(cx);
             return;
         };
         let route = route.clone();
@@ -299,10 +299,10 @@ impl ProviderProfiles {
             format!("Couldn’t load {} models.", page.name)
         };
         let weak = cx.weak_entity();
-        window.push_notification(
-            crate::theme::toast(true)
+        window.push_toast(
+            crate::toast_stack::Notice::default()
                 .id::<ProviderProfiles>()
-                .content(move |_, _, _| {
+                .content(move || {
                     div()
                         .id("provider-model-error-message")
                         .text_size(px(BODY_SIZE))
@@ -312,8 +312,7 @@ impl ProviderProfiles {
                         .test_support()
                         .into_any_element()
                 })
-                .bg(cx.hull_theme().bg)
-                .action(move |_, _, _| {
+                .action(move |_, _| {
                     let route = route.clone();
                     let weak = weak.clone();
                     crate::theme::toast_retry("provider-model-save-retry").on_click(

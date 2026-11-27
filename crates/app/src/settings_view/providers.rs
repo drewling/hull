@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::button::Button;
 use gpui_component::{
-    Disableable, Sizable, WindowExt as _, h_flex,
+    Disableable, Sizable, h_flex,
     menu::{DropdownMenu, PopupMenuItem},
 };
 
@@ -360,7 +360,8 @@ impl ProviderProfiles {
         let Some(data) = self.data.clone() else {
             return;
         };
-        window.remove_notification::<DefaultModelToast>(cx);
+        use crate::toast_stack::ToastWindowExt as _;
+        window.remove_toast::<DefaultModelToast>(cx);
         let window_handle = window.window_handle();
         self.default_saving = true;
         self.default_retry = None;
@@ -392,11 +393,11 @@ impl ProviderProfiles {
         cx: &mut Context<SettingsView>,
     ) {
         let weak = cx.weak_entity();
-        window.push_notification(
-            crate::theme::toast(true)
+        use crate::toast_stack::ToastWindowExt as _;
+        window.push_toast(
+            crate::toast_stack::Notice::default()
                 .id::<DefaultModelToast>()
-                .bg(cx.hull_theme().bg)
-                .content(|_, _, _| {
+                .content(|| {
                     use gpui_kit::TestSupportExt as _;
                     div()
                         .id("default-model-error")
@@ -408,7 +409,7 @@ impl ProviderProfiles {
                         .test_support()
                         .into_any_element()
                 })
-                .action(move |_, _, _| {
+                .action(move |_, _| {
                     let weak = weak.clone();
                     let route = route.clone();
                     crate::theme::toast_retry("settings-default-model-retry")
