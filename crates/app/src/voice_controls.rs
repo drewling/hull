@@ -14,11 +14,10 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 
-use crate::composer_pill::COMPOSER_ACTION_SIZE;
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    theme::{CONTROL_RADIUS, ICON_SIZE, ICON_SIZE_SM, META_SIZE, spacing},
+    theme::{CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, ICON_SIZE_SM, META_SIZE, spacing},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -207,11 +206,11 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
                 button.icon(spec.icon)
             }
         })
-        .size(px(COMPOSER_ACTION_SIZE))
+        .size(px(CONTROL_HEIGHT))
         .border_1()
         .border_color(props.cx.hull_theme().border)
         .rounded(px(if spec.suffix == "voice-stop" {
-            COMPOSER_ACTION_SIZE / 2.0
+            CONTROL_HEIGHT / 2.0
         } else {
             CONTROL_RADIUS
         }))
@@ -563,7 +562,7 @@ fn render_recording_controls(
 ) -> Vec<AnyElement> {
     let indicator = div()
         .id(format!("{}.voice-recording-indicator", props.id_prefix))
-        .size(px(COMPOSER_ACTION_SIZE))
+        .size(px(CONTROL_HEIGHT))
         .flex()
         .items_center()
         .justify_center()
