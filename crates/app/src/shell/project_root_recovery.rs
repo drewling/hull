@@ -115,8 +115,9 @@ fn project_root_recovery_issue_notice(
     }
     let path = model.root_recovery_path.as_deref()?.display().to_string();
     let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
-    let (heading, helper) = project_root_recovery_copy(issue)?;
+    let copy = project_root_recovery_copy(issue)?;
     let result = project_root_recovery_result(model.root_recovery_feedback);
+    let unavailable = model.shows_unavailable_folder_recovery();
     Some(
         div()
             .id("project-root-recovery-notice")
@@ -124,15 +125,35 @@ fn project_root_recovery_issue_notice(
             .flex()
             .items_start()
             .gap(px(spacing::SM))
-            .child(
-                Icon::new(IconName::TriangleAlert)
-                    .size(px(ICON_SIZE))
-                    .text_color(theme.status_waiting),
-            )
+            .when(unavailable, |notice| {
+                notice
+                    .mt(px(spacing::LG))
+                    .px(px(spacing::MD))
+                    .py(px(spacing::SM))
+                    .rounded(px(SURFACE_RADIUS))
+                    .border_1()
+                    .border_color(theme.border)
+            })
+            .when(!unavailable, |notice| {
+                notice.child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(ICON_SIZE))
+                        .text_color(theme.status_waiting),
+                )
+            })
             .child(project_root_recovery_details(
-                heading, helper, path, result, cx,
+                copy,
+                path,
+                result,
+                unavailable,
+                cx,
             ))
-            .child(project_root_recovery_retry_button(checking, shell, cx))
+            .child(project_root_recovery_retry_button(
+                checking,
+                unavailable,
+                shell,
+                cx,
+            ))
             .into_any_element(),
     )
 }
@@ -188,7 +209,7 @@ fn project_root_recovery_copy(
         )),
         crate::runtime_data::ProjectRecoveryIssue::RootUnavailable => Some((
             "Project folder unavailable",
-            "Make sure the folder is accessible, then try again.",
+            "Make sure the folder is accessible, then retry.",
         )),
         crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable => None,
     }
@@ -209,10 +230,10 @@ fn project_root_recovery_result(feedback: ProjectRootRecoveryFeedback) -> Option
 }
 
 fn project_root_recovery_details(
-    heading: &'static str,
-    helper: &'static str,
+    (heading, helper): (&'static str, &'static str),
     path: String,
     result: Option<&'static str>,
+    unavailable: bool,
     cx: &gpui::App,
 ) -> AnyElement {
     let theme = cx.hull_theme();
@@ -228,7 +249,11 @@ fn project_root_recovery_details(
             div()
                 .text_size(px(BODY_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text)
+                .text_color(if unavailable {
+                    theme.status_error
+                } else {
+                    theme.text
+                })
                 .child(heading),
         )
         .child(
@@ -236,7 +261,7 @@ fn project_root_recovery_details(
                 .id("project-root-recovery-path")
                 .min_w_0()
                 .text_size(px(META_SIZE))
-                .font_family("monospace")
+                .when(!unavailable, |path| path.font_family("monospace"))
                 .truncate()
                 .text_color(theme.text_muted)
                 .child(project_root_folder_name(&path))
@@ -262,14 +287,26 @@ fn project_root_recovery_details(
 
 fn project_root_recovery_retry_button(
     checking: bool,
+    unavailable: bool,
     shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
 ) -> AnyElement {
     Button::new("retry-project-root-recovery")
         .debug_selector(|| "retry-project-root-recovery".to_owned())
-        .label(if checking { "Checking…" } else { "Try again" })
+        .label(match (checking, unavailable) {
+            (true, _) => "Checking…",
+            (false, true) => "Retry",
+            (false, false) => "Try again",
+        })
         .small()
-        .secondary()
+        .when(unavailable, |button| {
+            button
+                .primary()
+                .w(px(crate::theme::PROJECT_FOLDER_RETRY_WIDTH))
+                .h(px(CONTROL_HEIGHT))
+                .rounded(px(CONTROL_HEIGHT / 2.0))
+        })
+        .when(!unavailable, |button| button.secondary())
         .tab_stop(true)
         .disabled(checking)
         .children(checking.then(|| {
