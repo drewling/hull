@@ -203,10 +203,10 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-    store.answer_decision(answer).unwrap();
+    let (root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+    executor.block_on(runtime.answer_decision(answer)).unwrap();
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -214,7 +214,7 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
         .condition(&view, |view, _| view.profile.is_some())
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
-    let before = store.user_profile().unwrap();
+    let before = executor.block_on(runtime.user_profile()).unwrap();
     // A stopped runtime refuses both the change and the read after it, as a real failure would.
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
@@ -243,7 +243,17 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
             .collect();
         assert!(labels.iter().any(|label| label == "Retry"), "{labels:?}");
     });
-    let after = store.user_profile().unwrap();
+    let after = executor.block_on(async {
+        let reopened = hull_runtime::Runtime::open_local(root.path())
+            .await
+            .unwrap();
+        let profile = reopened.user_profile().await.unwrap();
+        reopened
+            .shutdown(hull_runtime::ShutdownMode::Drain)
+            .await
+            .unwrap();
+        profile
+    });
     assert_eq!(
         after.revision, before.revision,
         "the failed change wrote nothing"
