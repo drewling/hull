@@ -1,7 +1,6 @@
-use super::presentation::{editor_frequency_label, recurrence_zone_name};
 use super::{
-    FrequencyChange, RoutinePagingState, edited_recurring_recurrence, parse_clock,
-    run_now_blocked_reason, unchanged_one_off,
+    Frequency, FrequencyChange, RoutinePagingState, one_off_schedule, parse_clock,
+    recurring_schedule, run_now_blocked_reason,
 };
 use hull_core::{Recurrence, Timestamp};
 
@@ -241,7 +240,7 @@ async fn failed_routine_save_allows_editing_but_does_not_survive_a_project_switc
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.open_editor(None, window, cx);
-            view.weekly = Some(false);
+            view.frequency = Frequency::Daily;
             view.outcome_input
                 .update(cx, |input, cx| input.set_value("First draft", window, cx));
             view.time_input
@@ -727,7 +726,7 @@ async fn creating_the_first_routine_on_a_fresh_store_finishes(test_cx: &mut gpui
             view.time_input.update(cx, |input, cx| {
                 input.set_value("09:00", window, cx);
             });
-            view.weekly = Some(false);
+            view.frequency = Frequency::Daily;
             view.begin_save(window, cx);
         });
     });
@@ -801,7 +800,7 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
             });
             view.time_input
                 .update(cx, |input, cx| input.set_value("09:00", window, cx));
-            view.weekly = Some(false);
+            view.frequency = Frequency::Daily;
             view.begin_save(window, cx);
             view.instruction_input.update(cx, |input, cx| {
                 input.set_value("Updated instruction", window, cx)
@@ -1188,7 +1187,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
             view.routine_load_gate = Some(routine_load_gate.clone());
             view.editing = Some(definition);
             view.selected_target = Some(seat);
-            view.weekly = Some(false);
+            view.frequency = Frequency::Daily;
             view.frequency_change = FrequencyChange::Unchanged;
             view.outcome_input.update(cx, |input, cx| {
                 input.set_value("My unsaved draft", window, cx);
@@ -1348,7 +1347,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
             view.editing.as_ref().map(|item| item.work.outcome.clone()),
             view.outcome_input.read(cx).value().to_string(),
             view.selected_target,
-            view.weekly,
+            view.frequency,
             view.frequency_change,
             view.edit_base_state,
         )
@@ -1361,7 +1360,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
             Some("Latest concurrent update".to_owned()),
             "My unsaved draft".to_owned(),
             Some(seat),
-            Some(true),
+            Frequency::Weekly(jiff::civil::Weekday::Tuesday),
             FrequencyChange::Unchanged,
             super::EditBaseState::Current,
         )
@@ -1380,27 +1379,33 @@ fn clock_input_accepts_only_hours_and_minutes_in_range() {
 
 #[test]
 fn untouched_weekly_edits_preserve_custom_days_and_named_zone() {
-    let zone = hull_core::ValidatedZone::parse("America/Los_Angeles")
-        .expect("test time zone is available");
+    let zone = hull_core::ValidatedZone::parse("America/Los_Angeles").unwrap();
+    let day = jiff::civil::Weekday::Tuesday;
     let original = Recurrence::Weekly {
-        weekdays: vec![jiff::civil::Weekday::Tuesday],
+        weekdays: vec![day, jiff::civil::Weekday::Thursday],
         at_local: jiff::civil::time(9, 0, 30, 123_456_789),
         zone: zone.clone(),
     };
-
     assert_eq!(
-        editor_frequency_label(Some(true), false, Some(&original)),
-        "Tue"
+        recurring_schedule(
+            Some(&original),
+            Frequency::Weekly(day),
+            FrequencyChange::Unchanged,
+            9,
+            0
+        ),
+        Ok(original.clone())
     );
-    assert_eq!(recurrence_zone_name(&original), Some("America/Los_Angeles"));
     assert_eq!(
-        edited_recurring_recurrence(&original, true, false, 9, 0),
-        Some(original.clone())
-    );
-    assert_eq!(
-        edited_recurring_recurrence(&original, true, false, 10, 30),
-        Some(Recurrence::Weekly {
-            weekdays: vec![jiff::civil::Weekday::Tuesday],
+        recurring_schedule(
+            Some(&original),
+            Frequency::Weekly(day),
+            FrequencyChange::Unchanged,
+            10,
+            30
+        ),
+        Ok(Recurrence::Weekly {
+            weekdays: vec![day, jiff::civil::Weekday::Thursday],
             at_local: jiff::civil::time(10, 30, 0, 0),
             zone,
         })
@@ -1408,28 +1413,39 @@ fn untouched_weekly_edits_preserve_custom_days_and_named_zone() {
 }
 
 #[test]
-fn editing_a_one_off_keeps_its_timestamp_until_its_time_changes() {
-    let one_off = Recurrence::OneOff {
-        at: Timestamp::now(),
+fn one_off_schedule_edits_calendar_date_and_preserves_the_unchanged_instant() {
+    let zone = jiff::tz::TimeZone::UTC;
+    let original = Recurrence::OneOff {
+        at: Timestamp::from_utc("2027-01-02T09:00:30Z".parse().unwrap()).unwrap(),
     };
-    let time = super::recurrence_time(&one_off);
-    let (hour, minute) = parse_clock(&time).expect("formatted one-off time is valid");
-
+    let time = jiff::civil::time(9, 0, 0, 0);
     assert_eq!(
-        unchanged_one_off(&one_off, hour, minute),
-        Some(one_off.clone())
+        one_off_schedule(Some(&original), jiff::civil::date(2027, 1, 2), time, &zone),
+        Ok(original.clone())
     );
-    assert_eq!(unchanged_one_off(&one_off, hour, (minute + 1) % 60), None);
     assert_eq!(
-        unchanged_one_off(
-            &Recurrence::Daily {
-                at_local: jiff::civil::time(9, 0, 0, 0),
-                zone: hull_core::ValidatedZone::parse("Etc/UTC").unwrap(),
-            },
-            9,
-            0
+        one_off_schedule(Some(&original), jiff::civil::date(2027, 1, 4), time, &zone),
+        Ok(Recurrence::OneOff {
+            at: Timestamp::from_utc("2027-01-04T09:00:00Z".parse().unwrap()).unwrap(),
+        })
+    );
+}
+
+#[test]
+fn one_off_schedule_rejects_dst_gaps_and_uses_the_earlier_fold() {
+    let zone = jiff::tz::TimeZone::get("America/New_York").unwrap();
+    let time = jiff::civil::time(2, 30, 0, 0);
+    assert!(one_off_schedule(None, jiff::civil::date(2027, 3, 14), time, &zone).is_err());
+    assert_eq!(
+        one_off_schedule(
+            None,
+            jiff::civil::date(2027, 11, 7),
+            jiff::civil::time(1, 30, 0, 0),
+            &zone
         ),
-        None
+        Ok(Recurrence::OneOff {
+            at: Timestamp::from_utc("2027-11-07T05:30:00Z".parse().unwrap()).unwrap(),
+        })
     );
 }
 
