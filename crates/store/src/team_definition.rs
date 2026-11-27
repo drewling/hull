@@ -125,14 +125,14 @@ fn validate_definition(
             crate::ProjectInputKind::Root,
         ));
     }
+    const INVALID_DEFINITION: StoreError =
+        StoreError::InvalidProjectInput(crate::ProjectInputKind::Definition);
     let name = normalize_project_name(&definition.name)?;
     let mut seat_ids = HashSet::new();
     for seat in &definition.seats {
         if !seat_ids.insert(seat.id) || !valid_team_text(&seat.name) || !valid_team_text(&seat.role)
         {
-            return Err(StoreError::InvalidProjectInput(
-                crate::ProjectInputKind::Definition,
-            ));
+            return Err(INVALID_DEFINITION);
         }
         super::project_work::roster::validate_seat_identity(&seat.icon, &seat.role_prompt)?;
         if let Some(route) = &seat.model {
@@ -147,9 +147,7 @@ fn validate_definition(
             || !pod_names.insert(pod.name.as_str())
             || !valid_team_text(&pod.name)
         {
-            return Err(StoreError::InvalidProjectInput(
-                crate::ProjectInputKind::Definition,
-            ));
+            return Err(INVALID_DEFINITION);
         }
     }
     if definition
@@ -160,23 +158,17 @@ fn validate_definition(
             .project_lead_seat_id
             .is_some_and(|lead| !seat_ids.contains(&lead))
     {
-        return Err(StoreError::InvalidProjectInput(
-            crate::ProjectInputKind::Definition,
-        ));
+        return Err(INVALID_DEFINITION);
     }
     let mut mission_ids = HashSet::new();
     let mut slice_ids = HashSet::new();
     for mission in &definition.missions {
         if !mission_ids.insert(mission.id) || !valid_team_text(&mission.name) {
-            return Err(StoreError::InvalidProjectInput(
-                crate::ProjectInputKind::Definition,
-            ));
+            return Err(INVALID_DEFINITION);
         }
         for slice in &mission.slices {
             if !slice_ids.insert(slice.id) || !valid_team_text(&slice.name) {
-                return Err(StoreError::InvalidProjectInput(
-                    crate::ProjectInputKind::Definition,
-                ));
+                return Err(INVALID_DEFINITION);
             }
         }
     }
