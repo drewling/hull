@@ -17,13 +17,9 @@ impl RuntimeHostData {
     ) -> PortableProjectFolderOutcome {
         // The person asked for this folder, so a full read queue is waited out rather than shown as
         // "Could not open"; only a stopped host is refused.
-        let Some(guard) = self.tracker.begin_when_available().await else {
-            return PortableProjectFolderOutcome::Unavailable;
-        };
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .wait_and_drain(&self.executor, async move {
                 match runtime.import_project_folder(root).await {
                     Ok(Some(import)) => PortableProjectFolderOutcome::Imported(import),
                     Ok(None) => PortableProjectFolderOutcome::NotDefined,

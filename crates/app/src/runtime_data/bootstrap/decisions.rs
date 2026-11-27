@@ -1,7 +1,7 @@
 //! Decisions use the same bounded Tokio driver as project reads.
 #[cfg(test)]
 use super::RuntimeProjectData;
-use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
+use super::{ProjectLoadError, RuntimeHostData};
 use hull_core::{AnswerDecisionInput, CommandId, DecisionHistoryPage, DecisionId, ProjectId};
 use hull_runtime::{AnswerRejection, DecisionInboxFilter, DecisionInboxPage};
 use hull_runtime::{DecisionReadContext, RuntimeError};
@@ -162,27 +162,13 @@ impl RuntimeHostData {
         &self,
         input: AnswerDecisionInput,
     ) -> Result<(), AnswerSubmissionError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(g) => g,
-            ReadAdmission::Busy => {
-                return Err(AnswerSubmissionError::RetrySameCommand(
-                    ProjectLoadError::Busy,
-                ));
-            }
-            ReadAdmission::Closed => {
-                return Err(AnswerSubmissionError::RetrySameCommand(
-                    ProjectLoadError::ExecutorStopped,
-                ));
-            }
-        };
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .try_read(&self.executor, async move {
                 runtime.answer_decision(input).await
             })
             .await
-            .map_err(|error| AnswerSubmissionError::RetrySameCommand(super::map_join_error(error)))?
+            .map_err(|error| AnswerSubmissionError::RetrySameCommand(error.into()))?
             .map_err(AnswerSubmissionError::from)
     }
 }
