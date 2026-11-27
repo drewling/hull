@@ -231,12 +231,6 @@ impl SeatView {
             .then_some(self.context_usage),
             effort: self.route_effort(cx),
             effort_saving: self.effort_task.is_some(),
-            project_scope: (self.target.project.is_none()
-                && self.target.seat == self.data.hull_seat_id())
-            .then(|| crate::composer_pill::ProjectScopeChooser {
-                projects: self.host_project_choices.clone(),
-                selected: self.host_mcp_project,
-            }),
             ..ComposerStatus::default()
         };
         self.composer
@@ -284,21 +278,6 @@ impl SeatView {
             ComposerEvent::EffortChanged(route, effort) => {
                 self.save_effort(route.clone(), *effort, window, cx);
             }
-            ComposerEvent::ProjectScopeChanged(project) => {
-                if self.target.project.is_none()
-                    && self.target.seat == self.data.hull_seat_id()
-                    && !self.composer_sending
-                    && project.is_none_or(|id| {
-                        self.host_project_choices
-                            .iter()
-                            .any(|(candidate, _)| *candidate == id)
-                    })
-                {
-                    self.host_mcp_project = *project;
-                    self.composer_error = None;
-                    cx.notify();
-                }
-            }
             ComposerEvent::Stop => {
                 if let Some(run) = self.active_run() {
                     self.stop_run(self.target, run, cx);
@@ -316,7 +295,6 @@ impl SeatView {
             && self.attachment_task.is_none()
             && !self.composer_sending
             && !self.dictation_active(cx)
-            && self.host_mcp_project.is_none()
             && self.editor.read(cx).value().is_empty()
     }
 

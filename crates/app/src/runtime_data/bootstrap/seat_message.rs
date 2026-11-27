@@ -1,10 +1,8 @@
 use super::{
     RunProvisionalReceiver, RuntimeProjectData, SeatMessageResult, StartedRun, message_blocks,
 };
-use hull_core::{Message, MessageId, ProjectId, Role, RunId, ViewError};
-use hull_runtime::{
-    DeliverSeatMessageInput, RuntimeError, RuntimeStoreErrorKind, SeatMessageExecution,
-};
+use hull_core::{Message, MessageId, Role, RunId, ViewError};
+use hull_runtime::{DeliverSeatMessageInput, SeatMessageExecution};
 use tokio::sync::oneshot;
 
 type StartedSeatMessage =
@@ -81,7 +79,7 @@ impl RuntimeProjectData {
                 max_output_tokens: None,
             },
         };
-        self.host_data().dispatch_seat_message(input, None).await
+        self.host_data().dispatch_seat_message(input).await
     }
 }
 
@@ -125,10 +123,9 @@ impl super::RuntimeHostData {
         text: String,
         run: RunId,
         attachment: Option<hull_core::ContentBlock>,
-        host_mcp_project: Option<ProjectId>,
     ) -> Result<SeatMessageResult, String> {
-        match (target.project, project_seat, host_mcp_project) {
-            (Some(project), Some((data, seat)), None)
+        match (target.project, project_seat) {
+            (Some(project), Some((data, seat)))
                 if target.seat != self.hull_seat_id()
                     && data.project() == project
                     && seat.project == project
@@ -136,7 +133,7 @@ impl super::RuntimeHostData {
             {
                 data.send_seat_message(seat, text, run, attachment).await
             }
-            (None, None, host_mcp_project) if target.seat == self.hull_seat_id() => {
+            (None, None) if target.seat == self.hull_seat_id() => {
                 let text = text.trim().to_owned();
                 if text.is_empty() && attachment.is_none() {
                     return Err("Write a message for Hull.".to_owned());
@@ -152,19 +149,16 @@ impl super::RuntimeHostData {
                 if let Some(attachment) = attachment {
                     blocks.push(attachment);
                 }
-                self.dispatch_seat_message(
-                    DeliverSeatMessageInput {
-                        seat: target.seat,
-                        message: Message::new(MessageId::new(), Role::User, blocks),
-                        execution: SeatMessageExecution {
-                            run,
-                            work: None,
-                            route: route.route,
-                            max_output_tokens: None,
-                        },
+                self.dispatch_seat_message(DeliverSeatMessageInput {
+                    seat: target.seat,
+                    message: Message::new(MessageId::new(), Role::User, blocks),
+                    execution: SeatMessageExecution {
+                        run,
+                        work: None,
+                        route: route.route,
+                        max_output_tokens: None,
                     },
-                    host_mcp_project,
-                )
+                })
                 .await
             }
             _ => Err("This chat no longer matches the selected seat.".to_owned()),
@@ -189,7 +183,6 @@ impl super::RuntimeHostData {
     fn spawn_seat_message_delivery(
         &self,
         input: DeliverSeatMessageInput,
-        host_mcp_project: Option<ProjectId>,
         cancellation: tokio_util::sync::CancellationToken,
         guard: impl Send + 'static,
         channels: (
@@ -202,18 +195,9 @@ impl super::RuntimeHostData {
         self.executor.spawn(async move {
             let _guard = guard;
             let delivery = async {
-                let handle = match host_mcp_project {
-                    Some(project) => {
-                        runtime
-                            .send_hull_message_with_project_mcp(input, project, cancellation)
-                            .await
-                    }
-                    None => {
-                        runtime
-                            .send_to_seat_with_cancellation(input, cancellation)
-                            .await
-                    }
-                };
+                let handle = runtime
+                    .send_to_seat_with_cancellation(input, cancellation)
+                    .await;
                 let (started_receipt, run_completion, provisional) = match handle {
                     Ok(handle) => (
                         handle.admitted,
@@ -250,31 +234,12 @@ impl super::RuntimeHostData {
     async fn dispatch_seat_message(
         &self,
         input: DeliverSeatMessageInput,
-        host_mcp_project: Option<ProjectId>,
     ) -> Result<SeatMessageResult, String> {
         let cancellation = tokio_util::sync::CancellationToken::new();
         let guard = self
             .tracker
             .begin_cancellable_operation(cancellation.clone())
             .ok_or_else(|| "Hull is shutting down. Reopen Hull to send a message.".to_owned())?;
-        if let Some(project) = host_mcp_project {
-            let runtime = self.runtime.clone();
-            let contexts = self.project_contexts.clone();
-            let opening = self.tracker.begin_operation().ok_or_else(|| {
-                "Hull is shutting down. Reopen Hull to send a message.".to_owned()
-            })?;
-            self.executor
-                .spawn(async move {
-                    let _opening = opening;
-                    match runtime.project_is_archived(project).await {
-                        Ok(false) => contexts.ensure(project).await,
-                        Ok(true) => Err("The selected project is no longer available. Choose another project or select No project.".to_owned()),
-                        Err(error) => Err(seat_message_admission_error(true, Some(error))),
-                    }
-                })
-                .await
-                .map_err(|_| "Hull stopped before opening the selected project.".to_owned())??;
-        }
         let project = input.execution.work.map(|(scope, _)| scope.project());
         let task = input.execution.work.map(|(_, task)| task);
         let owner = input.seat;
@@ -286,39 +251,15 @@ impl super::RuntimeHostData {
             .ok();
         let (started_tx, started) = oneshot::channel::<StartedSeatMessage>();
         let (completion_tx, completion) = oneshot::channel();
-        self.spawn_seat_message_delivery(
-            input,
-            host_mcp_project,
-            cancellation,
-            guard,
-            (started_tx, completion_tx),
-        );
+        self.spawn_seat_message_delivery(input, cancellation, guard, (started_tx, completion_tx));
         receive_seat_message(
             (project, task, owner, run),
             started,
             completion,
             tool_activity,
-            host_mcp_project.is_some(),
         )
         .await
     }
-}
-
-fn seat_message_admission_error(has_project_scope: bool, error: Option<RuntimeError>) -> String {
-    if has_project_scope && let Some(error) = error {
-        if matches!(
-            error,
-            RuntimeError::ProjectRootChanged | RuntimeError::InvalidProjectRoot
-        ) {
-            return "The selected project folder changed or is unavailable. Reopen the project before sending.".to_owned();
-        }
-        if error.is_project_archived()
-            || error.store_error_kind() == Some(RuntimeStoreErrorKind::ProjectNotFound)
-        {
-            return "The selected project is no longer available. Choose another project or select No project.".to_owned();
-        }
-    }
-    "Couldn't confirm the message. Check the transcript before sending again.".to_owned()
 }
 
 async fn receive_seat_message(
@@ -331,8 +272,9 @@ async fn receive_seat_message(
     mut started: oneshot::Receiver<StartedSeatMessage>,
     mut completion: oneshot::Receiver<SeatMessageCompletion>,
     tool_activity: Option<hull_runtime::ToolActivitySubscription>,
-    has_project_scope: bool,
 ) -> Result<SeatMessageResult, String> {
+    const UNCONFIRMED: &str =
+        "Couldn't confirm the message. Check the transcript before sending again.";
     let (project, task, owner, run) = expected;
     tokio::select! {
         receipt = &mut started => match receipt {
@@ -342,15 +284,14 @@ async fn receive_seat_message(
                 }))
             }
             Ok(Ok(_)) => Err("Hull stopped before the run could be observed.".to_owned()),
-            Ok(Err(error)) => Err(seat_message_admission_error(has_project_scope, Some(error))),
+            Ok(Err(_)) => Err(UNCONFIRMED.to_owned()),
             Err(_) => Err("Hull stopped before the run could be observed.".to_owned()),
         },
         result = &mut completion => {
             let result = result.map_err(|_| "Hull stopped before the message could be confirmed.".to_owned())?;
             let (event, provisional) = match started.try_recv() {
                 Ok(Ok((event, provisional))) if event.project == project && event.task == task && event.owner == owner && event.run == run => (event, provisional),
-                Ok(Err(error)) => return Err(seat_message_admission_error(has_project_scope, Some(error))),
-                _ => return Err(seat_message_admission_error(has_project_scope, None)),
+                _ => return Err(UNCONFIRMED.to_owned()),
             };
             let (sender, completion) = oneshot::channel();
             drop(sender.send(result));
