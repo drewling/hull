@@ -483,7 +483,9 @@ fn failed_seat_mount_does_not_relabel_the_previous_view(test_cx: &mut gpui::Test
             assert_eq!(previous.read(cx).target(), original_target);
             assert!(shell.active_seat_view(cx).is_none());
         });
+        window.draw(cx).clear(cx);
     });
+    assert!(window.debug_bounds("seat-unavailable").is_some());
 }
 
 #[gpui::test]
