@@ -391,7 +391,6 @@ impl AppShell {
             return;
         };
         let selection = self.selection_epochs.select(data.project());
-        drop(self.capacity_wait_task.take());
         if self.load_in_flight {
             self.load_pending = true;
             return;
@@ -431,57 +430,52 @@ impl AppShell {
     ) {
         self.load_in_flight = false;
         if self.selection_epochs.is_current(outcome.selection) {
-            if matches!(outcome.result, Err(ProjectLoadError::Busy)) {
-                self.wait_for_read_capacity(outcome.selection, cx);
-            } else {
-                let previously_selected = self
-                    .selected_index
-                    .and_then(|index| self.snapshot.seats.get(index))
-                    .map(|seat| seat.seat);
-                self.snapshot =
-                    if let Ok(snapshot) = outcome.result {
-                        SeatRoster::from_runtime(
-                            self.runtime_data.as_ref().map_or_else(
-                                || "Hull".to_owned(),
-                                |data| data.project_name().to_owned(),
-                            ),
-                            snapshot,
-                        )
-                    } else {
-                        SeatRoster::load_error(self.runtime_data.as_ref().map_or_else(
-                            || "Hull".to_owned(),
-                            |data| data.project_name().to_owned(),
-                        ))
-                    };
-                self.selected_index = selected_seat_position(
-                    &self.snapshot.seats,
-                    &mut self.started_seat_to_select,
-                    previously_selected,
-                );
-                if let Some((project, seat)) = self.pending_inbox_seat.take()
-                    && self
-                        .runtime_data
+            let previously_selected = self
+                .selected_index
+                .and_then(|index| self.snapshot.seats.get(index))
+                .map(|seat| seat.seat);
+            self.snapshot = if let Ok(snapshot) = outcome.result {
+                SeatRoster::from_runtime(
+                    self.runtime_data
                         .as_ref()
-                        .is_some_and(|data| data.project() == project)
-                    && self.destination == AppDestination::ProjectHome
+                        .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned()),
+                    snapshot,
+                )
+            } else {
+                SeatRoster::load_error(
+                    self.runtime_data
+                        .as_ref()
+                        .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned()),
+                )
+            };
+            self.selected_index = selected_seat_position(
+                &self.snapshot.seats,
+                &mut self.started_seat_to_select,
+                previously_selected,
+            );
+            if let Some((project, seat)) = self.pending_inbox_seat.take()
+                && self
+                    .runtime_data
+                    .as_ref()
+                    .is_some_and(|data| data.project() == project)
+                && self.destination == AppDestination::ProjectHome
+            {
+                if let Some(index) = self
+                    .snapshot
+                    .seats
+                    .iter()
+                    .position(|item| item.project == project && item.seat == seat)
                 {
-                    if let Some(index) = self
-                        .snapshot
-                        .seats
-                        .iter()
-                        .position(|item| item.project == project && item.seat == seat)
-                    {
-                        self.selected_index = Some(index);
-                        self.set_destination(AppDestination::Seats, cx);
-                    } else {
-                        self.show_lead_notice("The requesting seat is unavailable.", cx);
-                    }
+                    self.selected_index = Some(index);
+                    self.set_destination(AppDestination::Seats, cx);
+                } else {
+                    self.show_lead_notice("The requesting seat is unavailable.", cx);
                 }
-                self.rail_index = self
-                    .selected_index
-                    .unwrap_or(0)
-                    .min(self.snapshot.seats.len().saturating_sub(1));
             }
+            self.rail_index = self
+                .selected_index
+                .unwrap_or(0)
+                .min(self.snapshot.seats.len().saturating_sub(1));
         }
         drop(self.project_load_task.take());
         cx.notify();
@@ -489,35 +483,5 @@ impl AppShell {
             self.load_pending = false;
             self.request_project_load(cx);
         }
-    }
-
-    pub(super) fn wait_for_read_capacity(
-        &mut self,
-        selection: ProjectSelection,
-        cx: &mut Context<Self>,
-    ) {
-        if self.capacity_wait_task.is_some() {
-            return;
-        }
-        let Some(data) = self.runtime_data.clone() else {
-            return;
-        };
-        self.capacity_wait_task = Some(cx.spawn(async move |this, cx| {
-            let available = data.wait_for_read_capacity().await;
-            // The view or window may already be closed.
-            this.update(cx, |shell, cx| {
-                drop(shell.capacity_wait_task.take());
-                if !shell.selection_epochs.is_current(selection) {
-                    return;
-                }
-                if available {
-                    shell.start_project_load(selection, cx);
-                } else {
-                    shell.snapshot = SeatRoster::load_error("Hull".to_owned());
-                    cx.notify();
-                }
-            })
-            .ok();
-        }));
     }
 }

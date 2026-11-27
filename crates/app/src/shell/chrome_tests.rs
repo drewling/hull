@@ -293,7 +293,7 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
     });
     window
         .condition(&shell, |shell, _| {
-            !shell.load_in_flight && !shell.load_pending && shell.capacity_wait_task.is_none()
+            !shell.load_in_flight && !shell.load_pending
         })
         .await;
     let designation = executor
