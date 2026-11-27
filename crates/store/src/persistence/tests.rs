@@ -93,7 +93,9 @@ fn bootstrap_rejects_missing_hull_lead_without_replacing_data() {
     drop(connection);
     assert!(matches!(
         Store::open(&path),
-        Err(StoreError::MalformedRecord)
+        Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord
+        ))
     ));
     let connection = Connection::open(&path).unwrap();
     let count: i64 = connection
@@ -264,7 +266,10 @@ fn orphaned_sidecars_block_fresh_store_until_recovered() {
     let wal = directory.path().join("hull.sqlite3-wal");
     std::fs::write(&wal, b"preserved wal").unwrap();
 
-    assert!(matches!(Store::open(&path), Err(StoreError::Io(_))));
+    assert!(matches!(
+        Store::open(&path),
+        Err(StoreError::Persistence(crate::PersistenceError::Io(_)))
+    ));
     assert!(!path.exists());
     assert_eq!(std::fs::read(&wal).unwrap(), b"preserved wal");
     std::fs::remove_file(wal).unwrap();
@@ -278,7 +283,10 @@ fn orphaned_backup_blocks_a_fresh_store_when_no_sidecars_remain() {
     let backup = directory.path().join("hull.sqlite3.v76.bak");
     std::fs::write(&backup, b"preserved database").unwrap();
 
-    assert!(matches!(Store::open(&path), Err(StoreError::Io(_))));
+    assert!(matches!(
+        Store::open(&path),
+        Err(StoreError::Persistence(crate::PersistenceError::Io(_)))
+    ));
     assert!(!path.exists());
     assert_eq!(std::fs::read(backup).unwrap(), b"preserved database");
 }

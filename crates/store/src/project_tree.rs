@@ -32,9 +32,9 @@ impl Store {
                     counts.mission_direct.get(&mission.id).copied().unwrap_or(0);
                 for slice in &mut mission.slices {
                     slice.needs_you_count = counts.slice.get(&slice.id).copied().unwrap_or(0);
-                    mission_count = mission_count
-                        .checked_add(slice.needs_you_count)
-                        .ok_or(StoreError::MalformedRecord)?;
+                    mission_count = mission_count.checked_add(slice.needs_you_count).ok_or(
+                        StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    )?;
                 }
                 mission.needs_you_count = mission_count;
             }
@@ -91,7 +91,9 @@ fn load_missions(
         let (slice, mission, name) = row?;
         let mission_id: MissionId = crate::parse_id(&mission)?;
         let Some(index) = by_id.get(&mission_id).copied() else {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         missions[index].slices.push(ProjectSlice {
             id: crate::parse_id(&slice)?,
@@ -123,16 +125,16 @@ fn load_needs_you_counts(
     while let Some(row) = rows.next()? {
         let mission = crate::parse_id(&row.get::<_, String>(0)?)?;
         let slice: Option<String> = row.get(1)?;
-        let count =
-            u64::try_from(row.get::<_, i64>(2)?).map_err(|_| StoreError::MalformedRecord)?;
+        let count = u64::try_from(row.get::<_, i64>(2)?)
+            .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
         let value = if let Some(slice) = slice {
             counts.slice.entry(crate::parse_id(&slice)?).or_default()
         } else {
             counts.mission_direct.entry(mission).or_default()
         };
-        *value = value
-            .checked_add(count)
-            .ok_or(StoreError::MalformedRecord)?;
+        *value = value.checked_add(count).ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
     }
     Ok(counts)
 }

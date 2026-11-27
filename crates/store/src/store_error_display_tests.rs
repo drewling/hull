@@ -11,15 +11,19 @@ fn invalid_cursor_display_is_neutral_across_read_operations() {
 
 #[test]
 fn storage_errors_hide_sql_json_and_filesystem_details_but_keep_sources() {
-    let sqlite = StoreError::Sqlite(rusqlite::Error::SqliteFailure(
-        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
-        Some("SELECT private_value FROM private_table".to_owned()),
+    let sqlite = StoreError::Persistence(crate::PersistenceError::Sqlite(
+        rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+            Some("SELECT private_value FROM private_table".to_owned()),
+        ),
     ));
     let json_input = "{\"private_value\": }";
-    let serialization = StoreError::Serialization(
+    let serialization = StoreError::Persistence(crate::PersistenceError::Serialization(
         serde_json::from_str::<serde_json::Value>(json_input).expect_err("fixture is invalid JSON"),
-    );
-    let filesystem = StoreError::Io(std::io::Error::other("/private/user/path"));
+    ));
+    let filesystem = StoreError::Persistence(crate::PersistenceError::Io(std::io::Error::other(
+        "/private/user/path",
+    )));
 
     for (error, private_detail) in [
         (&sqlite, "private_table"),

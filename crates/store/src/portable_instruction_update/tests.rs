@@ -373,7 +373,10 @@ fn failed_source_metadata_update_restores_installed_instructions() {
         .store
         .replace_lead_seat_instruction(request(&fixture, fixture.owner));
 
-    assert!(matches!(result, Err(StoreError::Sqlite(_))));
+    assert!(matches!(
+        result,
+        Err(StoreError::Persistence(crate::PersistenceError::Sqlite(_)))
+    ));
     assert_eq!(std::fs::read(&fixture.file_path).unwrap(), BEFORE);
     assert_source_unchanged(&fixture);
 }
@@ -415,7 +418,10 @@ fn failed_metadata_commit_does_not_overwrite_a_newer_external_edit() {
         .expect("remove commit hook");
 
     assert!(wrote_external.load(Ordering::SeqCst));
-    assert!(matches!(result, Err(StoreError::Io(_))));
+    assert!(matches!(
+        result,
+        Err(StoreError::Persistence(crate::PersistenceError::Io(_)))
+    ));
     assert_eq!(std::fs::read(&fixture.file_path).unwrap(), external);
     assert_source_unchanged(&fixture);
 }
@@ -465,7 +471,10 @@ fn compensation_restores_the_opened_parent_after_a_root_symlink_swap() {
         .expect("remove root-swap commit hook");
 
     assert!(root_swapped.load(Ordering::SeqCst));
-    assert!(matches!(result, Err(StoreError::Sqlite(_))));
+    assert!(matches!(
+        result,
+        Err(StoreError::Persistence(crate::PersistenceError::Sqlite(_)))
+    ));
     assert_eq!(std::fs::read(moved_root.join("lead.md")).unwrap(), BEFORE);
     assert_eq!(
         std::fs::read(outside_root.join("lead.md")).unwrap(),

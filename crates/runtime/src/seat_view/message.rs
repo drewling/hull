@@ -281,16 +281,12 @@ impl Runtime {
         let input_ref = input.as_ref().ok_or(RuntimeError::StoreWorkerFailed)?;
         let run = input_ref.execution.run;
         let key = (input_ref.project(), input_ref.seat);
-        let active = self
-            .inner
-            .active
-            .lock()
-            .map_err(|_| hull_store::StoreError::Poisoned)?;
-        let mut queues = self
-            .inner
-            .queued_seat_messages
-            .lock()
-            .map_err(|_| hull_store::StoreError::Poisoned)?;
+        let active = self.inner.active.lock().map_err(|_| {
+            hull_store::StoreError::Persistence(hull_store::PersistenceError::Poisoned)
+        })?;
+        let mut queues = self.inner.queued_seat_messages.lock().map_err(|_| {
+            hull_store::StoreError::Persistence(hull_store::PersistenceError::Poisoned)
+        })?;
         let seat_is_active = active
             .values()
             .any(|active| active.project == key.0 && active.owner == key.1);

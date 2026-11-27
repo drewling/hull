@@ -97,9 +97,15 @@ impl RuntimeStoreFailure {
                 RuntimeStoreErrorKind::DecisionNotFound
             }
             StoreError::CommandPayloadConflict => RuntimeStoreErrorKind::CommandPayloadConflict,
-            StoreError::Sqlite(_) => RuntimeStoreErrorKind::Database,
-            StoreError::Io(_) => RuntimeStoreErrorKind::Filesystem,
-            StoreError::Serialization(_) => RuntimeStoreErrorKind::Serialization,
+            StoreError::Persistence(hull_store::PersistenceError::Sqlite(_)) => {
+                RuntimeStoreErrorKind::Database
+            }
+            StoreError::Persistence(hull_store::PersistenceError::Io(_)) => {
+                RuntimeStoreErrorKind::Filesystem
+            }
+            StoreError::Persistence(hull_store::PersistenceError::Serialization(_)) => {
+                RuntimeStoreErrorKind::Serialization
+            }
             _ => RuntimeStoreErrorKind::Other,
         }
     }
@@ -253,9 +259,15 @@ impl RuntimeError {
             cause = context;
         }
         let diagnostic_kind = match cause {
-            StoreError::Sqlite(_) => Some(RuntimeStoreErrorKind::Database),
-            StoreError::Io(_) => Some(RuntimeStoreErrorKind::Filesystem),
-            StoreError::Serialization(_) => Some(RuntimeStoreErrorKind::Serialization),
+            StoreError::Persistence(hull_store::PersistenceError::Sqlite(_)) => {
+                Some(RuntimeStoreErrorKind::Database)
+            }
+            StoreError::Persistence(hull_store::PersistenceError::Io(_)) => {
+                Some(RuntimeStoreErrorKind::Filesystem)
+            }
+            StoreError::Persistence(hull_store::PersistenceError::Serialization(_)) => {
+                Some(RuntimeStoreErrorKind::Serialization)
+            }
             _ => None,
         };
         if let Some(kind) = diagnostic_kind {

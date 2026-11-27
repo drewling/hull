@@ -65,17 +65,22 @@ impl Store {
             let seats = rows
                 .into_iter()
                 .map(|(seat, has_run, run, task, has_task)| {
-                    let seat =
-                        parse_id::<SeatId>(seat.as_deref().ok_or(StoreError::MalformedRecord)?)?;
+                    let seat = parse_id::<SeatId>(seat.as_deref().ok_or(
+                        StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    )?)?;
                     let running = if has_run {
                         if !has_task {
-                            return Err(StoreError::MalformedRecord);
+                            return Err(StoreError::Persistence(
+                                crate::PersistenceError::MalformedRecord,
+                            ));
                         }
                         Some((
-                            parse_id::<RunId>(run.as_deref().ok_or(StoreError::MalformedRecord)?)?,
-                            parse_id::<TaskId>(
-                                task.as_deref().ok_or(StoreError::MalformedRecord)?,
-                            )?,
+                            parse_id::<RunId>(run.as_deref().ok_or(StoreError::Persistence(
+                                crate::PersistenceError::MalformedRecord,
+                            ))?)?,
+                            parse_id::<TaskId>(task.as_deref().ok_or(StoreError::Persistence(
+                                crate::PersistenceError::MalformedRecord,
+                            ))?)?,
                         ))
                     } else {
                         None

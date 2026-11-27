@@ -98,7 +98,7 @@ fn load_working_directory(
     let path = path
         .map(ProjectRelativePath::new)
         .transpose()
-        .map_err(|_| StoreError::MalformedRecord)?;
+        .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
     Ok(SeatWorkingDirectory {
         project,
         seat,

@@ -375,8 +375,12 @@ fn decode_chat_history_transcripts(
         .map(|(sequence, message)| {
             Ok(TranscriptRecord {
                 run,
-                sequence: u64::try_from(sequence)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                sequence: u64::try_from(sequence).map_err(|source| {
+                    StoreError::caused(
+                        StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                        source,
+                    )
+                })?,
                 message: serde_json::from_str(&message)?,
                 committed_at: None,
             })

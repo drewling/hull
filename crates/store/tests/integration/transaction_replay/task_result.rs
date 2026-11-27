@@ -91,7 +91,9 @@ impl Fixture {
                     self.target_task,
                     request,
                 )?
-                .ok_or(StoreError::MalformedRecord)?;
+                .ok_or(StoreError::Persistence(
+                    hull_store::PersistenceError::MalformedRecord,
+                ))?;
             match page {
                 hull_store::TaskResultPage::Scanning { cursor, .. } => {
                     if previous_scan.as_ref() == Some(&cursor) {
@@ -732,7 +734,7 @@ fn task_result_does_not_publish_text_until_oversized_json_is_fully_validated() {
             fixture.target_task,
             request,
         ) {
-            Err(StoreError::MalformedRecord) => break,
+            Err(StoreError::Persistence(hull_store::PersistenceError::MalformedRecord)) => break,
             Err(error) => panic!("unexpected task-result error: {error:?}"),
             Ok(Some(hull_store::TaskResultPage::Scanning { cursor, .. })) => {
                 scan_pages += 1;

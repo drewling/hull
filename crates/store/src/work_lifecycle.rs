@@ -231,21 +231,21 @@ impl Store {
                 )
                 .optional()?;
             let current_revision = current
-                .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)))
+                .map(|revision| u64::try_from(revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source)))
                 .transpose()?
                 .unwrap_or(0);
             // A user can edit the input while another user action is still saving it.
             if current_revision != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
-            let revision = current_revision.checked_add(1).ok_or(StoreError::MalformedRecord)?;
+            let revision = current_revision.checked_add(1).ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
             let artifact_json = serde_json::to_string(artifact)?;
             transaction.execute(
                 "UPDATE tasks SET execution_input_revision=?3,execution_input_json=?4 WHERE id=?1 AND project_id=?2",
                 params![
                     task.to_string(),
                     project.to_string(),
-                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
                     artifact_json,
                 ],
             )?;

@@ -49,7 +49,9 @@ impl TaskMessageValidation {
                 if reader.peek_byte()?.is_none() {
                     return Ok(self.metadata.map(TaskMessageValidationResult::Complete));
                 }
-                return Err(StoreError::MalformedRecord);
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
             }
             if self.frames.is_empty() {
                 self.expect_byte(reader, &mut remaining, b'{')?;
@@ -63,7 +65,11 @@ impl TaskMessageValidation {
                 Some(Frame::Array(frame)) => {
                     self.advance_array(reader, &mut remaining, frame.state)?
                 }
-                None => return Err(StoreError::MalformedRecord),
+                None => {
+                    return Err(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ));
+                }
             }
         }
         self.offset = reader.position();
@@ -87,7 +93,11 @@ impl TaskMessageValidation {
                         self.close_object(reader.position())?;
                     }
                     Some(b'"') => self.start_string(reader, remaining, StringTarget::Key)?,
-                    _ => return Err(StoreError::MalformedRecord),
+                    _ => {
+                        return Err(StoreError::Persistence(
+                            crate::PersistenceError::MalformedRecord,
+                        ));
+                    }
                 }
             }
             ObjectState::Colon => {
@@ -116,7 +126,11 @@ impl TaskMessageValidation {
                         self.take_expected(reader, remaining, b'}')?;
                         self.close_object(reader.position())?;
                     }
-                    _ => return Err(StoreError::MalformedRecord),
+                    _ => {
+                        return Err(StoreError::Persistence(
+                            crate::PersistenceError::MalformedRecord,
+                        ));
+                    }
                 }
             }
         }
@@ -154,7 +168,11 @@ impl TaskMessageValidation {
                         self.take_expected(reader, remaining, b']')?;
                         self.close_array()?;
                     }
-                    _ => return Err(StoreError::MalformedRecord),
+                    _ => {
+                        return Err(StoreError::Persistence(
+                            crate::PersistenceError::MalformedRecord,
+                        ));
+                    }
                 }
             }
         }
@@ -168,7 +186,9 @@ impl TaskMessageValidation {
     ) -> Result<(), StoreError> {
         let context = self.value_context()?;
         let Some(first) = reader.peek_byte()? else {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         match context {
             ValueContext::MessageId if first == b'"' => {
@@ -203,7 +223,9 @@ impl TaskMessageValidation {
                 }
             }
             ValueContext::Generic => self.start_generic_value(reader, remaining, first),
-            _ => Err(StoreError::MalformedRecord),
+            _ => Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            )),
         }
     }
 
@@ -227,7 +249,9 @@ impl TaskMessageValidation {
             b'f' => self.start_literal(reader, remaining, LiteralKind::False),
             b'n' => self.start_literal(reader, remaining, LiteralKind::Null),
             b'-' | b'0'..=b'9' => self.start_number(reader, remaining, first),
-            _ => Err(StoreError::MalformedRecord),
+            _ => Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            )),
         }
     }
 
@@ -259,16 +283,22 @@ impl TaskMessageValidation {
                 context: ArrayContext::Generic,
                 ..
             })) => Ok(ValueContext::Generic),
-            None => Err(StoreError::MalformedRecord),
+            None => Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            )),
         }
     }
 
     fn complete_key(&mut self, key: Option<String>) -> Result<(), StoreError> {
         let Some(Frame::Object(frame)) = self.frames.last_mut() else {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         if !matches!(frame.state, ObjectState::KeyOrEnd | ObjectState::Key) {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         }
         match frame.context {
             ObjectContext::Message => match key.as_deref() {
@@ -302,7 +332,11 @@ impl TaskMessageValidation {
             {
                 frame.state = ArrayState::Separator;
             }
-            _ => return Err(StoreError::MalformedRecord),
+            _ => {
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
+            }
         }
         Ok(())
     }
@@ -312,20 +346,28 @@ impl TaskMessageValidation {
         context: ObjectContext,
     ) -> Result<&mut ObjectFrame, StoreError> {
         let Some(Frame::Object(frame)) = self.frames.last_mut() else {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         if frame.context != context || frame.state != ObjectState::Value {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         }
         Ok(frame)
     }
 
     fn increment_text_count(&mut self) -> Result<(), StoreError> {
         let Some(Frame::Object(frame)) = self.frames.last_mut() else {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         if frame.context != ObjectContext::ContentValue || frame.state != ObjectState::Value {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         }
         frame.text_count = frame
             .text_count
@@ -336,10 +378,14 @@ impl TaskMessageValidation {
 
     fn set_text_string(&mut self, value: bool) -> Result<(), StoreError> {
         let Some(Frame::Object(frame)) = self.frames.last_mut() else {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         if frame.context != ObjectContext::ContentValue || frame.state != ObjectState::Value {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         }
         frame.text_is_string = value;
         Ok(())
@@ -347,15 +393,23 @@ impl TaskMessageValidation {
 
     fn close_object(&mut self, after_object: u64) -> Result<(), StoreError> {
         let Some(Frame::Object(frame)) = self.frames.pop() else {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         if frame.context == ObjectContext::Message {
             if frame.message != Some(self.expected_message) {
-                return Err(StoreError::MalformedRecord);
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
             }
-            let content = frame.content.ok_or(StoreError::MalformedRecord)?;
+            let content = frame.content.ok_or(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))?;
             self.metadata = Some(TaskMessageMetadata {
-                role: frame.role.ok_or(StoreError::MalformedRecord)?,
+                role: frame.role.ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?,
                 text_length: content.text_length,
                 has_non_whitespace: content.has_non_whitespace,
                 first_text: content.first_text,
@@ -363,20 +417,32 @@ impl TaskMessageValidation {
             return Ok(());
         }
         let closed = match frame.context {
-            ObjectContext::Message => return Err(StoreError::MalformedRecord),
+            ObjectContext::Message => {
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
+            }
             ObjectContext::ContentBlock => {
-                let kind = frame.kind.ok_or(StoreError::MalformedRecord)?;
-                let value = frame.value.ok_or(StoreError::MalformedRecord)?;
+                let kind = frame.kind.ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?;
+                let value = frame.value.ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?;
                 if !matches!(
                     kind.as_str(),
                     "text" | "image" | "file" | "tool_call" | "tool_result"
                 ) {
-                    return Err(StoreError::MalformedRecord);
+                    return Err(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ));
                 }
                 if kind == "text"
                     && (value.text_count != 1 || !value.text_is_string || value.text.is_none())
                 {
-                    return Err(StoreError::MalformedRecord);
+                    return Err(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ));
                 }
                 ClosedFrame::ContentBlock { kind, value }
             }
@@ -392,7 +458,9 @@ impl TaskMessageValidation {
 
     fn close_array(&mut self) -> Result<(), StoreError> {
         let Some(Frame::Array(frame)) = self.frames.pop() else {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         if self.searching_content
             && frame.context == ArrayContext::Content
@@ -431,7 +499,9 @@ impl TaskMessageValidation {
                     && matches!(parent.state, ArrayState::ValueOrEnd | ArrayState::Value) =>
             {
                 if kind == "text" {
-                    let text = value.text.ok_or(StoreError::MalformedRecord)?;
+                    let text = value.text.ok_or(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ))?;
                     if searching_content {
                         if text.byte_length > 0 {
                             found_text = Some(TaskTextStreamCursor {
@@ -480,7 +550,9 @@ impl TaskMessageValidation {
                 parent.state = ArrayState::Separator;
                 Ok(())
             }
-            _ => Err(StoreError::MalformedRecord),
+            _ => Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            )),
         };
         if let Some(cursor) = found_text {
             self.found_text = Some(cursor);
@@ -517,7 +589,9 @@ impl TaskMessageValidation {
 
     fn push_frame(&mut self, frame: Frame) -> Result<(), StoreError> {
         if self.frames.len() >= JSON_DEPTH_LIMIT + 4 {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         }
         self.frames.push(frame);
         Ok(())
@@ -525,7 +599,9 @@ impl TaskMessageValidation {
 
     fn set_object_state(&mut self, state: ObjectState) -> Result<(), StoreError> {
         let Some(Frame::Object(frame)) = self.frames.last_mut() else {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         frame.state = state;
         Ok(())
@@ -533,7 +609,9 @@ impl TaskMessageValidation {
 
     fn set_array_state(&mut self, state: ArrayState) -> Result<(), StoreError> {
         let Some(Frame::Array(frame)) = self.frames.last_mut() else {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         frame.state = state;
         Ok(())
@@ -561,7 +639,9 @@ impl TaskMessageValidation {
             *remaining -= 1;
             Ok(())
         } else {
-            Err(StoreError::MalformedRecord)
+            Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))
         }
     }
 
@@ -583,7 +663,9 @@ impl TaskMessageValidation {
 
 fn mark_seen(seen: &mut u8, bit: u8) -> Result<(), StoreError> {
     if *seen & bit != 0 {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     *seen |= bit;
     Ok(())

@@ -23,27 +23,44 @@ pub(super) fn read_fragment(
         row_id,
         true,
     )?;
-    let total = u64::try_from(blob.len()).map_err(|_| StoreError::MalformedRecord)?;
+    let total = u64::try_from(blob.len())
+        .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
     if position.total_bytes != total || position.offset >= total {
         return Err(StoreError::InvalidCursor);
     }
     blob.seek(SeekFrom::Start(position.offset))
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        .map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?;
     let remaining =
         usize::try_from(total - position.offset).map_err(|_| StoreError::LimitExceeded)?;
     let mut bytes = vec![0; remaining.min(capacity)];
-    blob.read_exact(&mut bytes)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    blob.read_exact(&mut bytes).map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
     let length = match std::str::from_utf8(&bytes) {
         Ok(_) => bytes.len(),
         Err(error) if error.error_len().is_none() => error.valid_up_to(),
-        Err(_) => return Err(StoreError::MalformedRecord),
+        Err(_) => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     if length == 0 {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     bytes.truncate(length);
-    let json = String::from_utf8(bytes).map_err(|_| StoreError::MalformedRecord)?;
+    let json = String::from_utf8(bytes)
+        .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
     let end = position
         .offset
         .checked_add(u64::try_from(length).map_err(|_| StoreError::LimitExceeded)?)
