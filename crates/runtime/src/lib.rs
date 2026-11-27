@@ -63,7 +63,11 @@ mod team_definition_file;
 use message_helpers::{
     close_mcp_sessions, hook_diagnostic_message, latest_user_prompt, tool_outcome_class,
 };
+mod read_admission;
 mod runtime_read;
+pub use read_admission::{
+    MAX_ACTIVE_READS, ReadAdmission, ReadExecutionError, ReadGuard, ReadTracker,
+};
 mod seat_messages;
 pub mod seat_model;
 mod seat_view;

@@ -1,5 +1,5 @@
 //! Local-user access to the current Away triage attempt.
-use super::{ProjectLoadError, ReadAdmission, RuntimeHostData};
+use super::{ProjectLoadError, RuntimeHostData};
 use hull_core::{AwayTriageRetry, DecisionId, MessageId, ProjectId};
 use hull_runtime::DecisionReadContext;
 
@@ -12,15 +12,9 @@ impl RuntimeHostData {
         decision: DecisionId,
         retry: AwayTriageRetry,
     ) -> Result<MessageId, ProjectLoadError> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .try_read(&self.executor, async move {
                 let context = if project.is_none() {
                     DecisionReadContext::for_local_user_including_host(projects)
                 } else {
@@ -31,7 +25,7 @@ impl RuntimeHostData {
                     .await
             })
             .await
-            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)?
             .map_err(ProjectLoadError::from)
     }
 }
