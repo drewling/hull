@@ -204,7 +204,7 @@ impl Composer {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(spacing::ICON_GAP))
+            .gap(px(spacing::XS))
             .flex_1()
             .min_w(px(0.0))
             .child(self.attachment_button(window, cx));
