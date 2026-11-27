@@ -149,7 +149,13 @@ fn persist_decision_create(
     }
     match request.scope {
         DecisionScope::Host => {
-            crate::seat_view::validate_seat_scope(&transaction, None, request.origin.requester)?;
+            if source.is_none() {
+                crate::seat_view::validate_seat_scope(
+                    &transaction,
+                    None,
+                    request.origin.requester,
+                )?;
+            }
             for hop in &request.route {
                 if let Actor::Seat(seat) = hop.holder {
                     super::validate_decision_seat(&transaction, request.scope, seat)?;
@@ -157,12 +163,14 @@ fn persist_decision_create(
             }
         }
         DecisionScope::Project(scope) => {
-            crate::validate_scope_parents(&transaction, &scope)?;
-            crate::validate_seat_membership(
-                &transaction,
-                scope.project(),
-                request.origin.requester,
-            )?;
+            if source.is_none() {
+                crate::validate_scope_parents(&transaction, &scope)?;
+                crate::validate_seat_membership(
+                    &transaction,
+                    scope.project(),
+                    request.origin.requester,
+                )?;
+            }
             for hop in &request.route {
                 if let Actor::Seat(seat) = hop.holder {
                     crate::validate_seat_membership(&transaction, scope.project(), seat)?;
