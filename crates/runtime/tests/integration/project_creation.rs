@@ -1,6 +1,5 @@
 use hull_core::{ProjectCreationOutcome, ProjectId};
 use hull_runtime::{Runtime, ShutdownMode};
-use hull_store::Store;
 use tempfile::TempDir;
 
 #[tokio::test]
@@ -169,13 +168,7 @@ async fn user_confirmed_file_read_resolves_origin_and_reports_real_errors() {
 #[tokio::test]
 async fn ensuring_an_existing_lead_does_not_emit_a_change() {
     let directory = TempDir::new().unwrap();
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite3")).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let project = ProjectId::new();
     runtime
         .create_project(project, "Project".into(), directory.path().to_owned())
@@ -199,16 +192,9 @@ async fn ensuring_an_existing_lead_does_not_emit_a_change() {
 #[tokio::test]
 async fn creating_the_same_canonical_root_twice_keeps_one_project() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
     let root = directory.path().join("workspace");
     std::fs::create_dir(&root).unwrap();
-    let runtime = Runtime::new(
-        Store::open(&database).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let existing_project = ProjectId::new();
 
     let mut changes = runtime.subscribe_changes();
