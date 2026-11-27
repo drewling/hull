@@ -45,10 +45,12 @@ impl Render for RecoverySettingsHarness {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .on_action(cx.listener(|this, _: &crate::keymap::OpenSettings, _, cx| {
-                this.opened = true;
-                cx.notify();
-            }))
+            .on_action(
+                cx.listener(|this, _: &crate::seat_view::OpenProviderSettings, _, cx| {
+                    this.opened = true;
+                    cx.notify();
+                }),
+            )
             .child(self.view.clone())
     }
 }

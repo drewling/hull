@@ -12,7 +12,7 @@ use crate::runtime_data::RuntimeHostData;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {
-    OpenSettings,
+    OpenProviders,
     Refresh,
     Recheck,
 }
@@ -33,8 +33,8 @@ impl super::SeatView {
             return;
         };
         match action {
-            Action::OpenSettings => {
-                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx)
+            Action::OpenProviders => {
+                window.dispatch_action(Box::new(super::OpenProviderSettings), cx)
             }
             Action::Refresh | Action::Recheck => {
                 let restore_focus = self.composer.read(cx).recovery_action_focused(window);
@@ -129,7 +129,7 @@ pub(super) fn from_status(
         ProviderRecoveryStatus::NoRoute => Some(Feedback {
             message: "Connect a provider to start work.".to_owned(),
             action_label: "Connect".to_owned(),
-            actions: vec![Action::OpenSettings],
+            actions: vec![Action::OpenProviders],
             blocks_send: true,
         }),
         ProviderRecoveryStatus::CredentialsMissing {
@@ -163,7 +163,7 @@ pub(super) fn from_status(
                 (
                     (*reason).to_owned(),
                     "Connect".to_owned(),
-                    vec![Action::OpenSettings],
+                    vec![Action::OpenProviders],
                 )
             };
             Some(Feedback {
@@ -187,7 +187,7 @@ fn credentials_missing_feedback(
         return Feedback {
             message: format!("Connect {provider_name} to start work."),
             action_label: "Connect".to_owned(),
-            actions: vec![Action::OpenSettings],
+            actions: vec![Action::OpenProviders],
             blocks_send: true,
         };
     }

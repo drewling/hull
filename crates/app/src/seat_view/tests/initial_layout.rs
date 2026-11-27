@@ -10,10 +10,12 @@ impl Render for DeferredChat {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .on_action(cx.listener(|this, _: &crate::keymap::OpenSettings, _, cx| {
-                this.settings_opened = true;
-                cx.notify();
-            }))
+            .on_action(
+                cx.listener(|this, _: &crate::seat_view::OpenProviderSettings, _, cx| {
+                    this.settings_opened = true;
+                    cx.notify();
+                }),
+            )
             .children(self.view.iter().cloned())
     }
 }
