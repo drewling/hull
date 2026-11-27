@@ -1314,7 +1314,10 @@ async fn hull_lead_history_shows_project_free_transcript(test_cx: &mut gpui::Tes
             .await
             .unwrap();
         handle.completion.await.unwrap().unwrap();
-        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        runtime
+            .shutdown(hull_runtime::ShutdownMode::Drain)
+            .await
+            .unwrap();
         drop(runtime);
         Runtime::open_local(root.path()).await.unwrap()
     });
