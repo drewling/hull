@@ -267,7 +267,7 @@ impl Composer {
         let (config, status) = (&self.config, &self.status);
         let id = format!("{}.send", config.id_prefix);
         let (send_fill, send_text) = if presentation.send_disabled {
-            (theme.disabled_surface, theme.disabled_text)
+            (theme.disabled_surface, theme.text_faint)
         } else if status.stop_active || status.sending {
             (theme.text, theme.on_accent)
         } else {
