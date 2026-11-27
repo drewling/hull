@@ -1366,6 +1366,22 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
         )
     );
     assert!(window.update(|_, cx| view.read(cx).editor_open));
+    window.update(|_, cx| {
+        let mut draft = view.read(cx).conflict_draft_snapshot(cx).unwrap();
+        draft.editing.recurrence = Recurrence::OneOff {
+            at: Timestamp::now(),
+        };
+        draft.frequency = Frequency::Once;
+        let date = super::Date::Single(Some("2099-01-31".parse().unwrap()));
+        draft.date = date;
+        let concurrent = Recurrence::Daily {
+            at_local: jiff::civil::time(9, 0, 0, 0),
+            zone: ValidatedZone::parse("Etc/UTC").unwrap(),
+        };
+        super::reconcile_unmodified_schedule(&mut draft, &concurrent);
+        assert_eq!(draft.frequency, Frequency::Once);
+        assert_eq!(draft.date, date);
+    });
 }
 
 #[test]
