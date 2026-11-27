@@ -57,30 +57,11 @@ impl ReadTracker {
             tokio::pin!(changed);
             changed.as_mut().enable();
 
-            let acquired = {
-                let mut reads = self
-                    .reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !reads.accepting {
-                    return None;
-                }
-                if reads.foreground < MAX_ACTIVE_READS {
-                    reads.active += 1;
-                    reads.foreground += 1;
-                    true
-                } else {
-                    false
-                }
-            };
-            if acquired {
-                return Some(ReadGuard {
-                    tracker: self.clone(),
-                    foreground: true,
-                    cancellation: None,
-                });
+            match self.begin() {
+                ReadAdmission::Acquired(guard) => return Some(guard),
+                ReadAdmission::Closed => return None,
+                ReadAdmission::Busy => changed.await,
             }
-            changed.await;
         }
     }
 
