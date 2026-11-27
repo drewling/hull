@@ -13,9 +13,9 @@ async fn answered_inbox_distinguishes_automatic_and_manual_answers(cx: &mut gpui
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (_root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
-    let mut automatic = test_support::create_routed_question(&data, &store);
-    let manual = test_support::create_routed_question(&data, &store);
+    let (_root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let mut automatic = test_support::ask_routed_question(&data);
+    let manual = test_support::ask_routed_question(&data);
     let automatic_id = automatic.answer.decision;
     let manual_id = manual.answer.decision;
     executor.block_on(async {
@@ -97,8 +97,8 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
     use crate::runtime_data::test_support;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
-    let input = test_support::create_routed_question(&data, &store);
+    let (root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let input = test_support::ask_routed_question(&data);
     let decision = input.answer.decision;
     let expected = input.answer.payload.clone();
     executor.block_on(data.answer_decision(input)).unwrap();
@@ -224,30 +224,25 @@ async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext)
 )]
 async fn replacing_history_read_releases_its_foreground_slot(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::ProjectId;
-    use hull_runtime::{DecisionInboxFilter, Runtime, ShutdownMode, Store};
+    use hull_runtime::{DecisionInboxFilter, ShutdownMode};
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let store = Store::open(root.path().join("inbox.sqlite")).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let (_root, runtime, _setup_executor, setup_data) =
+        test_support::routed_question_runtime_fixture();
+    let project = setup_data.project();
+    let decision = test_support::ask_routed_question(&setup_data)
+        .answer
+        .decision;
     let executor = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .max_blocking_threads(1)
         .enable_all()
         .build()
         .unwrap();
-    executor
-        .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
-        .unwrap();
     let data =
         RuntimeProjectData::for_test(runtime.clone(), executor.handle().clone(), project, "Inbox");
-    let answer = test_support::create_routed_question(&data, &store);
-    let decision = answer.answer.decision;
     let view_data = data.clone();
     let (view, window) = cx.add_window_view(move |window, cx| {
         DecisionsView::new(&view_data, DecisionInboxFilter::WaitingOnYou, window, cx)
