@@ -331,9 +331,10 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
 }
 
 #[test]
-fn completed_work_rejects_a_second_outcome_without_changing_the_snapshot() {
+fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome() {
     let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
+    let database = directory.path().join("hull.sqlite3");
+    let store = Store::open(&database).unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
     let task = TaskId::new();
@@ -363,8 +364,26 @@ fn completed_work_rejects_a_second_outcome_without_changing_the_snapshot() {
             model: "test".into(),
         })
         .unwrap();
-    store
-        .declare_work_completed(
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_activity BEFORE INSERT ON activity
+             BEGIN SELECT RAISE(ABORT, 'test activity failure'); END;",
+        )
+        .unwrap();
+    let read_revision = || {
+        connection
+            .query_row(
+                "SELECT revision FROM tasks WHERE id=?1",
+                [task.to_string()],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let revision = read_revision();
+    let before = store.work_snapshot(project, task, 10).unwrap();
+    let complete = || {
+        store.declare_work_completed(
             task,
             run,
             AttemptId::FIRST,
@@ -372,8 +391,20 @@ fn completed_work_rejects_a_second_outcome_without_changing_the_snapshot() {
             "Completed".into(),
             Vec::new(),
         )
+    };
+    let error = complete().unwrap_err();
+    assert!(format!("{error:?}").contains("test activity failure"));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
+    assert_eq!(read_revision(), revision);
+    connection
+        .execute_batch("DROP TRIGGER fail_activity")
         .unwrap();
+    complete().unwrap();
     let recorded = store.work_snapshot(project, task, 10).unwrap();
+    assert_eq!(
+        recorded.completion.as_ref().unwrap().revision,
+        u64::try_from(revision + 1).unwrap(),
+    );
     assert!(matches!(
         store.declare_work_completed(
             task,
