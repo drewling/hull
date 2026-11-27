@@ -295,10 +295,6 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise legacy input, reopen and live replay together."
-)]
 async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
     let root = tempfile::tempdir().unwrap();
     let started = Arc::new(tokio::sync::Notify::new());
