@@ -197,7 +197,6 @@ impl AppShell {
             }
             self.selected_index = None;
             self.started_seat_to_select = None;
-            self.seat_view_target = None;
             self.request_project_entry_load(cx);
             cx.notify();
             return;
@@ -210,7 +209,6 @@ impl AppShell {
             }
             self.selected_index = None;
             self.started_seat_to_select = None;
-            self.seat_view_target = None;
             self.request_project_entry_load(cx);
             cx.notify();
         }
@@ -236,7 +234,6 @@ impl AppShell {
         self.set_destination(AppDestination::ProjectScope(scope), cx);
         self.selected_index = None;
         self.started_seat_to_select = None;
-        self.seat_view_target = None;
         self.request_project_home_load(cx);
         cx.notify();
     }
@@ -338,7 +335,6 @@ impl AppShell {
                                 shell.set_destination(AppDestination::ProjectHome, cx);
                             }
                             shell.selected_index = None;
-                            shell.seat_view_target = None;
                             shell.request_project_entry_load(cx);
                         }
                         shell.request_project_list(cx);

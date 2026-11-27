@@ -257,13 +257,14 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
         .unwrap();
     window.simulate_click(open_seat.bounds().center(), gpui::Modifiers::default());
     window
-        .condition(&shell, |shell, _| {
-            shell.destination == crate::shell::AppDestination::Seats
-                && shell.seat_view_target
-                    == Some(SeatViewTarget {
+        .condition(&shell, |shell, cx| {
+            shell.active_seat_view(cx).is_some_and(|view| {
+                view.read(cx).target()
+                    == SeatViewTarget {
                         project: Some(project),
                         seat,
-                    })
+                    }
+            })
         })
         .await;
     window.update(|window, cx| {

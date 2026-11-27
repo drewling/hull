@@ -191,6 +191,10 @@ impl SeatView {
             .is_some_and(|dictation| dictation.read(cx).is_active(cx))
     }
 
+    pub(crate) fn target(&self) -> SeatViewTarget {
+        self.target
+    }
+
     pub(crate) fn seat(&self) -> Option<&RuntimeSeatView> {
         self.project_seat.as_ref().map(|(_, seat)| seat)
     }

@@ -1,6 +1,17 @@
 use super::*;
 
 impl AppShell {
+    pub(super) fn active_seat_view(&self, cx: &gpui::App) -> Option<&Entity<SeatViewEntity>> {
+        if self.destination != AppDestination::Seats {
+            return None;
+        }
+        let selected = self.snapshot.seats.get(self.selected_index?)?;
+        self.seat_view.as_ref().filter(|view| {
+            let target = view.read(cx).target();
+            target.project == Some(selected.project) && target.seat == selected.seat
+        })
+    }
+
     /// A different seat gets a fresh view, so results still in flight for the old one are dropped
     /// with it. The same seat gets its latest data.
     pub(super) fn sync_seat_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -32,9 +43,11 @@ impl AppShell {
             project: Some(seat.project),
             seat: seat.seat,
         };
-        let same_target = self.seat_view_target == Some(target);
-        self.seat_view_target = Some(target);
-        let view = match self.seat_view.clone().filter(|_| same_target) {
+        let view = match self
+            .seat_view
+            .clone()
+            .filter(|view| view.read(cx).target() == target)
+        {
             Some(view) => {
                 if view.read(cx).seat() != Some(&seat)
                     && let Err(error) = view.update(cx, |view, cx| {
