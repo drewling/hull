@@ -108,7 +108,11 @@ async fn held_file_read_centers_loading_until_content_arrives(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
-async fn narrow_unsupported_file_keeps_both_actions_reachable_with_a_long_path(
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises one mounted narrow viewer journey."
+)]
+async fn narrow_viewer_keeps_file_actions_and_header_controls_reachable(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::test_wait::RealCondition as _;
@@ -169,6 +173,33 @@ async fn narrow_unsupported_file_keeps_both_actions_reachable_with_a_long_path(
             );
         }
     });
+    let click_header = |window: &mut gpui::VisualTestContext, id: &'static str| {
+        let bounds = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| {
+                    item.path().last() == Some(&gpui::ElementId::from(id)) && item.visible()
+                })
+                .unwrap_or_else(|| panic!("missing viewer control {id}"))
+                .bounds()
+        });
+        window.simulate_click(bounds.center(), Modifiers::default());
+    };
+    for visible in [true, false] {
+        click_header(window, "toggle-project-file-tree");
+        window.update(|_, cx| {
+            let view = view.read(cx);
+            assert_eq!(view.file_browser_visible(), visible);
+            assert!(
+                view.file_viewer
+                    .as_ref()
+                    .is_some_and(|viewer| { matches!(viewer.content, FileContent::Unsupported) })
+            );
+        });
+    }
+    click_header(window, "close-file-viewer");
+    window.update(|_, cx| assert!(view.read(cx).file_viewer.is_none()));
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
