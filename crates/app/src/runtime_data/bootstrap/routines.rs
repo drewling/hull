@@ -14,7 +14,6 @@ pub(crate) const ROUTINE_PAGE_SIZE: usize = 50;
 pub(crate) struct RoutineListLoadOutcome {
     pub selection: ProjectSelection,
     pub request: CommandId,
-    pub offset: usize,
     pub result: Result<RoutineListPage, ProjectLoadError>,
 }
 
@@ -228,7 +227,6 @@ impl RuntimeProjectData {
         RoutineListLoadOutcome {
             selection,
             request,
-            offset,
             result,
         }
     }
@@ -332,7 +330,6 @@ impl RoutinesViewState {
     pub fn apply_more(&mut self, outcome: RoutineListLoadOutcome) -> bool {
         if self.selection != Some(outcome.selection)
             || self.request != Some(outcome.request)
-            || self.next_offset != Some(outcome.offset)
             || self.paging_state != RoutinePagingState::Loading
         {
             return false;
@@ -379,7 +376,6 @@ mod tests {
         let outcome = RoutineListLoadOutcome {
             selection: old_selection,
             request,
-            offset: 0,
             result: Err(ProjectLoadError::from(
                 hull_runtime::RuntimeError::ShuttingDown,
             )),
@@ -413,7 +409,6 @@ mod tests {
         assert!(state.apply(RoutineListLoadOutcome {
             selection,
             request,
-            offset: 0,
             result: Ok(RoutineListPage {
                 routines: vec![current, duplicate, deleted],
                 next_offset: None,
