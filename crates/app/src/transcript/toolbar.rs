@@ -47,7 +47,11 @@ impl TranscriptView {
         self.append_toolbar_controls(toolbar, cx)
     }
 
-    pub(super) fn follow_latest_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(super) fn follow_latest_overlay(
+        &self,
+        _window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         if self.list.is_following_tail()
             || self.rows.is_empty()
             || -self.list.scroll_px_offset_for_scrollbar().y
@@ -56,6 +60,50 @@ impl TranscriptView {
             return None;
         }
         let theme = cx.hull_theme();
+        #[cfg(target_os = "macos")]
+        let glass = crate::composer_pill::control_glass::enabled(_window).then(|| {
+            crate::composer_pill::control_glass::backplate(
+                "transcript-follow-latest-glass".into(),
+                crate::theme::LIST_ROW_HEIGHT / 2.,
+            )
+            .into_any_element()
+        });
+        #[cfg(not(target_os = "macos"))]
+        let glass: Option<gpui::AnyElement> = None;
+        let button = BaseButton::new("transcript-follow-latest")
+            .accessibility_label("Follow latest")
+            .tooltip(|window, cx| Tooltip::new("Follow latest").build(window, cx))
+            .w(px(FOLLOW_LATEST_WIDTH))
+            .h(px(crate::theme::LIST_ROW_HEIGHT))
+            .rounded_full()
+            .relative()
+            .children(glass)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.raised)
+            .shadow(vec![crate::theme::follow_latest_shadow()])
+            .text_color(theme.text)
+            .hover(|style| style.bg(theme.hover))
+            .active(|style| style.bg(theme.selected))
+            .focus_visible(|style| style.border_2().border_color(theme.focus))
+            .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(crate::theme::spacing::XS))
+                    .child(
+                        Icon::new(IconName::ArrowDown)
+                            .with_size(px(FOLLOW_LATEST_ICON_SIZE))
+                            .text_color(theme.accent),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(crate::theme::META_SIZE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("Follow latest"),
+                    ),
+            );
         Some(
             div()
                 .absolute()
@@ -64,40 +112,7 @@ impl TranscriptView {
                 .right_0()
                 .flex()
                 .justify_center()
-                .child(
-                    BaseButton::new("transcript-follow-latest")
-                        .accessibility_label("Follow latest")
-                        .tooltip(|window, cx| Tooltip::new("Follow latest").build(window, cx))
-                        .w(px(FOLLOW_LATEST_WIDTH))
-                        .h(px(crate::theme::LIST_ROW_HEIGHT))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.raised)
-                        .shadow(vec![crate::theme::follow_latest_shadow()])
-                        .text_color(theme.text)
-                        .hover(|style| style.bg(theme.hover))
-                        .active(|style| style.bg(theme.selected))
-                        .focus_visible(|style| style.border_2().border_color(theme.focus))
-                        .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx)))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(crate::theme::spacing::XS))
-                                .child(
-                                    Icon::new(IconName::ArrowDown)
-                                        .with_size(px(FOLLOW_LATEST_ICON_SIZE))
-                                        .text_color(theme.accent),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(crate::theme::META_SIZE))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .child("Follow latest"),
-                                ),
-                        ),
-                )
+                .child(button)
                 .into_any_element(),
         )
     }
