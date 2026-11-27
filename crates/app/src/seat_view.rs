@@ -2,6 +2,7 @@
 
 mod attachment;
 mod command_suggestions;
+mod effort;
 mod file_resize;
 pub(crate) use file_resize::file_divider_bindings;
 mod file_tree;
@@ -122,6 +123,7 @@ pub(crate) struct SeatView {
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     attachment_task: Option<Task<()>>,
+    effort_task: Option<Task<()>>,
     command_task: Option<Task<()>>,
     command_registry: Option<
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
@@ -434,6 +436,7 @@ impl SeatView {
             overflow_focus,
             message_task: None,
             attachment_task: None,
+            effort_task: None,
             command_task: None,
             command_registry: None,
             command_dismissed: None,

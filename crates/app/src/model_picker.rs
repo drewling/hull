@@ -286,26 +286,34 @@ impl ModelPicker {
             .is_ok_and(|settings| has_no_configured_model(Some(&settings)))
     }
 
-    pub fn selected_route_ready(&self) -> bool {
-        let Some(view) = self.selection.as_ref() else {
-            return false;
-        };
+    pub(crate) fn selected_route_id(&self) -> Option<&hull_runtime::RouteId> {
+        let view = self.selection.as_ref()?;
         let pending = view.selection.pending.is_some() && !view.selection.pending_failed;
         let status = if pending {
             view.pending_route.as_ref().unwrap_or(&view.current_route)
         } else {
             &view.current_route
         };
-        let SeatModelRouteStatus::Configured { route_id, .. } = status else {
+        match status {
+            SeatModelRouteStatus::Configured { route_id, .. } => Some(route_id),
+            _ => None,
+        }
+    }
+
+    pub fn selected_route_ready(&self) -> bool {
+        let Some(route_id) = self.selected_route_id() else {
             return false;
         };
-        view.route_settings.as_ref().is_some_and(|settings| {
-            !settings.provider_config_unavailable
-                && settings.route_summaries.iter().any(|summary| {
-                    &summary.id == route_id
-                        && (summary.has_credential_metadata || summary.allows_keyless)
-                })
-        })
+        self.selection
+            .as_ref()
+            .and_then(|view| view.route_settings.as_ref())
+            .is_some_and(|settings| {
+                !settings.provider_config_unavailable
+                    && settings.route_summaries.iter().any(|summary| {
+                        &summary.id == route_id
+                            && (summary.has_credential_metadata || summary.allows_keyless)
+                    })
+            })
     }
 
     pub fn first_load_blocker(&self) -> Option<&'static str> {

@@ -19,6 +19,7 @@ pub(crate) const COMPOSER_ACTION_SIZE: f32 = 28.0;
 mod chips;
 #[cfg(target_os = "macos")]
 pub(crate) mod control_glass;
+mod effort;
 mod focus;
 mod model_chip;
 mod model_menu;
@@ -117,6 +118,7 @@ pub(crate) struct ModelPickerChoice {
 pub(crate) struct ComposerPillFocusHandles {
     pub open_folder: FocusHandle,
     pub model: FocusHandle,
+    pub effort: FocusHandle,
     pub provider_settings: FocusHandle,
     pub model_chip_state: Rc<Cell<ModelChipState>>,
     pub voice: FocusHandle,
@@ -166,6 +168,7 @@ pub(crate) enum ComposerEvent {
     ModelMenuOpen(bool),
     ModelChanged(ModelChoiceTarget),
     ProjectScopeChanged(Option<hull_core::ProjectId>),
+    EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
     RecoveryAction(usize),
 }
 
@@ -234,6 +237,8 @@ pub(crate) struct ComposerStatus {
     pub sending: bool,
     pub context_usage: Option<hull_runtime::ContextUsageState>,
     pub project_scope: Option<ProjectScopeChooser>,
+    pub effort: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,
+    pub effort_saving: bool,
 }
 
 #[derive(Clone)]
@@ -319,6 +324,7 @@ impl Composer {
         let focus = ComposerPillFocusHandles {
             open_folder: cx.focus_handle(),
             model: cx.focus_handle(),
+            effort: cx.focus_handle(),
             provider_settings: cx.focus_handle(),
             model_chip_state: Rc::new(Cell::new(ModelChipState::Quiet)),
             voice: cx.focus_handle(),
@@ -366,6 +372,7 @@ impl Composer {
             &self.editor.read(cx).focus_handle(cx),
             &focus.open_folder,
             &focus.model,
+            &focus.effort,
             &focus.voice,
             &focus.send,
             &focus.attach_file,

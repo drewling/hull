@@ -1,0 +1,90 @@
+use gpui::{Context, Window};
+use hull_runtime::{ProviderEffort, RouteId};
+
+use super::SeatView;
+use crate::toast_stack::{Notice, ToastWindowExt as _};
+
+struct EffortSaveNotice;
+
+impl SeatView {
+    pub(super) fn route_effort(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<(RouteId, Option<ProviderEffort>)> {
+        self.data.data_dir()?;
+        let picker = self.model_picker.as_ref()?.read(cx);
+        if picker.submission_blocker().is_some() {
+            return None;
+        }
+        let route = picker.selected_route_id()?;
+        let settings = self.data.current_route_settings().ok()?;
+        if settings.provider_config_unavailable
+            || !settings.route_summaries.iter().any(|summary| {
+                &summary.id == route
+                    && summary.enabled
+                    && summary.supports_effort
+                    && (summary.has_credential_metadata || summary.allows_keyless)
+            })
+        {
+            return None;
+        }
+        let effort = settings
+            .request_defaults
+            .iter()
+            .find_map(|(id, defaults)| (id == route).then_some(defaults.effort))
+            .flatten();
+        Some((route.clone(), effort))
+    }
+
+    pub(super) fn save_effort(
+        &mut self,
+        route: RouteId,
+        effort: Option<ProviderEffort>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.effort_task.is_some() || self.composer_sending {
+            return;
+        }
+        window.remove_toast1::<EffortSaveNotice>(route.as_str().to_owned(), cx);
+        if !self
+            .route_effort(cx)
+            .is_some_and(|(current, saved)| current == route && saved != effort)
+        {
+            return;
+        }
+        let data = self.data.clone();
+        let target = self.target;
+        self.effort_task = Some(cx.spawn_in(window, async move |view, cx| {
+            let result = data.save_provider_route_effort(route.clone(), effort).await;
+            // The seat or window may close while the save finishes.
+            drop(view.update_in(cx, |view, window, cx| {
+                view.effort_task = None;
+                if result.is_err() && view.target == target {
+                    let weak = cx.weak_entity();
+                    window.push_toast(
+                        Notice::error()
+                            .id1::<EffortSaveNotice>(route.as_str().to_owned())
+                            .message("Couldn’t save reasoning effort.")
+                            .action(move |_, _| {
+                                let weak = weak.clone();
+                                let route = route.clone();
+                                crate::theme::toast_retry("retry-effort-save").on_click(
+                                    move |_, window, cx| {
+                                        let route = route.clone();
+                                        // The toast can outlive the seat that created it.
+                                        drop(weak.update(cx, |view, cx| {
+                                            view.save_effort(route, effort, window, cx);
+                                        }));
+                                    },
+                                )
+                            }),
+                        cx,
+                    );
+                }
+                cx.notify();
+            }));
+        }));
+        cx.notify();
+    }
+}

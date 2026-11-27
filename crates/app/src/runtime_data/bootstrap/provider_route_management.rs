@@ -29,6 +29,27 @@ impl RuntimeHostData {
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
     }
 
+    pub(crate) async fn save_provider_route_effort(
+        &self,
+        route: hull_runtime::RouteId,
+        effort: Option<hull_runtime::ProviderEffort>,
+    ) -> Result<hull_runtime::HostProviderRouteSettings, ProviderConnectionError> {
+        let data_dir = provider_data_dir(self)?;
+        let guard = self
+            .tracker
+            .begin_operation()
+            .ok_or(ProviderConnectionError::RuntimeUnavailable)?;
+        let runtime = self.runtime.clone();
+        self.executor
+            .spawn_blocking(move || {
+                let _guard = guard;
+                runtime.set_provider_route_effort(&data_dir, &route, effort)
+            })
+            .await
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
+            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+    }
+
     pub(crate) async fn save_provider_models(
         &self,
         route: hull_runtime::RouteId,
