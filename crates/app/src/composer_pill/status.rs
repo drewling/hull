@@ -386,6 +386,9 @@ impl Composer {
                             .hover(|style| style.bg(shade(theme.accent, 0.93)))
                             .child(notice.action_label.clone())
                     })
+                    .when(notice.inline && !self.status.show_open_folder, |button| {
+                        button.h(px(crate::theme::CONTROL_HEIGHT)).py_0()
+                    })
                     .when(notice.provider_recheck, |button| {
                         let height = crate::theme::CONTROL_HEIGHT_SM;
                         button.h(px(height)).py_0().rounded(px(height / 2.))
