@@ -289,6 +289,9 @@ impl SeatView {
                             .when(!matches!(viewer.content, FileContent::Source(_)), |body| {
                                 body.overflow_y_scroll().p(px(spacing::LG))
                             })
+                            .when(matches!(viewer.content, FileContent::Unsupported), |body| {
+                                body.flex().flex_col()
+                            })
                             .child(self.render_file_content(viewer, cx)),
                     ),
             )
@@ -332,14 +335,18 @@ impl SeatView {
                 let open = viewer.path.clone();
                 let reveal = open.clone();
                 div()
+                    .my_auto()
+                    .flex_shrink_0()
                     .flex()
                     .flex_col()
-                    .items_start()
+                    .items_center()
                     .gap(px(spacing::XS))
                     .child("This file can’t be previewed in Hull.")
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
+                            .justify_center()
                             .gap(px(spacing::XS))
                             .child(
                                 Button::new("open-file-system")
