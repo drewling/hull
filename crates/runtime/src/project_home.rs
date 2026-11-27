@@ -1,11 +1,10 @@
 use hull_core::{
-    ProjectCompletedWorkItem, ProjectId, ProjectLeadDesignation, ProjectMissionSnapshot,
-    ProjectRoster, SeatViewSnapshot,
+    ProjectId, ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster, SeatViewSnapshot,
 };
 
 use crate::{
-    DecisionReadContext, ProjectActiveWorkSnapshot, Runtime, RuntimeError,
-    project_active_work::project_active_work_snapshot_with_seat_view,
+    DecisionReadContext, ProjectActiveWorkSnapshot, ProjectCompletedWorkPage, Runtime,
+    RuntimeError, project_active_work::project_active_work_snapshot_with_seat_view,
 };
 
 /// Independent Project Home sections, so a failed read does not erase successful sections.
@@ -14,7 +13,7 @@ pub struct ProjectHomeSnapshot {
     pub roster: Result<ProjectRoster, RuntimeError>,
     pub mission_tree: Result<ProjectMissionSnapshot, RuntimeError>,
     pub active_work: Result<ProjectActiveWorkSnapshot, RuntimeError>,
-    pub completed_work: Result<Vec<ProjectCompletedWorkItem>, RuntimeError>,
+    pub completed_work: Result<ProjectCompletedWorkPage, RuntimeError>,
     pub lead_designation: Result<ProjectLeadDesignation, RuntimeError>,
     pub needs_you: Result<usize, RuntimeError>,
     pub mcp_failures: Result<Vec<crate::McpServerFailure>, RuntimeError>,

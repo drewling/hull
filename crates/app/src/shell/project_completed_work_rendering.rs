@@ -37,7 +37,7 @@ fn project_home_completed_work(
     match &model.items {
         ProjectHomeSection::Loading => render_loading(model, window, cx),
         ProjectHomeSection::Failed(_) => render_failed(model, window, cx),
-        ProjectHomeSection::Ready(items) => render_ready(model, items, window, cx),
+        ProjectHomeSection::Ready(page) => render_ready(model, page, window, cx),
     }
 }
 
@@ -106,10 +106,11 @@ fn render_failed(
 
 fn render_ready(
     model: &CompletedResults,
-    items: &[hull_core::ProjectCompletedWorkItem],
+    page: &hull_runtime::ProjectCompletedWorkPage,
     window: &gpui::Window,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
+    let items = &page.items;
     if items.is_empty() && model.offset == 0 && !model.focus.is_focused(window) {
         return div().into_any_element();
     }
@@ -123,7 +124,7 @@ fn render_ready(
         .gap(px(spacing::XS))
         .child(section_heading("Completed results", None, cx))
         .child(project_home_raised_group(rows, cx))
-        .child(render_paging_controls(model, items, &shell))
+        .child(render_paging_controls(model, page.next_offset, &shell))
         .child(completed_work_status(status, &model.focus, window, cx))
         .into_any_element()
 }
@@ -137,7 +138,6 @@ fn render_rows(
     div().w_full().flex().flex_col().children(
         items
             .iter()
-            .take(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE)
             .enumerate()
             .map(|(index, item)| render_result_row(model, item, index > 0, shell, cx)),
     )
@@ -439,7 +439,7 @@ fn render_accept_action(
 
 fn render_paging_controls(
     model: &CompletedResults,
-    items: &[hull_core::ProjectCompletedWorkItem],
+    next_offset: Option<usize>,
     shell: &gpui::WeakEntity<CompletedResults>,
 ) -> gpui::AnyElement {
     h_flex()
@@ -450,10 +450,7 @@ fn render_paging_controls(
             shell.clone(),
         ))
         .child(render_next_page_button(
-            model.offset,
-            items.len() > hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE
-                && model.task.is_none()
-                && model.accepting.is_none(),
+            next_offset.filter(|_| model.task.is_none() && model.accepting.is_none()),
             shell.clone(),
         ))
         .into_any_element()
@@ -486,10 +483,10 @@ fn render_previous_page_button(
 }
 
 fn render_next_page_button(
-    offset: usize,
-    can_load_more: bool,
+    next_offset: Option<usize>,
     weak: gpui::WeakEntity<CompletedResults>,
 ) -> Button {
+    let can_load_more = next_offset.is_some();
     Button::new("completed-results-next")
         .debug_selector(|| "completed-results-next".to_owned())
         .label("More results")
@@ -498,14 +495,12 @@ fn render_next_page_button(
         .disabled(!can_load_more)
         .tab_stop(can_load_more)
         .on_click(move |_, window, cx| {
+            let Some(offset) = next_offset else { return };
             weak.update(cx, |results, cx| {
                 results.focus.focus(window, cx);
                 results.notice = None;
                 results.error = None;
-                results.load_page(
-                    offset.saturating_add(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE),
-                    cx,
-                );
+                results.load_page(offset, cx);
             })
             .ok();
         })
