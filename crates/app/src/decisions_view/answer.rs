@@ -255,7 +255,7 @@ impl DecisionsView {
                 cx.update_window(window_handle, |_, window, cx| {
                     use gpui_component::WindowExt as _;
                     window.push_notification(
-                        gpui_component::notification::Notification::new()
+                        crate::theme::toast(false)
                             .id1::<DecisionsView>("answer-recorded")
                             .message("Answer recorded"),
                         cx,

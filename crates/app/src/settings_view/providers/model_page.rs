@@ -300,12 +300,8 @@ impl ProviderProfiles {
         };
         let weak = cx.weak_entity();
         window.push_notification(
-            gpui_component::notification::Notification::new()
+            crate::theme::toast(true)
                 .id::<ProviderProfiles>()
-                .placement(gpui::Anchor::BottomRight)
-                .w(px(crate::theme::ERROR_TOAST_WIDTH))
-                .ml_auto()
-                .h(px(crate::theme::ERROR_TOAST_HEIGHT))
                 .content(move |_, _, _| {
                     div()
                         .id("provider-model-error-message")
@@ -320,9 +316,8 @@ impl ProviderProfiles {
                 .action(move |_, _, _| {
                     let route = route.clone();
                     let weak = weak.clone();
-                    Button::new("provider-model-save-retry")
-                        .label("Retry")
-                        .on_click(move |_, window, cx| {
+                    crate::theme::toast_retry("provider-model-save-retry").on_click(
+                        move |_, window, cx| {
                             weak.update(cx, |view, cx| {
                                 if save {
                                     view.provider_profiles.submit_model_save(
@@ -335,7 +330,8 @@ impl ProviderProfiles {
                                 }
                             })
                             .ok();
-                        })
+                        },
+                    )
                 }),
             cx,
         );
