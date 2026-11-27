@@ -141,7 +141,6 @@ pub(crate) struct ComposerRecoveryNotice {
     pub action_label: String,
     pub actions: Vec<String>,
     pub busy: bool,
-    pub provider_recheck: bool,
     pub inline: bool,
 }
 
@@ -518,7 +517,6 @@ mod tests {
             action_label: String::new(),
             actions: Vec::new(),
             busy: false,
-            provider_recheck: false,
             inline: false,
         };
 
