@@ -44,7 +44,7 @@ async fn host_result_pages_continue_with_attempt_bound_cursors() {
             }
         },
     ));
-    let runtime = runtime(root.path(), target.project, provider.clone());
+    let runtime = runtime(root.path(), target.project, provider.clone()).await;
     runtime.pin_project_roots().await.unwrap();
     send_host(&runtime, RunId::new(), "Read the worker result").await;
 
@@ -117,7 +117,7 @@ async fn host_result_rejects_a_cursor_from_another_attempt() {
             _ => text_turn("The stale cursor was rejected."),
         },
     ));
-    let runtime = runtime(root.path(), target.project, provider.clone());
+    let runtime = runtime(root.path(), target.project, provider.clone()).await;
     runtime.pin_project_roots().await.unwrap();
     send_host(&runtime, RunId::new(), "Read the worker result").await;
 
@@ -166,7 +166,7 @@ async fn host_and_project_reject_each_others_task_result_cursors() {
             _ => text_turn("Host cursor rejected by project."),
         }
     }));
-    let runtime = runtime(root.path(), target.project, provider.clone());
+    let runtime = runtime(root.path(), target.project, provider.clone()).await;
     runtime.pin_project_roots().await.unwrap();
     send(
         &runtime,
