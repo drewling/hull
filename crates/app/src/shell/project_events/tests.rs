@@ -166,24 +166,6 @@ fn create_routed_decision(store: &Store, project: ProjectId, name: &str) -> Deci
     decision
 }
 
-fn create_inbox_count_fixture_owner(
-    executor: &tokio::runtime::Runtime,
-    runtime: &Runtime,
-    project: ProjectId,
-) -> SeatId {
-    let requester = SeatId::new();
-    executor
-        .block_on(runtime.create_seat(
-            project,
-            requester,
-            "Inbox count requester".to_owned(),
-            "worker".to_owned(),
-        ))
-        .expect("inbox count requester is created");
-
-    requester
-}
-
 fn create_inbox_count_fixture_decision(
     store: &Store,
     project: ProjectId,
@@ -656,11 +638,28 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
             )
             .expect("filler project is persisted");
     }
-    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
-        .expect("Runtime starts");
-    let project = open_test_project(&executor, &runtime, root.path(), "Global Inbox");
-    let requester = create_inbox_count_fixture_owner(&executor, &runtime, project);
-    create_inbox_count_fixture_decision(&store, project, requester, "First question");
+    use crate::runtime_data::test_support::{
+        ask_routed_question, routed_question_provider, scripted_host_runtime,
+    };
+    let project = seed_test_project(&store, root.path(), "Global Inbox");
+    let requester = SeatId::new();
+    store
+        .create_seat(project, requester, "Inbox count requester", "worker")
+        .unwrap();
+    for index in 0..100 {
+        create_inbox_count_fixture_decision(
+            &store,
+            project,
+            requester,
+            &format!("Question {index}"),
+        );
+    }
+    drop(store);
+    let runtime = executor.block_on(async {
+        let runtime = scripted_host_runtime(root.path(), routed_question_provider()).await;
+        runtime.pin_project_roots().await.unwrap();
+        runtime
+    });
     let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
     test_cx.update(crate::theme::init_test_app);
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -684,7 +683,7 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     wait_for_inbox_count(
         window,
         &harness,
-        crate::decisions::InboxCountState::Ready(1),
+        crate::decisions::InboxCountState::Ready(100),
     )
     .await;
 
@@ -701,15 +700,9 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         assert!(listed.iter().all(|item| item.id != project));
     });
 
-    for index in 1..105 {
-        create_inbox_count_fixture_decision(
-            &store,
-            project,
-            requester,
-            &format!("Question {index}"),
-        );
+    for _ in 100..105 {
+        ask_routed_question(&data);
     }
-    // Direct fixture writes bypass Runtime invalidation; exercise the same refresh it triggers.
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| shell.refresh_inbox_count(cx));

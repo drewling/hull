@@ -215,7 +215,7 @@ pub(crate) fn routed_question_runtime_fixture() -> (
     (root, runtime, executor, data)
 }
 
-pub(super) fn routed_question_provider() -> Arc<hull_runtime::testing::ScriptedProvider> {
+pub(crate) fn routed_question_provider() -> Arc<hull_runtime::testing::ScriptedProvider> {
     use hull_runtime::testing::{ScriptedProvider, tool_calls_turn};
     Arc::new(ScriptedProvider::new(Vec::new()).with_responder(|turn, _| {
         tool_calls_turn(&[(
@@ -286,16 +286,24 @@ pub(crate) fn ask_routed_question(data: &RuntimeProjectData) -> AnswerDecisionIn
             .await
             .unwrap();
         let context = DecisionReadContext::for_local_user_including_host(vec![project]);
-        let page = runtime
-            .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 100)
-            .await
-            .unwrap();
-        let request = page
-            .decisions
-            .into_iter()
-            .find(|snapshot| snapshot.request.origin.task == Some(task))
-            .unwrap()
-            .request;
+        let mut after = None;
+        let request = loop {
+            let page = runtime
+                .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, after, 100)
+                .await
+                .unwrap();
+            if let Some(snapshot) = page
+                .decisions
+                .into_iter()
+                .find(|snapshot| snapshot.request.origin.task == Some(task))
+            {
+                break snapshot.request;
+            }
+            after = Some(
+                page.next_after_id
+                    .expect("the work's question is in the Inbox"),
+            );
+        };
         let (_, mut input) = crate::decisions::test_support::fixture();
         input.answer.decision = request.id;
         input.answer.selected_option = request
