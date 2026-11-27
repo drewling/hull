@@ -34,7 +34,8 @@ pub(crate) async fn scripted_host_runtime(
 pub(crate) fn host_without_projects(runtime: Runtime, executor: Handle) -> RuntimeHostData {
     let route_settings = HostProviderRouteSettings::default();
     RuntimeHostData {
-        project_contexts: Arc::new(super::project_contexts::test_support::without_data_dir(
+        project_contexts: Arc::new(ProjectRuntimeContexts::new(
+            None,
             None,
             runtime.clone(),
             route_settings.clone(),
@@ -254,7 +255,7 @@ impl RuntimeProjectData {
         let mut host =
             RuntimeHostData::for_test(runtime.clone(), executor, project, route_settings.clone());
         host.project_contexts = Arc::new(ProjectRuntimeContexts::new(
-            data_dir,
+            Some(data_dir),
             Some(project),
             runtime,
             route_settings,
@@ -275,7 +276,8 @@ impl RuntimeHostData {
         route_settings: HostProviderRouteSettings,
     ) -> Self {
         Self {
-            project_contexts: Arc::new(super::project_contexts::test_support::without_data_dir(
+            project_contexts: Arc::new(ProjectRuntimeContexts::new(
+                None,
                 Some(project),
                 runtime.clone(),
                 route_settings.clone(),

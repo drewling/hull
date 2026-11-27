@@ -1,4 +1,4 @@
-use super::*;
+use super::run;
 use hull_core::{
     Actor, AnswerOrigin, CommandId, ContentBlock, DecisionAnswer, DecisionResponsePayload,
     DecisionValue, Message, MessageId, ProjectId, Role, RunId, SeatId, Timestamp, WakeFailure,
@@ -6,7 +6,8 @@ use hull_core::{
 };
 use hull_runtime::{
     AnswerDecisionInput, DecisionInboxFilter, DecisionReadContext, DeliverSeatMessageInput,
-    ProviderError, RouteId, RuntimeError, SeatMessageExecution, StoreError,
+    ProjectRuntimeContexts, ProviderError, RouteId, Runtime, RuntimeError, SeatMessageExecution,
+    StoreError,
     testing::{
         ScanOutcome, ScriptedProvider, defer_host_dispatch_error, handle_dispatch_error,
         scan_due_wakes, tool_calls_turn,
@@ -14,6 +15,7 @@ use hull_runtime::{
 };
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 async fn answered_host_wake(runtime: &Runtime) -> hull_core::WakeIntent {
     runtime
@@ -170,13 +172,12 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
         )
         .await
         .unwrap();
-    let contexts = Arc::new(
-        super::super::project_contexts::test_support::without_data_dir(
-            Some(project),
-            runtime.clone(),
-            settings,
-        ),
-    );
+    let contexts = Arc::new(ProjectRuntimeContexts::new(
+        None,
+        Some(project),
+        runtime.clone(),
+        settings,
+    ));
     let (stop, stop_rx) = oneshot::channel();
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let consumer = tokio::spawn(run(

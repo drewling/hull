@@ -121,7 +121,7 @@ impl RuntimeHost {
                 let tracker = Arc::new(ReadTracker::new());
                 let wake_routes = route_settings.clone();
                 let project_contexts = Arc::new(ProjectRuntimeContexts::new(
-                    root.clone(),
+                    Some(root.clone()),
                     None,
                     runtime.clone(),
                     wake_routes,

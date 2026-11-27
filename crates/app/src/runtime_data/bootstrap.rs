@@ -7,7 +7,6 @@ mod triage;
 pub(crate) use mcp_startup_snapshot::McpStartupSnapshotState;
 pub(crate) use model_routes::RuntimeModelData;
 mod portable_project;
-mod project_contexts;
 mod project_home;
 mod provider_connection;
 mod provider_route_management;
@@ -31,16 +30,16 @@ use hull_core::{
 };
 #[cfg(test)]
 use hull_runtime::MAX_ACTIVE_READS;
+use hull_runtime::ProjectRuntimeContexts;
 #[cfg(test)]
 use hull_runtime::ReadAdmission;
 use hull_runtime::{
     HostProviderRouteSettings, ProvisionalOutput, Runtime, RuntimeError,
     open_project_free_host_runtime,
 };
+pub(crate) use hull_runtime::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 use hull_runtime::{ReadExecutionError, ReadGuard, ReadTracker};
 pub(crate) use portable_project::PortableProjectFolderOutcome;
-use project_contexts::ProjectRuntimeContexts;
-pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 pub use runtime_host::RuntimeHost;
 pub(crate) use runtime_host::{HostStartupError, HostStartupIssue};
@@ -504,23 +503,12 @@ impl RuntimeProjectData {
     }
 
     pub async fn load_project(&self, selection: ProjectSelection) -> ProjectLoadOutcome {
-        let runtime = self.runtime.clone();
         let contexts = self.project_contexts.clone();
         let project = selection.project();
         let result = self
             .run_tracked_read(async move {
-                match contexts.ensure(project).await {
-                    Ok(_) => {
-                        if let Err(error) = runtime.ensure_default_project_lead(project).await {
-                            tracing::warn!(%project, %error, "project lead is unavailable after opening project");
-                        }
-                    }
-                    Err(error) => {
-                        tracing::warn!(%project, %error, "project agent context is unavailable; project remains readable but agent work is paused");
-                    }
-                }
-                runtime
-                    .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
+                contexts
+                    .load_project_seats(project, PROJECT_SEAT_LIMIT)
                     .await
             })
             .await;
