@@ -22,12 +22,19 @@ async fn learned_tab_order_reaches_actions_and_returns_to_switch(
         crate::runtime_data::test_support::routed_question_runtime_fixture();
     let answer = crate::runtime_data::test_support::ask_routed_question(&data);
     executor.block_on(runtime.answer_decision(answer)).unwrap();
-    let (settings, window) = test_cx.add_window_view(|window, cx| {
-        let mut view = SettingsView::new(window, cx);
-        view.set_runtime_state(Some(data.host_data()), false, cx);
-        view.set_inline_nav(true, cx);
-        view
+    let mounted = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = mounted.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let settings = cx.new(|cx| {
+            let mut view = SettingsView::new(window, cx);
+            view.set_runtime_state(Some(data.host_data()), false, cx);
+            view.set_inline_nav(true, cx);
+            view
+        });
+        *slot.borrow_mut() = Some(settings.clone());
+        gpui_kit::base::Root::new(settings, window, cx)
     });
+    let settings = mounted.borrow().clone().expect("mounted Settings view");
     // The shared nav row must carry focus into Learned from the initial Providers page.
     window.simulate_resize(gpui::size(gpui::px(TALL_WINDOW.0), gpui::px(TALL_WINDOW.1)));
     window.update(|window, cx| {
@@ -71,31 +78,38 @@ async fn learned_tab_order_reaches_actions_and_returns_to_switch(
             window.draw(cx).clear(cx);
         });
     };
-    // Tab order follows the page: switch, Update now, each Forget, then Reset. Reset opens its confirmation
-    // while the Forget button is still drawn.
+    // Tab order follows the page: switch, Update now, each Forget, then Reset.
+    // Reset opens the shared dialog with Cancel focused.
     window.simulate_keystrokes("tab tab space");
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
         |items| {
-            items.iter().any(|item| item.label() == Some("Confirm"))
-                && items.iter().any(|item| item.label() == Some("Forget"))
+            items.iter().any(|item| item.label() == Some("Cancel"))
+                && items
+                    .iter()
+                    .any(|item| item.label() == Some("Reset profile"))
         },
     )
     .await;
-    window.simulate_keystrokes("escape");
     frame(window);
+    window.simulate_keystrokes("enter");
+    frame(window);
+    // Enter on the default Cancel returns to Reset without changing the profile.
     // Shift-Tab from Reset reaches the direct Forget action without activating it.
     window.simulate_keystrokes("shift-tab tab space");
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
         |items| {
-            items.iter().any(|item| item.label() == Some("Confirm"))
-                && items.iter().any(|item| item.label() == Some("Forget"))
+            items.iter().any(|item| item.label() == Some("Cancel"))
+                && items
+                    .iter()
+                    .any(|item| item.label() == Some("Reset profile"))
         },
     )
     .await;
+    frame(window);
     window.simulate_keystrokes("escape");
     frame(window);
     // Shift-Tab walks back to Update now and the switch.

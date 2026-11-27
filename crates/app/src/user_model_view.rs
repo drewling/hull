@@ -185,10 +185,6 @@ impl UserModelView {
                 order.push(focus.clone());
             }
         }
-        if self.confirmation {
-            order.push(self.confirm_focus.clone());
-            order.push(self.cancel_focus.clone());
-        }
         let Some(index) = order.iter().position(|focus| focus.is_focused(window)) else {
             return false;
         };
@@ -216,11 +212,90 @@ impl UserModelView {
     }
 
     fn begin_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_component::WindowExt as _;
+        if self.confirmation || self.busy {
+            return;
+        }
         self.confirmation = true;
-        cx.on_next_frame(window, |this, window, cx| {
-            this.confirm_focus.focus(window, cx)
+        let view = cx.weak_entity();
+        let cancel_focus = self.cancel_focus.clone();
+        let confirm_focus = self.confirm_focus.clone();
+        window.open_dialog(cx, move |dialog, window, app| {
+            use gpui::ParentElement as _;
+            use gpui_component::{
+                button::{Button, ButtonVariants as _},
+                dialog::DialogFooter,
+            };
+
+            let cancel_view = view.clone();
+            let confirm_view = view.clone();
+            let close_view = view.clone();
+            let keyboard_view = view.clone();
+            let keyboard_confirm = confirm_focus.clone();
+            dialog
+                .title("Reset profile?")
+                .child("This removes the profile and all evidence.")
+                .width(gpui::px(crate::components::DIALOG_WIDTH))
+                .close_button(false)
+                .overlay_closable(false)
+                .on_ok(move |_, window, app| {
+                    keyboard_view
+                        .update(app, |view, cx| {
+                            if keyboard_confirm.is_focused(window) {
+                                view.confirm(cx);
+                            } else {
+                                view.cancel_confirmation(window, cx);
+                            }
+                        })
+                        .ok();
+                    true
+                })
+                .on_close(move |_, window, app| {
+                    close_view
+                        .update(app, |view, cx| {
+                            if view.confirmation {
+                                view.cancel_confirmation(window, cx);
+                            }
+                        })
+                        .ok();
+                })
+                .footer(
+                    DialogFooter::new()
+                        .child(crate::theme::focus_ring(
+                            Button::new("profile-cancel")
+                                .label("Cancel")
+                                .outline()
+                                .tab_stop(false)
+                                .on_click(move |_, window, app| {
+                                    window.close_dialog(app);
+                                    cancel_view
+                                        .update(app, |view, cx| {
+                                            view.cancel_confirmation(window, cx)
+                                        })
+                                        .ok();
+                                }),
+                            &cancel_focus,
+                            window,
+                            app,
+                        ))
+                        .child(crate::theme::focus_ring(
+                            Button::new("profile-confirm")
+                                .label("Reset profile")
+                                .danger()
+                                .tab_stop(false)
+                                .on_click(move |_, window, app| {
+                                    window.close_dialog(app);
+                                    confirm_view.update(app, |view, cx| view.confirm(cx)).ok();
+                                }),
+                            &confirm_focus,
+                            window,
+                            app,
+                        )),
+                )
         });
-        cx.notify();
+        cx.on_next_frame(window, |this, window, cx| {
+            this.cancel_focus.focus(window, cx)
+        });
     }
 
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {

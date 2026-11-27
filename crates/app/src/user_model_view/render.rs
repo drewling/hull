@@ -112,29 +112,15 @@ impl Render for UserModelView {
             ))
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if !this.busy
-                    && !event.is_held
-                    && !event.keystroke.modifiers.modified()
-                    && event.keystroke.key.eq_ignore_ascii_case("escape")
-                    && this.confirmation
-                {
-                    this.cancel_confirmation(window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    return;
-                }
-                if this.busy
+                if this.confirmation
+                    || this.busy
                     || event.is_held
                     || event.keystroke.modifiers.modified()
                     || !matches!(event.keystroke.key.as_str(), "enter" | "space")
                 {
                     return;
                 }
-                if this.confirm_focus.is_focused(window) && this.confirmation {
-                    this.confirm(cx);
-                } else if this.cancel_focus.is_focused(window) && this.confirmation {
-                    this.cancel_confirmation(window, cx);
-                } else if this.reset_focus.is_focused(window)
+                if this.reset_focus.is_focused(window)
                     && this.profile.as_ref().is_some_and(|profile| {
                         !profile.text.is_empty() || !profile.evidence.is_empty()
                     })
@@ -202,17 +188,13 @@ impl UserModelView {
                 .child(self.render_summary(profile, window, cx))
                 .child(self.render_evidence(profile, window, cx));
         }
-        let mut content = div()
+        div()
             .w_full()
             .flex_1()
             .flex()
             .flex_col()
             .child(body)
-            .child(self.render_reset(profile, window, cx));
-        if self.confirmation {
-            content = content.child(self.render_confirmation(window, cx));
-        }
-        content
+            .child(self.render_reset(profile, window, cx))
     }
 
     fn render_learning(
@@ -517,47 +499,5 @@ impl UserModelView {
             row = row.child(crate::theme::focus_ring(button, focus, window, cx));
         }
         row
-    }
-
-    fn render_confirmation(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let confirm_weak = cx.weak_entity();
-        let cancel_weak = cx.weak_entity();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::SM))
-            .child("Reset the profile and forget all evidence?")
-            .child(
-                h_flex()
-                    .gap(px(spacing::SM))
-                    .child(crate::theme::focus_ring(
-                        Button::new("profile-confirm")
-                            .label("Confirm")
-                            .danger()
-                            .small()
-                            .tab_stop(false)
-                            .on_click(move |_, _, cx| {
-                                confirm_weak.update(cx, |view, cx| view.confirm(cx)).ok();
-                            }),
-                        &self.confirm_focus,
-                        window,
-                        cx,
-                    ))
-                    .child(crate::theme::focus_ring(
-                        Button::new("profile-cancel")
-                            .label("Cancel")
-                            .small()
-                            .ghost()
-                            .tab_stop(false)
-                            .on_click(move |_, window, cx| {
-                                cancel_weak
-                                    .update(cx, |view, cx| view.cancel_confirmation(window, cx))
-                                    .ok();
-                            }),
-                        &self.cancel_focus,
-                        window,
-                        cx,
-                    )),
-            )
     }
 }
