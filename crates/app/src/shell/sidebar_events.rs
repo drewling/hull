@@ -66,6 +66,9 @@ impl AppShell {
                     .update(cx, |count, cx| count.fail(cx));
             }
             SidebarEvent::ProjectsChanged(projects) => {
+                if let Some(view) = &self.hull_conversation {
+                    view.update(cx, |view, cx| view.refresh_host_project_choices(cx));
+                }
                 if let Some(inbox) = &self.inbox {
                     drop(inbox.update(cx, |inbox, cx| {
                         inbox.refresh_external_projects(Some(projects), cx)
