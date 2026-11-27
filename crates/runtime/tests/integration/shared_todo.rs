@@ -225,6 +225,7 @@ async fn hull_lead_and_worker_share_ordered_plans_with_revision_conflicts() {
         text_turn("reordered"),
     ]));
     let route = RouteId::from("shared-todo");
+    drop(store);
     let provider_id = ProviderId::from("shared-todo");
     let runtime = Runtime::open_with_providers(
         scratch.path(),
