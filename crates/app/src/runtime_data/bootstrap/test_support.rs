@@ -182,13 +182,6 @@ pub(crate) fn create_host_project(host: &super::RuntimeHost) -> RuntimeProjectDa
     data.for_project(project, "Test project")
 }
 
-pub(crate) fn create_routed_question(
-    data: &RuntimeProjectData,
-    store: &Store,
-) -> AnswerDecisionInput {
-    super::decisions::tests::create_routed_question(data, store)
-}
-
 pub(crate) fn routed_question_runtime_fixture() -> (
     tempfile::TempDir,
     Runtime,

@@ -1,7 +1,6 @@
 use super::super::tests::block_on_without_tokio;
 use super::super::{MAX_ACTIVE_READS, ReadAdmission};
 use super::*;
-use hull_runtime::{AnswerDecisionInput, Store};
 
 #[test]
 fn answer_errors_only_release_command_on_definitive_rejection() {
@@ -38,75 +37,6 @@ fn answer_errors_only_release_command_on_definitive_rejection() {
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
-}
-
-pub(crate) fn create_routed_question(
-    data: &RuntimeProjectData,
-    store: &Store,
-) -> AnswerDecisionInput {
-    use hull_core::*;
-    use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput};
-    let runtime = data.runtime.clone();
-    let store = store.clone();
-    let project = data.project();
-    let seat = SeatId::new();
-    let task = TaskId::new();
-    let (mut snapshot, answer) = crate::decisions::test_support::fixture();
-    let setup = data.executor.spawn(async move {
-        runtime
-            .create_seat(project, seat, "Requester".into(), "worker".into())
-            .await
-            .unwrap();
-        runtime
-            .create_work(CreateWorkInput {
-                task,
-                scope: Scope::new(project, None, None).unwrap(),
-                title: "Choose a route".into(),
-                outcome: "Continue work".into(),
-                done_condition: "Answer received".into(),
-                owner: seat,
-            })
-            .await
-            .unwrap();
-        let now = Timestamp::now();
-        snapshot.request.scope =
-            hull_core::DecisionScope::Project(Scope::new(project, None, None).unwrap());
-        snapshot.request.origin = DecisionOrigin {
-            task: Some(task),
-            requester: seat,
-        };
-        snapshot.request.route = vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(seat),
-                entered_at: now,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Waiting,
-            },
-        ];
-        let id = snapshot.request.id;
-        store
-            .create_decision(CreateDecisionInput {
-                actor: Actor::Seat(seat),
-                owner: seat,
-                request: snapshot.request,
-            })
-            .unwrap();
-        store
-            .advance_decision_route(AdvanceDecisionRouteInput {
-                decision: id,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(seat),
-                owner: Some(seat),
-                user_override_reason: None,
-            })
-            .unwrap();
-        answer
-    });
-    block_on_without_tokio(setup).unwrap()
 }
 
 #[test]
