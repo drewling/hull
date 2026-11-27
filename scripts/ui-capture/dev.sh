@@ -11,15 +11,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-if [[ -n ${HULL_DEV_TARGET:-} ]]; then
-  TARGET=$HULL_DEV_TARGET
-elif [[ -n ${CARGO_TARGET_DIR:-} ]]; then
-  TARGET=$CARGO_TARGET_DIR
-elif [[ ${1:-} == build ]]; then
-  TARGET=$(cd "$ROOT" && "$ROOT/scripts/worktree-cargo-target")
-else
-  TARGET=$HOME/.hull-target-dev
-fi
+# The signed picture build is shared and separate from the shared check target.
+TARGET=${HULL_DEV_TARGET:-$HOME/.hull-target-dev}
 # Build and shot may run from different working directories; relative overrides belong to this worktree.
 case "$TARGET" in
   /*) ;;
