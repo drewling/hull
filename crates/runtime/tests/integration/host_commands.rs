@@ -7,7 +7,6 @@ use hull_runtime::{
     ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_store::Store;
 use std::sync::Arc;
 
 async fn setup(root: &std::path::Path) -> (Runtime, Arc<ScriptedProvider>) {
