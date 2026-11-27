@@ -1,4 +1,5 @@
 use super::*;
+use gpui::Focusable as _;
 
 impl AppShell {
     pub(super) fn create_project_from_picker(&mut self, cx: &mut Context<Self>) {
@@ -262,6 +263,7 @@ impl AppShell {
         let name = self.project_name(project, cx);
         self.rename_input.update(cx, |input, cx| {
             input.set_value(name, window, cx);
+            input.focus_handle(cx).focus(window, cx);
         });
         self.rename_project = Some(project);
         self.project_notice = None;
@@ -274,7 +276,7 @@ impl AppShell {
         };
         let name = self.rename_input.read(cx).value().to_string();
         if name.trim().is_empty() {
-            self.project_notice = Some("Project name cannot be empty".to_owned());
+            self.project_notice = Some("Project name can’t be empty.".to_owned());
             cx.notify();
             return;
         }
