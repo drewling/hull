@@ -31,7 +31,10 @@ impl Store {
             {
                 return Err(StoreError::WrongOwner);
             }
-            let attempt = record.attempt.next().ok_or(StoreError::LimitExceeded)?;
+            let attempt = record
+                .attempt
+                .next()
+                .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
             transaction.execute(
                 "UPDATE runs SET attempt=?2,route_id=?3,model=?4 WHERE id=?1",
                 params![run.to_string(), attempt.get(), route_id, model],

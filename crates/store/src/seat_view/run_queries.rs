@@ -263,7 +263,7 @@ impl Store {
             return if matches!(request, TaskResultPageRequest::Start) {
                 Ok(None)
             } else {
-                Err(StoreError::InvalidCursor)
+                Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor))
             };
         };
         super::validate_project_seat(transaction, identity.project, record.context.owner)?;
@@ -327,20 +327,18 @@ impl Store {
         record: &RunRecord,
         cursor: &TaskResultCursor,
     ) -> Result<TaskResultPage, StoreError> {
-        let high_water =
-            task_high_water(transaction, record.context.run)?.ok_or(StoreError::InvalidCursor)?;
-        let key_file = self
-            .inner
-            .cursor_key_file
-            .as_ref()
-            .ok_or(StoreError::CursorSigningUnavailable)?;
+        let high_water = task_high_water(transaction, record.context.run)?
+            .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
+        let key_file = self.inner.cursor_key_file.as_ref().ok_or(StoreError::Read(
+            crate::ReadErrorKind::CursorSigningUnavailable,
+        ))?;
         cursor.verify(key_file)?;
         let scope = cursor.scope();
         validate_task_result_scope(*identity, record, scope, high_water)?;
         match cursor {
             TaskResultCursor::Scan { next_sequence, .. } => {
                 if next_sequence.is_none_or(|next| next > scope.high_water_sequence) {
-                    return Err(StoreError::InvalidCursor);
+                    return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
                 }
                 let mut scan_cursor = cursor.scan_cursor()?;
                 task_result_scan_page(transaction, record, &mut scan_cursor)
@@ -371,7 +369,7 @@ impl Store {
             ..
         } = cursor
         else {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         };
         if *sequence > scope.high_water_sequence
             || *row_id <= 0
@@ -380,15 +378,15 @@ impl Store {
             || *text_offset == 0
             || *text_offset >= *text_length
         {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         let row = task_transcript_row(transaction, record.context.run, *sequence)?
-            .ok_or(StoreError::InvalidCursor)?;
+            .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
         if row.row_id != *row_id
             || row.message != *message
             || row.serialized_length != *serialized_length
         {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         let stream = TaskTextStreamCursor {
             raw_offset: *raw_offset,
@@ -397,7 +395,7 @@ impl Store {
             in_text_string: *in_text_string,
         };
         if !stream.is_valid(*serialized_length) {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         task_result_text_page(
             transaction,
@@ -425,7 +423,7 @@ impl Store {
         tasks: &[TaskId],
     ) -> Result<Vec<RunRecord>, StoreError> {
         if tasks.len() > 10_000 {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;

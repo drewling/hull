@@ -37,7 +37,7 @@ impl Store {
         caller: (RunId, AttemptId, SeatId),
     ) -> Result<hull_core::ProjectActiveWorkListPage, StoreError> {
         if limit == 0 || limit > 100 {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
@@ -50,7 +50,7 @@ impl Store {
                  ORDER BY t.id LIMIT ?3",
             )?;
             let rows = statement.query_map(params![project.to_string(), after.map(|id| id.to_string()),
-                i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
+                i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?,
                     row.get::<_, Option<String>>(3)?, row.get::<_, String>(4)?, row.get::<_, bool>(5)?))
             })?;
@@ -90,7 +90,7 @@ impl Store {
         limit: usize,
     ) -> Result<hull_core::ProjectWorkPage, StoreError> {
         if limit == 0 || limit > 500 {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
@@ -106,7 +106,7 @@ impl Store {
             let mut statement = transaction.prepare(
                 "SELECT id,title,owner,state FROM tasks WHERE project_id=?1 AND id>COALESCE(?2,'') ORDER BY id LIMIT ?3",
             )?;
-            let rows = statement.query_map(params![project.to_string(), after.map(|id| id.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?], |row| {
+            let rows = statement.query_map(params![project.to_string(), after.map(|id| id.to_string()), i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<String>>(2)?, row.get::<_, String>(3)?))
             })?;
             let mut items = Vec::new();

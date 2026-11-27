@@ -232,7 +232,7 @@ pub(crate) fn task_message_metadata_page(
     byte_budget: usize,
 ) -> Result<TaskMessageMetadataProgress, StoreError> {
     if state.expected_message != source.message || state.offset > source.serialized_length {
-        return Err(StoreError::InvalidCursor);
+        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
     }
     let mut reader = JsonReader::open(
         transaction,

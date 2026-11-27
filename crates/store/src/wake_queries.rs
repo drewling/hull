@@ -113,7 +113,7 @@ impl Store {
         limit: usize,
     ) -> Result<DueWakePage, StoreError> {
         if limit == 0 || limit > MAX_DUE_WAKE_PAGE_SIZE {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let project = project.map(|id| id.to_string());
@@ -124,7 +124,7 @@ impl Store {
                     |row| row.get(0),
                 )?;
                 if !exists {
-                    return Err(StoreError::InvalidCursor);
+                    return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
                 }
             }
             let mut statement = connection.prepare(DUE_WAKE_PAGE_SQL)?;
@@ -132,7 +132,8 @@ impl Store {
                 project,
                 now.to_string(),
                 after.map(|id| id.to_string()),
-                i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?
+                i64::try_from(limit + 1)
+                    .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?
             ])?;
             let mut wakes = Vec::new();
             while let Some(row) = rows.next()? {
@@ -159,14 +160,14 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<WakeIntent>, StoreError> {
         if limit == 0 || limit > 10_000 {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let mut statement = connection.prepare("SELECT id,project_id,task_id,target_seat,state,attempts,revision,next_attempt_at,last_failure,stop_reason,continuation_context,decision_id,source_run_id FROM wake_intents WHERE project_id=?1 AND state='pending' AND stop_reason IS NULL AND (next_attempt_at IS NULL OR next_attempt_at<=?2) ORDER BY rowid LIMIT ?3")?;
-            let mut rows = statement.query(params![project.to_string(), now.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::LimitExceeded)?])?;
+            let mut rows = statement.query(params![project.to_string(), now.to_string(), i64::try_from(limit + 1).map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?])?;
             let mut wakes = Vec::new();
             while let Some(row) = rows.next()? {
-                if wakes.len() == limit { return Err(StoreError::LimitExceeded); }
+                if wakes.len() == limit { return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded)); }
                 wakes.push(read_wake(row)?);
             }
             Ok(wakes)
@@ -243,7 +244,7 @@ mod tests {
         assert_eq!(collected.len(), MAX_DUE_WAKE_PAGE_SIZE + 1);
         assert!(matches!(
             store.pending_wakes_due_page(project, now, Some(foreign_cursor), 1),
-            Err(StoreError::InvalidCursor)
+            Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor))
         ));
     }
 }

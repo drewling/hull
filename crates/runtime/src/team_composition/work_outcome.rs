@@ -84,7 +84,9 @@ fn page_response(page: &WorkOutcomePage) -> ToolOutcome {
 
 fn read_failure(error: &RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(RuntimeStoreFailure(StoreError::InvalidCursor)) => tool_error(
+        RuntimeError::Store(RuntimeStoreFailure(StoreError::Read(
+            hull_store::ReadErrorKind::InvalidCursor,
+        ))) => tool_error(
             "invalid_cursor",
             "The work outcome cursor is invalid or belongs to another outcome revision.",
         ),

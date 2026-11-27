@@ -59,7 +59,7 @@ impl Store {
                 &evidence,
             ) {
                 Ok(()) => {}
-                Err(StoreError::LimitExceeded) => {
+                Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded)) => {
                     return Ok(UserCorrectionOutcome::InsufficientSpace);
                 }
                 Err(error) => return Err(error),

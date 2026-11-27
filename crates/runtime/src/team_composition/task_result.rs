@@ -137,13 +137,17 @@ async fn read_task_result_page(
         Ok(Some(page)) => page,
         Ok(None) if cursor_supplied => return invalid_cursor(),
         Ok(None) => return unavailable(),
-        Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::CursorSigningUnavailable))) => {
+        Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Read(
+            hull_store::ReadErrorKind::CursorSigningUnavailable,
+        )))) => {
             return ToolOutcome::Error {
                 code: "task_result_unavailable".into(),
                 message: "task-result pagination is unavailable because cursor integrity protection could not be used".into(),
             };
         }
-        Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::InvalidCursor))) => {
+        Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Read(
+            hull_store::ReadErrorKind::InvalidCursor,
+        )))) => {
             return invalid_cursor();
         }
         Err(RuntimeError::Store(RuntimeStoreFailure(

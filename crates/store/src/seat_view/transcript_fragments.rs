@@ -14,7 +14,7 @@ pub(super) fn read_fragment(
     // Reserve room for the page and cursor metadata before choosing the raw read size.
     let capacity = max_bytes.saturating_sub(1024) / 6;
     if capacity < 4 {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     let mut blob = transaction.blob_open(
         rusqlite::MAIN_DB,
@@ -26,7 +26,7 @@ pub(super) fn read_fragment(
     let total = u64::try_from(blob.len())
         .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
     if position.total_bytes != total || position.offset >= total {
-        return Err(StoreError::InvalidCursor);
+        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
     }
     blob.seek(SeekFrom::Start(position.offset))
         .map_err(|source| {
@@ -35,8 +35,8 @@ pub(super) fn read_fragment(
                 source,
             )
         })?;
-    let remaining =
-        usize::try_from(total - position.offset).map_err(|_| StoreError::LimitExceeded)?;
+    let remaining = usize::try_from(total - position.offset)
+        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
     let mut bytes = vec![0; remaining.min(capacity)];
     blob.read_exact(&mut bytes).map_err(|source| {
         StoreError::caused(
@@ -63,8 +63,11 @@ pub(super) fn read_fragment(
         .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
     let end = position
         .offset
-        .checked_add(u64::try_from(length).map_err(|_| StoreError::LimitExceeded)?)
-        .ok_or(StoreError::LimitExceeded)?;
+        .checked_add(
+            u64::try_from(length)
+                .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?,
+        )
+        .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
     Ok(TranscriptJsonFragment {
         sequence: position.sequence,
         message: position.message,

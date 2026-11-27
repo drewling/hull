@@ -197,14 +197,14 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::ProjectNotFound`] when the project is absent or
-    /// [`StoreError::LimitExceeded`] when `limit` is zero or exceeds 500.
+    /// [`StoreError::Read(crate::ReadErrorKind::LimitExceeded)`] when `limit` is zero or exceeds 500.
     pub fn project_roster(
         &self,
         project: ProjectId,
         limit: usize,
     ) -> Result<ProjectRoster, StoreError> {
         if limit == 0 || limit > MAX_PROJECT_ROSTER_LIMIT {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         self.with_connection(|connection| {
             let transaction =
@@ -230,7 +230,7 @@ impl Store {
             )?;
             let mut rows = statement.query(params![
                 project.to_string(),
-                i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?
+                i64::try_from(limit + 1).map_err(|source| StoreError::caused(StoreError::Read(crate::ReadErrorKind::LimitExceeded), source))?
             ])?;
             let mut seats = Vec::with_capacity(limit);
             let mut has_more = false;
@@ -322,10 +322,10 @@ impl Store {
         caller: Option<(RunId, SeatId)>,
     ) -> Result<ProjectSeatPage, StoreError> {
         if limit == 0 || limit > MAX_PROJECT_ROSTER_LIMIT {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
         if after.is_some_and(|cursor| cursor.project != project) {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         self.with_connection(|connection| {
             let transaction =
@@ -354,8 +354,10 @@ impl Store {
                     project.to_string(),
                     after.map(|cursor| cursor.created_at.as_str()),
                     after.map(|cursor| cursor.seat.to_string()),
-                    i64::try_from(limit + 1)
-                        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?,
+                    i64::try_from(limit + 1).map_err(|source| StoreError::caused(
+                        StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                        source
+                    ))?,
                 ],
                 |row| {
                     Ok((

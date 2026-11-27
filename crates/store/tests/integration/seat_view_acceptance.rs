@@ -90,7 +90,7 @@ fn seat_view_snapshot_is_complete_coherent_and_read_only_across_reopen() {
     assert!(after_reopen.observed_at >= snapshot.observed_at);
     assert!(matches!(
         reopened.seat_view_snapshot(project, 1),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));
 }
 
@@ -305,7 +305,7 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     assert!(second.next_cursor.is_none());
     assert!(matches!(
         reopened.transcript_page(Some(other_project), run, Some(cursor), 1, 4096),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
     let rewind_cursor = TranscriptCursor::new(
         Some(project),
@@ -317,10 +317,10 @@ fn transcript_pages_freeze_high_water_and_reject_cross_project_cursors() {
     );
     assert!(matches!(
         reopened.transcript_page(Some(project), run, Some(rewind_cursor), 1, 4096),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
     assert!(matches!(
         reopened.transcript_page(Some(project), run, None, 1, 1),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));
 }

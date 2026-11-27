@@ -30,10 +30,12 @@ impl Store {
         offset: usize,
     ) -> Result<Vec<ProjectCompletedWorkItem>, StoreError> {
         if limit == 0 || limit > PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
-        let limit = i64::try_from(limit).map_err(|_| StoreError::LimitExceeded)?;
-        let offset = i64::try_from(offset).map_err(|_| StoreError::LimitExceeded)?;
+        let limit = i64::try_from(limit)
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
+        let offset = i64::try_from(offset)
+            .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -162,7 +164,7 @@ pub(crate) fn read_preview(
         .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
     // Every UTF-8 character fits in four bytes, even at the preview boundary.
     let length = usize::try_from(total_bytes.min((character_limit * 4) as u64))
-        .map_err(|_| StoreError::LimitExceeded)?;
+        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
     let blob = transaction.blob_open(rusqlite::MAIN_DB, "tasks", column, row_id, true)?;
     let mut bytes = vec![0; length];
     blob.read_at_exact(&mut bytes, 0)?;
@@ -174,7 +176,8 @@ pub(crate) fn read_preview(
         .chars()
         .take(character_limit)
         .collect();
-    let truncated =
-        u64::try_from(preview.len()).map_err(|_| StoreError::LimitExceeded)? < total_bytes;
+    let truncated = u64::try_from(preview.len())
+        .map_err(|_| StoreError::Read(crate::ReadErrorKind::LimitExceeded))?
+        < total_bytes;
     Ok((preview, truncated))
 }

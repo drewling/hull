@@ -180,7 +180,7 @@ pub(super) fn persist_work_evidence(
         evidence,
         super::work_snapshot::MAX_WORK_EVIDENCE_BYTES,
     )? {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     let mut records = super::work_snapshot::load_evidence(transaction, task)?;
     for artifact in evidence {
@@ -198,7 +198,7 @@ pub(super) fn persist_work_evidence(
         &records,
         super::work_snapshot::MAX_WORK_EVIDENCE_BYTES,
     )? {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     let encoded = serde_json::to_string(&records)?;
     transaction.execute(
