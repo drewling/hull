@@ -202,7 +202,7 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 ## 5. Alpha release checklist
 
 **Build and distribution**
-- [x] Verify the exact downloadable artifact, source SHA and applicable CI; clearly label ad-hoc signing, lack of notarization and platform requirements. (QA verified checksum and signature of dev-000315 against its source SHA and CI; ad-hoc signed, not notarized, macOS 26+, Apple Silicon.)
+- [x] Verify the exact downloadable artifact, source SHA and applicable CI; clearly label signing, lack of notarization and platform requirements. (Historical: QA verified dev-000315, ad-hoc signed. Current: dev-000536 from c4b141ace verified against Main download 45994433531 and Rust CI 45993026371; SHA-256 matches SHA256SUMS, strict signature by Apple Development team WD745N3YA9, not notarized, Apple Silicon, macOS 26+, available to authorized repository users.)
 - [x] Release binary loads no dotenv or `CARGO_MANIFEST_DIR` paths.
 
 **Install and first run**
