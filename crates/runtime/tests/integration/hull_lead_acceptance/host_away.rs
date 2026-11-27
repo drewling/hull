@@ -758,6 +758,7 @@ fn approval_request(
 pub(crate) fn seed_host_approval(
     database: &std::path::Path,
     kind: hull_core::DecisionResponseKind,
+    presence: Option<SetPresenceInput>,
 ) -> (hull_core::DecisionId, hull_core::DecisionOptionId) {
     use hull_core::{AttemptId, DecisionSource, ToolCall, ToolCallId};
     let store = Store::open(database).unwrap();
@@ -802,6 +803,9 @@ pub(crate) fn seed_host_approval(
         })
         .unwrap();
     finish_seed_run(&store, run, seat, call);
+    if let Some(presence) = presence {
+        store.set_presence(presence).unwrap();
+    }
     (decision, option)
 }
 
@@ -838,7 +842,7 @@ async fn away_tool_accepts_each_valid_approval_response_kind() {
         DecisionResponseKind::Defer,
     ] {
         let root = tempfile::tempdir().unwrap();
-        let (decision, option) = seed_host_approval(&root.path().join("hull.sqlite"), kind);
+        let (decision, option) = seed_host_approval(&root.path().join("hull.sqlite"), kind, None);
         let provider = Arc::new(ScriptedProvider::new(vec![
             tool_turn(
                 "answer",
