@@ -125,7 +125,7 @@ impl super::SeatView {
         match action {
             Action::ConnectNoRoute | Action::OpenProviders => {
                 // GPUI dispatches along the focused path. A toast lives outside AppShell.
-                if restore_focus {
+                if action == Action::OpenProviders {
                     self.focus_composer(window, cx);
                 }
                 window.dispatch_action(Box::new(super::OpenProviderSettings), cx);

@@ -85,7 +85,7 @@ fn no_route_without_profiles_still_offers_connect_to_settings() {
         .expect("missing route has recovery guidance");
 
     assert_eq!(feedback.action_label, "Connect");
-    assert_eq!(feedback.actions, vec![Action::OpenProviders]);
+    assert_eq!(feedback.actions, vec![Action::ConnectNoRoute]);
     assert!(feedback.blocks_send);
 }
 
