@@ -40,7 +40,7 @@ fn insert_seat(
     let initial_model = initial_model
         .map(|route| {
             hull_core::SeatModelRoute::new(route.route_id)
-                .map_err(|_| StoreError::InvalidSeatModelRoute)
+                .map_err(|_| StoreError::InvalidSeatInput(crate::SeatInputKind::ModelRoute))
                 .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
         })
         .transpose()?;
