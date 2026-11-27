@@ -1,6 +1,5 @@
 use super::{HostProviderRouteSettings, Runtime};
 use hull_core::ProjectId;
-use hull_runtime::wake_diagnostics::{Severity, report_runtime_error};
 use hull_runtime::{RootHealth, ShutdownMode, canonical_project_root};
 #[cfg(test)]
 pub(super) mod test_support;
@@ -278,8 +277,8 @@ impl ProjectRuntimeContexts {
         {
             Ok(page) => page,
             Err(error) => {
-                report_runtime_error(
-                    Severity::Warning,
+                hull_runtime::wake_diagnostics::report_runtime_error(
+                    hull_runtime::wake_diagnostics::Severity::Warning,
                     None,
                     "project_wake_discovery_page",
                     &error,
@@ -320,8 +319,8 @@ impl ProjectRuntimeContexts {
             {
                 Ok(page) => !page.wakes.is_empty(),
                 Err(error) => {
-                    report_runtime_error(
-                        Severity::Warning,
+                    hull_runtime::wake_diagnostics::report_runtime_error(
+                        hull_runtime::wake_diagnostics::Severity::Warning,
                         Some(project.id),
                         "project_wake_due_query",
                         &error,
