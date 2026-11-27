@@ -115,6 +115,10 @@ enum ProfileActionKind {
 }
 
 impl ProviderProfiles {
+    pub(super) fn clear_add_retry(&mut self, cx: &mut Context<SettingsView>) {
+        self.route_management.clear_add_retry(cx);
+    }
+
     pub(super) fn set_data(
         &mut self,
         data: Option<RuntimeHostData>,

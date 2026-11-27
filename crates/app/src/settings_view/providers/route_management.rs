@@ -29,8 +29,8 @@ pub(super) struct RouteManagement {
     preview_task: Option<Task<()>>,
     operation: RouteOperation,
     add_task: Option<Task<()>>,
-    retry_add: Option<(ProviderRouteDraftHandle, String)>,
-    notice: Option<RouteNotice>,
+    retry_add: Option<(ProviderRouteDraftHandle, String, gpui::AnyWindowHandle)>,
+    notice: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -51,11 +51,7 @@ struct AddFlow {
     message_is_error: bool,
 }
 
-#[derive(Clone, Copy)]
-struct RouteNotice {
-    message: &'static str,
-    is_error: bool,
-}
+struct ProviderAddError;
 
 #[derive(Clone)]
 struct AddDialogDisplay {
@@ -77,7 +73,7 @@ impl RouteManagement {
     ) {
         self.cancel_preview();
         self.flow = None;
-        self.retry_add = None;
+        self.clear_add_retry(cx);
         self.data.clone_from(&data);
         self.snapshot = None;
         self.loading = false;
@@ -393,12 +389,14 @@ impl RouteManagement {
         };
         clear_inputs(&flow, window, cx);
         let draft = preview.handle;
-        self.retry_add = Some((draft.clone(), selected_model_id.clone()));
+        self.retry_add = Some((
+            draft.clone(),
+            selected_model_id.clone(),
+            window.window_handle(),
+        ));
         self.operation = RouteOperation::Adding;
-        self.notice = Some(RouteNotice {
-            message: "Adding provider…",
-            is_error: false,
-        });
+        window.remove_toast::<ProviderAddError>(cx);
+        self.notice = Some("Adding provider…");
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = data.add_provider_route(draft, selected_model_id).await;
             this.update_in(cx, |view, window, cx| {
@@ -413,20 +411,29 @@ impl RouteManagement {
         true
     }
 
+    pub(super) fn clear_add_retry(&mut self, cx: &mut Context<SettingsView>) {
+        if let Some((_, _, handle)) = self.retry_add.take() {
+            cx.defer(move |cx| {
+                cx.update_window(handle, |_, window, cx| {
+                    window.remove_toast::<ProviderAddError>(cx);
+                })
+                .ok();
+            });
+        }
+    }
+
     fn retry_add(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
         if self.operation != RouteOperation::Idle {
             return;
         }
-        let (Some((draft, selected_model_id)), Some(data)) =
+        let (Some((draft, selected_model_id, _)), Some(data)) =
             (self.retry_add.clone(), self.data.clone())
         else {
             return;
         };
         self.operation = RouteOperation::Adding;
-        self.notice = Some(RouteNotice {
-            message: "Saving provider…",
-            is_error: false,
-        });
+        window.remove_toast::<ProviderAddError>(cx);
+        self.notice = Some("Saving provider…");
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = data.add_provider_route(draft, selected_model_id).await;
             this.update_in(cx, |view, window, cx| {
@@ -455,11 +462,11 @@ impl RouteManagement {
         cx: &mut Context<SettingsView>,
     ) {
         self.operation = RouteOperation::Idle;
+        self.notice = None;
         match result {
             Ok(snapshot) => {
                 self.snapshot = Some(snapshot);
                 self.retry_add = None;
-                self.notice = None;
                 struct ProviderAdded;
                 window.push_toast(
                     Notice::default()
@@ -469,12 +476,33 @@ impl RouteManagement {
                 );
                 cx.emit(SettingsEvent::ProviderChanged);
             }
-            Err(_) => {
-                self.notice = Some(RouteNotice {
-                    message: "Could not save provider. Try again.",
-                    is_error: true,
-                });
+            Err(_) if self.retry_add.is_some() => {
+                let weak = cx.weak_entity();
+                window.push_toast(
+                    Notice::error()
+                        .id::<ProviderAddError>()
+                        .message("Couldn’t save provider.")
+                        .action(move |_, _| {
+                            let weak = weak.clone();
+                            crate::theme::toast_retry("settings-provider-add-retry").on_click(
+                                move |_, window, cx| {
+                                    weak.update(cx, |view, cx| {
+                                        if view.page
+                                            == crate::settings_view::SettingsPage::Providers
+                                        {
+                                            view.provider_profiles
+                                                .route_management
+                                                .retry_add(window, cx);
+                                        }
+                                    })
+                                    .ok();
+                                },
+                            )
+                        }),
+                    cx,
+                );
             }
+            Err(_) => {}
         }
         cx.notify();
     }

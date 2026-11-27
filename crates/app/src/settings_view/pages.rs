@@ -76,6 +76,7 @@ impl SettingsView {
     /// cannot act the next time Settings opens.
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
         self.recording = None;
+        self.provider_profiles.clear_add_retry(cx);
         #[cfg(feature = "voice")]
         if let Some(card) = &self.voice_install {
             card.update(cx, |card, _| card.restore_focus = false);
