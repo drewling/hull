@@ -59,6 +59,7 @@ impl ScriptedHost {
                 model: "test".into(),
                 provider_name: "Scripted",
                 oauth_provider: None,
+                supports_effort: false,
                 allows_keyless: true,
                 has_credential_metadata: false,
             }],

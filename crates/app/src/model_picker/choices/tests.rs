@@ -97,6 +97,7 @@ fn picker_shows_every_model_discovered_from_connected_routes() {
             model: "gpt-existing".into(),
             provider_name: "OpenAI",
             oauth_provider: Some(hull_runtime::auth::AuthProvider::OpenAi),
+            supports_effort: true,
             allows_keyless: false,
             has_credential_metadata: true,
         }],
@@ -191,6 +192,7 @@ fn configured_summary(
         model: model.to_owned(),
         provider_name: "OpenAI-compatible",
         oauth_provider: None,
+        supports_effort: false,
         allows_keyless: false,
         has_credential_metadata: true,
     }
@@ -262,6 +264,7 @@ fn oauth_route_summary(
         model: "saved-model".to_owned(),
         provider_name,
         oauth_provider: Some(auth),
+        supports_effort: true,
         allows_keyless: false,
         has_credential_metadata: false,
     }
@@ -540,6 +543,7 @@ fn pending_fixture() -> (HostProviderRouteSettings, SeatModelSelectionView) {
         model: "gpt-current".to_owned(),
         provider_name: "OpenAI",
         oauth_provider: None,
+        supports_effort: true,
         allows_keyless: false,
         has_credential_metadata: false,
     };

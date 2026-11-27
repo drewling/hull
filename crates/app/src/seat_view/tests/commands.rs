@@ -60,6 +60,7 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
                 model: "model".into(),
                 provider_name: "fixture",
                 oauth_provider: None,
+                supports_effort: false,
                 allows_keyless: true,
                 has_credential_metadata: false,
             }],
