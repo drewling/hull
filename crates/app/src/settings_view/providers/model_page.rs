@@ -166,9 +166,9 @@ impl ProviderProfiles {
             return;
         }
         if let Some(page) = self.model_drafts.get(&base) {
-            let loading = page.loading;
+            let refresh = !page.loading && !page.save_error;
             self.model_page = Some(base);
-            if loading {
+            if !refresh {
                 self.refresh_model_toast(window, cx);
                 cx.notify();
             } else {
