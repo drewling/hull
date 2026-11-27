@@ -154,7 +154,9 @@ fn page_bounds(
     cursor: Option<&AwayBriefingCursor>,
 ) -> Result<(i64, i64), StoreError> {
     let (_, interval) = super::load_presence(transaction, Some(interval_id))?;
-    interval.ok_or(StoreError::AwayIntervalNotFound)?;
+    interval.ok_or(StoreError::AwayBriefing(
+        crate::AwayBriefingErrorKind::IntervalNotFound,
+    ))?;
     let (start, ended_at): (i64, Option<i64>) = transaction.query_row(
         "SELECT start_activity_id,end_activity_id FROM away_intervals WHERE id=?1",
         [interval_id.to_string()],

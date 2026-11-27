@@ -71,7 +71,9 @@ impl AwayBriefingCursor {
                 input.include_host,
             )?
         {
-            return Err(StoreError::AwayBriefingScopeChanged);
+            return Err(StoreError::AwayBriefing(
+                crate::AwayBriefingErrorKind::ScopeChanged,
+            ));
         }
         Ok(())
     }
