@@ -401,23 +401,10 @@ fn catalog_request(project: ProjectId, seat: SeatId) -> hull_runtime::CatalogMod
     }
 }
 
-fn sentinel_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    sentinel_runtime_with_store(
-        root,
-        Store::open(root.join("store.sqlite")).unwrap(),
-        provider,
-    )
-}
-
-fn sentinel_runtime_with_store(
-    root: &std::path::Path,
-    store: Store,
-    provider: Arc<ScriptedProvider>,
-) -> Runtime {
+async fn sentinel_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
     let provider_id = ProviderId::from("scripted");
-    Runtime::new(
-        store,
-        root.join("artifacts"),
+    Runtime::open_with_providers(
+        root,
         vec![Route::new(
             RouteId::from("seat-model-selection"),
             provider_id.clone(),
@@ -431,6 +418,7 @@ fn sentinel_runtime_with_store(
             adapter: provider,
         }],
     )
+    .await
     .unwrap()
 }
 
@@ -440,7 +428,7 @@ async fn sentinel_named_route_does_not_become_a_missing_host_default() {
     let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
         ProviderEvent::Completed,
     )]]));
-    let runtime = sentinel_runtime(root.path(), provider.clone());
+    let runtime = sentinel_runtime(root.path(), provider.clone()).await;
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let task = TaskId::new();
     runtime
@@ -483,7 +471,7 @@ async fn saved_explicit_sentinel_route_survives_restart_without_host_settings() 
     let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
         ProviderEvent::Completed,
     )]]));
-    let runtime = sentinel_runtime(root.path(), provider);
+    let runtime = sentinel_runtime(root.path(), provider).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("seat-model-selection")),
@@ -519,7 +507,7 @@ async fn saved_explicit_sentinel_route_survives_restart_without_host_settings() 
     let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
         ProviderEvent::Completed,
     )]]));
-    let reopened = sentinel_runtime(root.path(), provider.clone());
+    let reopened = sentinel_runtime(root.path(), provider.clone()).await;
     reopened.pin_project_roots().await.unwrap();
     let view = reopened.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(view.selection, saved);
@@ -547,7 +535,7 @@ async fn unavailable_provider_settings_block_saved_explicit_sentinel_route() {
     let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
         ProviderEvent::Completed,
     )]]));
-    let runtime = sentinel_runtime(root.path(), provider.clone());
+    let runtime = sentinel_runtime(root.path(), provider.clone()).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("seat-model-selection")),
@@ -649,7 +637,7 @@ async fn explicit_sentinel_route_survives_queued_seat_delivery() {
         ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = sentinel_runtime(root.path(), provider.clone());
+    let runtime = sentinel_runtime(root.path(), provider.clone()).await;
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let task = TaskId::new();
     runtime
@@ -699,11 +687,11 @@ async fn explicit_sentinel_route_survives_queued_seat_delivery() {
 #[tokio::test]
 async fn pending_project_message_does_not_treat_placeholder_as_a_default() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
         ProviderEvent::Completed,
     )]]));
-    let runtime = sentinel_runtime_with_store(root.path(), store.clone(), provider.clone());
+    let runtime = sentinel_runtime(root.path(), provider.clone()).await;
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let task = TaskId::new();
     runtime
