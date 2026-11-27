@@ -340,16 +340,13 @@ async fn global_inbox_loads_questions_without_selecting_a_project(
 ) {
     use crate::runtime_data::test_support;
     test_cx.executor().allow_parking();
-    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
-    let decision = test_support::create_routed_question(&data, &store)
-        .answer
-        .decision;
+    let (root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let decision = test_support::ask_routed_question(&data).answer.decision;
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
     drop(data);
     drop(runtime);
-    drop(store);
     drop(executor);
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);

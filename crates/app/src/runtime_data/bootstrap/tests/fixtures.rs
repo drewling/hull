@@ -1,6 +1,5 @@
 use hull_core::CreateWorkInput;
 use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId};
-use hull_runtime::Store;
 use hull_runtime::testing::{ScriptedProvider, text_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime,
@@ -20,7 +19,6 @@ use super::super::{RuntimeProjectData, WorkStartPlan};
 pub(super) struct ComposerStartFixture {
     pub(super) executor: tokio::runtime::Runtime,
     pub(super) runtime: Runtime,
-    pub(super) store: Store,
     pub(super) data: RuntimeProjectData,
     pub(super) project: ProjectId,
     pub(super) root: std::path::PathBuf,
@@ -50,8 +48,7 @@ impl ComposerStartFixture {
                 .with_input_tokens(1)
                 .with_gate(provider_started.clone(), provider_release.clone()),
         );
-        let (runtime, store, executor) =
-            Self::runtime(&root, project, route_id.clone(), provider.clone());
+        let (runtime, executor) = Self::runtime(&root, project, route_id.clone(), provider.clone());
         let route_settings = HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
             request_defaults: Vec::new(),
@@ -76,7 +73,6 @@ impl ComposerStartFixture {
         Self {
             executor,
             runtime,
-            store,
             data,
             project,
             root,
@@ -94,7 +90,7 @@ impl ComposerStartFixture {
         project: ProjectId,
         route_id: RouteId,
         provider: Arc<ScriptedProvider>,
-    ) -> (Runtime, Store, tokio::runtime::Runtime) {
+    ) -> (Runtime, tokio::runtime::Runtime) {
         let route = Route::new(
             route_id,
             ProviderId::from("composer-start-proof-provider"),
@@ -102,26 +98,58 @@ impl ComposerStartFixture {
             "fixture-model",
             Some(CredentialRef::from("fixture-credential")),
         );
-        let store = Store::open(root.join("hull.sqlite")).unwrap();
-        let runtime = Runtime::new(
-            store.clone(),
-            root.join("artifacts"),
-            vec![route],
-            vec![ProviderRegistration {
-                id: ProviderId::from("composer-start-proof-provider"),
-                name: "Start proof provider".into(),
-                adapter: provider,
-            }],
-        )
-        .unwrap();
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .unwrap();
+        let questions = ProviderId::from("profile-question-fixture");
+        let rewrite = ProviderId::from("profile-rewrite-fixture");
+        // Profile setup uses separate routes so it does not consume the gated provider's turns.
+        let runtime = executor
+            .block_on(Runtime::open_with_providers(
+                root,
+                vec![
+                    route,
+                    Route::new(
+                        RouteId::from("host-wake-test"),
+                        questions.clone(),
+                        "https://example.invalid",
+                        "fixture-model",
+                        None,
+                    ),
+                    Route::new(
+                        RouteId::from("profile-rewrite-fixture"),
+                        rewrite.clone(),
+                        "https://example.invalid",
+                        "fixture-model",
+                        None,
+                    ),
+                ],
+                vec![
+                    ProviderRegistration {
+                        id: ProviderId::from("composer-start-proof-provider"),
+                        name: "Start proof provider".into(),
+                        adapter: provider,
+                    },
+                    ProviderRegistration {
+                        id: questions,
+                        name: "Profile question fixture".into(),
+                        adapter: super::super::test_support::routed_question_provider(),
+                    },
+                    ProviderRegistration {
+                        id: rewrite,
+                        name: "Profile rewrite fixture".into(),
+                        adapter: Arc::new(ScriptedProvider::new(vec![text_turn(
+                            "Saved preference",
+                        )])),
+                    },
+                ],
+            ))
+            .unwrap();
         executor
             .block_on(runtime.create_project(project, "Start proof".into(), root.to_path_buf()))
             .unwrap();
-        (runtime, store, executor)
+        (runtime, executor)
     }
 
     fn project_data(

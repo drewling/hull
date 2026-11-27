@@ -15,38 +15,11 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
         .enable_all()
         .build()
         .unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
     let project = ProjectId::new();
-    executor
-        .block_on(runtime.create_project(project, "Evidence".into(), root.path().to_owned()))
-        .unwrap();
     let seat = SeatId::new();
-    executor
-        .block_on(runtime.create_seat(project, seat, "Reviewer".into(), "worker".into()))
-        .unwrap();
     let task = TaskId::new();
-    executor
-        .block_on(runtime.create_work(hull_core::CreateWorkInput {
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Review".into(),
-            outcome: "Done".into(),
-            done_condition: "Done".into(),
-            owner: seat,
-        }))
-        .unwrap();
     let run = RunId::new();
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
-            route_id: "test".into(),
-            model: "test".into(),
-        })
-        .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let text = format!("Start {} end", "x".repeat(EVIDENCE_PAGE_CHARS));
     let message = Message::new(
         MessageId::new(),
@@ -56,6 +29,36 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     .with_sender_label("Reviewer\u{202e}".into());
     let artifact = executor
         .block_on(runtime.write_work_evidence_artifact(project, run, &message))
+        .unwrap();
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    drop(runtime);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    store
+        .create_project(project, "Evidence", &root.path().canonicalize().unwrap())
+        .unwrap();
+    store
+        .create_seat(project, seat, "Reviewer", "worker")
+        .unwrap();
+    store
+        .create_work(hull_core::CreateWorkInput {
+            task,
+            scope: Scope::new(project, None, None).unwrap(),
+            title: "Review".into(),
+            outcome: "Done".into(),
+            done_condition: "Done".into(),
+            owner: seat,
+        })
+        .unwrap();
+    store
+        .begin_run(&hull_runtime::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Project { project, task },
+            seat,
+            route_id: "test".into(),
+            model: "test".into(),
+        })
         .unwrap();
     let archive = hull_core::ArtifactRef {
         path: hull_core::ProjectRelativePath::new(format!("{project}/archive.zip")).unwrap(),
@@ -76,6 +79,8 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     store
         .finish_run(run, RunState::Completed, seat, None)
         .unwrap();
+    drop(store);
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let item = executor
         .block_on(runtime.project_completed_work_page(project, 0))
         .unwrap()

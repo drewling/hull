@@ -141,9 +141,9 @@ async fn palette_selection_release_is_consumed_after_narrow_inbox_opens(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.executor().allow_parking();
-    let (root, store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let decision = crate::runtime_data::test_support::create_routed_question(&data, &store)
+    let (root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let decision = crate::runtime_data::test_support::ask_routed_question(&data)
         .answer
         .decision;
     executor
@@ -151,7 +151,6 @@ async fn palette_selection_release_is_consumed_after_narrow_inbox_opens(
         .unwrap();
     drop(data);
     drop(runtime);
-    drop(store);
     drop(executor);
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
