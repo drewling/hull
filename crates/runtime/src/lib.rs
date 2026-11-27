@@ -258,12 +258,22 @@ impl DecisionReadContext {
         authorized_projects: Vec<ProjectId>,
         include_host: bool,
     ) -> Result<Self, RuntimeError> {
+        Self::for_local_inbox(authorized_projects, include_host)
+            .ok_or(RuntimeError::InvalidDecisionReadContext)
+    }
+
+    /// Builds the authorized Inbox scope, or returns None when there is nothing to query.
+    #[must_use]
+    pub fn for_local_inbox(
+        authorized_projects: Vec<ProjectId>,
+        include_host: bool,
+    ) -> Option<Self> {
         if authorized_projects.is_empty() && !include_host {
-            return Err(RuntimeError::InvalidDecisionReadContext);
+            return None;
         }
         let mut context = Self::for_local_user_including_host(authorized_projects);
         context.include_host = include_host;
-        Ok(context)
+        Some(context)
     }
 
     /// Creates a local-user context that also authorizes project-free Hull decisions.
