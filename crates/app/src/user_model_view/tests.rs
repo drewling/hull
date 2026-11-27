@@ -110,8 +110,8 @@ async fn forgetting_without_a_provider_confirms_the_effect_and_next_step(
 async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, _store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -140,8 +140,8 @@ async fn empty_profile_cannot_be_reset(test_cx: &mut gpui::TestAppContext) {
 async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, _store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -562,8 +562,8 @@ async fn the_first_profile_load_waits_for_a_free_read_slot_instead_of_showing_an
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, _store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let (_holder, holder_window) = test_cx.add_window_view(|_, _| SlotHolder);
     let slots =
         crate::runtime_data::test_support::occupy_host_read_slots(&data.host_data(), holder_window)
