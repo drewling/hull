@@ -807,7 +807,7 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
 fn completed_results_fixture(
     data: crate::runtime_data::RuntimeProjectData,
     selection: ProjectSelection,
-    items: crate::project_home::ProjectHomeSection<Vec<hull_core::ProjectCompletedWorkItem>>,
+    items: crate::project_home::ProjectHomeSection<hull_runtime::ProjectCompletedWorkPage>,
     offset: usize,
     cx: &mut gpui::App,
 ) -> gpui::Entity<super::super::completed_results::CompletedResults> {
@@ -866,7 +866,7 @@ async fn retry_failed_completed_page(
     let results = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
     window.condition(&results, |results, _| {
         results.offset == offset
-            && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.is_empty())
+            && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.items.is_empty())
     }).await;
     window.update(|_, cx| {
         assert!(matches!(
@@ -1165,11 +1165,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
 
     let data = runtime_data(runtime.clone(), &executor, project, "Completed result");
     let result = executor
-        .block_on(runtime.project_completed_work(
-            project,
-            hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
-            0,
-        ))
+        .block_on(runtime.project_completed_work_page(project, 0))
         .expect("completed result loads");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
@@ -1220,6 +1216,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     window
         .condition(&results, |results, _| match &results.items {
             crate::project_home::ProjectHomeSection::Ready(items) => items
+                .items
                 .iter()
                 .any(|item| item.task == task && item.accepted_at.is_some()),
             _ => false,
@@ -1257,7 +1254,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             .is_some()
     );
 
-    let mut rejected_result = result[0].clone();
+    let mut rejected_result = result.items[0].clone();
     let retry_task = hull_core::TaskId::new();
     rejected_result.task = retry_task;
     rejected_result.accepted_at = None;
@@ -1269,9 +1266,12 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 .as_ref()
                 .unwrap()
                 .update(cx, |results, cx| {
-                    results.items = crate::project_home::ProjectHomeSection::Ready(vec![
-                        rejected_result.clone(),
-                    ]);
+                    results.items = crate::project_home::ProjectHomeSection::Ready(
+                        hull_runtime::ProjectCompletedWorkPage {
+                            items: vec![rejected_result.clone()],
+                            next_offset: None,
+                        },
+                    );
                     results.error = None;
                     cx.notify();
                 });
@@ -1387,14 +1387,19 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 executor
                     .block_on(data.completed_work_page(0))
                     .unwrap()
+                    .items
                     .len(),
                 5
             );
         }
     }
     let first_page = executor.block_on(data.completed_work_page(0)).unwrap();
-    assert_eq!(first_page.len(), 6);
-    let exactly_five = first_page[..5].to_vec();
+    assert_eq!(first_page.items.len(), 5);
+    assert_eq!(first_page.next_offset, Some(5));
+    let exactly_five = hull_runtime::ProjectCompletedWorkPage {
+        next_offset: None,
+        ..first_page.clone()
+    };
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
@@ -1454,7 +1459,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     window.condition(&results, |results, _| {
-        results.offset == 5 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.len() == 3)
+        results.offset == 5 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.items.len() == 3)
     }).await;
     assert!(window.update(|window, cx| { results.read(cx).focus.is_focused(window) }));
     window.update(|window, cx| {
@@ -1469,6 +1474,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     });
     let later_page = executor.block_on(data.completed_work_page(5)).unwrap();
     let externally_accepted = later_page
+        .items
         .iter()
         .find(|item| item.accepted_at.is_none())
         .cloned()
@@ -1483,7 +1489,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         .condition(&results, |results, _| {
             results.offset == 5
                 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items)
-                    if !items.iter().any(|item| item.task == externally_accepted.task && item.accepted_at.is_none()))
+                    if !items.items.iter().any(|item| item.task == externally_accepted.task && item.accepted_at.is_none()))
         })
         .await;
     window.update(|_, cx| {
@@ -1497,7 +1503,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     window.condition(&results, |results, _| {
-        results.offset == 0 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.len() == 6)
+        results.offset == 0 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.items.len() == 5 && items.next_offset == Some(5))
     }).await;
     window.update(|_, cx| {
         results.update(cx, |results, cx| {
@@ -1528,7 +1534,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     });
     let refreshed = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
     window.condition(&refreshed, |results, _| {
-        matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.len() == 6)
+        matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.items.len() == 5 && items.next_offset == Some(5))
     }).await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
@@ -1777,7 +1783,7 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
     window
         .condition(&results, |results, _| {
             matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items)
-                if items.iter().any(|item| item.task == task && item.accepted_at.is_some()))
+                if items.items.iter().any(|item| item.task == task && item.accepted_at.is_some()))
         })
         .await;
 
@@ -1810,7 +1816,7 @@ async fn assert_cancelled_page_requests(
         "superseded page request is cancelled"
     );
     window.condition(&results, |results, _| {
-        results.offset == 5 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.is_empty())
+        results.offset == 5 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.items.is_empty())
     }).await;
 
     let (mut old_started, old_release) = hold_request(project, RequestKind::Page);
@@ -1830,7 +1836,7 @@ async fn assert_cancelled_page_requests(
             results.selection != old_selection
                 && results.offset == 0
                 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items)
-                    if items.iter().any(|item| item.task == task && item.accepted_at.is_some()))
+                    if items.items.iter().any(|item| item.task == task && item.accepted_at.is_some()))
         })
         .await;
 }
@@ -1872,7 +1878,12 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
             shell.completed_results = Some(completed_results_fixture(
                 data.clone(),
                 selection,
-                crate::project_home::ProjectHomeSection::Ready(Vec::new()),
+                crate::project_home::ProjectHomeSection::Ready(
+                    hull_runtime::ProjectCompletedWorkPage {
+                        items: Vec::new(),
+                        next_offset: None,
+                    },
+                ),
                 0,
                 cx,
             ));

@@ -54,24 +54,32 @@ pub struct ProjectActiveWorkSnapshot {
     pub seat_snapshot: Result<ActiveWorkSeatFreshness, ViewError>,
 }
 
+/// Completed-work rows and their continuation for Project Home.
+#[derive(Clone, Debug)]
+pub struct ProjectCompletedWorkPage {
+    pub items: Vec<ProjectCompletedWorkItem>,
+    pub next_offset: Option<usize>,
+}
+
 impl Runtime {
-    /// Reads bounded result previews of newest completed work for Project Home.
+    /// Reads a page of newest completed work without exposing the lookahead row.
     ///
     /// Full canonical outcome text and evidence are available through the paged outcome read.
     ///
     /// # Errors
     /// Returns an error if Runtime is shutting down or Store cannot read the work.
-    pub async fn project_completed_work(
+    pub async fn project_completed_work_page(
         &self,
         project: ProjectId,
-        limit: usize,
         offset: usize,
-    ) -> Result<Vec<ProjectCompletedWorkItem>, RuntimeError> {
-        if limit == 0 || limit > hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
-            return Err(RuntimeError::Store(hull_store::StoreError::LimitExceeded));
-        }
-        self.store_call(move |store| store.project_completed_work(project, limit, offset))
-            .await
+    ) -> Result<ProjectCompletedWorkPage, RuntimeError> {
+        const PAGE_SIZE: usize = hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE;
+        let mut items = self
+            .store_call(move |store| store.project_completed_work(project, PAGE_SIZE + 1, offset))
+            .await?;
+        let next_offset = (items.len() > PAGE_SIZE).then(|| offset.saturating_add(PAGE_SIZE));
+        items.truncate(PAGE_SIZE);
+        Ok(ProjectCompletedWorkPage { items, next_offset })
     }
 
     /// Reads the complete Project Home Active-work projection without claiming a cross-section

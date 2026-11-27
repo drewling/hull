@@ -116,6 +116,7 @@ pub use hull_providers::{
     CredentialRef, FailureKind, Provider, ProviderEffort, ProviderError, ProviderEvent,
     ProviderFuture, ProviderId, ProviderRequest, ProviderStream, Route, RouteId,
 };
+pub use project_active_work::ProjectCompletedWorkPage;
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
