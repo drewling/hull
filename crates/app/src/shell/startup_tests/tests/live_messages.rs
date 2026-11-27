@@ -216,13 +216,12 @@ async fn hull_chat_updates_after_completion_while_test_window_is_inactive(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.executor().allow_parking();
-    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let (root, runtime, executor, data) = test_support::local_project_fixture();
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
     drop(data);
     drop(runtime);
-    drop(store);
     drop(executor);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let route = serde_json::json!({"default_route":"local","routes":[{"id":"local","provider_id":"local","provider":"chat_completions","endpoint":format!("http://{}/v1", listener.local_addr().unwrap()),"api_key_env":"PATH","model":"fixture"}]});
@@ -351,7 +350,7 @@ async fn hull_chat_updates_after_completion_while_test_window_is_inactive(
 async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestAppContext) {
     use crate::test_wait::RealCondition as _;
     cx.executor().allow_parking();
-    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let (root, runtime, executor, data) = test_support::local_project_fixture();
     let project = data.project();
     let seat = SeatId::new();
     let task = hull_core::TaskId::new();
@@ -364,7 +363,7 @@ async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestA
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
-    drop((data, runtime, store, executor));
+    drop((data, runtime, executor));
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let route = serde_json::json!({"default_route":"local","routes":[{"id":"local","provider_id":"local","provider":"chat_completions","endpoint":format!("http://{}/v1", listener.local_addr().unwrap()),"api_key_env":"PATH","model":"fixture"}]});
@@ -481,7 +480,7 @@ async fn opening_an_active_external_seat_shows_early_output(cx: &mut gpui::TestA
 )]
 async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
-    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let (root, runtime, executor, data) = test_support::local_project_fixture();
     let project = data.project();
     let seat = SeatId::new();
     executor
@@ -496,7 +495,6 @@ async fn inbound_seat_message_refreshes_open_hull_and_sidebar(cx: &mut gpui::Tes
         .unwrap();
     drop(data);
     drop(runtime);
-    drop(store);
     drop(executor);
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
