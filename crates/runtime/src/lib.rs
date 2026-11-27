@@ -232,6 +232,19 @@ impl DecisionReadContext {
         Self::for_local_user_scope(authorized_projects, false)
     }
 
+    /// Creates a local-host detail scope from the host's authorized project list.
+    /// Hull is included only for a project-free detail request; a project request never adds
+    /// its target to the allowlist.
+    ///
+    /// # Errors
+    /// Returns an error if no authorized project or Hull scope is available.
+    pub fn for_local_decision(
+        authorized_projects: Vec<ProjectId>,
+        project: Option<ProjectId>,
+    ) -> Result<Self, RuntimeError> {
+        Self::for_local_user_scope(authorized_projects, project.is_none())
+    }
+
     /// Creates a read context for the authorized projects and, when selected, Hull.
     ///
     /// # Errors
