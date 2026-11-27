@@ -14,8 +14,6 @@ use hull_core::SeatModelRoute;
 use crate::keymap::{self, ActionId, KeymapState};
 use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 
-pub(crate) const COMPOSER_ACTION_SIZE: f32 = 28.0;
-
 mod chips;
 #[cfg(target_os = "macos")]
 pub(crate) mod control_glass;
