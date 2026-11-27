@@ -309,42 +309,14 @@ impl AppShell {
         }
     }
 
-    pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
-        Self::mount(
-            window,
-            cx,
-            launch,
-            #[cfg(test)]
-            None,
-        )
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "Initializes the shell's owned views, focus handles, and runtime state as one setup sequence."
     )]
-    fn mount(
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        launch: AppLaunch,
-        #[cfg(test)] fixture: Option<SeatRoster>,
-    ) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, launch: AppLaunch) -> Self {
         if cx.try_global::<KeymapState>().is_none() {
             cx.set_global(KeymapState::load(launch.data_dir.as_deref()));
         }
-        #[cfg(test)]
-        let seeded_destination = fixture.is_some();
-        #[cfg(not(test))]
-        let seeded_destination = false;
-        #[cfg(test)]
-        let (snapshot, destination) = match fixture {
-            Some(snapshot) => (snapshot, AppDestination::Seats),
-            None => (
-                SeatRoster::loading("Hull".to_owned()),
-                AppDestination::HullConversation,
-            ),
-        };
-        #[cfg(not(test))]
         let (snapshot, destination) = (
             SeatRoster::loading("Hull".to_owned()),
             AppDestination::HullConversation,
@@ -422,7 +394,7 @@ impl AppShell {
             destination_restore_task: None,
             destination_read: None,
             // Seeded mounts start at an explicit destination without a saved screen.
-            destination_restore_finished: seeded_destination,
+            destination_restore_finished: false,
             destination_restore_overridden: false,
             destination_writer: None,
             shell_path: launch.shell_path,
@@ -498,9 +470,7 @@ impl AppShell {
             shell.destination = AppDestination::AwayBriefing;
             shell.away_return_destination = Some(AppDestination::ProjectHome);
         }
-        if !seeded_destination {
-            shell.start_runtime_host(cx);
-        }
+        shell.start_runtime_host(cx);
         cx.observe_in(&cx.entity(), window, |shell, _, window, cx| {
             // Runs after every shell state change and before render, so `render` only reads.
             let title = if shell.destination == AppDestination::Settings {
