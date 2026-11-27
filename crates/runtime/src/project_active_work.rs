@@ -480,7 +480,7 @@ mod tests {
         crate::tests::create_project_and_task(&runtime, project, seat, task).await;
 
         let home = runtime
-            .project_home_snapshot(project, ACTIVE_WORK_SEAT_LIMIT)
+            .project_home_snapshot(project, ACTIVE_WORK_SEAT_LIMIT, false)
             .await;
         let snapshot = home.active_work.unwrap();
 

@@ -124,6 +124,7 @@ pub use project_definition::{
     ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
 };
 pub use project_home::ProjectHomeSnapshot;
+pub use project_root::{RootHealth, canonical_project_root};
 pub use prompt_context::{
     PromptContextLayer, PromptContextOptions, PromptContextSnapshot, PromptLayerKind,
     TokenMeasurement,

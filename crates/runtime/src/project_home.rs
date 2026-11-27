@@ -3,8 +3,9 @@ use hull_core::{
 };
 
 use crate::{
-    DecisionReadContext, ProjectActiveWorkSnapshot, ProjectCompletedWorkPage, Runtime,
-    RuntimeError, project_active_work::project_active_work_snapshot_with_seat_view,
+    DecisionReadContext, ProjectActiveWorkSnapshot, ProjectCompletedWorkPage, RootHealth, Runtime,
+    RuntimeError, canonical_project_root,
+    project_active_work::project_active_work_snapshot_with_seat_view,
 };
 
 /// Independent Project Home sections, so a failed read does not erase successful sections.
@@ -16,6 +17,8 @@ pub struct ProjectHomeSnapshot {
     pub completed_work: Result<ProjectCompletedWorkPage, RuntimeError>,
     pub lead_designation: Result<ProjectLeadDesignation, RuntimeError>,
     pub needs_you: Result<usize, RuntimeError>,
+    pub folder_health: Result<(), RootHealth>,
+    pub suppress_folder_issues: bool,
     pub mcp_failures: Result<Vec<crate::McpServerFailure>, RuntimeError>,
 }
 
@@ -25,6 +28,7 @@ impl Runtime {
         &self,
         project: ProjectId,
         seat_limit: usize,
+        has_cached_recovery_issue: bool,
     ) -> ProjectHomeSnapshot {
         // Read the cursor-bearing snapshot first. Every other section read is started only after this
         // barrier, so an event page cannot be acknowledged with metadata, decisions, or plans read
@@ -55,6 +59,20 @@ impl Runtime {
             lead_designation,
             needs_you
         );
+        let mcp_failures = self.project_mcp_failures(project);
+        let folder_health = match &roster {
+            Ok(roster) if roster.project.id == project => {
+                canonical_project_root(roster.project.root.clone())
+                    .await
+                    .map(drop)
+            }
+            _ => Err(RootHealth::Unknown),
+        };
+        let suppress_folder_issues = (matches!(
+            folder_health,
+            Err(RootHealth::Missing | RootHealth::Unavailable)
+        ) || has_cached_recovery_issue)
+            && matches!(self.project_is_archived(project).await, Ok(true));
         ProjectHomeSnapshot {
             seat_view,
             roster,
@@ -63,7 +81,9 @@ impl Runtime {
             completed_work,
             lead_designation,
             needs_you,
-            mcp_failures: self.project_mcp_failures(project),
+            folder_health,
+            suppress_folder_issues,
+            mcp_failures,
         }
     }
 

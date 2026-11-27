@@ -23,11 +23,13 @@ async fn project_home_reports_scoped_mcp_failure_even_when_roster_is_unavailable
     )
     .await
     .unwrap();
-    let home = runtime.project_home_snapshot(project, 10).await;
+    let home = runtime.project_home_snapshot(project, 10, false).await;
     assert!(home.roster.is_err());
     let failures = home.mcp_failures.unwrap();
     assert_eq!(failures.len(), 1);
-    let other_home = runtime.project_home_snapshot(ProjectId::new(), 10).await;
+    let other_home = runtime
+        .project_home_snapshot(ProjectId::new(), 10, false)
+        .await;
     assert!(other_home.mcp_failures.unwrap().is_empty());
     assert!(
         failures[0]
