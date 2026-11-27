@@ -18,7 +18,7 @@ pub(crate) const COMPOSER_ACTION_SIZE: f32 = 28.0;
 
 mod chips;
 #[cfg(target_os = "macos")]
-mod control_glass;
+pub(crate) mod control_glass;
 mod focus;
 mod model_chip;
 mod model_menu;

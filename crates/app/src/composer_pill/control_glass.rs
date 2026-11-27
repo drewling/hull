@@ -38,7 +38,7 @@ fn native_view(window: &Window) -> Option<NonNull<c_void>> {
     }
 }
 
-pub(super) fn enabled(window: &Window) -> bool {
+pub(crate) fn enabled(window: &Window) -> bool {
     static OPT_IN: OnceLock<bool> = OnceLock::new();
     *OPT_IN.get_or_init(|| std::env::var_os("HULL_EXPERIMENTAL_SEND_GLASS").is_some())
         && native_view(window).is_some_and(|view| {
@@ -47,7 +47,7 @@ pub(super) fn enabled(window: &Window) -> bool {
         })
 }
 
-pub(super) fn backplate(id: String, radius: f32) -> impl IntoElement {
+pub(crate) fn backplate(id: String, radius: f32) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
             let Some(view) = native_view(window) else {

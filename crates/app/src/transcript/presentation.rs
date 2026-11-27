@@ -620,7 +620,7 @@ impl Render for TranscriptView {
         let theme = cx.hull_theme();
         let weak = cx.entity().downgrade();
         let navigator = self.turn_navigator(window, cx);
-        let follow_latest = self.follow_latest_overlay(cx);
+        let follow_latest = self.follow_latest_overlay(window, cx);
         div()
             .id("transcript-view")
             .w_full()
