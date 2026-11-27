@@ -279,12 +279,19 @@ async fn wait_for_inbox_count(
     harness: &gpui::Entity<EventConsumerHarness>,
     expected: crate::decisions::InboxCountState,
 ) {
-    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    let count = window.update(|_, cx| {
+        harness
+            .read(cx)
+            .shell
+            .read(cx)
+            .workspace_inbox_count
+            .clone()
+    });
     crate::notification_test_support::wait_for_view(
         window,
-        &shell,
+        &count,
         Duration::from_secs(5),
-        |shell, cx| shell.workspace_inbox_count.read(cx).state == expected,
+        |count, _| count.state == expected,
     )
     .await;
 }
