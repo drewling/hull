@@ -458,6 +458,7 @@ impl ModelPage {
                             .into_any_element()
                     } else {
                         Checkbox::new(format!("provider-model-{id}"))
+                            .large()
                             .accessibility_label(name)
                             .checked(selected)
                             .on_change(cx.listener(move |view, checked, _, cx| {
