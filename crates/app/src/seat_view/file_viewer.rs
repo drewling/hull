@@ -551,7 +551,10 @@ impl SeatView {
             FileContent::Markdown(text) => {
                 let weak = self.transcript.downgrade();
                 let base = viewer.path.parent().map(std::path::Path::to_path_buf);
+                // Keep TextView's language-dependent top inset clear of its label.
                 let code_block = div()
+                    .px(px(spacing::SM))
+                    .pb(px(spacing::XS + spacing::XXXS))
                     .text_size(px(META_SIZE))
                     .line_height(px(crate::theme::FILE_VIEWER_CODE_LINE_HEIGHT))
                     .rounded(px(crate::theme::SURFACE_RADIUS))
