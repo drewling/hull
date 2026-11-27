@@ -209,7 +209,10 @@ impl SeatView {
             model_menu_status: picker.and_then(|picker| picker.menu_status()),
             recovery_notice,
             error_action: self.failed_sent_drafts.first().map(|_| {
-                if self.editor.read(cx).value().is_empty() && attachment.is_none() {
+                if self.editor.read(cx).value().is_empty()
+                    && attachment.is_none()
+                    && self.host_mcp_project.is_none()
+                {
                     "Edit"
                 } else {
                     "Copy message"
@@ -228,6 +231,12 @@ impl SeatView {
             context_usage: (self.target.project.is_none()
                 && self.target.seat == self.data.hull_seat_id())
             .then_some(self.context_usage),
+            project_scope: (self.target.project.is_none()
+                && self.target.seat == self.data.hull_seat_id())
+            .then(|| crate::composer_pill::ProjectScopeChooser {
+                projects: self.host_project_choices.clone(),
+                selected: self.host_mcp_project,
+            }),
             ..ComposerStatus::default()
         };
         self.composer
@@ -272,6 +281,21 @@ impl SeatView {
                     picker.update(cx, |picker, cx| picker.select(target.clone(), window, cx));
                 }
             }
+            ComposerEvent::ProjectScopeChanged(project) => {
+                if self.target.project.is_none()
+                    && self.target.seat == self.data.hull_seat_id()
+                    && !self.composer_sending
+                    && project.is_none_or(|id| {
+                        self.host_project_choices
+                            .iter()
+                            .any(|(candidate, _)| *candidate == id)
+                    })
+                {
+                    self.host_mcp_project = *project;
+                    self.composer_error = None;
+                    cx.notify();
+                }
+            }
             ComposerEvent::Stop => {
                 if let Some(run) = self.active_run() {
                     self.stop_run(self.target, run, cx);
@@ -287,6 +311,7 @@ impl SeatView {
     fn restore_failed_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((failed, _)) = self.failed_sent_drafts.first() {
             if self.editor.read(cx).value().is_empty()
+                && self.host_mcp_project.is_none()
                 && self
                     .data
                     .composer_attachments()
@@ -296,6 +321,7 @@ impl SeatView {
                 let text = failed.text.clone();
                 let attachment = failed.attachment.clone();
                 self.schedule_selected = failed.schedule;
+                self.host_mcp_project = failed.host_mcp_project;
                 if let Some(attachment) = attachment {
                     self.data.composer_attachments().set(
                         self.target.project,
