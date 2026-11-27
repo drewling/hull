@@ -55,6 +55,7 @@ enum Step {
     Text(String),
     Click(f32, f32),
     Sleep(Duration),
+    WaitForButton(String),
     Shot(String),
 }
 
@@ -158,6 +159,7 @@ impl OffscreenCapture {
         for step in &self.steps {
             match step {
                 Step::Sleep(duration) => cx.background_executor().timer(*duration).await,
+                Step::WaitForButton(label) => wait_for_button(window, cx, label).await?,
                 Step::Shot(name) => {
                     cx.background_executor().timer(BEFORE_SHOT).await;
                     let path = self.out.join(format!("{name}.png"));
@@ -188,6 +190,36 @@ impl OffscreenCapture {
             }
         }
         Ok(())
+    }
+}
+
+async fn wait_for_button(
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+    label: &str,
+) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let found = cx
+            .update_window(window, |_, window, cx| {
+                next_frame(window, cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| {
+                        item.role() == Some(gpui::Role::Button)
+                            && item.visible()
+                            && item.label() == Some(label)
+                            && item.disabled() != Some(true)
+                    })
+            })
+            .map_err(|error| error.to_string())?;
+        if found {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(format!("timed out waiting for rendered button {label:?}"));
+        }
+        cx.background_executor().timer(STEP).await;
     }
 }
 
@@ -242,7 +274,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 window.dispatch_keystroke(char_keystroke(ch), cx);
             }
         }
-        Step::Sleep(_) | Step::Shot(_) => {}
+        Step::Sleep(_) | Step::WaitForButton(_) | Step::Shot(_) => {}
     }
 }
 
@@ -280,6 +312,10 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
             continue;
         }
         let at = |error: String| format!("scenario line {}: {error}", index + 1);
+        if let Some(label) = line.strip_prefix("wait-for-button ") {
+            steps.push(Step::WaitForButton(label.trim().to_owned()));
+            continue;
+        }
         if let Some(name) = line.strip_prefix("shot ") {
             steps.push(Step::Shot(name.trim().to_owned()));
             continue;
