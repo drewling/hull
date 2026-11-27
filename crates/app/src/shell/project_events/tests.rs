@@ -318,12 +318,16 @@ async fn wait_for_inbox_count(
     .await;
 }
 
-fn runtime_and_executor(root: &std::path::Path) -> (tokio::runtime::Runtime, Runtime, Store) {
-    let executor = tokio::runtime::Builder::new_multi_thread()
+fn event_executor() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
-        .expect("Runtime executor starts");
+        .expect("Runtime executor starts")
+}
+
+fn runtime_and_executor(root: &std::path::Path) -> (tokio::runtime::Runtime, Runtime, Store) {
+    let executor = event_executor();
     let store = Store::open(root.join("hull.sqlite")).expect("test Store opens");
     let runtime = Runtime::new(store.clone(), root.join("artifacts"), vec![], vec![])
         .expect("Runtime starts");
@@ -475,13 +479,19 @@ async fn opening_inbox_waits_for_busy_reads_instead_of_showing_an_error(
 ) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
-    let (executor, runtime, store) = runtime_and_executor(root.path());
-    let project = open_test_project(&executor, &runtime, root.path(), "Inbox contention");
-    let owner = create_inbox_count_fixture_owner(&executor, &runtime, project);
+    let executor = event_executor();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let project = seed_test_project(&store, root.path(), "Inbox contention");
+    let owner = SeatId::new();
+    store
+        .create_seat(project, owner, "Inbox count requester", "worker")
+        .unwrap();
     let first = create_inbox_count_fixture_decision(&store, project, owner, "Question 0");
     for index in 1..11 {
         create_inbox_count_fixture_decision(&store, project, owner, &format!("Question {index}"));
     }
+    drop(store);
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox contention");
     test_cx.update(crate::theme::init_test_app);
     let mounted = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -1053,7 +1063,8 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
 ) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
-    let (executor, runtime, _store) = runtime_and_executor(root.path());
+    let executor = event_executor();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project = open_test_project(&executor, &runtime, root.path(), "Results retry");
     let data = runtime_data(runtime.clone(), &executor, project, "Results retry");
     test_cx.update(crate::theme::init_test_app);
@@ -1579,6 +1590,16 @@ fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui::Test
     });
 }
 
+fn seed_test_project(store: &Store, root: &std::path::Path, name: &str) -> ProjectId {
+    let project = ProjectId::new();
+    let project_root = root.join(project.to_string());
+    std::fs::create_dir(&project_root).unwrap();
+    store
+        .create_project(project, name, &project_root.canonicalize().unwrap())
+        .unwrap();
+    project
+}
+
 fn create_race_result(store: &Store, project: ProjectId) -> hull_core::TaskId {
     let owner = SeatId::new();
     store
@@ -1719,16 +1740,7 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
         .build()
         .unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let project = ProjectId::new();
-    let project_root = root.path().join(project.to_string());
-    std::fs::create_dir(&project_root).unwrap();
-    store
-        .create_project(
-            project,
-            "Request races",
-            &project_root.canonicalize().unwrap(),
-        )
-        .unwrap();
+    let project = seed_test_project(&store, root.path(), "Request races");
     let task = create_race_result(&store, project);
     drop(store);
 
