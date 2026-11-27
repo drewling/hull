@@ -217,7 +217,10 @@ impl CompletedResults {
             .accessibility_label(name.clone())
             .outline()
             .w(px(crate::theme::RESULT_EVIDENCE_WIDTH))
+            .max_w_full()
             .h(px(crate::theme::RESULT_EVIDENCE_HEIGHT))
+            .px(px(crate::theme::RESULT_EVIDENCE_ROW_INSET))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
             .disabled(state.is_some_and(|state| state.loading))
             .child(
                 div()
@@ -229,6 +232,8 @@ impl CompletedResults {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(crate::theme::BODY_SIZE))
                             .child(name),
                     )
@@ -293,11 +298,17 @@ impl CompletedResults {
             );
             if text.chars().count() > state.visible_chars {
                 let weak = shell.clone();
-                content = content.child(
+                content = content.pb(px(crate::theme::spacing::XS)).child(
                     Button::new(format!("evidence-more-{}-{index}", item.task))
-                        .label("Show more text")
+                        .accessibility_label("Show more text")
+                        .child(
+                            div()
+                                .text_size(px(crate::theme::BODY_SIZE))
+                                .child("Show more text"),
+                        )
                         .w(px(crate::theme::RESULT_EVIDENCE_MORE_WIDTH))
                         .h(px(crate::theme::CONTROL_HEIGHT))
+                        .rounded(px(crate::theme::CONTROL_HEIGHT / 2.0))
                         .small()
                         .outline()
                         .on_click(move |_, _, cx| {
