@@ -238,22 +238,6 @@ async fn observed_project_root_issue(
     }
 }
 
-async fn project_is_archived(runtime: &Runtime, project: ProjectId) -> Option<bool> {
-    // ProjectRoster omits archive metadata. Consult the user-visible project list only when a
-    // recovery issue exists, so healthy Project Home loads do not pay for another query.
-    let mut offset = 0;
-    loop {
-        let page = runtime.list_projects(offset, 500).await.ok()?;
-        if let Some(item) = page.projects.iter().find(|item| item.id == project) {
-            return Some(item.archived_at.is_some());
-        }
-        match page.next_offset {
-            Some(next) if next > offset => offset = next,
-            _ => return None,
-        }
-    }
-}
-
 async fn load_project_home_sources(
     runtime: Runtime,
     selection: super::ProjectSelection,
@@ -276,7 +260,7 @@ async fn load_project_home_sources(
         _ => (None, false),
     };
     let archived = (folder_issue.is_some() || cached_issue.is_some())
-        && project_is_archived(&runtime, project).await == Some(true);
+        && matches!(runtime.project_is_archived(project).await, Ok(true));
     let folder_issue = (!archived).then_some(folder_issue).flatten();
     // Only Runtime's context/reconciliation state proves wake admission is paused. A filesystem
     // observation is useful to show, but is not itself evidence that scheduler recovery ran.

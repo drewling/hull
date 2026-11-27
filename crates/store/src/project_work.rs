@@ -14,6 +14,20 @@ mod seat;
 
 pub(super) const MAX_PROJECT_ROSTER_LIMIT: usize = 500;
 
+pub(super) fn project_is_archived_in(
+    connection: &rusqlite::Connection,
+    project: ProjectId,
+) -> Result<bool, StoreError> {
+    connection
+        .query_row(
+            "SELECT archived_at IS NOT NULL FROM projects WHERE id=?1",
+            [project.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(StoreError::ProjectNotFound)
+}
+
 impl Store {
     /// Creates a project rooted at a canonical absolute workspace folder.
     ///
@@ -86,6 +100,14 @@ impl Store {
                 .map(PathBuf::from)
                 .ok_or(StoreError::ProjectNotFound)
         })
+    }
+
+    /// Reads whether a single project is archived.
+    ///
+    /// # Errors
+    /// Returns an error if the project does not exist or cannot be read.
+    pub fn project_is_archived(&self, project: ProjectId) -> Result<bool, StoreError> {
+        self.with_connection(|connection| project_is_archived_in(connection, project))
     }
 
     /// Reads a bounded project list in active-first, persisted order.

@@ -277,6 +277,15 @@ impl Runtime {
             .await
     }
 
+    /// Reads the selected project's archive status without loading the project list.
+    ///
+    /// # Errors
+    /// Returns an error if the project does not exist or the read fails.
+    pub async fn project_is_archived(&self, project: ProjectId) -> Result<bool, RuntimeError> {
+        self.store_call(move |store| store.project_is_archived(project))
+            .await
+    }
+
     /// Reads a bounded page of projects, ordered by active status and explicit order.
     ///
     /// # Errors
