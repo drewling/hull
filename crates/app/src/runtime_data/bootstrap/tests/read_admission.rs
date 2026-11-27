@@ -99,7 +99,7 @@ fn app_runtime_starts_without_invalid_provider_routes_and_preserves_the_file() {
 
 #[test]
 fn shutdown_cancels_a_shared_token_until_every_operation_finishes() {
-    let tracker = std::sync::Arc::new(super::super::read_admission::ReadTracker::new());
+    let tracker = std::sync::Arc::new(hull_runtime::ReadTracker::new());
     let token = tokio_util::sync::CancellationToken::new();
     let first = tracker.begin_cancellable_operation(token.clone()).unwrap();
     let second = tracker.begin_cancellable_operation(token.clone()).unwrap();

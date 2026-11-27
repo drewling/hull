@@ -1,7 +1,7 @@
 //! Bounded Runtime adapters and presentation state for the project Routines view.
 
 use super::ProjectCommandError;
-use super::{ProjectLoadError, ProjectSelection, ReadAdmission, RuntimeProjectData};
+use super::{ProjectLoadError, ProjectSelection, RuntimeProjectData};
 use hull_core::{ArtifactRef, CommandId, RoutineDefinition, RoutineId, RoutineRevision};
 use hull_core::{
     CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, Occurrence, RoutineListItem,
@@ -206,24 +206,18 @@ impl RuntimeProjectData {
         request: CommandId,
         offset: usize,
     ) -> RoutineListLoadOutcome {
-        let result = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => {
-                let runtime = self.runtime.clone();
-                let project = selection.project();
-                self.executor
-                    .spawn(async move {
-                        let _guard = guard;
-                        runtime
-                            .list_routines(project, offset, ROUTINE_PAGE_SIZE)
-                            .await
-                    })
+        let runtime = self.runtime.clone();
+        let project = selection.project();
+        let result = self
+            .tracker
+            .try_read(&self.executor, async move {
+                runtime
+                    .list_routines(project, offset, ROUTINE_PAGE_SIZE)
                     .await
-                    .map_err(super::map_join_error)
-                    .and_then(|result| result.map_err(ProjectLoadError::from))
-            }
-            ReadAdmission::Busy => Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => Err(ProjectLoadError::ExecutorStopped),
-        };
+            })
+            .await
+            .map_err(ProjectLoadError::from)
+            .and_then(|result| result.map_err(ProjectLoadError::from));
         RoutineListLoadOutcome {
             selection,
             request,

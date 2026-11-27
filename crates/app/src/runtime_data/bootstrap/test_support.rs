@@ -66,7 +66,7 @@ pub(crate) fn start_wake_consumer(
 }
 
 pub(crate) fn foreground_read_count(data: &RuntimeProjectData) -> usize {
-    data.tracker.reads.lock().unwrap().foreground
+    hull_runtime::testing::foreground_read_count(&data.tracker)
 }
 
 pub(crate) async fn occupy_read_slots(
