@@ -118,6 +118,7 @@ impl SeatView {
         let mut panel = div()
             .id("seat-command-list")
             .w_full()
+            .min_h_0()
             .max_h(menu_height - px(crate::theme::CONTROL_HEIGHT + spacing::XS))
             .overflow_y_scroll()
             .track_scroll(&self.command_scroll)
@@ -208,6 +209,8 @@ impl SeatView {
             div()
                 .id("seat-command-suggestions")
                 .w(px(crate::theme::COMMAND_MENU_WIDTH))
+                .max_w_full()
+                .min_h_0()
                 .p(px(spacing::XXS))
                 .rounded(px(crate::theme::SURFACE_RADIUS))
                 .border_1()
@@ -218,6 +221,7 @@ impl SeatView {
                 .child(panel)
                 .child(
                     div()
+                        .flex_shrink_0()
                         .border_t_1()
                         .border_color(cx.hull_theme().border)
                         .child(
