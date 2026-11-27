@@ -60,9 +60,8 @@ async fn replaced_project_root_rejects_mcp_before_server_invocation() {
     );
     let project = ProjectId::new();
     let (route, provider_registration, _) = route_and_provider(provider);
-    let runtime = Runtime::new_with_mcp_servers(
-        Store::open(scratch.path().join("store.sqlite")).unwrap(),
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_mcp_servers(
+        scratch.path(),
         vec![route],
         vec![provider_registration],
         vec![],
@@ -119,9 +118,8 @@ async fn code_mode_invokes_the_existing_mcp_session() {
     ]));
     let project = ProjectId::new();
     let (route, registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::new_with_mcp_servers(
-        Store::open(scratch.path().join("store.sqlite")).unwrap(),
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_mcp_servers(
+        scratch.path(),
         vec![route],
         vec![registration],
         vec![],
@@ -415,10 +413,8 @@ async fn exercise_successful_transport(
     let temp = tempfile::tempdir().unwrap();
     let provider = mcp_provider(TOOL_TEXT);
     let (route, provider_registration, _) = route_and_provider(provider.clone());
-    let store = Store::open(temp.path().join("store.sqlite")).unwrap();
-    let runtime = Runtime::new_with_mcp_servers(
-        store,
-        temp.path().join("artifacts"),
+    let runtime = Runtime::open_with_mcp_servers(
+        temp.path(),
         vec![route],
         vec![provider_registration],
         vec![],
@@ -632,9 +628,8 @@ async fn public_runtime_keeps_healthy_mcp_tools_when_another_server_cannot_start
     );
     let provider = mcp_provider(TOOL_TEXT);
     let (route, provider_registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::new_with_mcp_servers(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_mcp_servers(
+        root.path(),
         vec![route],
         vec![provider_registration],
         Vec::new(),
@@ -681,9 +676,8 @@ async fn runtime_excludes_foreign_schema_and_denies_forced_call_without_server_i
     let temp = tempfile::tempdir().unwrap();
     let provider = mcp_provider("denied");
     let (route, provider_registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::new_with_mcp_servers(
-        Store::open(temp.path().join("store.sqlite")).unwrap(),
-        temp.path().join("artifacts"),
+    let runtime = Runtime::open_with_mcp_servers(
+        temp.path(),
         vec![route],
         vec![provider_registration],
         vec![],
@@ -763,9 +757,8 @@ async fn identical_tool_names_are_isolated_and_dispatched_by_project() {
     let runtime_dir = tempfile::tempdir().unwrap();
     let provider = mcp_provider(TOOL_TEXT);
     let (route, provider_registration, _) = route_and_provider(provider);
-    let runtime = Runtime::new_with_mcp_servers(
-        Store::open(runtime_dir.path().join("store.sqlite")).unwrap(),
-        runtime_dir.path().join("artifacts"),
+    let runtime = Runtime::open_with_mcp_servers(
+        runtime_dir.path(),
         vec![route],
         vec![provider_registration],
         vec![],
