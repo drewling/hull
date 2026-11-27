@@ -42,12 +42,26 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           echo /opt/homebrew/bin >> "$GITHUB_PATH"
-          echo "CARGO_TARGET_DIR=$HOME/.hull-ci-target-download-$RUNNER_NAME" >> "$GITHUB_ENV"
+          # Reuse the Dev build's warm release target on this single integrate runner instead of a
+          # second cold release target. The Dev build's capture binaries are restored after building.
+          echo "CARGO_TARGET_DIR=$HOME/.hull-target-dev" >> "$GITHUB_ENV"
 
       - name: Build the app and notices
         run: |
           set -euo pipefail
+          dev_binaries="$RUNNER_TEMP/hull-dev-binaries"
+          mkdir -p "$dev_binaries"
+          for name in hull-app hull hull-app.sha; do
+            [ ! -e "$CARGO_TARGET_DIR/release/$name" ] || cp -p "$CARGO_TARGET_DIR/release/$name" "$dev_binaries/"
+          done
+          restore_dev_binaries() {
+            for name in hull-app hull hull-app.sha; do
+              [ ! -e "$dev_binaries/$name" ] || cp -p "$dev_binaries/$name" "$CARGO_TARGET_DIR/release/$name"
+            done
+          }
+          trap restore_dev_binaries EXIT
           cargo build --locked --release -p hull-app -j4
+          cp "$CARGO_TARGET_DIR/release/hull-app" "$RUNNER_TEMP/hull-app-download"
           command -v cargo-about >/dev/null || cargo install --locked cargo-about --features cli
           cargo about generate --locked --config about.toml scripts/macos/about.hbs > "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
           { printf '\n%s\nLucide icons\n' '================================================================================'; cat crates/app/assets/seat/LICENSE; } >> "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
@@ -62,7 +76,7 @@ jobs:
           archive="$RUNNER_TEMP/Hull-dev-$SOURCE_SHA-macos-arm64.zip"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp scripts/macos/Info.plist "$app/Contents/Info.plist"
-          cp "$CARGO_TARGET_DIR/release/hull-app" "$app/Contents/MacOS/hull-app"
+          cp "$RUNNER_TEMP/hull-app-download" "$app/Contents/MacOS/hull-app"
           cp "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt" LICENSE "$app/Contents/Resources/"
           scripts/sign-dev "$app"
           verify_development_app() {
