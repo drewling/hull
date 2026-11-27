@@ -148,7 +148,7 @@ impl AwayView {
                     .pt(px(spacing::LG))
                     .child(loading_state("Loading your briefing…", cx)),
             );
-        } else if self.items.is_empty() && self.context.is_some() && !self.briefing_failed {
+        } else if self.items.is_empty() && self.briefing_loaded && !self.briefing_failed {
             content = content.child(div().px(px(spacing::SM)).pt(px(spacing::LG)).child(
                 empty_state(
                     IconName::Inbox,
