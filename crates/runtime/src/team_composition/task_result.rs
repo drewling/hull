@@ -144,7 +144,7 @@ async fn read_task_result_page(
         }
         Err(RuntimeError::Store(StoreError::InvalidCursor)) => return invalid_cursor(),
         Err(RuntimeError::Store(
-            StoreError::TodoNotAuthorized
+            StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized)
             | StoreError::WrongOwner
             | StoreError::RunNotFound
             | StoreError::InvalidTransition,

@@ -159,7 +159,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
             pod: Some(foreign_pod),
             actor: Actor::Seat(seat),
         }),
-        Err(StoreError::PodNotFound)
+        Err(StoreError::Pod(crate::PodErrorKind::NotFound))
     ));
     assert!(matches!(
         store.set_seat_pod(SetSeatPodInput {
@@ -246,7 +246,7 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
             run,
             seat
         ),
-        Err(StoreError::PodNameAlreadyExists)
+        Err(StoreError::Pod(crate::PodErrorKind::NameAlreadyExists))
     ));
     assert!(matches!(
         store.rename_pod_for_run_owner(
@@ -257,7 +257,7 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
             run,
             seat
         ),
-        Err(StoreError::InvalidPodName)
+        Err(StoreError::Pod(crate::PodErrorKind::InvalidName))
     ));
     assert!(matches!(
         store.rename_pod_for_run_owner(
@@ -270,7 +270,7 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
             run,
             seat
         ),
-        Err(StoreError::PodNotFound)
+        Err(StoreError::Pod(crate::PodErrorKind::NotFound))
     ));
     assert!(matches!(
         store.rename_pod_for_run_owner(

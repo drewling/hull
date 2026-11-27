@@ -128,9 +128,16 @@ impl Store {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mission = input.parent.mission().ok_or(StoreError::MissionNotFound)?;
+            let mission = input
+                .parent
+                .mission()
+                .ok_or(StoreError::WorkParentNotFound(
+                    crate::WorkParentKind::Mission,
+                ))?;
             if input.parent.slice().is_some() {
-                return Err(StoreError::MissionNotFound);
+                return Err(StoreError::WorkParentNotFound(
+                    crate::WorkParentKind::Mission,
+                ));
             }
             if let Some((run, seat)) = run_owner {
                 super::team_composition::validate_seat_mutation(

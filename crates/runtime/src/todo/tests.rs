@@ -195,7 +195,7 @@ async fn todo_replace_explains_uuid_format_for_plain_string_item_ids() {
 fn invalid_active_todo_count_explains_the_rule_to_the_model() {
     for found in [0, 2] {
         let error = StoreError::caused(
-            StoreError::InvalidTodoPlan,
+            StoreError::Todo(hull_store::TodoErrorKind::InvalidPlan),
             hull_core::TodoPlanError::InvalidActiveItemCount { found },
         );
 
@@ -530,7 +530,9 @@ async fn assert_host_read_is_project_scoped(
         runtime
             .seat_todo_plan_page_for_user(&unrelated, Some(project), seat, None)
             .await,
-        Err(RuntimeError::Store(StoreError::TodoNotAuthorized))
+        Err(RuntimeError::Store(StoreError::Todo(
+            hull_store::TodoErrorKind::NotAuthorized
+        )))
     ));
 }
 

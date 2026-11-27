@@ -163,18 +163,10 @@ pub enum StoreError {
     SeatNotFound,
     #[error("{}", .0.message())]
     ProjectLead(ProjectLeadErrorKind),
-    #[error("pod does not belong to the requested project")]
-    PodNotFound,
-    #[error("pod name already exists in the project")]
-    PodNameAlreadyExists,
-    #[error(
-        "pod name must be non-empty, contain no control characters, and be at most 128 characters"
-    )]
-    InvalidPodName,
-    #[error("mission does not belong to the requested project")]
-    MissionNotFound,
-    #[error("slice does not belong to the requested mission and project")]
-    SliceNotFound,
+    #[error("{}", .0.message())]
+    Pod(PodErrorKind),
+    #[error("{}", .0.message())]
+    WorkParentNotFound(WorkParentKind),
     #[error("task does not contain active work")]
     WorkNotFound,
     #[error("task has no executable work input")]
@@ -247,10 +239,8 @@ pub enum StoreError {
     RoutineNotFound,
     #[error("away interval does not exist")]
     AwayIntervalNotFound,
-    #[error("todo plan is invalid")]
-    InvalidTodoPlan,
-    #[error("todo plan access is not authorized for this actor")]
-    TodoNotAuthorized,
+    #[error("{}", .0.message())]
+    Todo(TodoErrorKind),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -291,6 +281,55 @@ impl ProjectInputKind {
             Self::Definition => {
                 "portable project definition contains invalid or duplicate graph data"
             }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkParentKind {
+    Mission,
+    Slice,
+}
+
+impl WorkParentKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Mission => "mission does not belong to the requested project",
+            Self::Slice => "slice does not belong to the requested mission and project",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PodErrorKind {
+    NotFound,
+    InvalidName,
+    NameAlreadyExists,
+}
+
+impl PodErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::NotFound => "pod does not belong to the requested project",
+            Self::InvalidName => {
+                "pod name must be non-empty, contain no control characters, and be at most 128 characters"
+            }
+            Self::NameAlreadyExists => "pod name already exists in the project",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TodoErrorKind {
+    InvalidPlan,
+    NotAuthorized,
+}
+
+impl TodoErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidPlan => "todo plan is invalid",
+            Self::NotAuthorized => "todo plan access is not authorized for this actor",
         }
     }
 }
@@ -357,6 +396,11 @@ impl StoreError {
 
         match (base(self), base(expected)) {
             (Self::ProjectLead(actual), Self::ProjectLead(expected)) => actual == expected,
+            (Self::WorkParentNotFound(actual), Self::WorkParentNotFound(expected)) => {
+                actual == expected
+            }
+            (Self::Pod(actual), Self::Pod(expected)) => actual == expected,
+            (Self::Todo(actual), Self::Todo(expected)) => actual == expected,
             (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
                 actual == expected
             }

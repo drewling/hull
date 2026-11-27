@@ -277,7 +277,9 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
         .await;
     assert!(matches!(
         unauthorized,
-        Err(RuntimeError::Store(StoreError::TodoNotAuthorized))
+        Err(RuntimeError::Store(StoreError::Todo(
+            hull_store::TodoErrorKind::NotAuthorized
+        )))
     ));
     revise_runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -46,7 +46,9 @@ impl Runtime {
         cursor: Option<TodoPlanCursor>,
     ) -> Result<TodoPlanPage, RuntimeError> {
         if project.is_none() && (!context.include_host || seat != self.hull_seat_id()) {
-            return Err(RuntimeError::Store(StoreError::TodoNotAuthorized));
+            return Err(RuntimeError::Store(StoreError::Todo(
+                hull_store::TodoErrorKind::NotAuthorized,
+            )));
         }
         let authorized_projects = context.authorized_projects.clone();
         let actor = if project.is_some() {
@@ -401,7 +403,7 @@ where
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {
-    if error.is_kind(&StoreError::InvalidTodoPlan) {
+    if error.is_kind(&StoreError::Todo(hull_store::TodoErrorKind::InvalidPlan)) {
         let message = std::error::Error::source(error)
             .and_then(|source| source.downcast_ref::<hull_core::TodoPlanError>())
             .map_or_else(
@@ -419,7 +421,7 @@ fn store_error(error: &StoreError) -> ToolOutcome {
             "revision_conflict",
             "The todo plan changed. Read it again before replacing it.",
         ),
-        StoreError::TodoNotAuthorized
+        StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized)
         | StoreError::WrongOwner
         | StoreError::InvalidTransition
         | StoreError::RunNotFound => {

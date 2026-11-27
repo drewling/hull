@@ -25,7 +25,7 @@ impl Store {
             Actor::System => false,
         };
         if !authorized {
-            return Err(StoreError::TodoNotAuthorized);
+            return Err(StoreError::Todo(crate::TodoErrorKind::NotAuthorized));
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
@@ -57,7 +57,7 @@ impl Store {
             Actor::System => false,
         };
         if !authorized {
-            return Err(StoreError::TodoNotAuthorized);
+            return Err(StoreError::Todo(crate::TodoErrorKind::NotAuthorized));
         }
         validate_cursor_scope(cursor.as_ref(), project, seat)?;
         self.with_connection(move |connection| {
@@ -108,10 +108,9 @@ impl Store {
         &self,
         input: ReplaceSeatTodoPlanInput,
     ) -> Result<TodoPlan, StoreError> {
-        input
-            .content
-            .validate()
-            .map_err(|source| StoreError::caused(StoreError::InvalidTodoPlan, source))?;
+        input.content.validate().map_err(|source| {
+            StoreError::caused(StoreError::Todo(crate::TodoErrorKind::InvalidPlan), source)
+        })?;
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;

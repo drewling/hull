@@ -150,12 +150,16 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
     invalid.scope = Scope::new(project, Some(MissionId::new()), Some(slice)).unwrap();
     assert!(matches!(
         store.create_work(invalid.clone()),
-        Err(StoreError::MissionNotFound)
+        Err(StoreError::WorkParentNotFound(
+            hull_store::WorkParentKind::Mission
+        ))
     ));
     invalid.scope = Scope::new(project, Some(mission), Some(SliceId::new())).unwrap();
     assert!(matches!(
         store.create_work(invalid),
-        Err(StoreError::SliceNotFound)
+        Err(StoreError::WorkParentNotFound(
+            hull_store::WorkParentKind::Slice
+        ))
     ));
     assert!(matches!(
         store.work_snapshot(project, task, 10),
