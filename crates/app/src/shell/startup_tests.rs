@@ -910,6 +910,10 @@ async fn wait_for_provider_notice_rendered(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises failed and successful rechecks with the same unsent draft."
+)]
 async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable_settings(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1004,7 +1008,37 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
             reason: hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE
         }
     ));
-    assert_eq!(std::fs::read(route_path).unwrap(), b"{");
+    assert_eq!(std::fs::read(&route_path).unwrap(), b"{");
+    window.update(|window, cx| {
+        view.update(cx, |shell, cx| shell.open_hull_conversation(window, cx));
+    });
+    let retry = wait_for_provider_notice_rendered(window, &view)
+        .await
+        .into_iter()
+        .find(|item| item.label() == Some("Try again") && item.role() == Some(gpui::Role::Button))
+        .expect("Retry is still available after returning from Settings");
+    std::fs::write(&route_path, r#"{"default_route":"local","routes":[{"id":"local","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"llama3.2:latest"}]}"#).unwrap();
+    window.simulate_click(retry.bounds().center(), gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Send message") && item.disabled() != Some(true))
+                && items.iter().any(|item| {
+                    item.label() == Some("Message Hull")
+                        && item.value() == Some("Keep this provider-check draft")
+                })
+                && items
+                    .iter()
+                    .any(|item| item.label() == Some("Welcome to Hull"))
+                && !items
+                    .iter()
+                    .any(|item| item.label() == Some("Couldn’t check providers."))
+        },
+    )
+    .await;
 }
 
 #[gpui::test]
