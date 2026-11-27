@@ -196,18 +196,10 @@ pub(super) fn ensure_project_active(
     transaction: &Transaction<'_>,
     project: ProjectId,
 ) -> Result<(), StoreError> {
-    let archived_at: Option<Option<String>> = transaction
-        .query_row(
-            "SELECT archived_at FROM projects WHERE id=?1",
-            [project.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    match archived_at {
-        None => Err(StoreError::ProjectNotFound),
-        Some(Some(_)) => Err(StoreError::ProjectArchived),
-        Some(None) => Ok(()),
+    if crate::project_work::project_is_archived_in(transaction, project)? {
+        return Err(StoreError::ProjectArchived);
     }
+    Ok(())
 }
 
 fn create_native_assistant(
