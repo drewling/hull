@@ -180,7 +180,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if exists {
-                return Err(StoreError::Conflict("routine ID already exists"));
+                return Err(StoreError::Command(crate::CommandErrorKind::Conflict("routine ID already exists")));
             }
             let encoded = serde_json::to_string(&input.definition)?;
             let now = Timestamp::now();
@@ -228,7 +228,9 @@ impl Store {
                 input.routine,
             )?;
             if current.definition.revision != input.expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
             }
             if current.deleted_at.is_some() {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
@@ -277,7 +279,9 @@ impl Store {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
             }
             if record.definition.revision != input.expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
             }
             if record.definition.enabled != input.paused {
                 transaction.commit()?;
@@ -344,7 +348,9 @@ impl Store {
                 return Ok(());
             }
             if record.definition.revision != input.expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
             }
             transaction.execute(
                 "UPDATE routines SET deleted_at=?2,updated_at=?2
@@ -381,7 +387,9 @@ impl Store {
                 return Ok(());
             }
             if record.definition.revision != input.expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
             }
             let deleted_at = Timestamp::now();
             transaction.execute(

@@ -990,7 +990,9 @@ fn unattributed_question_is_not_automatic_and_explicit_retry_is_exact() {
     altered.message.text = "Different request".into();
     assert!(matches!(
         store.claim_away_triage(altered),
-        Err(StoreError::CommandPayloadConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::PayloadConflict
+        ))
     ));
     assert_eq!(store.claim_away_triage(input).unwrap(), Some(id));
     let conflicting = AwayTriageRetry {
@@ -1009,7 +1011,9 @@ fn unattributed_question_is_not_automatic_and_explicit_retry_is_exact() {
                 retry: conflicting
             }
         )),
-        Err(StoreError::CommandPayloadConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::PayloadConflict
+        ))
     ));
     let pending = store.pending_messages(None).unwrap();
     assert_eq!(pending.len(), 2);

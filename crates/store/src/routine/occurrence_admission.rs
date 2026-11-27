@@ -71,7 +71,7 @@ impl Store {
                 return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
             }
             if record.definition.revision != occurrence.routine_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             let definition = record.definition;
             validate_scope_parents(&transaction, &definition.scope)?;
@@ -91,7 +91,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if identifiers_exist {
-                return Err(StoreError::Conflict("a caller-supplied routine run identifier is already in use"));
+                return Err(StoreError::Command(crate::CommandErrorKind::Conflict("a caller-supplied routine run identifier is already in use")));
             }
 
             let occurrence_json = serde_json::to_string(&occurrence)?;
@@ -167,7 +167,7 @@ impl Store {
                 || !definition.enabled
                 || definition.next_due.as_ref() != Some(&input.expected_due)
             {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             validate_scheduled_occurrence_definition(&input, definition)?;
             validate_scope_parents(&transaction, &definition.scope)?;
@@ -204,7 +204,7 @@ impl Store {
                     |row| row.get(0),
                 )?;
                 if identifiers_exist {
-                    return Err(StoreError::Conflict("a caller-supplied routine run identifier is already in use"));
+                    return Err(StoreError::Command(crate::CommandErrorKind::Conflict("a caller-supplied routine run identifier is already in use")));
                 }
             } else if occurrence.task.is_some()
                 || occurrence.wake.is_some()

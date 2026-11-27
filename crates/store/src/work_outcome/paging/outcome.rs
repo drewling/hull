@@ -75,7 +75,9 @@ pub(super) fn selected_evidence_artifact(
         return Err(StoreError::WorkEvidenceMismatch);
     };
     if revision != selection.outcome_revision {
-        return Err(StoreError::RevisionConflict);
+        return Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict,
+        ));
     }
     let declaration = declaration_for(
         transaction,
@@ -230,7 +232,9 @@ fn validate_cursor_revision(
     revision: u64,
 ) -> Result<(), StoreError> {
     if cursor.is_some_and(|cursor| cursor.kind != kind || cursor.outcome_revision != revision) {
-        return Err(StoreError::RevisionConflict);
+        return Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict,
+        ));
     }
     Ok(())
 }

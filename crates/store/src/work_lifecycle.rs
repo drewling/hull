@@ -236,7 +236,7 @@ impl Store {
                 .unwrap_or(0);
             // A user can edit the input while another user action is still saving it.
             if current_revision != expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             let revision = current_revision.checked_add(1).ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
             let artifact_json = serde_json::to_string(artifact)?;

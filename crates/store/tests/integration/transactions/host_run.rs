@@ -594,7 +594,9 @@ fn host_wake_defer_checks_scope_and_revision() {
             retry_at,
             hull_store::WakeFailure::Transient,
         ),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert!(matches!(
         store.defer_wake(
@@ -641,7 +643,9 @@ fn stopped_host_wake_is_terminal_and_revision_fenced() {
             1,
             hull_store::WakeStopReason::AttemptsExhausted,
         ),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert!(matches!(
         store.defer_wake(

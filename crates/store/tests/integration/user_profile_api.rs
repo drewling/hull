@@ -11,7 +11,9 @@ fn profile_rewrite_rejects_stale_pause_and_reset() {
         .unwrap();
     assert!(matches!(
         store.commit_profile_rewrite(initial.revision, "stale"),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     let rewritten = store.user_profile().unwrap();
     store
@@ -19,13 +21,17 @@ fn profile_rewrite_rejects_stale_pause_and_reset() {
         .unwrap();
     assert!(matches!(
         store.commit_profile_rewrite(rewritten.revision, "stale"),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     let paused = store.user_profile().unwrap();
     store.reset_user_profile(paused.revision).unwrap();
     assert!(matches!(
         store.commit_profile_rewrite(paused.revision, "resurrected"),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     let cleared = store.user_profile().unwrap();
     assert!(cleared.text.is_empty());

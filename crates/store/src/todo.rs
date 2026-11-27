@@ -121,7 +121,9 @@ impl Store {
                 None,
             )?;
             if current.revision != input.expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
             }
             let revision = current
                 .revision
@@ -206,7 +208,9 @@ fn todo_plan_page(
     })?;
     let offset = if let Some(cursor) = cursor {
         if cursor.revision != plan.revision {
-            return Err(StoreError::RevisionConflict);
+            return Err(StoreError::Command(
+                crate::CommandErrorKind::RevisionConflict,
+            ));
         }
         let offset = usize::try_from(cursor.offset).map_err(|_| StoreError::InvalidCursor)?;
         if offset == 0 || offset % TODO_PLAN_PAGE_SIZE != 0 || offset >= plan.items.len() {

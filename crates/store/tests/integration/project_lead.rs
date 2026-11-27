@@ -34,7 +34,9 @@ fn stale_lead_transfer_preserves_current_designation() {
     store.ensure_project_lead(project, lead, None).unwrap();
     assert!(matches!(
         store.transfer_project_lead(project, SeatId::new(), next_lead),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert_eq!(
         store.project_lead_designation(project).unwrap().seat,

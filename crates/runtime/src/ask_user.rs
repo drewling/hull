@@ -428,7 +428,7 @@ fn build_decision_request(
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {
-    use StoreError::{CommandPayloadConflict, Decision, Run, WrongOwner};
+    use StoreError::{Command, Decision, Run, WrongOwner};
     use hull_store::DecisionErrorKind::{
         AlreadyExists, InvalidPayload, InvalidState, NotAuthorized,
     };
@@ -440,7 +440,9 @@ fn store_error(error: &StoreError) -> ToolOutcome {
             "not_authorized",
             "This seat is no longer authorized to ask the user for this run.",
         )
-    } else if error.is_kind(&CommandPayloadConflict) || error.is_kind(&Decision(AlreadyExists)) {
+    } else if error.is_kind(&Command(hull_store::CommandErrorKind::PayloadConflict))
+        || error.is_kind(&Decision(AlreadyExists))
+    {
         (
             "request_conflict",
             "This tool call conflicts with an existing Inbox request.",

@@ -138,7 +138,9 @@ fn validate_title_cursor(
 ) -> Result<(), StoreError> {
     if let Some(cursor) = cursor {
         if cursor.task_revision != revision {
-            return Err(StoreError::RevisionConflict);
+            return Err(StoreError::Command(
+                crate::CommandErrorKind::RevisionConflict,
+            ));
         }
         if cursor.byte_offset >= total_bytes {
             return Err(StoreError::InvalidCursor);

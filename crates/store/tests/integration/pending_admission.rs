@@ -62,7 +62,9 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
                 ..Default::default()
             }
         ),
-        Err(hull_store::StoreError::RevisionConflict)
+        Err(hull_store::StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert!(store.run_record(None, rejected.id).unwrap().is_none());
     assert_eq!(store.seat_model_selection(None, seat).unwrap(), failed);
@@ -90,7 +92,9 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
                 ..Default::default()
             }
         ),
-        Err(hull_store::StoreError::RevisionConflict)
+        Err(hull_store::StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     store
         .admit_generate(
@@ -135,7 +139,9 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
                 ..Default::default()
             }
         ),
-        Err(hull_store::StoreError::RevisionConflict)
+        Err(hull_store::StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert!(store.run_record(None, mismatched_run.id).unwrap().is_none());
     assert_eq!(store.seat_model_selection(None, seat).unwrap(), pending);
@@ -343,7 +349,9 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
                 ..Default::default()
             },
         ),
-        Err(hull_store::StoreError::RevisionConflict)
+        Err(hull_store::StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert!(
         store
