@@ -160,8 +160,8 @@ fn page_bounds(
         [interval_id.to_string()],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let high_water = match cursor {
-        Some(cursor) => {
+    let high_water = match (cursor, ended_at) {
+        (Some(cursor), _) => {
             if cursor.start_activity_id != start
                 || ended_at.is_some_and(|ended| ended < cursor.high_water_activity_id)
             {
@@ -169,11 +169,12 @@ fn page_bounds(
             }
             cursor.high_water_activity_id
         }
-        None => ended_at.unwrap_or(transaction.query_row(
-            "SELECT COALESCE(MAX(id),0) FROM activity",
-            [],
-            |row| row.get(0),
-        )?),
+        (None, Some(end)) => end,
+        (None, None) => {
+            transaction.query_row("SELECT COALESCE(MAX(id),0) FROM activity", [], |row| {
+                row.get(0)
+            })?
+        }
     };
     if start < 0 || high_water < start {
         return Err(StoreError::MalformedRecord);
