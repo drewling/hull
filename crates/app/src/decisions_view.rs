@@ -111,7 +111,7 @@ fn retry_toast(
     use gpui_component::WindowExt as _;
     let retry = Rc::new(retry);
     window.push_notification(
-        gpui_component::notification::Notification::new()
+        crate::theme::toast(true)
             .id1::<DecisionsView>(message)
             .content(move |_, _, _| {
                 div()
@@ -122,20 +122,17 @@ fn retry_toast(
                     .test_support()
                     .into_any_element()
             })
-            .h(px(crate::theme::ERROR_TOAST_HEIGHT))
             .bg(cx.hull_theme().bg)
             .action(move |_, _, cx| {
                 let retry = retry.clone();
                 let view = view.clone();
                 let notification = cx.weak_entity();
-                Button::new("retry-inbox-toast")
-                    .label("Retry")
-                    .on_click(move |_, window, cx| {
-                        notification
-                            .update(cx, |notice, cx| notice.dismiss(window, cx))
-                            .ok();
-                        view.update(cx, |view, cx| retry(view, window, cx)).ok();
-                    })
+                crate::theme::toast_retry("retry-inbox-toast").on_click(move |_, window, cx| {
+                    notification
+                        .update(cx, |notice, cx| notice.dismiss(window, cx))
+                        .ok();
+                    view.update(cx, |view, cx| retry(view, window, cx)).ok();
+                })
             }),
         cx,
     );

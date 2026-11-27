@@ -9,28 +9,25 @@ fn show_save_error(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    let notification = gpui_component::notification::Notification::new()
+    let notification = crate::theme::toast(retry)
         .id::<RoutinesView>()
         .message("Couldn’t save routine.")
-        .h(px(crate::theme::ERROR_TOAST_HEIGHT))
         .bg(cx.hull_theme().bg);
     let notification = if retry {
         notification.action(move |_, _, cx| {
             let view = view.clone();
             let notification = cx.weak_entity();
-            Button::new("retry-routine-save")
-                .label("Retry")
-                .on_click(move |_, window, cx| {
-                    notification
-                        .update(cx, |notice, cx| notice.dismiss(window, cx))
-                        .ok();
-                    view.update(cx, |view, cx| {
-                        if view.selection == selection {
-                            view.retry_command(cx);
-                        }
-                    })
+            crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
+                notification
+                    .update(cx, |notice, cx| notice.dismiss(window, cx))
                     .ok();
+                view.update(cx, |view, cx| {
+                    if view.selection == selection {
+                        view.retry_command(cx);
+                    }
                 })
+                .ok();
+            })
         })
     } else {
         notification

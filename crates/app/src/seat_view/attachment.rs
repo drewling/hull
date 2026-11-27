@@ -1,10 +1,11 @@
 use std::{fs::File, io::Read, path::Path, sync::Arc};
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext, Context, InteractiveElement, IntoElement, ParentElement, PathPromptOptions,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use gpui_component::{WindowExt as _, button::Button, notification::Notification};
+use gpui_component::WindowExt as _;
 use gpui_kit::TestSupportExt as _;
 
 use crate::theme::ActiveHullTheme as _;
@@ -195,26 +196,13 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         let weak = cx.weak_entity();
-        let note = Notification::new()
+        let note = crate::theme::toast(retry)
             .id1::<Self>("attachment")
-            .placement(if retry {
-                gpui::Anchor::TopRight
-            } else {
-                gpui::Anchor::TopCenter
-            })
+            .placement(gpui::Anchor::TopCenter)
             .autohide(false)
-            .w(px(if retry {
-                crate::theme::ERROR_TOAST_WIDTH
-            } else {
-                crate::theme::ATTACHMENT_ERROR_TOAST_WIDTH
-            }))
-            .ml(px(if retry {
-                0.0
-            } else {
-                // TopCenter centers the shared stack, not this wider card.
-                (crate::theme::ERROR_TOAST_WIDTH - crate::theme::ATTACHMENT_ERROR_TOAST_WIDTH) / 2.0
-            }))
-            .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+            .when(!retry, |note| {
+                note.max_w(px(crate::theme::WIDE_TOAST_WIDTH))
+            })
             .bg(cx.hull_theme().bg)
             .content(move |_, _, _| {
                 div()
@@ -229,12 +217,12 @@ impl SeatView {
         let note = if retry {
             note.action(move |_, _, _| {
                 let weak = weak.clone();
-                Button::new("attachment-error-retry")
-                    .label("Retry")
-                    .on_click(move |_, window, cx| {
+                crate::theme::toast_retry("attachment-error-retry").on_click(
+                    move |_, window, cx| {
                         weak.update(cx, |view, cx| view.select_attachment(window, cx))
                             .ok();
-                    })
+                    },
+                )
             })
         } else {
             note
