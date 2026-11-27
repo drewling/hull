@@ -46,8 +46,7 @@ impl Runtime {
                 Err(_) => self.project_active_work_snapshot(project).await,
             }
         };
-        let completed_work =
-            self.project_completed_work(project, crate::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1, 0);
+        let completed_work = self.project_completed_work_page(project, 0);
         let lead_designation = self.project_lead_designation(project);
         let (roster, mission_tree, active_work, completed_work, lead_designation, needs_you) = tokio::join!(
             roster,

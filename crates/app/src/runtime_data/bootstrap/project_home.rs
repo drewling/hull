@@ -66,11 +66,7 @@ impl RuntimeProjectData {
             .spawn(async move {
                 let _guard = guard;
                 runtime
-                    .project_completed_work(
-                        project,
-                        hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1,
-                        offset,
-                    )
+                    .project_completed_work_page(project, offset)
                     .await
                     .map_err(ProjectLoadError::from)
             })

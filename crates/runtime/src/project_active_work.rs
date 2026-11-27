@@ -55,23 +55,25 @@ pub struct ProjectActiveWorkSnapshot {
 }
 
 impl Runtime {
-    /// Reads bounded result previews of newest completed work for Project Home.
+    /// Reads a page of newest completed work, including one lookahead row when available.
     ///
     /// Full canonical outcome text and evidence are available through the paged outcome read.
     ///
     /// # Errors
     /// Returns an error if Runtime is shutting down or Store cannot read the work.
-    pub async fn project_completed_work(
+    pub async fn project_completed_work_page(
         &self,
         project: ProjectId,
-        limit: usize,
         offset: usize,
     ) -> Result<Vec<ProjectCompletedWorkItem>, RuntimeError> {
-        if limit == 0 || limit > hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1 {
-            return Err(RuntimeError::Store(hull_store::StoreError::LimitExceeded));
-        }
-        self.store_call(move |store| store.project_completed_work(project, limit, offset))
-            .await
+        self.store_call(move |store| {
+            store.project_completed_work(
+                project,
+                hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1,
+                offset,
+            )
+        })
+        .await
     }
 
     /// Reads the complete Project Home Active-work projection without claiming a cross-section
