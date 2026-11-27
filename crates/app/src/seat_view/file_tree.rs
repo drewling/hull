@@ -3,9 +3,12 @@ use std::{
     path::PathBuf,
 };
 
-use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
+use gpui::{
+    Context, FocusHandle, IntoElement, ParentElement, ScrollHandle, Styled, Window, div,
+    prelude::*, px,
+};
 use gpui_component::{
-    Disableable, Icon, Sizable,
+    Icon, Sizable,
     button::{Button, ButtonVariants},
 };
 use gpui_kit::assets::IconName;
@@ -23,16 +26,36 @@ pub(super) struct FileTree {
     root: PathBuf,
     expanded: BTreeSet<PathBuf>,
     entries: BTreeMap<PathBuf, Vec<(PathBuf, bool)>>,
+    row_focus: BTreeMap<PathBuf, FocusHandle>,
+    scroll: ScrollHandle,
     loading: Option<PathBuf>,
     error: Option<PathBuf>,
     pub(super) visible: bool,
 }
 
-fn sort_entries(entries: &mut [(PathBuf, bool)]) {
-    entries.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| a.0.file_name().cmp(&b.0.file_name()))
-    });
+impl FileTree {
+    fn insert_entries(
+        &mut self,
+        directory: PathBuf,
+        mut entries: Vec<(PathBuf, bool)>,
+        cx: &mut Context<SeatView>,
+    ) {
+        entries.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.0.file_name().cmp(&b.0.file_name()))
+        });
+        for (path, _) in &entries {
+            if path
+                .to_str()
+                .is_some_and(|label| crate::transcript::without_control_and_bidi(label) == label)
+            {
+                self.row_focus
+                    .entry(path.clone())
+                    .or_insert_with(|| cx.focus_handle());
+            }
+        }
+        self.entries.insert(directory, entries);
+    }
 }
 
 fn append_rows(
@@ -85,6 +108,8 @@ impl SeatView {
             root: PathBuf::new(),
             expanded: BTreeSet::new(),
             entries: BTreeMap::new(),
+            row_focus: BTreeMap::new(),
+            scroll: ScrollHandle::new(),
             loading: Some(PathBuf::new()),
             error: None,
             visible: true,
@@ -107,10 +132,9 @@ impl SeatView {
                 if let Some(tree) = &mut this.file_tree {
                     tree.loading = None;
                     match result {
-                        Ok((root, mut entries)) => {
-                            sort_entries(&mut entries);
+                        Ok((root, entries)) => {
                             tree.expanded.insert(root.clone());
-                            tree.entries.insert(root.clone(), entries);
+                            tree.insert_entries(root.clone(), entries, cx);
                             tree.root = root.clone();
                             if let Some(viewer) = &mut this.file_viewer
                                 && matches!(viewer.content, FileContent::Browse)
@@ -157,10 +181,7 @@ impl SeatView {
                 if let Some(tree) = &mut this.file_tree {
                     tree.loading = None;
                     match result {
-                        Ok(mut entries) => {
-                            sort_entries(&mut entries);
-                            tree.entries.insert(path, entries);
-                        }
+                        Ok(entries) => tree.insert_entries(path, entries, cx),
                         Err(_) => tree.error = Some(path),
                     }
                     cx.notify();
@@ -169,6 +190,64 @@ impl SeatView {
             .ok();
         }));
         cx.notify();
+    }
+
+    fn navigate_file_tree(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<()> {
+        let tree = self.file_tree.as_ref()?;
+        let mut rows = Vec::new();
+        append_rows(tree, &tree.root, 0, &mut rows);
+        let index = rows.iter().position(|(path, _, _)| {
+            tree.row_focus
+                .get(path)
+                .is_some_and(|focus| focus.is_focused(window))
+        })?;
+        let (path, directory, depth) = rows.get(index)?;
+        let expanded = tree.expanded.contains(path);
+        let focusable = |(path, _, _): &(PathBuf, bool, usize)| tree.row_focus.contains_key(path);
+        let next = match key {
+            "up" => rows.get(..index)?.iter().rposition(focusable),
+            "down" => rows
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .find(|(_, row)| focusable(row))
+                .map(|(next, _)| next),
+            "right" if *directory && !expanded => {
+                self.toggle_directory(path.clone(), window, cx);
+                return Some(());
+            }
+            "right" if *directory => rows
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .take_while(|(_, (_, _, child_depth))| child_depth > depth)
+                .find(|(_, row)| row.2 == depth + 1 && focusable(row))
+                .map(|(next, _)| next),
+            "left" if *directory && expanded => {
+                self.toggle_directory(path.clone(), window, cx);
+                return Some(());
+            }
+            "left" => path.parent().and_then(|parent| {
+                rows.iter()
+                    .position(|(path, _, _)| path.as_path() == parent)
+            }),
+            "right" => None,
+            _ => return None,
+        };
+        if let Some(next) = next
+            && let Some((path, _, _)) = rows.get(next)
+            && let Some(focus) = tree.row_focus.get(path)
+        {
+            focus.focus(window, cx);
+            tree.scroll.scroll_to_item(next);
+            cx.notify();
+        }
+        Some(())
     }
 
     pub(super) fn render_file_tree(
@@ -206,8 +285,30 @@ impl SeatView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&tree.scroll)
             .flex()
-            .flex_col();
+            .flex_col()
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if matches!(
+                    event.keystroke.key.as_str(),
+                    "up" | "down" | "left" | "right"
+                ) && !event.keystroke.modifiers.modified()
+                    && this
+                        .navigate_file_tree(&event.keystroke.key, window, cx)
+                        .is_some()
+                {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }));
+        let mut reachable = rows
+            .iter()
+            .filter_map(|(path, _, _)| tree.row_focus.get(path));
+        let tab_stop = reachable
+            .clone()
+            .find(|focus| focus.is_focused(window))
+            .or_else(|| reachable.next())
+            .cloned();
         for (path, is_directory, depth) in rows {
             let label = crate::transcript::without_control_and_bidi(
                 &path.file_name().unwrap_or_default().to_string_lossy(),
@@ -217,24 +318,25 @@ impl SeatView {
             });
             let clicked = path.clone();
             let expanded = tree.expanded.contains(&path);
-            let safe = path
-                .to_str()
-                .is_some_and(|label| crate::transcript::without_control_and_bidi(label) == label);
-            let tooltip = if safe {
+            let focus = tree.row_focus.get(&path);
+            let tooltip = if focus.is_some() {
                 path.to_string_lossy().into_owned()
             } else {
                 "Unsupported file name".to_owned()
             };
             list = list.child(
-                Button::new(format!("project-file-{}", path.display()))
-                    .ghost()
-                    .disabled(!safe || (is_directory && tree.loading.is_some()))
-                    .w_full()
+                crate::hull_row::HullRow::new(format!("project-file-{}", path.display()))
+                    .selected(selected)
+                    .filled_focus()
+                    .items_center()
+                    .w_auto()
+                    .mx(px(spacing::XXS))
+                    .rounded(px(crate::theme::CONTROL_RADIUS))
                     .h(px(FILE_TREE_ROW_HEIGHT))
                     .justify_start()
                     .pl(px(spacing::XXS + depth as f32 * spacing::SM))
                     .text_size(px(BODY_SIZE))
-                    .when(selected, |row| row.bg(theme.selected))
+                    .when(focus.is_none(), |row| row.text_color(theme.text_faint))
                     .accessibility_label(tooltip.clone())
                     .child(
                         div()
@@ -265,13 +367,17 @@ impl SeatView {
                             .child(div().min_w_0().truncate().child(label)),
                     )
                     .tooltip(tooltip)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if is_directory {
-                            this.toggle_directory(clicked.clone(), window, cx);
-                        } else {
-                            this.request_file(clicked.clone(), window, cx);
-                        }
-                    })),
+                    .when_some(focus, |row, focus| {
+                        let focus = focus.clone().tab_stop(tab_stop.as_ref() == Some(focus));
+                        row.track_focus(&focus)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if is_directory {
+                                    this.toggle_directory(clicked.clone(), window, cx);
+                                } else {
+                                    this.request_file(clicked.clone(), window, cx);
+                                }
+                            }))
+                    }),
             );
         }
         if tree.loading.is_some() {

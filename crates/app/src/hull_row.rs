@@ -5,6 +5,7 @@ use gpui::{
 };
 use gpui_component::StyledExt;
 use gpui_component::tooltip::Tooltip;
+use gpui_kit::TestSupportExt;
 use std::rc::Rc;
 
 type RowClickHandler = dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static;
@@ -24,6 +25,7 @@ pub(crate) struct HullRow {
     focusable: bool,
     keyboard_focused: bool,
     hover_background: Option<gpui::Rgba>,
+    filled_focus: bool,
     group: Option<SharedString>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
@@ -43,6 +45,7 @@ impl HullRow {
             focusable: false,
             keyboard_focused: false,
             hover_background: None,
+            filled_focus: false,
             group: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
@@ -100,6 +103,11 @@ impl HullRow {
         self
     }
 
+    pub(crate) fn filled_focus(mut self) -> Self {
+        self.filled_focus = true;
+        self
+    }
+
     pub(crate) fn hover_background(mut self, color: gpui::Rgba) -> Self {
         self.hover_background = Some(color);
         self
@@ -128,7 +136,7 @@ impl RenderOnce for HullRow {
         let button = self.on_click.is_some() && self.radio_checked.is_none();
         let keyboard_activatable = button && (self.focusable || self.focus_handle.is_some());
         let theme = cx.hull_theme();
-        let base = div().id(self.id).flex().items_start();
+        let base = div().id(self.id).flex().items_start().test_support();
         let mut row = if let Some(color) = self.hover_background {
             base.w_full()
                 .rounded_none()
@@ -161,7 +169,12 @@ impl RenderOnce for HullRow {
             if let Some(focus_handle) = self.focus_handle {
                 row = row.track_focus(&focus_handle);
             }
-            row = row.focus_visible(|style| style.shadow(vec![keyboard_focus_ring(cx)]));
+            row = if self.filled_focus {
+                let ring = keyboard_focus_ring(cx).spread_radius(px(crate::theme::spacing::XXXS));
+                row.focus_visible(move |style| style.bg(theme.hover).shadow(vec![ring]))
+            } else {
+                row.focus_visible(|style| style.shadow(vec![keyboard_focus_ring(cx)]))
+            };
         }
         if let Some(label) = self.accessibility_label {
             row = row.aria_label(label);
@@ -188,8 +201,7 @@ impl RenderOnce for HullRow {
             }
             row = row.on_click(move |event, window, cx| on_click(event, window, cx));
         }
-        row = row.children(self.children);
-        row
+        row.children(self.children)
     }
 }
 
