@@ -196,16 +196,18 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
 #[tokio::test]
 async fn complete_record_page_includes_framing_in_its_serialized_budget() {
     let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
-    create_project_and_seat(&runtime, project, seat).await;
+    store
+        .create_project(
+            project,
+            "Seat view acceptance",
+            &directory.path().canonicalize().unwrap(),
+        )
+        .unwrap();
+    store
+        .create_seat(project, seat, "Builder", "implementer")
+        .unwrap();
     store.create_task(project, task, "Budget", seat).unwrap();
     store
         .begin_run(&hull_store::NewRun {
@@ -231,6 +233,8 @@ async fn complete_record_page_includes_framing_in_its_serialized_budget() {
             )
             .unwrap();
     }
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let page = runtime
         .transcript_page(Some(project), run, None, 100, 4096)
         .await
