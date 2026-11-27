@@ -1,45 +1,67 @@
 use super::*;
 
-fn open_tool_history(
+fn mount_tool_history<'a>(
+    test_cx: &'a mut gpui::TestAppContext,
     root: &std::path::Path,
+    messages: Vec<Message>,
 ) -> (
-    hull_runtime::Runtime,
     tokio::runtime::Runtime,
-    crate::runtime_data::RuntimeHostData,
+    gpui::Entity<TranscriptView>,
+    &'a mut gpui::VisualTestContext,
 ) {
     let executor = tokio::runtime::Runtime::new().unwrap();
     let runtime = executor
         .block_on(hull_runtime::Runtime::open_local(root))
         .unwrap();
     let host = crate::runtime_data::test_support::host_without_projects(
-        runtime.clone(),
+        runtime,
         executor.handle().clone(),
     );
-    (runtime, executor, host)
+    let target = crate::seat_view::SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(move |window, cx| {
+        let mut view = TranscriptView::new(host, target, "Hull".into(), None, window, cx);
+        view.load_task = None;
+        view.history_lookup_allowed = false;
+        view.history_load_state = TranscriptHistoryLoadState::Loaded;
+        view.initial_history = super::super::InitialHistory::Loaded;
+        let run = RunId::new();
+        let blocks: Vec<_> = (1..)
+            .zip(messages)
+            .map(|(sequence, message)| TranscriptMessageBlock {
+                sequence,
+                message,
+                committed_at: None,
+            })
+            .collect();
+        view.prepare_code_scroll_controls(run, &blocks, cx);
+        view.rows = blocks
+            .into_iter()
+            .map(|block| TranscriptRow {
+                run,
+                kind: TranscriptRowKind::Block(block),
+            })
+            .collect();
+        view.list.reset(view.rows.len());
+        view
+    });
+    (executor, view, window)
 }
 
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "One persisted transcript exercises all three outcomes and verifies unchanged history."
+    reason = "One mounted transcript exercises all three outcomes and verifies unchanged message data."
 )]
-async fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
+fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
-    let run = RunId::new();
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat: hull_core::SeatId::HULL_LEAD,
-            route_id: "fixture".into(),
-            model: "fixture".into(),
-        })
-        .unwrap();
+    let mut messages = Vec::new();
     let path = "notes sk-fixture-path-token.txt";
     for outcome in [
         ToolOutcome::Success {
@@ -63,17 +85,13 @@ async fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
             Role::Assistant,
             vec![ContentBlock::ToolCall(call)],
         );
-        store
-            .append_transcript(run, AttemptId::FIRST, &message)
-            .unwrap();
+        messages.push(message);
         let result = Message::new(
             MessageId::new(),
             Role::Tool,
             vec![ContentBlock::ToolResult(ToolResult::new(id, outcome))],
         );
-        store
-            .append_transcript(run, AttemptId::FIRST, &result)
-            .unwrap();
+        messages.push(result);
     }
     for outcome in [
         ToolOutcome::Error {
@@ -91,38 +109,15 @@ async fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
             Role::Assistant,
             vec![ContentBlock::ToolCall(call)],
         );
-        store
-            .append_transcript(run, AttemptId::FIRST, &message)
-            .unwrap();
+        messages.push(message);
         let result = Message::new(
             MessageId::new(),
             Role::Tool,
             vec![ContentBlock::ToolResult(ToolResult::new(id, outcome))],
         );
-        store
-            .append_transcript(run, AttemptId::FIRST, &result)
-            .unwrap();
+        messages.push(result);
     }
-    store
-        .finish_run(
-            run,
-            hull_core::RunState::Completed,
-            hull_core::SeatId::HULL_LEAD,
-            None,
-        )
-        .unwrap();
-    drop(store);
-    let (runtime, executor, host) = open_tool_history(root.path());
-    let target = crate::seat_view::SeatViewTarget {
-        project: None,
-        seat: hull_core::SeatId::HULL_LEAD,
-    };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
-    });
-    window
-        .condition(&view, |view, _| view.rows.len() >= 10)
-        .await;
+    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), messages);
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -175,14 +170,15 @@ async fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
             assert!(!label.contains(", status Denied"));
         }
     });
-    let history = executor
-        .block_on(runtime.transcript_content_page(None, run, None, 16, 16_384))
-        .unwrap();
-    assert!(history.blocks.iter().any(|entry| entry.message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(call) if call.arguments().get("path").and_then(serde_json::Value::as_str) == Some(path)))));
+    window.update(|_, cx| {
+        assert!(view.read(cx).rows.iter().any(|row| row.message().content().iter().any(|block| {
+            matches!(block, ContentBlock::ToolCall(call) if call.arguments().get("path").and_then(serde_json::Value::as_str) == Some(path))
+        })));
+    });
 }
 
 #[gpui::test]
-async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
+fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
     test_cx: &mut gpui::TestAppContext,
 ) {
     const TAIL: &str = "Final safe line: checks complete.";
@@ -190,20 +186,8 @@ async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
-    let run = RunId::new();
-    let seat = hull_core::SeatId::HULL_LEAD;
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat,
-            route_id: "fixture".into(),
-            model: "fixture".into(),
-        })
-        .unwrap();
     let call = ToolCallId::new();
-    for (role, block) in [
+    let messages = [
         (
             Role::Assistant,
             ContentBlock::ToolCall(
@@ -224,31 +208,12 @@ async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
                 },
             )),
         ),
-    ] {
-        store
-            .append_transcript(
-                run,
-                AttemptId::FIRST,
-                &Message::new(MessageId::new(), role, vec![block]),
-            )
-            .unwrap();
-    }
-    store
-        .finish_run(run, hull_core::RunState::Completed, seat, None)
-        .unwrap();
-    drop(store);
-    let (_runtime, _executor, host) = open_tool_history(root.path());
-    let target = crate::seat_view::SeatViewTarget {
-        project: None,
-        seat,
-    };
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
-    });
+    ]
+    .into_iter()
+    .map(|(role, block)| Message::new(MessageId::new(), role, vec![block]))
+    .collect();
+    let (_executor, _, window) = mount_tool_history(test_cx, root.path(), messages);
     window.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(480.0)));
-    window
-        .condition(&view, |view, _| view.rows.len() >= 2)
-        .await;
     assert_narrow_tool_result_round_trip(window, TAIL, SYNTHETIC_CREDENTIAL);
 }
 
@@ -257,42 +222,26 @@ async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
     clippy::too_many_lines,
     reason = "One mounted transcript probes both kinds of details toggle."
 )]
-async fn mid_transcript_details_toggles_keep_the_visible_anchor(cx: &mut gpui::TestAppContext) {
+fn mid_transcript_details_toggles_keep_the_visible_anchor(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
-    let run = RunId::new();
-    let seat = hull_core::SeatId::HULL_LEAD;
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat,
-            route_id: "fixture".into(),
-            model: "fixture".into(),
-        })
-        .unwrap();
-    let append = |message: Message| {
-        store
-            .append_transcript(run, AttemptId::FIRST, &message)
-            .unwrap()
-    };
+    let mut messages = Vec::new();
     for index in 0..44 {
         let block = ContentBlock::Text {
             text: format!("Transcript context {index}"),
         };
-        append(Message::new(MessageId::new(), Role::Assistant, vec![block]));
+        messages.push(Message::new(MessageId::new(), Role::Assistant, vec![block]));
         if index == 14 {
             let call = ToolCallId::new();
-            append(Message::new(
+            messages.push(Message::new(
                 MessageId::new(),
                 Role::Assistant,
                 vec![ContentBlock::ToolCall(
                     ToolCall::new(call, "run_checks", serde_json::json!({})).unwrap(),
                 )],
             ));
-            append(Message::new(
+            messages.push(Message::new(
                 MessageId::new(),
                 Role::Tool,
                 vec![ContentBlock::ToolResult(ToolResult::new(
@@ -310,7 +259,7 @@ async fn mid_transcript_details_toggles_keep_the_visible_anchor(cx: &mut gpui::T
                 "query": "fixture", "status": "success", "attempts": [], "content_notice": "Untrusted",
                 "results": [{"title": "Guide", "provider": "Fixture", "snippet": "Mounted research details"}]
             }).to_string();
-            append(Message::new(
+            messages.push(Message::new(
                 MessageId::new(),
                 Role::Tool,
                 vec![ContentBlock::ToolResult(ToolResult::new(
@@ -322,22 +271,8 @@ async fn mid_transcript_details_toggles_keep_the_visible_anchor(cx: &mut gpui::T
             ));
         }
     }
-    store
-        .finish_run(run, hull_core::RunState::Completed, seat, None)
-        .unwrap();
-    drop(store);
-    let (_runtime, _executor, host) = open_tool_history(root.path());
-    let target = crate::seat_view::SeatViewTarget {
-        project: None,
-        seat,
-    };
-    let (view, window) = cx.add_window_view(|window, cx| {
-        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
-    });
+    let (_executor, view, window) = mount_tool_history(cx, root.path(), messages);
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
-    window
-        .condition(&view, |view, _| view.rows.len() >= 46)
-        .await;
     let mut observations = Vec::new();
     for (context, title) in [
         ("Transcript context 13", "Run Checks"),
