@@ -160,6 +160,7 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
             "Ask a question".into(),
             RunId::new(),
             None,
+            None,
         )
         .await
         .unwrap();

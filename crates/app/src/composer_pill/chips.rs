@@ -211,6 +211,9 @@ impl Composer {
         if self.config.show_model_chip && self.status.model_chip_state != ModelChipState::Hidden {
             selectors = selectors.child(self.model_chip(window, cx));
         }
+        if let Some(scope) = &self.status.project_scope {
+            selectors = selectors.child(self.project_chip(scope, cx));
+        }
         let actions = self.action_controls(presentation, dictate_shortcut, window, cx);
 
         div()
