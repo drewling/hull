@@ -58,9 +58,7 @@ impl SeatView {
                         "../../../../assets/icon/Hull.icon/Assets/icon.svg"
                     ))
                     .size(px(WELCOME_MARK_SIZE))
-                    .when(first_run, |mark| {
-                        mark.mb(px(crate::theme::WELCOME_MARK_GAP))
-                    })
+                    .when(first_run, |mark| mark.mb(px(spacing::XS)))
                     .when(!first_run, |mark| {
                         mark.mb(px(crate::theme::WELCOME_HERO_GAP))
                     })
@@ -74,9 +72,7 @@ impl SeatView {
                     .text_size(px(WELCOME_TITLE_SIZE))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_center()
-                    .when(first_run, |title| {
-                        title.mb(px(crate::theme::WELCOME_SUBTITLE_GAP))
-                    })
+                    .when(first_run, |title| title.mb(px(spacing::XXS)))
                     .when(!first_run, |title| {
                         title
                             .line_height(px(crate::theme::WELCOME_TITLE_LINE_HEIGHT))
@@ -94,7 +90,7 @@ impl SeatView {
                         .text_size(px(crate::theme::BODY_SIZE))
                         .text_color(theme.text_muted)
                         .text_center()
-                        .mb(px(crate::theme::WELCOME_COMPOSER_GAP))
+                        .mb(px(spacing::LG))
                         .child("Your AI team starts here.")
                         .test_support(),
                 )
@@ -145,7 +141,7 @@ impl SeatView {
             .mt(px(spacing::LG))
             .flex()
             .flex_col()
-            .gap(px(crate::theme::WELCOME_CARD_GAP))
+            .gap(px(spacing::SM))
             .child(
                 div()
                     .id("hull-welcome-examples-label")
@@ -161,7 +157,7 @@ impl SeatView {
                     .w_full()
                     .flex()
                     .flex_wrap()
-                    .gap(px(crate::theme::WELCOME_CARD_GAP))
+                    .gap(px(spacing::SM))
                     .children(
                         EXAMPLES.into_iter().enumerate().map(|(index, example)| {
                             self.render_welcome_example(index, example, cx)
