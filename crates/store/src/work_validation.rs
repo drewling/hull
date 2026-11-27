@@ -131,12 +131,8 @@ pub(super) fn increment_work_revision(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<u64, StoreError> {
-    transaction.execute(
-        "UPDATE tasks SET revision=revision+1 WHERE id=?1",
-        [task.to_string()],
-    )?;
     let revision: i64 = transaction.query_row(
-        "SELECT revision FROM tasks WHERE id=?1",
+        "UPDATE tasks SET revision=revision+1 WHERE id=?1 RETURNING revision",
         [task.to_string()],
         |row| row.get(0),
     )?;
