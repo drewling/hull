@@ -30,6 +30,7 @@ enum CaptureFixture {
     InboxHandling,
     ProjectHome,
     CompletedResults,
+    RoutineInstructionError,
     BusySeatSend,
     Sidebar,
     AskUserResult,
@@ -222,6 +223,10 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
         "--completed-results-fixture",
         CaptureFixture::CompletedResults,
     ),
+    (
+        "--routine-instruction-error-fixture",
+        CaptureFixture::RoutineInstructionError,
+    ),
     ("--sidebar-fixture", CaptureFixture::Sidebar),
     ("--busy-seat-send-fixture", CaptureFixture::BusySeatSend),
     ("--delegation-fixture", CaptureFixture::Delegation),
@@ -251,7 +256,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--routine-instruction-error-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -301,6 +306,15 @@ async fn seed(
         runtime.shutdown(ShutdownMode::Drain).await?;
         return Ok(format!(
             "seeded completed-result evidence in {}",
+            root.display()
+        ));
+    }
+
+    if fixture == CaptureFixture::RoutineInstructionError {
+        seed_routine_instruction_error(&runtime, root, project).await?;
+        runtime.shutdown(ShutdownMode::Drain).await?;
+        return Ok(format!(
+            "seeded a routine instruction read failure in {}",
             root.display()
         ));
     }
@@ -381,6 +395,67 @@ async fn seed(
     runtime.shutdown(ShutdownMode::Drain).await?;
     let summary = format_seed_summary(root, project, fixture, questions.len());
     Ok(summary)
+}
+
+async fn seed_routine_instruction_error(
+    runtime: &Runtime,
+    root: &std::path::Path,
+    project: ProjectId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use hull_core::{
+        CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, Recurrence, RoutineDefinition,
+        RoutineId, RoutineRevision, ValidatedZone,
+    };
+
+    let target = SeatId::new();
+    runtime
+        .create_seat(project, target, "Builder".into(), "implementer".into())
+        .await?;
+    let payload = runtime
+        .author_routine_input(project, "Review the release checklist.".into())
+        .await?;
+    let path = root.join("artifacts").join(payload.path.as_str());
+    let routine = RoutineId::new();
+    runtime
+        .create_routine(CreateRoutineInput {
+            scheduled_at: Timestamp::now(),
+            definition: RoutineDefinition {
+                id: routine,
+                revision: RoutineRevision::FIRST,
+                scope: Scope::of_project(project),
+                target,
+                work: PinnedRoutineWork {
+                    outcome: "Daily release review".into(),
+                    done_condition: "The checklist is reviewed".into(),
+                    payload,
+                },
+                recurrence: Recurrence::Daily {
+                    at_local: jiff::civil::time(9, 0, 0, 0),
+                    zone: ValidatedZone::parse("Etc/UTC")?,
+                },
+                enabled: true,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+            },
+        })
+        .await?;
+    runtime
+        .set_routine_paused(hull_core::SetRoutinePausedInput {
+            routine,
+            expected_revision: RoutineRevision::FIRST,
+            paused_at: Timestamp::now(),
+            paused: true,
+        })
+        .await?;
+    fs::write(path, b"corrupt scratch instruction")?;
+    fs::write(
+        root.join("last-destination.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "destination": "Routines", "project": project, "seat": null
+        }))?,
+    )?;
+    Ok(())
 }
 
 async fn seed_completed_result(
