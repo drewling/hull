@@ -19,10 +19,12 @@ fn inbox_filter_query(
     actor: Actor,
     filter: DecisionInboxFilter,
 ) -> Result<InboxFilterQuery, StoreError> {
-    let actor_json = serde_json::to_string(&actor)?;
     let (state, holder_json, holder_equal) = match filter {
-        DecisionInboxFilter::WaitingOnYou => ("open", Some(actor_json), 1),
-        DecisionInboxFilter::InProgressElsewhere => ("open", Some(actor_json), 0),
+        DecisionInboxFilter::WaitingOnYou | DecisionInboxFilter::InProgressElsewhere => (
+            "open",
+            Some(serde_json::to_string(&actor)?),
+            i64::from(filter == DecisionInboxFilter::WaitingOnYou),
+        ),
         DecisionInboxFilter::Answered => ("answered", None, 0),
     };
     Ok(InboxFilterQuery {
