@@ -904,7 +904,7 @@ async fn wait_for_provider_notice_rendered(
                 snapshot.visible()
                     && snapshot
                         .label()
-                        .is_some_and(|label| label == hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE)
+                        .is_some_and(|label| label == "Couldn’t check providers.")
             })
         },
     )
@@ -912,6 +912,10 @@ async fn wait_for_provider_notice_rendered(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises failed and successful rechecks with the same unsent draft."
+)]
 async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable_settings(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -934,7 +938,7 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
             snapshot.visible()
                 && snapshot
                     .label()
-                    .is_some_and(|label| label == hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE)
+                    .is_some_and(|label| label == "Couldn’t check providers.")
         }),
         "Hull chat visibly reports that provider settings are unavailable"
     );
@@ -957,6 +961,38 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
             .any(|item| item.label() == Some("Connect a provider")
                 && item.role() == Some(gpui::Role::Button))
     );
+    let chat = window.update(|_, cx| view.read(cx).hull_conversation.clone().unwrap());
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("Keep this provider-check draft");
+    for _ in 0..2 {
+        let retry = wait_for_provider_notice_rendered(window, &view)
+            .await
+            .into_iter()
+            .find(|item| {
+                item.label() == Some("Try again") && item.role() == Some(gpui::Role::Button)
+            })
+            .expect("provider recheck button");
+        window.simulate_click(retry.bounds().center(), gpui::Modifiers::default());
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| {
+                items.iter().any(|item| {
+                    item.label() == Some("Try again")
+                        && item.role() == Some(gpui::Role::Button)
+                        && item.disabled() != Some(true)
+                })
+            },
+        )
+        .await;
+    }
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(items.iter().any(|item| item.label() == Some("Message Hull")
+            && item.value() == Some("Keep this provider-check draft")));
+    });
     window.update(|window, cx| {
         view.update(cx, |view, cx| view.open_settings(window, cx));
         assert!(view.read(cx).settings_view.is_some());
@@ -974,7 +1010,37 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
             reason: hull_runtime::PROVIDER_CHECK_FAILED_MESSAGE
         }
     ));
-    assert_eq!(std::fs::read(route_path).unwrap(), b"{");
+    assert_eq!(std::fs::read(&route_path).unwrap(), b"{");
+    window.update(|window, cx| {
+        view.update(cx, |shell, cx| shell.open_hull_conversation(window, cx));
+    });
+    let retry = wait_for_provider_notice_rendered(window, &view)
+        .await
+        .into_iter()
+        .find(|item| item.label() == Some("Try again") && item.role() == Some(gpui::Role::Button))
+        .expect("Retry is still available after returning from Settings");
+    std::fs::write(&route_path, r#"{"default_route":"local","routes":[{"id":"local","provider_id":"ollama","provider":"chat_completions","preset":"ollama","model":"llama3.2:latest"}]}"#).unwrap();
+    window.simulate_click(retry.bounds().center(), gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Send message") && item.disabled() != Some(true))
+                && items.iter().any(|item| {
+                    item.label() == Some("Message Hull")
+                        && item.value() == Some("Keep this provider-check draft")
+                })
+                && items
+                    .iter()
+                    .any(|item| item.label() == Some("Welcome to Hull"))
+                && !items
+                    .iter()
+                    .any(|item| item.label() == Some("Couldn’t check providers."))
+        },
+    )
+    .await;
 }
 
 #[gpui::test]

@@ -217,9 +217,9 @@ fn failed_provider_check_uses_approved_guidance_without_appending_error_details(
         let feedback = from_status(&status, &[], Some("provider configuration read failed"))
             .expect("failed provider checks need recovery guidance");
 
-        assert_eq!(feedback.message, PROVIDER_CHECK_FAILED_MESSAGE);
-        assert_eq!(feedback.action_label, "Refresh settings");
-        assert_eq!(feedback.actions, vec![Action::Refresh]);
+        assert_eq!(feedback.message, "Couldn’t check providers.");
+        assert_eq!(feedback.action_label, "Try again");
+        assert_eq!(feedback.actions, vec![Action::Recheck]);
         assert!(feedback.blocks_send);
     }
 }
