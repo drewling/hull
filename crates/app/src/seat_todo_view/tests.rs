@@ -228,9 +228,16 @@ async fn hull_plan_reads_and_refreshes_saved_steps(test_cx: &mut gpui::TestAppCo
 async fn rapid_seat_switch_loads_the_final_seat_plan(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let project = data.project();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let project = hull_core::ProjectId::new();
+    store
+        .create_project(
+            project,
+            "Test project",
+            &root.path().canonicalize().unwrap(),
+        )
+        .unwrap();
     let first = hull_core::SeatId::new();
     let second = hull_core::SeatId::new();
     for (seat, title) in [(first, "First saved plan"), (second, "Second saved plan")] {
@@ -268,6 +275,15 @@ async fn rapid_seat_switch_loads_the_final_seat_plan(test_cx: &mut gpui::TestApp
             .finish_run(run, RunState::Completed, seat, None)
             .unwrap();
     }
+    drop(store);
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Test project",
+    );
     let snapshot = executor
         .block_on(runtime.seat_view_snapshot(project, 10))
         .unwrap();
