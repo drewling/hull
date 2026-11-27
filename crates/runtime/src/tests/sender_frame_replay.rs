@@ -155,22 +155,9 @@ async fn assert_replay_rejected(
     );
 }
 
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Exercise legacy input, reopen and live replay together."
-)]
-async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
-    let root = tempfile::tempdir().unwrap();
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    let provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("handled")])
-            .with_gate(started.clone(), release.clone()),
-    );
-    let runtime = open_sender_runtime(root.path(), provider.clone()).await;
+async fn create_lead(runtime: &Runtime, root: &Path) -> (ProjectId, SeatId) {
     let project = ProjectId::new();
-    let project_root = root.path().join("garden");
+    let project_root = root.join("garden");
     std::fs::create_dir(&project_root).unwrap();
     runtime
         .create_project(project, "Garden".into(), project_root)
@@ -198,6 +185,130 @@ async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
         )
         .await
         .unwrap();
+    (project, lead)
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Follow a pinned pending message through a sender rename and delivery."
+)]
+async fn pending_message_delivers_its_original_sender_label_after_rename() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let lead_provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("handled")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = open_sender_runtime(root.path(), lead_provider.clone()).await;
+    let (project, lead) = create_lead(&runtime, root.path()).await;
+    let sender = SeatId::new();
+    runtime
+        .create_seat(project, sender, "Sender".into(), "worker".into())
+        .await
+        .unwrap();
+    let task = hull_core::TaskId::new();
+    let pending = hull_store::PendingMessage {
+        id: MessageId::new(),
+        seat: lead,
+        work: Some((project, task)),
+        from_seat: sender,
+        text: "do work".into(),
+        display_text: None,
+        created_at: hull_core::Timestamp::now(),
+    };
+    let framed = Message::new(
+        pending.id,
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Message from Sender (a teammate on this project):\n\ndo work".into(),
+        }],
+    )
+    .with_sender_label("Sender".into());
+    let pin = runtime
+        .write_task_execution_input_artifact(project, task, vec![framed.clone()])
+        .await
+        .unwrap();
+    let work = hull_core::CreateWorkInput {
+        task,
+        scope: hull_core::Scope::of_project(project),
+        title: "do work".into(),
+        outcome: "do work".into(),
+        done_condition: "Done".into(),
+        owner: lead,
+    };
+    runtime
+        .store_call(move |store| {
+            store.insert_pending_message(&pending, Some(&work), Some(&pin))?;
+            store.rename_seat(hull_core::RenameSeatInput {
+                project,
+                seat: sender,
+                name: "Renamed".into(),
+                actor: hull_core::Actor::User,
+            })
+        })
+        .await
+        .unwrap();
+    let mut admitted = run_starts(&runtime);
+    runtime
+        .open_projects_with_pending_messages(root.path())
+        .await
+        .unwrap();
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), admitted.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.owner, lead);
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    assert!(
+        runtime
+            .store_call(move |store| store.pending_messages(Some(project)))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        runtime
+            .store_call(move |store| store.transcripts_for_run(event.run))
+            .await
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.message == framed)
+            .count(),
+        1
+    );
+    lead_provider.requests(|requests| {
+        assert_eq!(
+            requests[0]
+                .messages
+                .iter()
+                .filter(|message| *message == &framed)
+                .count(),
+            1
+        )
+    });
+    release.notify_one();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise legacy input, reopen and live replay together."
+)]
+async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
+    let root = tempfile::tempdir().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![text_turn("handled")])
+            .with_gate(started.clone(), release.clone()),
+    );
+    let runtime = open_sender_runtime(root.path(), provider.clone()).await;
+    let (project, lead) = create_lead(&runtime, root.path()).await;
     let sender = SeatId::new();
     runtime
         .create_seat(
