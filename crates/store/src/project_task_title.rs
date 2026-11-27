@@ -72,7 +72,7 @@ fn build_title_page(
     let offset = cursor.map_or(0, |cursor| cursor.byte_offset);
     let (stored_project, revision, total_bytes, row_id) = row;
     if crate::parse_id::<ProjectId>(&stored_project)? != project {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     let task_revision = revision
         .and_then(|value| u64::try_from(value).ok())

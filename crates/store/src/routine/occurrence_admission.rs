@@ -64,7 +64,7 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let project = routine_project(&transaction, occurrence.routine)?;
             if project != project_scope {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             let record = load_routine(&transaction, project, occurrence.routine)?;
             if record.deleted_at.is_some() {
@@ -149,7 +149,7 @@ impl Store {
                 let row = rows.next()?.ok_or(StoreError::Routine(crate::RoutineErrorKind::NotFound))?;
                 let saved_project: String = row.get(2)?;
                 if crate::parse_id::<super::ProjectId>(&saved_project)? != project {
-                    return Err(StoreError::ProjectNotFound);
+                    return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
                 }
                 // The scoped lookup matched the canonical project ID.
                 if saved_project != project.to_string() {

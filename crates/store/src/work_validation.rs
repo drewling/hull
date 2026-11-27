@@ -30,7 +30,7 @@ pub(super) fn validate_active_project(
         |row| row.get(0),
     )?;
     if !active {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     Ok(())
 }

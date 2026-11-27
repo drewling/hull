@@ -120,7 +120,7 @@ fn seat_projection_accepts_empty_project_and_rejects_missing_project() {
     );
     assert!(matches!(
         fixture.store.active_work_seats(ProjectId::new()),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
     ));
 }
 

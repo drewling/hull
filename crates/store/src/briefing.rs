@@ -252,7 +252,7 @@ fn load_work_evidence(
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     if parse_id::<ProjectId>(&stored_project)? != project {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     let evidence_json =
         evidence_json.ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;

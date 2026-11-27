@@ -182,7 +182,7 @@ impl Store {
                 return Ok(false);
             };
             if crate::parse_id::<ProjectId>(&task_project)? != project {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             let task_owner = task_owner.map(|value| crate::parse_id::<SeatId>(&value)).transpose()?;
             let state = crate::parse_task_state(&state).map_err(crate::to_sql_conversion_error)?;
@@ -218,7 +218,7 @@ impl Store {
                 return Err(StoreError::TaskNotFound);
             };
             if parse_id::<ProjectId>(&task_project)? != project {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             if !has_work_intent {
                 return Err(StoreError::WorkNotFound);

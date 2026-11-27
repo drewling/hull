@@ -14,7 +14,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::ProjectNotFound`] when the project does not exist, or a Store error
+    /// Returns [`StoreError::Project(crate::ProjectErrorKind::NotFound)`] when the project does not exist, or a Store error
     /// when persisted data cannot be read or decoded.
     pub fn project_mission_snapshot(
         &self,

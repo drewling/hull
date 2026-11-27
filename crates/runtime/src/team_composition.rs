@@ -656,7 +656,9 @@ fn invalid_mission_command(message: &str) -> ToolOutcome {
 
 fn mission_command_failure(error: RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::ProjectArchived)) => tool_error(
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Project(
+            hull_store::ProjectErrorKind::Archived,
+        ))) => tool_error(
             "project_archived",
             "missions cannot be created in an archived project",
         ),
@@ -679,7 +681,9 @@ fn slice_command_failure(error: RuntimeError) -> ToolOutcome {
             "mission_not_found",
             "the mission was not found in this project; read the project mission list and use one of its IDs",
         ),
-        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::ProjectArchived)) => tool_error(
+        RuntimeError::Store(RuntimeStoreFailure(crate::StoreError::Project(
+            hull_store::ProjectErrorKind::Archived,
+        ))) => tool_error(
             "project_archived",
             "slices cannot be created in an archived project",
         ),
@@ -742,14 +746,14 @@ mod command_failure_tests {
     fn archived_project_rejection_names_the_blocked_operation() {
         assert!(
             error_fields(mission_command_failure(RuntimeError::from(
-                StoreError::ProjectArchived
+                StoreError::Project(hull_store::ProjectErrorKind::Archived)
             )))
             .1
             .contains("missions cannot be created")
         );
         assert!(
             error_fields(slice_command_failure(RuntimeError::from(
-                StoreError::ProjectArchived
+                StoreError::Project(hull_store::ProjectErrorKind::Archived)
             )))
             .1
             .contains("slices cannot be created")

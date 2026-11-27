@@ -136,9 +136,9 @@ impl Runtime {
     ) -> Result<ProjectId, RuntimeError> {
         match self.project_roster(project, 1).await {
             Ok(_) => Ok(project),
-            Err(RuntimeError::Store(RuntimeStoreFailure(
-                hull_store::StoreError::ProjectNotFound,
-            ))) => match self.create_project(project, name.to_owned(), root).await? {
+            Err(RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Project(
+                hull_store::ProjectErrorKind::NotFound,
+            )))) => match self.create_project(project, name.to_owned(), root).await? {
                 hull_core::ProjectCreationOutcome::Created(project)
                 | hull_core::ProjectCreationOutcome::AlreadyExists(project) => Ok(project),
             },

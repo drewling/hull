@@ -147,7 +147,7 @@ fn validate_project_target(
         |row| row.get(0),
     )?;
     if !visible {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     Ok(())
 }

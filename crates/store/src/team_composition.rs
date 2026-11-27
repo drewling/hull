@@ -124,7 +124,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if !project_exists {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             let (pod_exists, same_name): (bool, bool) = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pods WHERE id=?1),

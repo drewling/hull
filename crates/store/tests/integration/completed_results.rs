@@ -287,7 +287,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
             cross_project,
             None
         ),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
     let invalid_index = WorkEvidenceArtifactSelection {
         evidence_index: u64::MAX,
@@ -982,7 +982,9 @@ fn outcome_and_title_reads_distinguish_authorization_and_missing_tasks() {
     ));
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, foreign_task, None),
-        Err(hull_store::StoreError::ProjectNotFound)
+        Err(hull_store::StoreError::Project(
+            hull_store::ProjectErrorKind::NotFound
+        ))
     ));
     assert!(matches!(
         store.get_project_task_title_page_for_user(&[], project, task, None),
@@ -994,6 +996,8 @@ fn outcome_and_title_reads_distinguish_authorization_and_missing_tasks() {
     ));
     assert!(matches!(
         store.get_project_task_title_page_for_user(&[project], project, foreign_task, None),
-        Err(hull_store::StoreError::ProjectNotFound)
+        Err(hull_store::StoreError::Project(
+            hull_store::ProjectErrorKind::NotFound
+        ))
     ));
 }

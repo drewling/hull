@@ -1343,7 +1343,7 @@ fn inbox_pages_globally_order_more_than_five_hundred_authorized_projects() {
             None,
             100,
         ),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
 }
 

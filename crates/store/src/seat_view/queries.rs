@@ -102,7 +102,7 @@ impl Store {
                 .transpose()?
                 != project
             {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
 
             super::validate_seat_scope(&transaction, project, parse_id(&seat)?)?;

@@ -117,7 +117,7 @@ fn store_error(store_error: &RuntimeError) -> ToolOutcome {
     match store_error {
         RuntimeError::Store(RuntimeStoreFailure(
             StoreError::WrongOwner
-            | StoreError::ProjectNotFound
+            | StoreError::Project(hull_store::ProjectErrorKind::NotFound)
             | StoreError::Run(hull_store::RunErrorKind::NotFound)
             | StoreError::Run(hull_store::RunErrorKind::InvalidTransition),
         )) => error(

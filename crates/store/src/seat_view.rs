@@ -53,7 +53,7 @@ pub(super) fn validate_project_seat(
         |row| row.get(0),
     )?;
     if !project_exists {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     let seat_exists: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM seats WHERE id=?1 AND project_id=?2)",
@@ -144,7 +144,7 @@ fn seat_view_snapshot_in_transaction(
         |row| row.get(0),
     )?;
     if !project_exists {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     let count: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM seats WHERE project_id=?1",
@@ -201,7 +201,7 @@ pub(super) fn ensure_project_active(
     project: ProjectId,
 ) -> Result<(), StoreError> {
     if crate::project_work::project_is_archived_in(transaction, project)? {
-        return Err(StoreError::ProjectArchived);
+        return Err(StoreError::Project(crate::ProjectErrorKind::Archived));
     }
     Ok(())
 }

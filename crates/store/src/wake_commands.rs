@@ -35,7 +35,7 @@ impl Store {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             };
             if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             if state != "pending" || stop_reason.is_some() {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
@@ -100,7 +100,7 @@ impl Store {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             };
             if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             if parse_id::<SeatId>(&target_seat)? != seat {
                 return Err(StoreError::WrongOwner);

@@ -84,7 +84,9 @@ impl RuntimeStoreFailure {
             }
             StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
             StoreError::CoordinatorAlreadyRunning => RuntimeStoreErrorKind::CoordinatorBusy,
-            StoreError::ProjectNotFound => RuntimeStoreErrorKind::ProjectNotFound,
+            StoreError::Project(hull_store::ProjectErrorKind::NotFound) => {
+                RuntimeStoreErrorKind::ProjectNotFound
+            }
             StoreError::Team(hull_store::TeamErrorKind::SeatNotFound) => {
                 RuntimeStoreErrorKind::SeatNotFound
             }
@@ -95,7 +97,9 @@ impl RuntimeStoreFailure {
             StoreError::Command(hull_store::CommandErrorKind::RevisionConflict) => {
                 RuntimeStoreErrorKind::RevisionConflict
             }
-            StoreError::ProjectArchived => RuntimeStoreErrorKind::ProjectArchived,
+            StoreError::Project(hull_store::ProjectErrorKind::Archived) => {
+                RuntimeStoreErrorKind::ProjectArchived
+            }
             StoreError::Run(hull_store::RunErrorKind::InvalidTransition) => {
                 RuntimeStoreErrorKind::InvalidTransition
             }

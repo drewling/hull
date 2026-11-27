@@ -249,7 +249,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::TaskNotFound`] or [`StoreError::ProjectNotFound`] when the task is
+    /// Returns [`StoreError::TaskNotFound`] or [`StoreError::Project(crate::ProjectErrorKind::NotFound)`] when the task is
     /// absent or belongs to another project, and a database or decoding error on corrupt state.
     pub fn task_execution_input(
         &self,
@@ -266,7 +266,7 @@ impl Store {
                 .optional()?
                 .ok_or(StoreError::TaskNotFound)?;
             if parse_id::<ProjectId>(&task_project)? != project {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             artifact
                 .map(|artifact| serde_json::from_str(&artifact).map_err(StoreError::from))
@@ -277,7 +277,7 @@ impl Store {
     /// Returns the revisioned input pin for a persisted task.
     ///
     /// # Errors
-    /// Returns [`StoreError::TaskNotFound`] or [`StoreError::ProjectNotFound`] when the task is
+    /// Returns [`StoreError::TaskNotFound`] or [`StoreError::Project(crate::ProjectErrorKind::NotFound)`] when the task is
     /// absent or belongs to another project, and a database or decoding error on corrupt state.
     pub fn task_execution_input_pin(
         &self,
@@ -294,7 +294,7 @@ impl Store {
                 .optional()?
                 .ok_or(StoreError::TaskNotFound)?;
             if parse_id::<ProjectId>(&task_project)? != project {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             artifact
                 .map(|artifact| {

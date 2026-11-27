@@ -308,7 +308,9 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
     moved.missions.push(other);
     assert!(matches!(
         store.sync_project_team_definition(project_root.path(), &moved),
-        Err(StoreError::ProjectDefinitionConflict)
+        Err(StoreError::Project(
+            crate::ProjectErrorKind::DefinitionConflict
+        ))
     ));
     assert_eq!(
         store.project_team_definition(definition.project).unwrap(),
@@ -319,7 +321,9 @@ fn folder_definitions_preserve_omitted_rows_and_reject_roots_owned_by_another_pr
     another.project = ProjectId::new();
     assert!(matches!(
         store.sync_project_team_definition(project_root.path(), &another),
-        Err(StoreError::ProjectDefinitionConflict)
+        Err(StoreError::Project(
+            crate::ProjectErrorKind::DefinitionConflict
+        ))
     ));
 }
 
@@ -352,7 +356,9 @@ fn foreign_pod_id_conflict_rolls_back_team_import_even_when_name_also_exists() {
     );
     assert!(matches!(
         store.sync_project_team_definition(second_root.path(), &second),
-        Err(StoreError::ProjectDefinitionConflict)
+        Err(StoreError::Project(
+            crate::ProjectErrorKind::DefinitionConflict
+        ))
     ));
     assert_eq!(
         store.project_team_definition(first.project).unwrap(),
