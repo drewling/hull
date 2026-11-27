@@ -47,10 +47,19 @@ impl RuntimeHostData {
         &self,
         query: impl Into<InboxQuery>,
     ) -> Result<usize, ProjectLoadError> {
-        let (count, _) = self
-            .load_inbox_summary(query.into(), DecisionInboxFilter::WaitingOnYou, 0)
-            .await?;
-        Ok(count)
+        let InboxQuery {
+            projects,
+            include_host,
+        } = query.into();
+        if projects.is_empty() && !include_host {
+            return Ok(0);
+        }
+        let runtime = self.runtime.clone();
+        self.run_tracked_read(async move {
+            let context = DecisionReadContext::for_local_user_scope(projects, include_host)?;
+            runtime.decision_inbox_count(&context).await
+        })
+        .await
     }
 
     pub async fn load_handling_inbox(
@@ -58,24 +67,10 @@ impl RuntimeHostData {
         query: impl Into<InboxQuery>,
         previously_loaded: usize,
     ) -> Result<(usize, DecisionInboxPage), ProjectLoadError> {
-        self.load_inbox_summary(
-            query.into(),
-            DecisionInboxFilter::InProgressElsewhere,
-            previously_loaded.max(1),
-        )
-        .await
-    }
-
-    async fn load_inbox_summary(
-        &self,
-        query: InboxQuery,
-        filter: DecisionInboxFilter,
-        retain_limit: usize,
-    ) -> Result<(usize, DecisionInboxPage), ProjectLoadError> {
         let InboxQuery {
             projects,
             include_host,
-        } = query;
+        } = query.into();
         if projects.is_empty() && !include_host {
             return Ok((
                 0,
@@ -89,7 +84,7 @@ impl RuntimeHostData {
         self.run_tracked_read(async move {
             let context = DecisionReadContext::for_local_user_scope(projects, include_host)?;
             runtime
-                .decision_inbox_summary(&context, filter, retain_limit)
+                .decision_handling_inbox(&context, previously_loaded)
                 .await
         })
         .await
@@ -136,7 +131,7 @@ impl RuntimeHostData {
         let project = project.into();
         let runtime = self.runtime.clone();
         self.run_on_executor(async move {
-            let context = DecisionReadContext::for_local_user_scope(projects, project.is_none())?;
+            let context = DecisionReadContext::for_local_decision(projects, project)?;
             runtime
                 .get_decision(&context, project, decision)
                 .await
@@ -155,7 +150,7 @@ impl RuntimeHostData {
         let project = project.into();
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move {
-            let context = DecisionReadContext::for_local_user_scope(projects, project.is_none())?;
+            let context = DecisionReadContext::for_local_decision(projects, project)?;
             runtime
                 .decision_history_page(&context, project, decision, before_id, 100)
                 .await

@@ -80,10 +80,23 @@ impl Runtime {
     /// # Errors
     /// Returns an error if the Store cannot be opened.
     pub async fn open_local(data_dir: &std::path::Path) -> Result<Self, RuntimeError> {
+        Self::open_with_providers(data_dir, Vec::new(), Vec::new()).await
+    }
+
+    /// Opens local data with caller-supplied routes and provider adapters, without starting tools or MCP.
+    /// Call [`Self::pin_project_roots`] before accepting work on saved projects.
+    ///
+    /// # Errors
+    /// Returns an error if the data cannot be opened or registrations are invalid.
+    pub async fn open_with_providers(
+        data_dir: &std::path::Path,
+        routes: Vec<Route>,
+        providers: Vec<ProviderRegistration>,
+    ) -> Result<Self, RuntimeError> {
         let data_dir = data_dir.to_path_buf();
         tokio::task::spawn_blocking(move || {
             let store = Store::open(data_dir.join("hull.sqlite"))?;
-            Self::new(store, data_dir.join("artifacts"), Vec::new(), Vec::new())
+            Self::new(store, data_dir.join("artifacts"), routes, providers)
         })
         .await
         .map_err(RuntimeError::StoreWorkerFailedCause)?

@@ -175,7 +175,7 @@ with tempfile.TemporaryDirectory() as temporary:
     )
     assert result.returncode != 0, "capture seed is absent in the bounded path probe"
     assert "capture_seed" in result.stderr, result.stderr
-    expected_binary = relative_target_root / "release/hull-app"
+    expected_binary = relative_target_root / "signed/hull-app"
     assert Path(stat_record.read_text().strip()).resolve() == expected_binary.resolve(), (
         "shot must resolve the relative target against the worktree before stat"
     )

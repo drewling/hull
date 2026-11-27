@@ -7,7 +7,7 @@ pub(super) mod evidence;
 pub(super) struct CompletedResults {
     pub(super) selection: ProjectSelection,
     pub(super) data: RuntimeProjectData,
-    pub(super) items: ProjectHomeSection<Vec<hull_core::ProjectCompletedWorkItem>>,
+    pub(super) items: ProjectHomeSection<hull_runtime::ProjectCompletedWorkPage>,
     pub(super) offset: usize,
     pub(super) loading_offset: Option<usize>,
     pub(super) accepting: Option<hull_core::TaskId>,
@@ -114,11 +114,7 @@ impl CompletedResults {
                     format!(
                         "Showing results {}–{}",
                         self.offset.saturating_add(1),
-                        self.offset.saturating_add(
-                            items
-                                .len()
-                                .min(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE)
-                        )
+                        self.offset.saturating_add(items.len())
                     )
                 }
             })
@@ -126,7 +122,7 @@ impl CompletedResults {
 
     pub(super) fn apply_initial(
         &mut self,
-        result: &Result<Vec<hull_core::ProjectCompletedWorkItem>, ProjectLoadError>,
+        result: &Result<hull_runtime::ProjectCompletedWorkPage, ProjectLoadError>,
         cx: &mut Context<Self>,
     ) {
         if self.task.is_none()
@@ -155,15 +151,17 @@ impl CompletedResults {
         self.error = None;
         self.notice = None;
         let notice = match &self.items {
-            ProjectHomeSection::Ready(items) => {
-                items.iter().find(|item| item.task == task).map(|item| {
+            ProjectHomeSection::Ready(items) => items
+                .items
+                .iter()
+                .find(|item| item.task == task)
+                .map(|item| {
                     if item.title_truncated {
                         "Accepted result.".to_owned()
                     } else {
                         format!("Accepted: {}", item.title)
                     }
-                })
-            }
+                }),
             _ => None,
         };
         let data = self.data.clone();

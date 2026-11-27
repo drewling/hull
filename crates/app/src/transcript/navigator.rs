@@ -42,6 +42,14 @@ pub(crate) fn navigator_bindings() -> [gpui::KeyBinding; 8] {
     ]
 }
 
+enum TurnNavigation {
+    Previous,
+    Next,
+    First,
+    Last,
+    Reveal,
+}
+
 struct Turn {
     key: TranscriptMessageKey,
     row: usize,
@@ -140,7 +148,7 @@ impl TranscriptView {
         }
     }
 
-    fn navigate_turn(&mut self, key: &str, cx: &mut Context<Self>) {
+    fn navigate_turn(&mut self, navigation: TurnNavigation, cx: &mut Context<Self>) {
         let turns = turns(&self.rows);
         if turns.is_empty() {
             return;
@@ -150,18 +158,17 @@ impl TranscriptView {
             .selection
             .and_then(|selected| turns.iter().position(|turn| turn.key == selected))
             .unwrap_or_else(|| self.turn_at_top(&turns).unwrap_or(0));
-        let next = match key {
-            "up" | "left" => current.saturating_sub(1),
-            "down" | "right" => (current + 1).min(turns.len() - 1),
-            "home" => 0,
-            "end" => turns.len() - 1,
-            "enter" | "space" => {
+        let next = match navigation {
+            TurnNavigation::Previous => current.saturating_sub(1),
+            TurnNavigation::Next => (current + 1).min(turns.len() - 1),
+            TurnNavigation::First => 0,
+            TurnNavigation::Last => turns.len() - 1,
+            TurnNavigation::Reveal => {
                 if let Some(turn) = turns.get(current) {
                     self.jump_to_turn(turn.key, cx);
                 }
                 return;
             }
-            _ => return,
         };
         self.navigator.selection = turns.get(next).map(|turn| turn.key);
         self.navigator
@@ -331,11 +338,21 @@ impl TranscriptView {
             .max_h_full()
             .focus_visible(|style| style.border_1().border_color(theme.focus))
             .child(marks)
-            .on_action(cx.listener(|this, _: &PreviousTurn, _, cx| this.navigate_turn("up", cx)))
-            .on_action(cx.listener(|this, _: &NextTurn, _, cx| this.navigate_turn("down", cx)))
-            .on_action(cx.listener(|this, _: &FirstTurn, _, cx| this.navigate_turn("home", cx)))
-            .on_action(cx.listener(|this, _: &LastTurn, _, cx| this.navigate_turn("end", cx)))
-            .on_action(cx.listener(|this, _: &RevealTurn, _, cx| this.navigate_turn("enter", cx)))
+            .on_action(cx.listener(|this, _: &PreviousTurn, _, cx| {
+                this.navigate_turn(TurnNavigation::Previous, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextTurn, _, cx| {
+                this.navigate_turn(TurnNavigation::Next, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FirstTurn, _, cx| {
+                this.navigate_turn(TurnNavigation::First, cx);
+            }))
+            .on_action(cx.listener(|this, _: &LastTurn, _, cx| {
+                this.navigate_turn(TurnNavigation::Last, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RevealTurn, _, cx| {
+                this.navigate_turn(TurnNavigation::Reveal, cx);
+            }))
             .test_support()
             .into_any_element()
     }

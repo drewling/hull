@@ -6,15 +6,14 @@ use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime, Stor
 use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Handle;
 
-pub(crate) fn scripted_host_runtime(
+pub(crate) async fn scripted_host_runtime(
     root: &std::path::Path,
     provider: Arc<hull_runtime::testing::ScriptedProvider>,
 ) -> Runtime {
     use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId};
     let id = ProviderId::from("host-wake-test");
-    Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
+    Runtime::open_with_providers(
+        root,
         vec![Route::new(
             RouteId::from("host-wake-test"),
             id.clone(),
@@ -28,6 +27,7 @@ pub(crate) fn scripted_host_runtime(
             adapter: provider,
         }],
     )
+    .await
     .unwrap()
 }
 
@@ -411,12 +411,10 @@ impl ContinuationConflictFixture {
 
         let page = self
             .executor
-            .block_on(self.runtime.project_task_title_page_for_user(
-                &self.context,
-                self.project,
-                self.task,
-                None,
-            ))
+            .block_on(
+                self.runtime
+                    .project_task_title_page(self.project, self.task, None),
+            )
             .unwrap();
         let cursor = ProjectTaskTitleCursor {
             project: self.project,
@@ -424,14 +422,11 @@ impl ContinuationConflictFixture {
             task_revision: page.task_revision.saturating_add(1),
             byte_offset: 0,
         };
-        match self
-            .executor
-            .block_on(self.runtime.project_task_title_page_for_user(
-                &self.context,
-                self.project,
-                self.task,
-                Some(cursor),
-            )) {
+        match self.executor.block_on(self.runtime.project_task_title_page(
+            self.project,
+            self.task,
+            Some(cursor),
+        )) {
             Err(error) => super::ProjectLoadError::from(error),
             Ok(_) => panic!("stale title continuation must conflict"),
         }

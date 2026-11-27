@@ -17,8 +17,8 @@ with tempfile.TemporaryDirectory() as temporary:
     tools = root / "bin"
     tools.mkdir()
     target = root / "target"
-    (target / "release").mkdir(parents=True)
-    binary = target / "release/hull-app"
+    (target / "signed").mkdir(parents=True)
+    binary = target / "signed/hull-app"
     binary.write_text('''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -44,8 +44,7 @@ if "--data-dir" in sys.argv:
 sys.exit(int(os.environ.get("CAPTURE_APP_EXIT", "0")))
 ''')
     binary.chmod(0o700)
-    seed = target / "debug/examples/capture_seed"
-    seed.parent.mkdir(parents=True)
+    seed = target / "signed/capture_seed"
     seed.write_text('''#!/usr/bin/env python3
 import json, os, sys, time
 from pathlib import Path

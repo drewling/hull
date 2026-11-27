@@ -623,7 +623,9 @@ fn command_failure(error: RuntimeError) -> ToolOutcome {
             "pod_name_already_exists",
             "a pod with that name already exists in this project; choose a different name",
         ),
-        RuntimeError::Store(crate::StoreError::InvalidSeatName) => tool_error(
+        RuntimeError::Store(crate::StoreError::InvalidSeatInput(
+            hull_store::SeatInputKind::Name,
+        )) => tool_error(
             "invalid_seat_name",
             "seat names must be nonempty and contain no control characters",
         ),

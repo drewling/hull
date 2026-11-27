@@ -342,12 +342,24 @@ impl Runtime {
         Ok(count)
     }
 
-    /// Counts matching decisions and retains whole pages until `retain_limit` rows are loaded
-    /// or the inbox is exhausted. A zero limit returns only the count.
+    /// Refreshes the In Progress inbox, preserving the loaded depth and counting all matches.
     ///
     /// # Errors
     /// Returns an error if any inbox page cannot be read.
-    pub async fn decision_inbox_summary(
+    pub async fn decision_handling_inbox(
+        &self,
+        context: &DecisionReadContext,
+        previously_loaded: usize,
+    ) -> Result<(usize, DecisionInboxPage), RuntimeError> {
+        self.decision_inbox_summary(
+            context,
+            DecisionInboxFilter::InProgressElsewhere,
+            previously_loaded.max(1),
+        )
+        .await
+    }
+
+    async fn decision_inbox_summary(
         &self,
         context: &DecisionReadContext,
         filter: DecisionInboxFilter,

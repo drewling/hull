@@ -226,7 +226,10 @@ fn home_outcome(
         seat_view: Ok(seat_view),
         mission_tree: Err(ProjectLoadError::Busy),
         active_work: Ok(empty_active_work(selection.project())),
-        completed_work: Ok(Vec::new()),
+        completed_work: Ok(hull_runtime::ProjectCompletedWorkPage {
+            items: Vec::new(),
+            next_offset: None,
+        }),
         lead_designation: Err(ProjectLoadError::Busy),
         needs_you: Err(ProjectLoadError::Busy),
         folder_issue: None,

@@ -9,10 +9,16 @@ use std::path::{Path, PathBuf};
 /// # Errors
 /// Returns an error if the root is unavailable, no longer canonical, or not a directory.
 pub fn validate_project_root(root: &Path) -> Result<(), StoreError> {
-    let current = fs::canonicalize(root)
-        .map_err(|source| StoreError::caused(StoreError::InvalidProjectRoot, source))?;
+    let current = fs::canonicalize(root).map_err(|source| {
+        StoreError::caused(
+            StoreError::InvalidProjectInput(crate::ProjectInputKind::Root),
+            source,
+        )
+    })?;
     if current != root || !current.is_dir() {
-        return Err(StoreError::InvalidProjectRoot);
+        return Err(StoreError::InvalidProjectInput(
+            crate::ProjectInputKind::Root,
+        ));
     }
     Ok(())
 }
