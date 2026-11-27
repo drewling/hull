@@ -6,70 +6,13 @@ use uuid::Uuid;
 
 #[test]
 fn project_home_inbox_count_includes_more_than_one_page() {
-    use hull_core::{
-        Actor, DecisionHopState, DecisionRevision, DecisionRouteHop, Scope, SeatId, Timestamp,
-    };
-    use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput};
-    let root = tempfile::tempdir().unwrap();
-    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
-    let project = hull_core::ProjectId::new();
-    store
-        .create_project(
-            project,
-            "Test project",
-            &root.path().canonicalize().unwrap(),
-        )
-        .unwrap();
-    let seat = SeatId::new();
-    store
-        .create_seat(project, seat, "Requester", "worker")
-        .unwrap();
+    use super::super::test_support::{ask_routed_question, routed_question_runtime_fixture};
+
+    let (_root, runtime, executor, data) = routed_question_runtime_fixture();
+    let project = data.project();
     for _ in 0..101 {
-        let (mut snapshot, _) = crate::decisions::test_support::fixture();
-        snapshot.request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
-        snapshot.request.origin.requester = seat;
-        let now = Timestamp::now();
-        snapshot.request.route = vec![
-            DecisionRouteHop {
-                holder: Actor::Seat(seat),
-                entered_at: now,
-                state: DecisionHopState::Current,
-            },
-            DecisionRouteHop {
-                holder: Actor::User,
-                entered_at: now,
-                state: DecisionHopState::Waiting,
-            },
-        ];
-        let decision = snapshot.request.id;
-        store
-            .create_decision(CreateDecisionInput {
-                actor: Actor::Seat(seat),
-                owner: seat,
-                request: snapshot.request,
-            })
-            .unwrap();
-        store
-            .advance_decision_route(AdvanceDecisionRouteInput {
-                decision,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(seat),
-                owner: Some(seat),
-                user_override_reason: None,
-            })
-            .unwrap();
+        let _ = ask_routed_question(&data);
     }
-    drop(store);
-    let executor = tokio::runtime::Runtime::new().unwrap();
-    let runtime = executor
-        .block_on(hull_runtime::Runtime::open_local(root.path()))
-        .unwrap();
-    let data = super::super::RuntimeProjectData::for_test(
-        runtime.clone(),
-        executor.handle().clone(),
-        project,
-        "Test project",
-    );
     let selection = ProjectSelection::new(project, CommandId::new());
     assert_eq!(
         block_on_without_tokio(data.load_project_home(selection))

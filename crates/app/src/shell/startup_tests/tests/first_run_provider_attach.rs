@@ -28,18 +28,19 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
-    let root = tempfile::tempdir().unwrap();
-    let project = hull_core::ProjectId::new();
+    let (root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let project = data.project();
     let seat = hull_core::SeatId::new();
-    {
-        let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
-        store
-            .create_project(project, "Test project", root.path())
-            .unwrap();
-        store
-            .create_seat(project, seat, "Builder", "worker")
-            .unwrap();
-    }
+    executor
+        .block_on(runtime.create_seat(project, seat, "Builder".into(), "worker".into()))
+        .unwrap();
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+    drop(data);
+    drop(runtime);
+    drop(executor);
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
     let (handle, shell) = test_cx.update(|cx| {
