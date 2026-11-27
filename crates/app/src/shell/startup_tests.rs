@@ -928,7 +928,14 @@ async fn invalid_provider_routes_keep_hull_chat_available_and_report_unavailable
         ));
     });
     let launch = scratch_launch(root.path(), &shell_path);
-    let (view, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+        *mounted.borrow_mut() = Some(shell.clone());
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let view = slot.borrow().clone().expect("mounted shell");
     let snapshots = wait_for_provider_notice_rendered(window, &view).await;
     assert!(
         snapshots.iter().any(|snapshot| {
