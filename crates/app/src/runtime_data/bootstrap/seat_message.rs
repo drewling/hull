@@ -257,6 +257,24 @@ impl super::RuntimeHostData {
             .tracker
             .begin_cancellable_operation(cancellation.clone())
             .ok_or_else(|| "Hull is shutting down. Reopen Hull to send a message.".to_owned())?;
+        if let Some(project) = host_mcp_project {
+            let runtime = self.runtime.clone();
+            let contexts = self.project_contexts.clone();
+            let opening = self.tracker.begin_operation().ok_or_else(|| {
+                "Hull is shutting down. Reopen Hull to send a message.".to_owned()
+            })?;
+            self.executor
+                .spawn(async move {
+                    let _opening = opening;
+                    match runtime.project_is_archived(project).await {
+                        Ok(false) => contexts.ensure(project).await,
+                        Ok(true) => Err("The selected project is no longer available. Choose another project or select No project.".to_owned()),
+                        Err(error) => Err(seat_message_admission_error(true, Some(error))),
+                    }
+                })
+                .await
+                .map_err(|_| "Hull stopped before opening the selected project.".to_owned())??;
+        }
         let project = input.execution.work.map(|(scope, _)| scope.project());
         let task = input.execution.work.map(|(_, task)| task);
         let owner = input.seat;
