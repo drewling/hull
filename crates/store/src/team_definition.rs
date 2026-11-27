@@ -137,7 +137,7 @@ fn validate_definition(
         super::project_work::roster::validate_seat_identity(&seat.icon, &seat.role_prompt)?;
         if let Some(route) = &seat.model {
             hull_core::SeatModelRoute::new(route.route_id.clone())
-                .map_err(|_| StoreError::InvalidSeatModelRoute)?;
+                .map_err(|_| StoreError::InvalidSeatInput(crate::SeatInputKind::ModelRoute))?;
         }
     }
     let mut pod_ids = HashSet::new();

@@ -17,9 +17,17 @@ impl Store {
         limit: SeatTurnLimit,
     ) -> Result<(), StoreError> {
         let max_rounds = match limit {
-            SeatTurnLimit::Limited(0) => return Err(StoreError::InvalidSeatTurnLimit),
-            SeatTurnLimit::Limited(rounds) => i64::try_from(rounds)
-                .map_err(|source| StoreError::caused(StoreError::InvalidSeatTurnLimit, source))?,
+            SeatTurnLimit::Limited(0) => {
+                return Err(StoreError::InvalidSeatInput(
+                    crate::SeatInputKind::TurnLimit,
+                ));
+            }
+            SeatTurnLimit::Limited(rounds) => i64::try_from(rounds).map_err(|source| {
+                StoreError::caused(
+                    StoreError::InvalidSeatInput(crate::SeatInputKind::TurnLimit),
+                    source,
+                )
+            })?,
             SeatTurnLimit::Unlimited => 0,
         };
         self.with_connection(|connection| {
@@ -121,7 +129,9 @@ mod tests {
             assert_eq!(store.seat_turn_limit(SeatId::new()).unwrap(), None);
             assert!(matches!(
                 store.set_seat_turn_limit(limited_seat, SeatTurnLimit::Limited(0)),
-                Err(crate::StoreError::InvalidSeatTurnLimit)
+                Err(crate::StoreError::InvalidSeatInput(
+                    crate::SeatInputKind::TurnLimit
+                ))
             ));
             assert!(matches!(
                 store.set_seat_turn_limit(SeatId::new(), SeatTurnLimit::Unlimited),
