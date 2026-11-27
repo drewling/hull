@@ -58,7 +58,6 @@ impl SeatView {
             .role(gpui::Role::Splitter)
             .aria_label(label)
             .track_focus(&focus)
-            .tab_stop(true)
             .occlude()
             .w(px(FILE_DIVIDER_HIT_WIDTH))
             .h_full()
