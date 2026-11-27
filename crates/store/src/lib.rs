@@ -161,10 +161,8 @@ pub enum StoreError {
     InvalidSeatInput(SeatInputKind),
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
-    #[error("project lead designation is malformed or points outside its project")]
-    InvalidProjectLeadDesignation,
-    #[error("project has no active lead designation")]
-    ProjectLeadUnavailable,
+    #[error("{}", .0.message())]
+    ProjectLead(ProjectLeadErrorKind),
     #[error("pod does not belong to the requested project")]
     PodNotFound,
     #[error("pod name already exists in the project")]
@@ -260,6 +258,23 @@ pub enum StoreError {
 struct PoisonedStoreMutex(String);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectLeadErrorKind {
+    InvalidDesignation,
+    Unavailable,
+}
+
+impl ProjectLeadErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidDesignation => {
+                "project lead designation is malformed or points outside its project"
+            }
+            Self::Unavailable => "project has no active lead designation",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectInputKind {
     Name,
     Root,
@@ -341,6 +356,7 @@ impl StoreError {
         }
 
         match (base(self), base(expected)) {
+            (Self::ProjectLead(actual), Self::ProjectLead(expected)) => actual == expected,
             (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
                 actual == expected
             }

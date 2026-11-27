@@ -61,7 +61,7 @@ impl Store {
             let Some(current_lead) = current.seat.filter(|_| {
                 current.state == ProjectLeadState::Designated
             }) else {
-                return Err(StoreError::ProjectLeadUnavailable);
+                return Err(StoreError::ProjectLead(crate::ProjectLeadErrorKind::Unavailable));
             };
             if current_lead != expected_current {
                 return Err(StoreError::RevisionConflict);
@@ -156,21 +156,25 @@ fn read_designation(
     let Some((state, seat_text)) = row else {
         return Err(StoreError::ProjectNotFound);
     };
+    const INVALID_DESIGNATION: StoreError =
+        StoreError::ProjectLead(crate::ProjectLeadErrorKind::InvalidDesignation);
     let state = match state.as_str() {
         "uninitialized" => ProjectLeadState::Uninitialized,
         "designated" => ProjectLeadState::Designated,
-        _ => return Err(StoreError::InvalidProjectLeadDesignation),
+        _ => {
+            return Err(INVALID_DESIGNATION);
+        }
     };
     let seat = match (state, seat_text) {
         (ProjectLeadState::Designated, Some(seat_text)) => {
-            let seat = super::parse_id(&seat_text)
-                .map_err(|_| StoreError::InvalidProjectLeadDesignation)?;
-            validate_member(connection, project, seat)
-                .map_err(|_| StoreError::InvalidProjectLeadDesignation)?;
+            let seat = super::parse_id(&seat_text).map_err(|_| INVALID_DESIGNATION)?;
+            validate_member(connection, project, seat).map_err(|_| INVALID_DESIGNATION)?;
             Some(seat)
         }
         (ProjectLeadState::Uninitialized, None) => None,
-        _ => return Err(StoreError::InvalidProjectLeadDesignation),
+        _ => {
+            return Err(INVALID_DESIGNATION);
+        }
     };
     Ok(ProjectLeadDesignation { state, seat })
 }
