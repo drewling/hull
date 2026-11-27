@@ -188,7 +188,17 @@ impl Store {
                     ),
                 )?;
             }
-            save_snapshot(&transaction, &snapshot)?;
+            transaction.execute(
+                "UPDATE decisions SET revision=?2, route_json=?3, current_hop=?4,
+                 current_holder_json=?5 WHERE decision_id=?1",
+                params![
+                    input.decision.to_string(),
+                    i64::try_from(next_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
+                    serde_json::to_string(&snapshot.request.route)?,
+                    snapshot.request.current_hop,
+                    serde_json::to_string(&next_hop.holder)?,
+                ],
+            )?;
             let activity_id = super::append_decision_activity(
                 &transaction,
                 &snapshot,

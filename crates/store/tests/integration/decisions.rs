@@ -682,11 +682,18 @@ fn decision_create_route_answer_and_history_survive_reopen() {
         .unwrap();
     assert_eq!(waiting.decisions.len(), 1);
     assert_eq!(waiting.decisions[0].request.id, decision);
-    assert_eq!(waiting.decisions[0].request.review_links, review_links);
+    let mut routed = waiting.decisions[0].clone();
+    assert_eq!(routed.request.current_holder(), Some(Actor::User));
+    assert_eq!(routed.request.current_hop, Some(1));
     assert_eq!(
-        waiting.decisions[0].request.current_holder(),
-        Some(Actor::User)
+        routed.request.revision,
+        DecisionRevision::FIRST.next().unwrap()
     );
+    let before = &created_record.snapshot;
+    routed.request.current_hop = before.request.current_hop;
+    routed.request.revision = before.request.revision;
+    routed.request.route.clone_from(&before.request.route);
+    assert_eq!(&routed, before);
 
     let answer = AnswerDecisionInput {
         answer: DecisionAnswer {
