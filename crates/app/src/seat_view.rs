@@ -627,7 +627,9 @@ impl SeatView {
         }
         self.data = data;
         self.project_seat = project_seat;
-        self.refresh_host_project_choices(cx);
+        if target_changed {
+            self.refresh_host_project_choices(cx);
+        }
         self.provider_recovery = provider_recovery::load(&self.data);
         self.refresh_run_state(cx);
         cx.notify();
