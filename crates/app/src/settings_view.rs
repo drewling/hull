@@ -340,7 +340,10 @@ impl SettingsView {
                             .left(px(-crate::theme::SETTINGS_PROVIDER_COLUMN_SHIFT))
                     },
                 )
-                .child(self.provider_profiles.render(self.runtime_starting, cx))
+                .child(
+                    self.provider_profiles
+                        .render(self.runtime_starting, window, cx),
+                )
                 .into_any_element(),
             SettingsPage::Appearance => self.render_appearance(cx).into_any_element(),
             SettingsPage::Learned => self.render_learned(

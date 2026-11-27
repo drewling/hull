@@ -429,10 +429,16 @@ impl ProviderProfiles {
     pub(super) fn render(
         &self,
         runtime_starting: bool,
+        _window: &mut gpui::Window,
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
+        #[cfg(target_os = "macos")]
+        let glass = crate::composer_pill::control_glass::enabled(_window)
+            && !gpui_component::WindowExt::has_active_dialog(_window, cx);
+        #[cfg(not(target_os = "macos"))]
+        let glass = false;
         let theme = cx.hull_theme();
-        let add_provider = self.route_management.render_add_dialog(cx);
+        let add_provider = self.route_management.render_add_dialog(glass, cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
         let has_route = routes.iter().any(|route| {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
@@ -473,7 +479,7 @@ impl ProviderProfiles {
             }
             content = content.child(self.render_default_model(cx));
             if !self.rows.is_empty() || has_route {
-                content = content.child(render_connection_list(self, routes, cx));
+                content = content.child(render_connection_list(self, routes, glass, cx));
             } else if self.route_management.is_loaded() {
                 content = content.child(
                     div()
