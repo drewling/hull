@@ -6,7 +6,7 @@ use hull_runtime::ShutdownMode;
 pub(super) mod test_support;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use tokio::sync::{Notify, RwLock};
@@ -148,11 +148,19 @@ impl ProjectRuntimeContexts {
             }
             Err(_) => return Err(ProjectRecoveryIssue::ContextUnavailable),
         }
+        self.cache_registered_context(project, &project_root).await
+    }
+
+    async fn cache_registered_context(
+        &self,
+        project: ProjectId,
+        project_root: &Path,
+    ) -> Result<(), ProjectRecoveryIssue> {
         let verified_root = match self.root_runtime.project_roster(project, 1).await {
             Ok(roster) => canonical_project_root(roster.project.root).await.ok(),
             Err(_) => None,
         };
-        if verified_root.as_ref() != Some(&project_root) {
+        if verified_root.as_deref() != Some(project_root) {
             return Err(ProjectRecoveryIssue::RootUnavailable);
         }
         let route_settings = self.route_settings.clone();
@@ -190,8 +198,8 @@ impl ProjectRuntimeContexts {
             Ok(roster) if roster.project.id == project => roster,
             Ok(_) | Err(_) => return ProjectRootRecoveryOutcome::CouldNotCheck,
         };
-        match canonical_project_root(roster.project.root).await {
-            Ok(_) => {}
+        let project_root = match canonical_project_root(roster.project.root).await {
+            Ok(root) => root,
             Err(RootHealth::Missing) => {
                 self.record_reconciliation(project, Some(ProjectRecoveryIssue::MissingRoot))
                     .await;
@@ -203,7 +211,7 @@ impl ProjectRuntimeContexts {
                 return ProjectRootRecoveryOutcome::StillUnavailable;
             }
             Err(RootHealth::Unknown) => return ProjectRootRecoveryOutcome::CouldNotCheck,
-        }
+        };
 
         let Some(data_dir) = self.data_dir.as_deref() else {
             self.record_reconciliation(project, Some(ProjectRecoveryIssue::ContextUnavailable))
@@ -228,7 +236,8 @@ impl ProjectRuntimeContexts {
             }
         }
 
-        if self.ensure(project).await.is_err() {
+        if let Err(issue) = self.cache_registered_context(project, &project_root).await {
+            self.recovery_issues.write().await.insert(project, issue);
             return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
         }
         self.record_reconciliation(project, None).await;
