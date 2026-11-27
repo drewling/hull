@@ -319,8 +319,8 @@ async fn stalled_provider_discovery_surfaces_a_timeout_error() {
 
 #[gpui::test]
 async fn dismissing_picker_cancels_provider_model_discovery(test_cx: &mut gpui::TestAppContext) {
-    let (_root, _store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let cancellation = CancellationToken::new();
     let request_cancellation = cancellation.child_token();
     struct Harness;

@@ -69,8 +69,8 @@ async fn large_saved_plan_shows_its_first_page_without_changing_it(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (root, _store, runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (root, runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let seat = runtime.hull_seat_id();
     let items = (0..4_000)
         .map(|index| hull_core::TodoItem {
@@ -121,8 +121,8 @@ async fn missing_seat_plan_does_not_claim_the_saved_plan_is_too_large(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, _store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let target = SeatViewTarget {
         project: None,
         seat: hull_core::SeatId::new(),

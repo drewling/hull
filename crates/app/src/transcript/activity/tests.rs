@@ -144,8 +144,8 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
-    let (_root, _store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let project = data.project();
     let seat_id = SeatId::new();
     let seat = executor.block_on(async {
@@ -428,8 +428,8 @@ fn live_activity_is_inline_and_preserves_tail_follow(cx: &mut gpui::TestAppConte
 fn switching_transcript_drops_the_previous_activity_subscription(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
-    let (_root, _store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let project = data.project();
     let seat_id = SeatId::new();
     let seat = executor.block_on(async {

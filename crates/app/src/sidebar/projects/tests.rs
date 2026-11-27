@@ -71,8 +71,8 @@ async fn change_during_initial_page_load_refreshes_without_a_timer(
 ) {
     test_cx.executor().allow_parking();
     crate::theme::prepare_test_app_context(test_cx);
-    let (_root, _store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let (sidebar, window) = test_cx.add_window_view(|_, _| Sidebar::new(Vec::new()));
     let held = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     window.update(|_, cx| sidebar.update(cx, |sidebar, cx| sidebar.reload(data.host_data(), cx)));
