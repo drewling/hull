@@ -30,7 +30,7 @@ printf 'CARGO_TARGET_DIR=%s\n' "$TARGET"
 # builds in the same target (Main download) overwrite. `signed` is a symlink swapped atomically to
 # a complete generation; resolve it once so the app, CLI and stamp all come from the same build.
 SIGNED="$TARGET/signed"
-[ ! -d "$SIGNED" ] || SIGNED=$(cd "$SIGNED" && pwd -P)
+[ ! -L "$SIGNED" ] || SIGNED="$TARGET/$(readlink "$SIGNED")"
 BIN="$SIGNED/hull-app"
 CLI_BIN="$SIGNED/hull"
 STAMP="$SIGNED/hull-app.sha"
