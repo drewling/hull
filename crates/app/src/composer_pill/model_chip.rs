@@ -39,7 +39,11 @@ fn model_trigger(
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
         .small()
         .ghost()
-        .rounded(px(CONTROL_RADIUS))
+        .rounded(px(if no_model {
+            CONTROL_HEIGHT_SM / 2.0
+        } else {
+            CONTROL_RADIUS
+        }))
         .h(px(CONTROL_HEIGHT_SM))
         .max_w(px(CHIP_MAX_WIDTH))
         .when(stable_width, |this| this.w(px(CHIP_STABLE_WIDTH)))
