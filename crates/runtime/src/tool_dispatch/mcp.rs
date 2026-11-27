@@ -11,6 +11,15 @@ pub(super) async fn invoke_mcp_tool(
         .await
     {
         Ok(result) => Ok(result.outcome().clone()),
+        Err(McpError::Closed | McpError::StaleCatalog)
+            if request.context.project().is_none()
+                && request.project().is_some()
+                && !cancellation.is_cancelled() =>
+        {
+            Ok(ToolOutcome::Denied {
+                reason: "MCP tools changed or are unavailable. Send a new message to use the current catalog.".into(),
+            })
+        }
         Err(McpError::CancelledBeforeDispatch | McpError::Closed) => Ok(ToolOutcome::Cancelled),
         Err(McpError::CallFailed(_)) if cancellation.is_cancelled() => Ok(ToolOutcome::Cancelled),
         Err(McpError::CallFailed(_)) => Ok(ToolOutcome::Error {
