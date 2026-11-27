@@ -29,7 +29,7 @@ use crate::{
     runtime_data::{PendingAttachment, RuntimeHostData, RuntimeProjectData},
 };
 
-gpui::actions!(hull_seat, [OpenSkillsSettings]);
+gpui::actions!(hull_seat, [OpenSkillsSettings, OpenProviderSettings]);
 
 const MAX_FAILED_DRAFTS: usize = 8;
 const DRAFT_LOAD_ERROR: &str = "Couldn't load the saved draft. The composer started empty.";
