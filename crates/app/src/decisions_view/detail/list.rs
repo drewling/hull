@@ -1,7 +1,5 @@
 use super::*;
-use crate::theme::{
-    INBOX_ROW_META_LINE_HEIGHT, INBOX_ROW_MIN_HEIGHT, INBOX_ROW_QUESTION_LINE_HEIGHT,
-};
+use crate::theme::{INBOX_ROW_MIN_HEIGHT, INBOX_ROW_QUESTION_LINE_HEIGHT};
 use gpui_component::ElementExt as _;
 
 impl DecisionsView {
@@ -87,14 +85,14 @@ impl DecisionsView {
                             .min_w_0()
                             .truncate()
                             .text_size(px(LABEL_SIZE))
-                            .line_height(px(INBOX_ROW_META_LINE_HEIGHT))
+                            .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child(format!("{requester} · {project}")),
                     )
                     .child(
                         div()
                             .text_size(px(LABEL_SIZE))
-                            .line_height(px(INBOX_ROW_META_LINE_HEIGHT))
+                            .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
                             .text_color(theme.text_faint)
                             .child(age),
                     ),

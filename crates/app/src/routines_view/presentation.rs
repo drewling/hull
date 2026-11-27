@@ -50,8 +50,8 @@ impl RoutinesView {
         let seat = self.seat_names.get(&routine.target);
         let title = div()
             .min_w_0()
-            .text_size(px(crate::theme::ROUTINE_CARD_TITLE_SIZE))
-            .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
+            .text_size(px(crate::theme::LARGE_BODY_SIZE))
+            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .when(!routine.enabled, |title| title.text_color(theme.text_muted))
             .child(routine.work.outcome.clone())
@@ -61,7 +61,7 @@ impl RoutinesView {
         let status = h_flex()
             .flex_shrink_0()
             .items_center()
-            .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
+            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
             .gap(px(spacing::XXS))
             .child(div().text_color(theme.text_muted).child("·"))
             .child(
@@ -165,7 +165,7 @@ impl RoutinesView {
         div()
             .id(format!("routine-next-{}", routine.id))
             .min_w_0()
-            .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
+            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(next)

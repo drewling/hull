@@ -109,7 +109,7 @@ fn metadata_column(
                 .max_w(px(crate::theme::ROUTINE_METADATA_CONTENT_MAX_WIDTH))
                 .gap(px(spacing::XXS))
                 .text_size(px(crate::theme::LABEL_SIZE))
-                .line_height(px(crate::theme::ROUTINE_LABEL_LINE_HEIGHT))
+                .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(cx.hull_theme().text_muted)
                 .child(
@@ -154,7 +154,7 @@ pub(super) fn render_seat(
                 .id(format!("routine-seat-{routine_id}"))
                 .min_w_0()
                 .text_size(px(crate::theme::META_SIZE))
-                .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
+                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                 .text_color(theme.text_muted)
                 .child(name.clone())
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx)),
@@ -173,7 +173,7 @@ pub(super) fn render_schedule(
             .id(format!("routine-schedule-{routine_id}"))
             .min_w_0()
             .text_size(px(crate::theme::META_SIZE))
-            .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
+            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
             .text_color(theme.text)
             .child(schedule)
             .tooltip(move |window, cx| Tooltip::new(full_schedule.clone()).build(window, cx)),

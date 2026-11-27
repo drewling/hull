@@ -413,8 +413,8 @@ pub(super) fn render_provisional(text: &str, sender: &str, cx: &gpui::App) -> im
         .py(px(crate::theme::spacing::SM))
         .child(
             div()
-                .text_size(px(crate::theme::TRANSCRIPT_SENDER_SIZE))
-                .line_height(px(crate::theme::TRANSCRIPT_SENDER_LINE_HEIGHT))
+                .text_size(px(crate::theme::LABEL_SIZE))
+                .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
                 .font_weight(gpui::FontWeight::NORMAL)
                 .text_color(theme.transcript_agent)
                 .child(status),

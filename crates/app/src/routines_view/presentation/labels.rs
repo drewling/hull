@@ -197,7 +197,7 @@ pub(in crate::routines_view) fn render_last_run(
             div()
                 .id(format!("routine-last-run-value-{routine_id}"))
                 .text_size(px(META_SIZE))
-                .line_height(px(crate::theme::ROUTINE_CARD_LINE_HEIGHT))
+                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                 .text_color(if failed {
                     theme.status_error
                 } else if queued {
