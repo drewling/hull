@@ -497,23 +497,12 @@ impl RuntimeProjectData {
     }
 
     pub async fn load_project(&self, selection: ProjectSelection) -> ProjectLoadOutcome {
-        let runtime = self.runtime.clone();
         let contexts = self.project_contexts.clone();
         let project = selection.project();
         let result = self
             .run_tracked_read(async move {
-                match contexts.ensure(project).await {
-                    Ok(_) => {
-                        if let Err(error) = runtime.ensure_default_project_lead(project).await {
-                            tracing::warn!(%project, %error, "project lead is unavailable after opening project");
-                        }
-                    }
-                    Err(error) => {
-                        tracing::warn!(%project, %error, "project agent context is unavailable; project remains readable but agent work is paused");
-                    }
-                }
-                runtime
-                    .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
+                contexts
+                    .load_project_seats(project, PROJECT_SEAT_LIMIT)
                     .await
             })
             .await;
