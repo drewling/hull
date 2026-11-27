@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Icon, Sizable,
+    Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
@@ -125,6 +125,7 @@ pub(super) struct ModelPage {
     pub(super) models: Vec<String>,
     pub(super) selected: HashSet<String>,
     pub(super) save_error: bool,
+    saving: bool,
     pub(super) default_model: Option<String>,
     search: Entity<InputState>,
     pub(super) loading: bool,
@@ -204,6 +205,7 @@ impl ProviderProfiles {
                     .map(|item| item.model.clone())
                     .collect(),
                 save_error: false,
+                saving: false,
                 default_model: routes
                     .iter()
                     .find(|item| Some(&item.id) == settings.default_route.as_ref())
@@ -354,8 +356,12 @@ impl ProviderProfiles {
         else {
             return;
         };
+        if page.saving {
+            return;
+        }
         let mut models: Vec<_> = page.selected.iter().cloned().collect();
         models.sort();
+        page.saving = true;
         page.save_error = false;
         let data_dir = data.data_dir().map(std::path::Path::to_path_buf);
         let window_handle = window.window_handle();
@@ -370,11 +376,11 @@ impl ProviderProfiles {
                     {
                         return;
                     }
-                    if result.is_err() {
-                        if let Some(page) = profiles.model_drafts.get_mut(&route) {
-                            page.save_error = true;
-                        }
-                    } else {
+                    if let Some(page) = profiles.model_drafts.get_mut(&route) {
+                        page.saving = false;
+                        page.save_error = result.is_err();
+                    }
+                    if result.is_ok() {
                         cx.emit(SettingsEvent::ProviderChanged);
                     }
                     profiles.refresh_model_toast(window, cx);
@@ -601,6 +607,7 @@ impl ModelPage {
                     .child(
                         Button::new("save-provider-models")
                             .label("Save")
+                            .disabled(self.saving)
                             .small()
                             .primary()
                             .bg(theme.accent)
