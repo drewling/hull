@@ -362,8 +362,8 @@ impl ToolRegistration {
                     "target": {"type": "string"},
                     "schedule_kind": {
                         "type": "string",
-                        "enum": ["one_off", "daily", "weekly"],
-                        "description": "Use one_off for a single RFC 3339 datetime, daily for a local time every day, or weekly for a local time on selected weekdays."
+                        "enum": ["one_off", "daily", "weekly", "monthly"],
+                        "description": "Use one_off for a single RFC 3339 datetime; daily, weekly, and monthly repeat at a local time."
                     },
                     "at": {
                         "type": "string",
@@ -371,16 +371,20 @@ impl ToolRegistration {
                     },
                     "time": {
                         "type": "string",
-                        "description": "Required for daily and weekly: local 24-hour time in HH:MM form, for example 09:30."
+                        "description": "Required for daily, weekly, and monthly: local 24-hour time in HH:MM form, for example 09:30."
                     },
                     "timezone": {
                         "type": "string",
-                        "description": "Required for daily and weekly: an IANA time zone such as America/Chicago."
+                        "description": "Required for daily, weekly, and monthly: an IANA time zone such as America/Chicago."
                     },
                     "weekdays": {
                         "type": "array",
                         "items": {"type": "integer"},
                         "description": "Required for weekly: distinct weekday numbers, Monday=1 through Sunday=7."
+                    },
+                    "day_of_month": {
+                        "type": "integer",
+                        "description": "Required for monthly: day of month from 1 to 31. Months without the selected day are skipped."
                     }
                 },
                 "required": ["title", "instruction", "target", "schedule_kind"],

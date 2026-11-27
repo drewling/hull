@@ -217,7 +217,7 @@ fn declared_result_value(
 fn frequency_for_recurrence(recurrence: &Recurrence) -> Option<bool> {
     match recurrence {
         Recurrence::Weekly { .. } => Some(true),
-        Recurrence::Daily { .. } => Some(false),
+        Recurrence::Daily { .. } | Recurrence::Monthly { .. } => Some(false),
         Recurrence::OneOff { .. } => None,
     }
 }

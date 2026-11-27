@@ -21,6 +21,7 @@ struct CreateRoutineArguments {
     time: Option<String>,
     timezone: Option<String>,
     weekdays: Option<Vec<i8>>,
+    day_of_month: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -440,6 +441,16 @@ fn recurrence_label(recurrence: &Recurrence) -> String {
         Recurrence::Daily { at_local, zone } => {
             format!("daily at {at_local} in {}", zone.name())
         }
+        Recurrence::Monthly {
+            day_of_month,
+            at_local,
+            zone,
+        } => {
+            format!(
+                "monthly on day {day_of_month} at {at_local} in {}",
+                zone.name()
+            )
+        }
         Recurrence::Weekly {
             weekdays,
             at_local,
@@ -492,11 +503,20 @@ fn recurrence(arguments: &CreateRoutineArguments) -> Option<Recurrence> {
             let value = serde_json::from_value(serde_json::Value::String(at.clone())).ok()?;
             Some(Recurrence::OneOff { at: value })
         }
-        "daily" | "weekly" => {
+        "daily" | "weekly" | "monthly" => {
             let at_local = arguments.time.as_ref()?.parse::<jiff::civil::Time>().ok()?;
             let zone = ValidatedZone::parse(arguments.timezone.as_deref()?).ok()?;
             if arguments.schedule_kind == "daily" {
                 Some(Recurrence::Daily { at_local, zone })
+            } else if arguments.schedule_kind == "monthly" {
+                let day_of_month = arguments
+                    .day_of_month
+                    .filter(|day| (1..=31).contains(day))?;
+                Some(Recurrence::Monthly {
+                    day_of_month,
+                    at_local,
+                    zone,
+                })
             } else {
                 let requested_days = arguments.weekdays.as_ref()?;
                 if requested_days.is_empty()
