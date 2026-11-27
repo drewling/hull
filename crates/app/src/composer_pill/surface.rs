@@ -246,6 +246,7 @@ impl Composer {
                             .role(gpui::Role::Status)
                             .aria_label(notice.message.clone())
                             .text_size(px(crate::theme::META_SIZE))
+                            .line_height(px(crate::theme::COMPOSER_RECOVERY_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child(notice.message.clone())
                             .test_support()

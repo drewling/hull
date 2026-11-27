@@ -462,6 +462,7 @@ pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
 /// The single-file chip shown in a composer draft.
 pub const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 pub const COMPOSER_DISCLOSURE_LINE_HEIGHT: f32 = 13.0;
+pub(crate) const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
 /// Every button and input. Matches gpui-component `Size::Medium`.
 pub const FILE_VIEWER_WIDTH: f32 = 440.0;
 pub const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
