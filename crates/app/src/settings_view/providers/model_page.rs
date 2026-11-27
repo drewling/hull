@@ -529,7 +529,7 @@ impl ModelPage {
                     .gap(px(spacing::XXS))
                     .child(
                         div()
-                            .text_size(px(crate::theme::PROVIDER_MODEL_HEADING_SIZE))
+                            .text_size(px(crate::theme::LARGE_BODY_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("Models"),
                     )
