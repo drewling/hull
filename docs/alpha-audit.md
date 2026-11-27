@@ -138,7 +138,6 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 
 ### Remaining harness and store work
 
-- **P2-11 · Store + Runtime:** Remove only demonstrated duplicate scheduled-path work. Keep routine identity, dispatch eligibility/deadline and recorded interruption separate from task state; preserve atomic due advancement, one scheduled task, catch-up, DST skips and no replay. Do not add task state or change Run Now identity or decision wakes. Follow up cross-project save: switching projects discards the form and Retry, even before a RoutineId exists; the earlier save may still have landed.
 - **P2-15:** Hide `Store` and `StoreError` from the Runtime constructor, classifiers and fixtures only where a production replacement removes the dependency without shifting imports or adding a test-only builder. CLI `/init` already validates its project root locally (#4231).
 - **P2-51:** Implement and verify Hull direct access to project-scoped MCP using existing project, session and root guards. Built-ins and cross-seat user skills are covered. Refusal-labelled bound-root MCP and the optional project-folder file-tool limit (#3283) are outside alpha.
 - **P2-53:** Address full-array rescans and unbounded single references in outcome evidence paging. Preserve authorization, continuation and explicit resource errors; do not restore the former 64 KiB declaration/finalization cap.
