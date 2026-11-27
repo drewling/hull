@@ -271,7 +271,7 @@ impl Composer {
             && !presentation.send_disabled
             && !status.stop_active
             && !status.sending
-            && super::send_glass::enabled(window);
+            && super::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
         let glass = false;
         let (send_fill, send_text) = if presentation.send_disabled {
@@ -344,10 +344,10 @@ impl Composer {
             .child(send_button);
         #[cfg(target_os = "macos")]
         let control = control.when(glass, |control| {
-            control.child(super::send_glass::backplate(format!(
-                "{}.send-glass",
-                config.id_prefix
-            )))
+            control.child(super::control_glass::backplate(
+                format!("{}.send-glass", config.id_prefix),
+                COMPOSER_ACTION_SIZE / 2.0,
+            ))
         });
         control.into_any_element()
     }
