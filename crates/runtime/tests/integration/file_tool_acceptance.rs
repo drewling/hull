@@ -756,8 +756,6 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
         r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"lead.md"}}]}}"#
     );
     fs::write(project_root.join(".hull/project.json"), manifest).unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(
@@ -778,9 +776,8 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
     );
     let route_id = RouteId::from("qa-portable-route");
     let provider_id = ProviderId::from("qa-scripted-provider");
-    let runtime = Runtime::new_with_tools(
-        store,
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![file_route(&route_id, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -793,6 +790,7 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
         ],
         None,
     )
+    .await
     .unwrap();
     runtime
         .import_project_folder(project_root.clone())
@@ -848,6 +846,9 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
         fs::read_to_string(project_root.join("lead.md")).unwrap(),
         expected
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let observer = Store::open(root.path().join("hull.sqlite")).unwrap();
     let transcript = observer.transcripts_for_run(run).unwrap();
     assert!(transcript.iter().any(|record| record.message.content().iter().any(|block| match block {
         ContentBlock::ToolResult(result) if change_after_read => matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "source_revision_changed"),
@@ -856,7 +857,6 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
         _ => false,
     })));
     assert_eq!(provider.request_count(), 3);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 struct FileAcceptance {
