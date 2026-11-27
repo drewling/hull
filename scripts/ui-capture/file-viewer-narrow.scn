@@ -1,4 +1,4 @@
-# Use 760x480 with HULL_CAPTURE_VIEWER=1 or unsupported.
+# Use 760x480 with HULL_CAPTURE_VIEWER=1, unsupported, or read-error.
 sleep:1200
 click:23,133
 sleep:700
