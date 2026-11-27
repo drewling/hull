@@ -24,7 +24,7 @@ Hull is a fast, light Rust + GPUI macOS app for running teams of AI agents on on
 
 ## Required commands
 
-- Run `scripts/pre-push` before pushing. CI runs Clippy, nextest and `scripts/check`.
+- Run `scripts/pre-push` (formatting and whitespace) before pushing, then publish for review. The merge train compiles and runs Clippy, nextest and `scripts/check` on the exact candidate, which must pass before landing. Run focused checks when they help, and say in the PR which checks you did not run.
 - Machine-specific target and sccache settings belong in `~/.cargo/config.toml`, never committed.
 - Tests and captures default to `--data-dir <scratch>`. Using the real data dir is fine when it helps.
 - Screenshots: `scripts/ui-capture/dev.sh shot <out-dir> <scenario> [light|dark]`. Do not commit them to git; attach them to the PR description or a PR comment when taken. Attaching is not required to merge.
@@ -66,7 +66,7 @@ Follow `docs/RUST.md` for the Rust, GPUI, layering, test and machinery rules. In
 ## Pull requests
 
 - Open focused PRs against `main`, with a conventional-commit title describing the user-visible change. Follow `.github/pull_request_template.md`, including `## Deleted`.
-- The owner merges when CI is green (fmt, clippy, nextest, `scripts/check`). For UI changes, independently compare the actual changed behavior and proportionate captures with the approved design; report unobserved states instead of assigning scores.
+- The owner merges when CI is green (fmt, clippy, nextest, `scripts/check`). UI changes follow the live FigCraft design; compare captures when a signed build is available and report unobserved states. Captures are not a merge gate.
 - If main goes red, whoever sees it fixes forward when the fix is small, otherwise reverts the offending change. An unrelated red never holds other merges.
 
 ## Documentation
