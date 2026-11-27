@@ -267,6 +267,13 @@ async fn wait_for_shell_restore(
             shell.runtime_host.is_some() && shell.destination_restore_finished
         })
         .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            // These tests install their own RuntimeProjectData after normal startup.
+            drop(shell.run_change_task.take());
+            drop(shell.runtime_host.take());
+        });
+    });
 }
 
 async fn receive_with_window<T>(
@@ -928,6 +935,14 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
             shell.runtime_data = Some(data);
+            shell.snapshot.project_name = Some(
+                shell
+                    .runtime_data
+                    .as_ref()
+                    .unwrap()
+                    .project_name()
+                    .to_owned(),
+            );
             shell.destination = super::super::AppDestination::ProjectHome;
             let mut home = crate::project_home::ProjectHomeModel::new(
                 ProjectSelection::new(project, CommandId::new()),
@@ -1074,6 +1089,14 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
             shell.runtime_data = Some(data);
+            shell.snapshot.project_name = Some(
+                shell
+                    .runtime_data
+                    .as_ref()
+                    .unwrap()
+                    .project_name()
+                    .to_owned(),
+            );
             shell.destination = super::super::AppDestination::ProjectHome;
             let mut home = crate::project_home::ProjectHomeModel::new(
                 ProjectSelection::new(project, CommandId::new()),
@@ -1186,6 +1209,14 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {
             shell.runtime_data = Some(data.clone());
+            shell.snapshot.project_name = Some(
+                shell
+                    .runtime_data
+                    .as_ref()
+                    .unwrap()
+                    .project_name()
+                    .to_owned(),
+            );
             shell.destination = super::super::AppDestination::ProjectHome;
             shell.project_home = Some(crate::project_home::ProjectHomeModel::new(
                 ProjectSelection::new(project, CommandId::new()),

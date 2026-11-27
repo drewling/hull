@@ -39,6 +39,11 @@ fn prepare_rail(shell: &gpui::Entity<AppShell>, window: &mut gpui::VisualTestCon
 
 /// The fixture seats plus `extra` copies of the first one, each with a fresh id.
 fn with_extra_seats(mut seats: Vec<hull_core::SeatView>, extra: usize) -> Vec<hull_core::SeatView> {
+    seats.truncate(
+        crate::view_model::fixture_snapshot(crate::view_model::CaptureState::Populated)
+            .seats
+            .len(),
+    );
     let template = seats.first().cloned().expect("fixture has a seat");
     seats.extend((0..extra).map(|_| hull_core::SeatView {
         seat: hull_core::SeatId::new(),
@@ -97,7 +102,7 @@ fn prepare_sidebar(
     extra_seats: usize,
     focused_seat: Option<usize>,
 ) {
-    window.update(|window, cx| {
+    let props = window.update(|window, cx| {
         let app_shell = shell.read(cx);
         let roster_focus = app_shell.overlay_focus_handle.clone();
         let seats = with_extra_seats(app_shell.snapshot.seats.clone(), extra_seats);
@@ -111,6 +116,24 @@ fn prepare_sidebar(
             focused_seat,
         );
         shell.update(cx, |shell, cx| {
+            let project = template.project;
+            if shell.runtime_data.is_none() {
+                shell.runtime_data = shell
+                    .host_runtime_data()
+                    .map(|host| host.for_project(project, "Atlas"));
+            }
+            let mut home = crate::project_home::ProjectHomeModel::new(
+                crate::runtime_data::ProjectSelection::new(project, hull_core::CommandId::new()),
+                "Atlas",
+            );
+            home.seats = crate::project_home::ProjectHomeSection::Ready(Vec::new());
+            shell.project_home = Some(home);
+            if let SeatList::Ready(seats) = &props.seats {
+                shell.snapshot.seats.clone_from(seats);
+            }
+            shell.rail_index = focused_seat.unwrap_or(0);
+            shell.ui.roster.keyboard_navigation_active = focused_seat.is_some();
+            shell.ui.roster.wide_focus_target = focused_seat.map(|_| WideFocusTarget::Roster);
             shell.destination = AppDestination::HullConversation;
             shell.ui.roster.wide_sidebar_visibility = if collapsed {
                 WideSidebarVisibility::Hidden
@@ -120,13 +143,13 @@ fn prepare_sidebar(
             shell.ui.roster.sidebar_overlay = false;
             shell.main_content_focus.clone().focus(window, cx);
         });
+        props
+    });
+    window.update(|window, cx| {
         let sidebar = shell.read(cx).sidebar.clone();
         sidebar.update(cx, |sidebar, cx| {
             sidebar.set_props(props);
-            if extra_seats > 0 {
-                // The long-roster tests need the expanded list to render again with the new props.
-                cx.notify();
-            }
+            cx.notify();
         });
         window.draw(cx).clear(cx);
     });

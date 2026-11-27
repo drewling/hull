@@ -197,6 +197,8 @@ async fn preserved_data_notice_stays_until_keyboard_dismissed(test_cx: &mut gpui
         shell.update(cx, |shell, cx| {
             shell.data_reset_notice = Some("Previous Hull data is preserved as backup.".to_owned());
             shell.set_destination(AppDestination::ProjectHome, cx);
+            shell.focus_handle.focus(window, cx);
+            cx.notify();
         });
         window.draw(cx).clear(cx);
     });
@@ -769,12 +771,13 @@ async fn enter_activates_provider_choice_in_full_shell(test_cx: &mut gpui::TestA
 async fn enter_still_selects_roster_outside_settings(test_cx: &mut gpui::TestAppContext) {
     let (_app_root, shell, mut window) = full_shell_window(test_cx).await;
     window.update(|window, cx| {
-        shell.update(cx, |shell, _cx| {
+        shell.update(cx, |shell, cx| {
             assert!(!shell.snapshot.seats.is_empty());
             shell.destination = AppDestination::ProjectHome;
             shell.selected_index = None;
             shell.rail_index = 0;
             shell.ui.roster.wide_focus_target = Some(WideFocusTarget::Roster);
+            shell.focus_handle.focus(window, cx);
         });
         window.draw(cx).clear(cx);
     });
