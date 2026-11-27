@@ -1,6 +1,6 @@
-use super::wake_consumer::runtime_diagnostics::{Severity, report_runtime_error};
 use super::{HostProviderRouteSettings, Runtime};
 use hull_core::ProjectId;
+use hull_runtime::wake_diagnostics::{Severity, report_runtime_error};
 use hull_runtime::{RootHealth, ShutdownMode, canonical_project_root};
 #[cfg(test)]
 pub(super) mod test_support;
