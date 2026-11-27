@@ -115,8 +115,22 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
         project: Some(project),
         seat,
     };
+    let selected_seat = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|candidate| candidate.seat == seat)
+        .unwrap();
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host, target, "Builder".into(), None, window, cx)
+        TranscriptView::new(
+            host,
+            target,
+            "Builder".into(),
+            Some(&selected_seat),
+            window,
+            cx,
+        )
     });
     window
         .condition(&view, |view, _| {
