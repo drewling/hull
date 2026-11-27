@@ -63,6 +63,76 @@ async fn file_dividers_resize_their_panels_at_wide_and_narrow_widths(
 }
 
 #[gpui::test]
+async fn file_dividers_receive_tab_focus_and_resize_with_arrow_keys(cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (runtime, data, target, seat, _) = catalog::scripted_model_fixture(
+        root.path(),
+        &executor,
+        Arc::new(ScriptedProvider::new(vec![])),
+    );
+    let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| view.update(cx, |view, cx| view.open_project_files(window, cx)));
+    window
+        .condition(&view, |view, _| view.file_browser_visible())
+        .await;
+    let (viewer_focus, tree_focus) = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.file_viewer_resize_focus.clone(),
+            view.file_tree_resize_focus.clone(),
+        )
+    });
+    let outer = "resize-file-viewer";
+    let inner = "resize-file-tree";
+    for (width, selector, focus) in [
+        (1280., outer, &viewer_focus),
+        (1280., inner, &tree_focus),
+        (760., inner, &tree_focus),
+    ] {
+        window.simulate_resize(size(px(width), px(800.)));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        for _ in 0..20 {
+            window.simulate_keystrokes("tab");
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            if window.update(|window, _| focus.is_focused(window)) {
+                break;
+            }
+        }
+        assert!(
+            window.update(|window, _| focus.is_focused(window)),
+            "Tab reaches {selector} at {width}px"
+        );
+        let before = window.debug_bounds(selector).unwrap().center().x;
+        window.simulate_keystrokes("right");
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            window.debug_bounds(selector).unwrap().center().x > before,
+            "Right moves {selector}"
+        );
+        window.simulate_keystrokes("left");
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            window.debug_bounds(selector).unwrap().center().x,
+            before,
+            "Left moves {selector} back"
+        );
+        assert!(
+            window.update(|window, _| focus.is_focused(window)),
+            "Resizing retains focus on {selector}"
+        );
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn narrow_source_view_scrolls_long_lines_and_many_rows(cx: &mut gpui::TestAppContext) {
     use super::super::file_viewer::FileContent;
     use gpui::{ScrollDelta, ScrollWheelEvent, point, px, size};
