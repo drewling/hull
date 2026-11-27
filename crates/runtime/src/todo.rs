@@ -47,7 +47,7 @@ impl Runtime {
         cursor: Option<TodoPlanCursor>,
     ) -> Result<TodoPlanPage, RuntimeError> {
         if project.is_none() && (!context.include_host || seat != self.hull_seat_id()) {
-            return Err(RuntimeError::from(StoreError::Todo(
+            return Err(RuntimeError::from_store(StoreError::Todo(
                 hull_store::TodoErrorKind::NotAuthorized,
             )));
         }
@@ -306,7 +306,7 @@ impl TodoTool {
                 store
                     .get_seat_todo_plan_page_for_run_owner(run, attempt, owner, seat, cursor)
                     .map(TodoToolResult::Page)
-                    .map_err(RuntimeError::from)
+                    .map_err(RuntimeError::from_store)
             },
         )
         .await
@@ -326,7 +326,7 @@ impl TodoTool {
             move |store| {
                 let plan = store
                     .replace_seat_todo_plan(input)
-                    .map_err(RuntimeError::from)?;
+                    .map_err(RuntimeError::from_store)?;
                 drop(changes.send(crate::RuntimeChange::Data {
                     project: plan.project,
                     decision: None,

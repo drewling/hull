@@ -193,7 +193,7 @@ fn chat_generation_input(
     let context = input
         .wake
         .continuation_context
-        .ok_or(RuntimeError::from(StoreError::Run(
+        .ok_or(RuntimeError::from_store(StoreError::Run(
             hull_store::RunErrorKind::WakeNotEligible,
         )))?;
     let mut messages = Vec::new();
@@ -213,7 +213,7 @@ fn chat_generation_input(
         hull_core::WakeTarget::Host { seat, .. }
         | hull_core::WakeTarget::ProjectChat { seat, .. } => seat,
         hull_core::WakeTarget::Project { .. } => {
-            return Err(RuntimeError::from(StoreError::Run(
+            return Err(RuntimeError::from_store(StoreError::Run(
                 hull_store::RunErrorKind::WakeNotEligible,
             )));
         }
@@ -370,7 +370,7 @@ impl Runtime {
             .values()
             .any(|active| active.project == Some(project) && active.owner == seat)
         {
-            return Err(RuntimeError::from(StoreError::Run(
+            return Err(RuntimeError::from_store(StoreError::Run(
                 hull_store::RunErrorKind::OwnerBusy,
             )));
         }
@@ -463,7 +463,7 @@ impl Runtime {
                     Err(error) => return Err(error),
                 };
                 let scope = hull_core::Scope::new(project, None, None).map_err(|source| {
-                    RuntimeError::from(StoreError::caused(
+                    RuntimeError::from_store(StoreError::caused(
                         StoreError::Persistence(hull_store::PersistenceError::MalformedRecord),
                         source,
                     ))
@@ -638,7 +638,7 @@ impl Runtime {
             .values()
             .any(|active| active.project == project && active.owner == seat)
         {
-            return Err(RuntimeError::from(StoreError::Run(
+            return Err(RuntimeError::from_store(StoreError::Run(
                 hull_store::RunErrorKind::OwnerBusy,
             )));
         }
@@ -708,7 +708,7 @@ impl Runtime {
             seat,
         } = input.wake.target
         else {
-            return Err(RuntimeError::from(StoreError::Run(
+            return Err(RuntimeError::from_store(StoreError::Run(
                 hull_store::RunErrorKind::WakeNotEligible,
             )));
         };

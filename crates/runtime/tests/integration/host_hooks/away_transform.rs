@@ -2,7 +2,7 @@ use super::*;
 use hull_core::{
     Actor, AwayIntervalId, AwayPolicyRevision, DecisionResponseKind, PresenceMode, SetPresenceInput,
 };
-use hull_runtime::{DecisionReadContext, Store};
+use hull_runtime::DecisionReadContext;
 
 pub(super) fn serve_tool(
     root: &std::path::Path,
@@ -57,17 +57,13 @@ fn prepare_transform(
     let (decision, option) = super::super::hull_lead_acceptance::host_away::seed_host_approval(
         &root.join("hull.sqlite"),
         DecisionResponseKind::Reject,
-    );
-    let store = Store::open(root.join("hull.sqlite")).unwrap();
-    store
-        .set_presence(SetPresenceInput {
+        Some(SetPresenceInput {
             actor: Actor::User,
             expected_revision: AwayPolicyRevision::FIRST,
             mode: PresenceMode::Away,
             interval: Some(AwayIntervalId::new()),
-        })
-        .unwrap();
-    drop(store);
+        }),
+    );
     let arguments = serde_json::json!({"project_id":null,"decision_id":decision,"option_id":option,
         "answer":"Proceed","basis":"Original basis"});
     let mut transformed = arguments.clone();

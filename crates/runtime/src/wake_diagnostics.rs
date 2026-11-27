@@ -143,10 +143,10 @@ mod tests {
             .with_writer(writer.clone())
             .finish();
         let project = ProjectId::new();
-        let error = RuntimeError::from(StoreError::Persistence(hull_store::PersistenceError::Io(
-            io::Error::other("sensitive-path-sentinel"),
-        )));
-        let secondary_error = RuntimeError::from(StoreError::caused(
+        let error = RuntimeError::from_store(StoreError::Persistence(
+            hull_store::PersistenceError::Io(io::Error::other("sensitive-path-sentinel")),
+        ));
+        let secondary_error = RuntimeError::from_store(StoreError::caused(
             StoreError::Persistence(hull_store::PersistenceError::Io(io::Error::other(
                 "secondary-path-sentinel",
             ))),
