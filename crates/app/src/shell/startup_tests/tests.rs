@@ -120,8 +120,9 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
         )
     });
     window
-        .condition(&shell, |shell, _| {
-            shell.inbox_count == crate::decisions::InboxCountState::Ready(0)
+        .condition(&shell, |shell, cx| {
+            shell.workspace_inbox_count.read(cx).state
+                == crate::decisions::InboxCountState::Ready(0)
         })
         .await;
     let project_data = host.for_project(project, "Test project");
@@ -184,8 +185,9 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
         })
         .await;
     window
-        .condition(&shell, |shell, _| {
-            shell.inbox_count == crate::decisions::InboxCountState::Ready(1)
+        .condition(&shell, |shell, cx| {
+            shell.workspace_inbox_count.read(cx).state
+                == crate::decisions::InboxCountState::Ready(1)
         })
         .await;
     assert!(window.update(|_, cx| shell.read(cx).runtime_data.is_none()));

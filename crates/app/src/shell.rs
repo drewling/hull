@@ -164,8 +164,7 @@ pub struct AppShell {
     runtime_startup_details_expanded: bool,
     runtime_data: Option<RuntimeProjectData>,
     project_picker_task: Option<Task<()>>,
-    inbox_count: crate::decisions::InboxCountState,
-    inbox_count_task: Option<Task<()>>,
+    workspace_inbox_count: Entity<crate::decisions_view::WorkspaceInboxCount>,
     project_command_task: Option<Task<()>>,
     rename_project: Option<ProjectId>,
     rename_input: Entity<InputState>,
@@ -396,6 +395,10 @@ impl AppShell {
         let away = cx.new(|_| crate::away::AwayView::default());
         cx.subscribe_in(&away, window, Self::on_away_event).detach();
         cx.observe(&away, |_, _, cx| cx.notify()).detach();
+        let workspace_inbox_count =
+            cx.new(|_| crate::decisions_view::WorkspaceInboxCount::default());
+        cx.observe(&workspace_inbox_count, |_, _, cx| cx.notify())
+            .detach();
         let mut shell = Self {
             inbox: None,
             inbox_subscription: None,
@@ -444,8 +447,7 @@ impl AppShell {
             sidebar_region_focus,
             sidebar_switcher_focus,
             project_picker_task: None,
-            inbox_count: crate::decisions::InboxCountState::Loading,
-            inbox_count_task: None,
+            workspace_inbox_count,
             project_command_task: None,
             rename_project: None,
             rename_input,

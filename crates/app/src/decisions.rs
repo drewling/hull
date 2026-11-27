@@ -25,6 +25,7 @@ pub(crate) enum InboxTab {
 }
 
 impl InboxTab {
+    #[cfg(test)]
     pub const fn from_filter(filter: DecisionInboxFilter) -> Self {
         match filter {
             DecisionInboxFilter::WaitingOnYou | DecisionInboxFilter::InProgressElsewhere => {

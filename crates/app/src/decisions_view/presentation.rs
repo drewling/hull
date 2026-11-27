@@ -66,7 +66,8 @@ impl DecisionsView {
             .border_1()
             .border_color(theme.border)
             .bg(theme.surface);
-        let waiting_label = waiting_tab_label(&self.state);
+        let count = self.inbox_count(cx);
+        let waiting_label = waiting_tab_label(count);
         for (index, label, filter) in [
             (0usize, waiting_label.as_str(), InboxTab::NeedsYou),
             (1, INBOX_FILTER_ORDER[1], InboxTab::Answered),
@@ -87,7 +88,7 @@ impl DecisionsView {
                         })
                         .when_some(
                             (filter == InboxTab::NeedsYou)
-                                .then_some(self.state.inbox_count)
+                                .then_some(count)
                                 .and_then(|count| match count {
                                     crate::decisions::InboxCountState::Ready(count)
                                         if count > 0 =>
@@ -141,8 +142,8 @@ impl DecisionsView {
     }
 }
 
-fn waiting_tab_label(state: &InboxState) -> String {
-    match state.inbox_count {
+fn waiting_tab_label(count: crate::decisions::InboxCountState) -> String {
+    match count {
         crate::decisions::InboxCountState::Ready(count) => {
             if count == 0 {
                 "Needs you".to_owned()
