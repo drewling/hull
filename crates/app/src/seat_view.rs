@@ -3,6 +3,7 @@
 mod attachment;
 mod command_suggestions;
 mod file_resize;
+pub(crate) use file_resize::file_divider_bindings;
 mod file_tree;
 mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;

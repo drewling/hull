@@ -1,7 +1,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Context, InteractiveElement, IntoElement, Pixels, Render, Styled, Window, div, prelude::*, px,
+    Context, InteractiveElement, IntoElement, KeyBinding, Pixels, Render, Styled, Window, div,
+    prelude::*, px,
 };
 
 use super::SeatView;
@@ -9,6 +10,15 @@ use crate::theme::{
     ActiveHullTheme as _, FILE_DIVIDER_HIT_WIDTH, FILE_DIVIDER_LINE_WIDTH, FILE_TREE_MIN_WIDTH,
     FILE_VIEWER_MIN_WIDTH, FILE_VIEWER_NARROW_WINDOW, spacing,
 };
+
+gpui::actions!(hull_file_divider, [ResizeLeft, ResizeRight]);
+
+pub(crate) fn file_divider_bindings() -> [KeyBinding; 2] {
+    [
+        KeyBinding::new("left", ResizeLeft, Some("FileDivider")),
+        KeyBinding::new("right", ResizeRight, Some("FileDivider")),
+    ]
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum FileDivider {
@@ -55,6 +65,7 @@ impl SeatView {
         div()
             .id(id)
             .debug_selector(move || id.to_owned())
+            .key_context("FileDivider")
             .role(gpui::Role::Splitter)
             .aria_label(label)
             .track_focus(&focus)
@@ -86,21 +97,12 @@ impl SeatView {
                     .set(window.mouse_position().x - offset.x + px(FILE_DIVIDER_HIT_WIDTH / 2.));
                 cx.new(|_| drag.clone())
             })
-            .on_key_down(
-                cx.listener(move |view, event: &gpui::KeyDownEvent, window, cx| {
-                    if event.keystroke.modifiers != gpui::Modifiers::default() {
-                        return;
-                    }
-                    let delta = match event.keystroke.key.as_str() {
-                        "left" => -spacing::SM,
-                        "right" => spacing::SM,
-                        _ => return,
-                    };
-                    view.resize_file_divider(divider, delta, window, cx);
-                    cx.stop_propagation();
-                    window.prevent_default();
-                }),
-            )
+            .on_action(cx.listener(move |view, _: &ResizeLeft, window, cx| {
+                view.resize_file_divider(divider, -spacing::SM, window, cx);
+            }))
+            .on_action(cx.listener(move |view, _: &ResizeRight, window, cx| {
+                view.resize_file_divider(divider, spacing::SM, window, cx);
+            }))
     }
 
     pub(super) fn track_file_resize(&self, panel: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
