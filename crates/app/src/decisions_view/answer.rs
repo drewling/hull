@@ -71,22 +71,25 @@ impl DecisionsView {
                 |controls| controls.opacity(crate::theme::INBOX_PENDING_VOICE_OPACITY),
             )
             .child(
-                render_voice_controls(&VoiceControlProps {
-                    id_prefix: "inbox",
-                    state,
-                    status,
-                    disabled_reason: (!can_record)
-                        .then(|| "Voice input is unavailable for this question".to_owned()),
-                    shortcut,
-                    handlers: &handlers,
-                    record_enabled: can_record && !self.dictation.read(cx).model_missing(),
-                    interactions_disabled: !can_record,
-                    focus_handles: None,
-                    action_focus: Some(&self.voice_focus_handle),
-                    stop_focus: Some(&self.voice_stop_focus_handle),
-                    cx,
-                    window: Some(window),
-                })
+                render_voice_controls(
+                    &VoiceControlProps {
+                        id_prefix: "inbox",
+                        state,
+                        status,
+                        disabled_reason: (!can_record)
+                            .then(|| "Voice input is unavailable for this question".to_owned()),
+                        shortcut,
+                        handlers: &handlers,
+                        record_enabled: can_record && !self.dictation.read(cx).model_missing(),
+                        interactions_disabled: !can_record,
+                        focus_handles: None,
+                        action_focus: Some(&self.voice_focus_handle),
+                        stop_focus: Some(&self.voice_stop_focus_handle),
+                        cx,
+                        window: Some(window),
+                    },
+                    None,
+                )
                 .unwrap_or_else(|| div().into_any_element()),
             )
     }
