@@ -181,8 +181,8 @@ async fn provider_sees_user_message_before_this_turns_tool_call_and_result() {
 async fn list_projects_tool_returns_active_projects_for_empty_single_and_multiple_cases() {
     for active_count in [0, 1, 3] {
         let root = tempfile::tempdir().unwrap();
-        let (store, leads) = seed_project_list(root.path(), active_count);
-        let runtime = project_list_runtime(root.path(), store);
+        let leads = seed_project_list(root.path(), active_count);
+        let runtime = project_list_runtime(root.path()).await;
         let run = RunId::new();
         run_list_projects_tool(&runtime, run).await;
         let output = list_projects_output(&runtime, run).await;
@@ -206,8 +206,8 @@ async fn list_projects_tool_returns_active_projects_for_empty_single_and_multipl
     }
 }
 
-fn seed_project_list(root: &std::path::Path, active_count: usize) -> (Store, Vec<(usize, SeatId)>) {
-    let store = Store::open(root.join("store.sqlite")).unwrap();
+fn seed_project_list(root: &std::path::Path, active_count: usize) -> Vec<(usize, SeatId)> {
+    let store = Store::open(root.join("hull.sqlite")).unwrap();
     let mut leads = Vec::new();
     for index in 0..active_count {
         let name = format!("Project {index}");
@@ -226,18 +226,17 @@ fn seed_project_list(root: &std::path::Path, active_count: usize) -> (Store, Vec
         .create_project(archived, "Archived", &root.join("archived"))
         .unwrap();
     store.set_project_archived(archived, true).unwrap();
-    (store, leads)
+    leads
 }
 
-fn project_list_runtime(root: &std::path::Path, store: Store) -> Runtime {
+async fn project_list_runtime(root: &std::path::Path) -> Runtime {
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("list", "list_projects", serde_json::json!({})),
         text_turn("done"),
     ]));
     let (route, provider_id) = route("project-list-batched");
-    Runtime::new(
-        store,
-        root.join("artifacts"),
+    Runtime::open_with_providers(
+        root,
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -245,6 +244,7 @@ fn project_list_runtime(root: &std::path::Path, store: Store) -> Runtime {
             adapter: provider,
         }],
     )
+    .await
     .unwrap()
 }
 
