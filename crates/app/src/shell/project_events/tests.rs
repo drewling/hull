@@ -889,6 +889,83 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises failed and successful Retry on the same mounted project."
+)]
+async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::project_home::{ProjectHomeSection, ProjectRootRecoveryFeedback};
+    const RETRY: &str = "retry-project-root-recovery";
+
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let (executor, runtime, store) = runtime_and_executor(root.path());
+    let project = open_test_project(&executor, &runtime, root.path(), "Folder recovery");
+    create_routed_decision(&executor, &runtime, &store, project, "Keep this work");
+    let folder = root.path().join(project.as_uuid().to_string());
+    let moved = root.path().join("moved-project");
+    std::fs::rename(&folder, &moved).unwrap();
+    std::fs::write(&folder, "not a directory").unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Folder recovery",
+        root.path().to_path_buf(),
+    );
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            shell.destination = super::super::AppDestination::ProjectHome;
+            shell.request_project_home_load(cx);
+        })
+    });
+    window.condition(&shell, |shell, _| shell.project_home.as_ref().is_some_and(|home| {
+        home.shows_unavailable_folder_recovery()
+            && matches!(&home.active_work, ProjectHomeSection::Ready(work) if !work.items.is_empty())
+    })).await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(window.debug_bounds("project-root-sidebar-status").is_none());
+    assert!(window.debug_bounds("active-work-status-Paused").is_none());
+    let retry = window.debug_bounds(RETRY).expect("persistent folder Retry");
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&shell, |shell, _| {
+            shell.project_home.as_ref().is_some_and(|home| {
+                home.root_recovery_feedback == ProjectRootRecoveryFeedback::StillUnavailable
+            })
+        })
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::rename(&moved, &folder).unwrap();
+    let retry = window
+        .debug_bounds(RETRY)
+        .expect("failed Retry remains available");
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&shell, |shell, _| {
+            shell.project_home.as_ref().is_some_and(|home| {
+                home.project == project
+                    && home.root_recovery_issue.is_none()
+                    && matches!(&home.active_work, ProjectHomeSection::Ready(work)
+                if work.items.iter().any(|item| item.title == "Keep this work"))
+            })
+        })
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(window.debug_bounds(RETRY).is_none());
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
     test_cx: &mut gpui::TestAppContext,
 ) {
