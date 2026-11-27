@@ -279,6 +279,10 @@ impl Theme {
             colors.muted = self.hover.into();
             colors.muted_foreground = self.text_muted.into();
             colors.border = self.border.into();
+            // The kit derives the dark input fill from this token as well as the border.
+            if !self.dark {
+                colors.input = self.border.into();
+            }
             colors.popover = self.raised.into();
             colors.popover_foreground = self.text.into();
             colors.sidebar = self.surface.into();
