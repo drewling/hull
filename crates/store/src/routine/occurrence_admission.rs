@@ -123,10 +123,6 @@ impl Store {
         clippy::too_many_lines,
         reason = "Due CAS, linked work, and history share one immediate transaction."
     )]
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "Occurrence admission is a one-shot owned Store command committed atomically."
-    )]
     pub fn admit_scheduled_occurrence(
         &self,
         input: AdmitScheduledOccurrenceInput,
