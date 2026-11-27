@@ -159,6 +159,149 @@ async fn tool_card_labels_mask_credentials_and_announce_terminal_status_once(
     assert!(history.iter().any(|entry| entry.message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(call) if call.arguments().get("path").and_then(serde_json::Value::as_str) == Some(path)))));
 }
 
+#[gpui::test]
+async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    const TAIL: &str = "Final safe line: checks complete.";
+    const SYNTHETIC_CREDENTIAL: &str = "sk-fixture-output-token";
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, store, _runtime, _executor, data) =
+        crate::runtime_data::test_support::decision_runtime_fixture();
+    let run = RunId::new();
+    let seat = hull_core::SeatId::HULL_LEAD;
+    store
+        .begin_run(&hull_runtime::NewRun {
+            id: run,
+            target: hull_core::RunTarget::Host,
+            seat,
+            route_id: "fixture".into(),
+            model: "fixture".into(),
+        })
+        .unwrap();
+    let call = ToolCallId::new();
+    for (role, block) in [
+        (
+            Role::Assistant,
+            ContentBlock::ToolCall(
+                ToolCall::new(call, "run_checks", serde_json::json!({})).unwrap(),
+            ),
+        ),
+        (
+            Role::Tool,
+            ContentBlock::ToolResult(ToolResult::new(
+                call,
+                ToolOutcome::Success {
+                    content: vec![ContentBlock::Text {
+                        text: format!(
+                            "{}Fixture credential: {SYNTHETIC_CREDENTIAL}\n{TAIL}",
+                            "A check passed.\n".repeat(40)
+                        ),
+                    }],
+                },
+            )),
+        ),
+    ] {
+        store
+            .append_transcript(
+                run,
+                AttemptId::FIRST,
+                &Message::new(MessageId::new(), role, vec![block]),
+            )
+            .unwrap();
+    }
+    store
+        .finish_run(run, hull_core::RunState::Completed, seat, None)
+        .unwrap();
+    let target = crate::seat_view::SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(480.0)));
+    window
+        .condition(&view, |view, _| view.rows.len() >= 2)
+        .await;
+    assert_narrow_tool_result_round_trip(window, TAIL, SYNTHETIC_CREDENTIAL);
+}
+
+fn assert_narrow_tool_result_round_trip(
+    window: &mut gpui::VisualTestContext,
+    tail: &str,
+    synthetic_credential: &str,
+) {
+    use gpui_kit::base::test_support::snapshots;
+    let action = |window: &mut gpui::VisualTestContext, label: &str| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let items = snapshots(window);
+            items
+                .iter()
+                .find(|item| {
+                    item.visible()
+                        && item.label().is_some_and(|text| text.starts_with(label))
+                        && window.bounds().contains(&item.bounds().center())
+                })
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{label} not visible: {:?}",
+                        items
+                            .iter()
+                            .filter_map(|item| item.label())
+                            .collect::<Vec<_>>()
+                    )
+                })
+                .bounds()
+                .center()
+        })
+    };
+    let tail_in_view = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let items = snapshots(window);
+            let visible_labels = items
+                .iter()
+                .filter(|item| item.visible())
+                .filter_map(|item| item.label());
+            assert!(
+                !visible_labels
+                    .clone()
+                    .any(|label| label.contains(synthetic_credential)),
+                "expanded output must not expose the synthetic credential"
+            );
+            items.iter().any(|item| {
+                item.visible()
+                    && item.label().is_some_and(|label| {
+                        label.ends_with(tail)
+                            && label.contains("Fixture credential: [credential redacted]")
+                    })
+                    && window.bounds().contains(&item.bounds().bottom_center())
+            })
+        })
+    };
+    let scroll = |window: &mut gpui::VisualTestContext, delta| {
+        let position = window.update(|window, _| window.bounds().center());
+        window.simulate_event(gpui::ScrollWheelEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(delta))),
+            ..Default::default()
+        });
+    };
+    let expand = action(window, "Show details for Run Checks");
+    window.simulate_click(expand, gpui::Modifiers::default());
+    assert!(!tail_in_view(window), "long result must require scrolling");
+    scroll(window, -900.0);
+    assert!(tail_in_view(window), "scroll reaches the final output line");
+    scroll(window, 900.0);
+    let collapse = action(window, "Hide details for Run Checks");
+    window.simulate_click(collapse, gpui::Modifiers::default());
+    action(window, "Show details for Run Checks");
+    assert!(!tail_in_view(window), "collapsed result hides its output");
+}
+
 #[test]
 fn file_tool_card_masks_credential_path_components_and_keeps_safe_parts() {
     let call = ToolCall::new(

@@ -289,6 +289,14 @@ fn render_tool_result_block(
     } else {
         content = content.font_family("Menlo");
     }
+    #[cfg(test)]
+    let content = {
+        use gpui_kit::TestSupportExt as _;
+        content
+            .id("transcript-tool-result")
+            .aria_label(text.to_owned())
+            .test_support()
+    };
     div().w_full().child(content.child(text.to_owned()))
 }
 
