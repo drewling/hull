@@ -35,15 +35,11 @@ impl RuntimeModelData {
         &self,
         seat: SeatId,
     ) -> Result<super::provider_routes::ResolvedStartRoute, String> {
-        let guard = self.tracker.begin_operation().ok_or_else(|| {
-            "Couldn't confirm the message. Check the transcript before sending again.".to_owned()
-        })?;
         let runtime = self.runtime.clone();
         let project = self.project;
         let view = self
-            .executor
-            .spawn(async move {
-                let _guard = guard;
+            .tracker
+            .drain_operation(&self.executor, async move {
                 runtime.seat_model_selection(project, seat).await
             })
             .await
@@ -79,14 +75,9 @@ impl RuntimeModelData {
         route: hull_runtime::RouteId,
         cancellation: CancellationToken,
     ) -> Result<RouteModelDiscovery, String> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or_else(|| "Hull stopped. Reopen the project and try again.".to_owned())?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .drain_operation(&self.executor, async move {
                 runtime
                     .discover_route_models(route, cancellation)
                     .await
