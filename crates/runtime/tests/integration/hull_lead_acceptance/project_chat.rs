@@ -336,7 +336,7 @@ async fn interrupted_host_chat_wake_is_stopped_and_reported_without_replay() {
     for state in ["interrupted", "failed", "cancelled"] {
         let fixture = host_question_fixture().await;
         let connection =
-            rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
+            rusqlite::Connection::open(fixture.root.path().join("hull.sqlite")).unwrap();
         connection
             .execute(
                 "UPDATE runs SET state=?1 WHERE id=?2",
