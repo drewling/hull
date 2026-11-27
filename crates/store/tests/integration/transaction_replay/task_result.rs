@@ -629,7 +629,7 @@ fn task_result_requires_the_live_run_owner() {
             fixture.target_task,
             hull_store::TaskResultPageRequest::Start,
         ),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(hull_store::RunErrorKind::InvalidTransition))
     ));
 }
 

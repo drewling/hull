@@ -649,17 +649,17 @@ async fn generate_command(
 fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
     for (direct, wrapped, expected) in [
         (
-            StoreError::OwnerBusy,
+            StoreError::Run(hull_store::RunErrorKind::OwnerBusy),
             StoreError::caused(
-                StoreError::OwnerBusy,
+                StoreError::Run(hull_store::RunErrorKind::OwnerBusy),
                 std::io::Error::other("wrapped owner busy"),
             ),
             RuntimeStoreErrorKind::OwnerBusy,
         ),
         (
-            StoreError::WakeNotEligible,
+            StoreError::Run(hull_store::RunErrorKind::WakeNotEligible),
             StoreError::caused(
-                StoreError::WakeNotEligible,
+                StoreError::Run(hull_store::RunErrorKind::WakeNotEligible),
                 std::io::Error::other("wrapped wake state"),
             ),
             RuntimeStoreErrorKind::WakeNotEligible,

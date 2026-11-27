@@ -31,7 +31,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_project_seat(&transaction, project, seat)?;
             if seat_has_active_run(&transaction, project, seat)? {
-                return Err(StoreError::InvalidTransition);
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             transaction.execute(
                 "UPDATE seats SET context_start_id=(SELECT COALESCE(MAX(id),0)+1 FROM transcripts)
@@ -143,7 +143,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             validate_project_seat(&transaction, project, seat)?;
             if seat_has_active_run(&transaction, project, seat)? {
-                return Err(StoreError::InvalidTransition);
+                return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             transaction
                 .query_row(
@@ -156,7 +156,7 @@ impl Store {
                     raw_run,
                 )
                 .optional()?
-                .ok_or(StoreError::RunNotFound)
+                .ok_or(StoreError::Run(crate::RunErrorKind::NotFound))
                 .and_then(parse_run)
         })
     }

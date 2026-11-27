@@ -115,9 +115,9 @@ impl Runtime {
         })
         .await
         .map_err(|error| match error {
-            RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::InvalidTransition)) => {
-                RuntimeError::ContextClearWhileRunActive
-            }
+            RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Run(
+                hull_store::RunErrorKind::InvalidTransition,
+            ))) => RuntimeError::ContextClearWhileRunActive,
             error => error,
         })
     }

@@ -147,7 +147,9 @@ fn pending_model_is_applied_only_by_a_successful_matching_admission() {
                 ..Default::default()
             }
         ),
-        Err(hull_store::StoreError::InvalidTransition)
+        Err(hull_store::StoreError::Run(
+            hull_store::RunErrorKind::InvalidTransition
+        ))
     ));
     assert_eq!(store.seat_model_selection(None, seat).unwrap(), pending);
     let valid = NewRun {
@@ -309,7 +311,9 @@ fn pending_message_is_consumed_with_run_admission_and_cannot_be_replayed_after_r
                 ..Default::default()
             },
         ),
-        Err(hull_store::StoreError::InvalidTransition)
+        Err(hull_store::StoreError::Run(
+            hull_store::RunErrorKind::InvalidTransition
+        ))
     ));
     assert!(
         store

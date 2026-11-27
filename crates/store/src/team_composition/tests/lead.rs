@@ -604,7 +604,7 @@ fn slice_creation_checks_run_owner_and_persists() {
     let stale = lead_slice_input(project, mission, "Stale run slice");
     assert!(matches!(
         store.create_slice_for_run_owner(stale, RunId::new(), lead),
-        Err(StoreError::RunNotFound)
+        Err(StoreError::Run(crate::RunErrorKind::NotFound))
     ));
     let input = lead_slice_input(project, mission, "Lead slice");
     store

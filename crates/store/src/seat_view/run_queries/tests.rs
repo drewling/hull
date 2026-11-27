@@ -203,7 +203,7 @@ fn task_result_page_authorization_and_transcript_use_one_snapshot() {
             fixture.target_task,
             TaskResultPageRequest::Start,
         ),
-        Err(StoreError::InvalidTransition)
+        Err(StoreError::Run(crate::RunErrorKind::InvalidTransition))
     ));
 }
 

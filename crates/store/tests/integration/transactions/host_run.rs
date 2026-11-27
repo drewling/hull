@@ -312,7 +312,7 @@ fn answered_host_wake_is_admitted_once_and_cannot_be_replayed_after_reopen() {
                 ..Default::default()
             }
         ),
-        Err(StoreError::WakeNotEligible)
+        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
 }
 
@@ -387,7 +387,7 @@ fn assert_host_wake_rejected(
                 ..Default::default()
             },
         ),
-        Err(StoreError::WakeNotEligible)
+        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
 }
 
@@ -532,7 +532,7 @@ fn host_interrupted_stop_rejects_forged_fields() {
     ] {
         assert!(matches!(
             store.stop_interrupted_chat_wake(&forged),
-            Err(StoreError::WakeNotEligible)
+            Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
         ));
         assert_eq!(pending_host_wake(&store), wake);
     }
@@ -545,7 +545,7 @@ fn host_interrupted_stop_is_terminal_and_survives_reopen() {
     store.stop_interrupted_chat_wake(&wake).unwrap();
     assert!(matches!(
         store.stop_interrupted_chat_wake(&wake),
-        Err(StoreError::WakeNotEligible)
+        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
     assert!(
         store
@@ -652,6 +652,6 @@ fn stopped_host_wake_is_terminal_and_revision_fenced() {
             hull_core::Timestamp::now(),
             hull_store::WakeFailure::Transient,
         ),
-        Err(StoreError::WakeNotEligible)
+        Err(StoreError::Run(hull_store::RunErrorKind::WakeNotEligible))
     ));
 }

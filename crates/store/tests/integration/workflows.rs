@@ -252,7 +252,7 @@ fn blocker_gates_run_admission() {
     );
     assert!(matches!(
         store.transcript_page(Some(project), run, None, 1, 1024),
-        Err(StoreError::RunNotFound)
+        Err(StoreError::Run(hull_store::RunErrorKind::NotFound))
     ));
 
     store.set_task_blocked(task, owner, None).unwrap();
