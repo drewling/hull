@@ -105,15 +105,14 @@ fn collect_due_nominals(
             }
             _ => false,
         };
-        let item = DueNominal {
-            due: due.clone(),
-            resolution: resolution.clone(),
+        let following =
+            crate::routine_scheduler::following_due(definition, &due.nominal, &resolution);
+        missed.push(DueNominal {
+            due,
+            resolution,
             paused,
-        };
-        missed.push(item);
-        let Some(following) =
-            crate::routine_scheduler::following_due(definition, &due.nominal, &resolution)
-        else {
+        });
+        let Some(following) = following else {
             return (missed, false);
         };
         if missed.len() > MAX_SCHEDULED_CATCH_UP_KEYS {
