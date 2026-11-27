@@ -267,7 +267,7 @@ async fn prepare_first_admission(
     routes: &PreparedGenerationRoutes,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
 ) -> Result<(hull_core::RunContext, Option<ProjectId>, Vec<Message>, u64), RuntimeError> {
-    let initial_user_turn_message = if input.persist_user_turn {
+    let initial_user_turn = if input.persist_user_turn {
         input
             .messages
             .iter()
@@ -276,8 +276,6 @@ async fn prepare_first_admission(
     } else {
         None
     };
-    let initial_user_turn = initial_user_turn_message.clone();
-    let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
     let run = hull_core::NewRun {
         id: input.run,
         route_id: routes.route.id.as_str().to_owned(),
@@ -292,7 +290,7 @@ async fn prepare_first_admission(
     if let Some(project) = host_mcp_project {
         runtime.bound_project_root(project).await?;
     }
-    let (decision, host_mcp_project) = runtime
+    let (decision, host_mcp_project, initial_user_turn) = runtime
         .store_call(move |store| {
             let (admitted, host_mcp_project) = store.admit_generate_with_host_mcp_scope(
                 &run,
@@ -311,14 +309,15 @@ async fn prepare_first_admission(
                 run: admitted.run,
                 state: Some(hull_core::RunState::Running),
             })));
-            Ok((admitted, host_mcp_project))
+            Ok((admitted, host_mcp_project, initial_user_turn))
         })
         .await?;
 
+    let prior_transcript_sequence = u64::from(initial_user_turn.is_some());
     Ok((
         decision,
         host_mcp_project,
-        initial_user_turn_message.into_iter().collect(),
+        initial_user_turn.into_iter().collect(),
         prior_transcript_sequence,
     ))
 }
