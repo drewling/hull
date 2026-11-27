@@ -5,6 +5,109 @@ use hull_runtime::testing::ScriptedProvider;
 use std::sync::Arc;
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One mounted read from Loading to content."
+)]
+async fn held_file_read_centers_loading_until_content_arrives(cx: &mut gpui::TestAppContext) {
+    use crate::test_wait::RealCondition as _;
+    use std::{sync::mpsc, time::Duration};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap().join("opening.md");
+    let content = "# Finished opening";
+    std::fs::write(&path, content).unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.simulate_resize(gpui::size(px(760.), px(700.)));
+
+    // An absolute path resolves without Store work; only the read needs the blocking worker.
+    let timeout = Duration::from_secs(10);
+    let (entered, blocked) = mpsc::channel();
+    let (release, wait) = mpsc::channel::<()>();
+    let worker = executor.spawn_blocking(move || {
+        entered.send(()).unwrap();
+        let _released = wait.recv();
+    });
+    blocked.recv_timeout(timeout).unwrap();
+    window.update(|_, cx| {
+        view.read(cx).transcript.clone().update(cx, |_, cx| {
+            cx.emit(crate::transcript::TranscriptEvent::OpenFileRequested {
+                target,
+                path: path.clone(),
+            });
+        });
+    });
+    window
+        .real_condition_for(&view, timeout, "held read shows Loading", |view, _| {
+            view.file_viewer.as_ref().is_some_and(|viewer| {
+                viewer.path == path && matches!(viewer.content, FileContent::Loading)
+            })
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Retry"))
+        );
+    });
+    let body = window
+        .debug_bounds("file-viewer-content")
+        .expect("reading body");
+    let row = window
+        .debug_bounds("file-viewer-loading")
+        .expect("loading row");
+    let label = window
+        .debug_bounds("file-viewer-loading-label")
+        .expect("opening label");
+    // The loading row fills the available width. Its content starts one spinner and gap before the label.
+    let group_center_x = (label.left() - px(ICON_SIZE + spacing::XS) + label.right()) / 2.;
+    assert!(
+        (group_center_x - body.center().x).abs() <= px(1.),
+        "loading group is horizontally centered"
+    );
+    assert!(
+        (row.center().y - body.center().y).abs() <= px(1.),
+        "loading group is vertically centered"
+    );
+
+    release.send(()).unwrap();
+    executor.block_on(worker).unwrap();
+    window
+        .real_condition_for(&view, timeout, "released read shows content", |view, _| {
+            view.file_viewer.as_ref().is_some_and(|viewer| {
+                viewer.path == path
+                    && matches!(&viewer.content, FileContent::Markdown(text) if text == content)
+            })
+        })
+        .await;
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn narrow_unsupported_file_keeps_both_actions_reachable_with_a_long_path(
     cx: &mut gpui::TestAppContext,
 ) {
