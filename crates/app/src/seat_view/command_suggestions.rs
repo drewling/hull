@@ -166,7 +166,7 @@ impl SeatView {
                                     .pl(px(crate::theme::COMMAND_MENU_CONTENT_INSET))
                                     .text_size(px(crate::theme::LABEL_SIZE))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(cx.hull_theme().text_muted)
+                                    .text_color(cx.hull_theme().text_faint)
                                     .child(source)
                                     .test_support(),
                             );
