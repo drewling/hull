@@ -166,7 +166,7 @@ impl SeatView {
             .min_h_0()
             .flex()
             .flex_col()
-            .when(narrow, |panel| panel.flex_1())
+            .when(narrow, |panel| panel.w_full().min_w_0())
             .when(!narrow, |panel| {
                 panel
                     .w(px(FILE_VIEWER_WIDTH))
