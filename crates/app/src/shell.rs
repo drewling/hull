@@ -112,7 +112,6 @@ struct PortableImportNotice {
 struct SettingsReturnState {
     destination: AppDestination,
     selected_index: Option<usize>,
-    seat_view_target: Option<SeatViewTarget>,
     focus: Option<WeakFocusHandle>,
 }
 
@@ -175,7 +174,6 @@ pub struct AppShell {
     portable_import_notice: Option<PortableImportNotice>,
     started_seat_to_select: Option<hull_core::SeatId>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
-    seat_view_target: Option<SeatViewTarget>,
     runtime_bootstrap_task: Option<Task<()>>,
     selection_epochs: ProjectSelectionEpoch,
     load_in_flight: bool,
@@ -456,7 +454,6 @@ impl AppShell {
             portable_import_notice: None,
             started_seat_to_select: None,
             seat_view: None,
-            seat_view_target: None,
             runtime_bootstrap_task: None,
             selection_epochs: ProjectSelectionEpoch::default(),
             load_in_flight: false,
