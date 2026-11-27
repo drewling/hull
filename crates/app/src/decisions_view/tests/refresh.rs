@@ -179,7 +179,7 @@ async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext)
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (_root, _store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) = test_support::local_project_fixture();
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop Runtime");
