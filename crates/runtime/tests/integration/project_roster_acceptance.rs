@@ -121,10 +121,22 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
     );
     let route = RouteId::from("primary");
     let provider_id = ProviderId::from("primary");
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let runtime = Runtime::new_with_tools(
-        store.clone(),
-        root.path().join("artifacts"),
+    let database = root.path().join("hull.sqlite");
+    let store = Store::open(&database).unwrap();
+    store
+        .create_project(project, "Team", &root.path().canonicalize().unwrap())
+        .unwrap();
+    store
+        .create_pod(hull_core::CreatePodInput {
+            project,
+            pod,
+            name: "Build".into(),
+            actor: hull_core::Actor::User,
+        })
+        .unwrap();
+    drop(store);
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -137,14 +149,10 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![],
-        None,
     )
+    .await
     .unwrap();
-    runtime
-        .create_project(project, "Team".into(), root.path().into())
-        .await
-        .unwrap();
+    runtime.pin_project_roots().await.unwrap();
     runtime
         .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
@@ -152,14 +160,6 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
     runtime
         .create_task(project, task, "Manage team".into(), seat)
         .await
-        .unwrap();
-    store
-        .create_pod(hull_core::CreatePodInput {
-            project,
-            pod,
-            name: "Build".into(),
-            actor: hull_core::Actor::User,
-        })
         .unwrap();
     let running = runtime.clone();
     let turn = tokio::spawn(async move {
@@ -207,8 +207,7 @@ async fn admitted_seat_creation_assigns_pod_and_queues_first_instructions_during
     release.notify_one();
     turn.await.unwrap().unwrap();
     shutdown.await.unwrap();
-    drop(store);
-    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    let reopened = Store::open(&database).unwrap();
     let roster = reopened.project_roster(project, 100).unwrap();
     let helpers: Vec<_> = roster
         .seats
