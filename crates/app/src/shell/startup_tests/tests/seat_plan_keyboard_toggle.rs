@@ -7,7 +7,7 @@ use hull_runtime::{NewRun, ReplaceSeatTodoPlanInput, Store};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-fn seed_seat_plan(root: &std::path::Path) -> (ProjectId, SeatId) {
+fn seed_seat_plan(root: &std::path::Path, steps: &[TodoItemId]) -> (ProjectId, SeatId) {
     let store = Store::open(root.join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -40,12 +40,16 @@ fn seed_seat_plan(root: &std::path::Path) -> (ProjectId, SeatId) {
             owner: seat,
             expected_revision: 0,
             content: TodoPlanContent {
-                items: vec![TodoItem {
-                    id: TodoItemId::new(),
-                    title: "Pending step".into(),
-                    status: TodoStatus::InProgress,
-                    blocked_reason: None,
-                }],
+                items: steps
+                    .iter()
+                    .enumerate()
+                    .map(|(index, id)| TodoItem {
+                        id: *id,
+                        title: format!("Saved step {}", index + 1),
+                        status: TodoStatus::Pending,
+                        blocked_reason: None,
+                    })
+                    .collect(),
             },
         })
         .unwrap();
@@ -88,6 +92,103 @@ fn dispatch_matched_platform_key(window: &mut gpui::VisualTestContext, name: &st
     });
 }
 
+async fn check_pagination(
+    window: &mut gpui::VisualTestContext,
+    open_focus: &gpui::FocusHandle,
+    steps: &[TodoItemId; 20],
+) {
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Load more saved steps"))
+        },
+    )
+    .await;
+    let header = snapshots
+        .iter()
+        .find(|item| item.label() == Some("Close work plan"))
+        .unwrap();
+    let scroll_position = header.bounds().center() + gpui::point(gpui::px(-100.), gpui::px(74.));
+    let scroll = |lines| gpui::ScrollWheelEvent {
+        position: scroll_position,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0., lines)),
+        ..Default::default()
+    };
+    let reachable = |item: &gpui_kit::base::test_support::ElementSnapshot| {
+        item.label() == Some("Load more saved steps")
+            && item.visible()
+            && item.bounds().bottom() <= gpui::px(480.)
+    };
+    window.simulate_event(scroll(-60.));
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| items.iter().any(reachable),
+    )
+    .await;
+    window.simulate_event(scroll(60.));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        !window.update(|window, _| gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .any(reachable)),
+        "scrolling back to the top must reset the wheel reveal before Tab"
+    );
+    assert!(
+        window.update(|window, cx| window.focused(cx).as_ref() == Some(open_focus)),
+        "wheel must leave the initial popover focus unchanged"
+    );
+    let mut focused = false;
+    for _ in 0..4 {
+        dispatch_matched_platform_key(window, "tab");
+        focused = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| reachable(item) && item.focused() == Some(true))
+        });
+        if focused {
+            break;
+        }
+    }
+    assert!(
+        focused,
+        "Tab must reveal and focus Load more in the 760×480 popover"
+    );
+    dispatch_matched_platform_key(window, "enter");
+    let step = |index: usize| {
+        gpui::ElementId::from(gpui::SharedString::from(format!(
+            "seat-plan-item-title-{}",
+            steps[index]
+        )))
+    };
+    let (last_appended, next_page) = (step(15), step(16));
+    let appended = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.path().last() == Some(&last_appended))
+        },
+    )
+    .await;
+    assert!(
+        !appended
+            .iter()
+            .any(|item| item.path().last() == Some(&next_page)),
+        "Return must append just one page"
+    );
+    assert!(
+        appended
+            .iter()
+            .any(|item| reachable(item) && item.focused() == Some(true)),
+        "Load more must remain visibly focused after the append"
+    );
+}
+
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
@@ -98,11 +199,23 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
 ) {
     cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
-    let (project, seat) = seed_seat_plan(root.path());
+    let steps: [TodoItemId; 20] = std::array::from_fn(|_| TodoItemId::new());
+    let (project, seat) = seed_seat_plan(root.path(), &steps);
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
-    let (shell, window) = cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
-    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    let (root_view, window) = cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let shell = window.update(|_, cx| {
+        root_view
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<AppShell>()
+            .unwrap()
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window
         .condition(&shell, |shell, _| {
             shell.destination_restore_finished && shell.hull_conversation.is_some()
@@ -166,6 +279,7 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         }
     }
     assert!(focused, "the work plan should be keyboard reachable");
+    let trigger_focus = window.update(|window, cx| window.focused(cx).unwrap());
 
     dispatch_matched_platform_key(window, "enter");
     crate::notification_test_support::wait_for_rendered_view(
@@ -183,6 +297,12 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         0,
         "Enter must not send the draft"
     );
+    let open_focus = window.update(|window, cx| window.focused(cx).unwrap());
+    assert!(
+        open_focus != trigger_focus,
+        "opening must move focus off the trigger"
+    );
+    check_pagination(window, &open_focus, &steps).await;
     dispatch_matched_platform_key(window, "escape");
     crate::notification_test_support::wait_for_rendered_view(
         window,
