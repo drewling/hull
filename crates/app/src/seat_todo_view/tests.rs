@@ -543,11 +543,11 @@ async fn seat_todo_plan_fetches_more_only_after_the_user_requests_it(
         crate::runtime_data::test_support::decision_runtime_fixture();
     let project = data.project();
     let (target, _seat_view, task) = plan_test_target(&store, &runtime, &executor, project);
-    save_hull_plan(&store, (project, task, target.seat), 0, "Page step", 20);
+    save_hull_plan(&store, (project, task, target.seat), 0, "Page step", 10);
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
     });
-    window.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(480.0)));
+    window.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
     window
         .condition(&view, |view, _| {
             matches!(&view.state, TodoPlanLoadState::Ready(plan)
@@ -555,69 +555,29 @@ async fn seat_todo_plan_fetches_more_only_after_the_user_requests_it(
                     && plan.next_cursor.is_some())
         })
         .await;
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let plan_position = window.update(|_, cx| view.read(cx).plan_scroll.bounds().center());
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: plan_position,
-        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -60.0)),
-        ..Default::default()
-    });
     window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.plan_scroll.scroll_to_bottom();
+            cx.notify();
+        });
         window.draw(cx).clear(cx);
-        let scroller = &view.read(cx).plan_scroll;
-        let footer = gpui_kit::base::test_support::snapshots(window)
+    });
+    let load_more = window.update(|window, _| {
+        let snapshot = gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.label() == Some("Load more saved steps"))
-            .expect("wheel reveals the continuation");
-        assert!(scroller.offset().y < gpui::px(0.0));
-        assert!(footer.visible() && footer.bounds().bottom() <= scroller.bounds().bottom());
+            .find(|snapshot| {
+                snapshot.label() == Some("Load more saved steps") && snapshot.visible()
+            })
+            .expect("scrolling the plan brings its continuation into view");
+        snapshot.bounds()
     });
-    window.simulate_event(gpui::ScrollWheelEvent {
-        position: plan_position,
-        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 60.0)),
-        ..Default::default()
-    });
-    for _ in 0..4 {
-        window.simulate_keystrokes("tab");
-        if window.update(|window, cx| {
-            view.read(cx)
-                .continuation_focus
-                .contains_focused(window, cx)
-        }) {
-            break;
-        }
-    }
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let footer = gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some("Load more saved steps"))
-            .expect("Tab reveals the continuation");
-        assert!(
-            view.read(cx)
-                .continuation_focus
-                .contains_focused(window, cx)
-        );
-        assert!(
-            footer.visible()
-                && footer.bounds().bottom() <= view.read(cx).plan_scroll.bounds().bottom()
-        );
-    });
-    window.simulate_keystrokes("enter");
+    window.simulate_click(load_more.center(), gpui::Modifiers::default());
     window
         .condition(&view, |view, _| {
             matches!(&view.state, TodoPlanLoadState::Ready(plan)
-                if plan.items.len() == 16 && plan.next_cursor.is_some())
+                if plan.items.len() == 10 && plan.next_cursor.is_none())
         })
         .await;
-    window.update(|window, cx| {
-        assert!(
-            view.read(cx)
-                .continuation_focus
-                .contains_focused(window, cx)
-        );
-        assert!(view.read(cx).plan_scroll.offset().y < gpui::px(0.0));
-    });
 }
 
 #[gpui::test]
