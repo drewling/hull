@@ -6,7 +6,7 @@ click:165,345
 text:/
 sleep:750
 shot populated
-tab
+shift-tab
 sleep:250
 shot footer-tab
 esc
