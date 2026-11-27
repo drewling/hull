@@ -19,15 +19,17 @@ pub(crate) use list_state::{
     empty_state, empty_state_note, error_state, error_state_with_button, loading_state,
 };
 
-pub(crate) fn primary_action(id: &'static str) -> Button {
+pub(crate) fn pill_button(button: Button) -> Button {
     use crate::theme::{CONTROL_HEIGHT, spacing};
 
-    Button::new(id)
-        .primary()
-        .small()
+    button
         .h(px(CONTROL_HEIGHT))
         .rounded(px(CONTROL_HEIGHT / 2.))
         .px(px(spacing::SM))
+}
+
+pub(crate) fn primary_action(id: &'static str) -> Button {
+    pill_button(Button::new(id).primary().small())
 }
 
 pub(crate) fn primary_inline_retry(
@@ -36,7 +38,7 @@ pub(crate) fn primary_inline_retry(
     width: f32,
     cx: &gpui::App,
 ) -> Button {
-    use crate::theme::{CONTROL_HEIGHT, META_SIZE, spacing};
+    use crate::theme::META_SIZE;
 
     let theme = cx.hull_theme();
     let accent: gpui::Hsla = theme.accent.into();
@@ -59,10 +61,8 @@ pub(crate) fn primary_inline_retry(
         )
         // GPUI's custom resting fill blends with transparency by default.
         .when(!checking, |button| button.bg(theme.accent))
-        .rounded(px(CONTROL_HEIGHT / 2.0))
+        .map(pill_button)
         .w(px(width))
-        .h(px(CONTROL_HEIGHT))
-        .px(px(spacing::SM))
         .border_1()
         .border_color(theme.accent)
         .focus_ring(false)

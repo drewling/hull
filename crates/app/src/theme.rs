@@ -4,12 +4,11 @@ pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
 pub(crate) const WIDE_TOAST_WIDTH: f32 = 400.0;
 
 pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::button::Button {
-    gpui_component::button::Button::new(id)
-        .label("Retry")
-        .flex_shrink_0()
-        .h(px(CONTROL_HEIGHT))
-        .px(px(spacing::SM))
-        .rounded_full()
+    crate::components::pill_button(
+        gpui_component::button::Button::new(id)
+            .label("Retry")
+            .flex_shrink_0(),
+    )
 }
 pub(crate) const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 pub(crate) const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
