@@ -444,8 +444,6 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
     ]).with_gate(started.clone(), release.clone()));
     let route = RouteId::from("root-check");
     let provider_id = ProviderId::from("root-check");
-    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
     let shell_environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), scratch.path().as_os_str().to_owned())],
@@ -453,9 +451,8 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
     )
     .await
     .unwrap();
-    let runtime = Runtime::new_with_tools(
-        store,
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         vec![file_route(&route, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -472,6 +469,7 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
         ],
         Some(shell_environment),
     )
+    .await
     .unwrap();
     create_file_project_and_task(&runtime, project, task, owner, root.clone()).await;
     let generation = runtime.generate(
@@ -505,7 +503,12 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
     .await
     .unwrap();
     result.unwrap();
-    let history = observer.transcripts_for_run(run).unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let history = Store::open(scratch.path().join("hull.sqlite"))
+        .unwrap()
+        .transcripts_for_run(run)
+        .unwrap();
     let results = history
         .iter()
         .flat_map(|record| record.message.content())
@@ -538,7 +541,6 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
     assert!(outside.join("patch.txt").exists());
     assert!(!outside.join("shell.txt").exists());
     assert!(format!("{results:?}").contains("outside-only-secret"));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[cfg(unix)]
