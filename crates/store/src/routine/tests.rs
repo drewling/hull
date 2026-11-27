@@ -471,7 +471,7 @@ fn own_routine_deletion_is_seat_scoped() {
             seat: SeatId::new(),
             ..input.clone()
         }),
-        Err(StoreError::RoutineNotFound)
+        Err(StoreError::Routine(crate::RoutineErrorKind::NotFound))
     ));
     assert!(!deleted());
     fixture.store.delete_own_routine(input).unwrap();
@@ -701,7 +701,7 @@ fn routine_run_admissions_reject_missing_task_identity() {
     missing_task.task = None;
     assert!(matches!(
         fixture.run_now(missing_task),
-        Err(StoreError::InvalidRoutine)
+        Err(StoreError::Routine(crate::RoutineErrorKind::Invalid))
     ));
 
     let due = fixture
@@ -717,7 +717,7 @@ fn routine_run_admissions_reject_missing_task_identity() {
     missing_scheduled_task.occurrence.task = None;
     assert!(matches!(
         fixture.admit_scheduled(missing_scheduled_task),
-        Err(StoreError::InvalidRoutine)
+        Err(StoreError::Routine(crate::RoutineErrorKind::Invalid))
     ));
 }
 
