@@ -131,7 +131,10 @@ fn second_store_writer_fails_closed_until_coordinator_lock_is_released() {
     let Err(error) = Store::open_with_lock_wait(&path, Duration::ZERO) else {
         panic!("a second Store writer must not open the same data folder");
     };
-    assert!(matches!(error, StoreError::CoordinatorAlreadyRunning));
+    assert!(matches!(
+        error,
+        StoreError::Open(crate::StoreOpenError::CoordinatorAlreadyRunning)
+    ));
 
     drop(first_store);
     let reopened = Store::open_with_lock_wait(&path, Duration::ZERO);

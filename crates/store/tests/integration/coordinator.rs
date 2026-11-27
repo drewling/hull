@@ -11,7 +11,9 @@ fn coordinator_child() {
     };
     assert!(matches!(
         Store::open(database),
-        Err(StoreError::CoordinatorAlreadyRunning)
+        Err(StoreError::Open(
+            hull_store::StoreOpenError::CoordinatorAlreadyRunning
+        ))
     ));
     println!("coordinator exclusion checked");
 }
@@ -23,7 +25,9 @@ fn second_process_cannot_open_an_active_store() {
     let _store = Store::open(&database).unwrap();
     assert!(matches!(
         Store::open(&database),
-        Err(StoreError::CoordinatorAlreadyRunning)
+        Err(StoreError::Open(
+            hull_store::StoreOpenError::CoordinatorAlreadyRunning
+        ))
     ));
 
     let output = Command::new(env::current_exe().unwrap())
