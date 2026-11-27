@@ -1,67 +1,6 @@
 use super::*;
 
 #[tokio::test]
-async fn persisted_running_without_a_runtime_execution_is_not_observed_active() {
-    let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
-    let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
-    store
-        .create_project(project, "Scratch", directory.path())
-        .unwrap();
-    store
-        .create_seat(project, seat, "Builder", "worker")
-        .unwrap();
-    store.create_task(project, task, "Work", seat).unwrap();
-    store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
-            route_id: "route".into(),
-            model: "fixture".into(),
-        })
-        .unwrap();
-    // Reopening Store interrupts unfinished runs. Keep the existing coordinator to exercise
-    // a recorded Running row with no matching Runtime execution.
-    let runtime = Runtime::new(store, directory.path().join("artifacts"), vec![], vec![]).unwrap();
-    let snapshot = runtime.project_active_work_snapshot(project).await.unwrap();
-    let item = snapshot
-        .items
-        .iter()
-        .find(|item| item.task == task)
-        .unwrap();
-    assert_eq!(item.recorded_running_seat_ids, Ok(vec![seat]));
-    assert_eq!(
-        item.observed_active_seat_ids,
-        Err(hull_core::ViewError::Unknown)
-    );
-    assert_eq!(
-        item.observed_active_seat_ids_coverage,
-        Err(hull_core::ViewError::Unknown)
-    );
-    let view = runtime.seat_view_snapshot(project, 500).await.unwrap();
-    let supplied = runtime
-        .project_active_work_snapshot_with_seat_view(project, &view)
-        .await
-        .unwrap();
-    let item = supplied
-        .items
-        .iter()
-        .find(|item| item.task == task)
-        .unwrap();
-    assert_eq!(item.recorded_running_seat_ids, Ok(vec![seat]));
-    assert_eq!(
-        item.observed_active_seat_ids,
-        Err(hull_core::ViewError::Unknown)
-    );
-    assert_eq!(
-        item.observed_active_seat_ids_coverage,
-        Err(hull_core::ViewError::Unknown)
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn live_generation_is_observed_and_clears_after_completion() {
     let directory = TempDir::new().unwrap();
     let started = std::sync::Arc::new(tokio::sync::Notify::new());

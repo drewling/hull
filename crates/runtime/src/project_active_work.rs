@@ -427,6 +427,71 @@ mod tests {
     use hull_core::{ProjectId, TaskId};
     use hull_store::Store;
 
+    #[tokio::test]
+    async fn persisted_running_without_a_runtime_execution_is_not_observed_active() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = Runtime::open_local(directory.path()).await.unwrap();
+        let (project, seat, task, run) = (
+            ProjectId::new(),
+            SeatId::new(),
+            TaskId::new(),
+            hull_core::RunId::new(),
+        );
+        let root = directory.path().canonicalize().unwrap();
+        // Opening Store after seeding would interrupt the run. Record it on Runtime's
+        // existing coordinator without registering a live execution.
+        runtime
+            .store_call(move |store| {
+                store.create_project(project, "Scratch", &root)?;
+                store.create_seat(project, seat, "Builder", "worker")?;
+                store.create_task(project, task, "Work", seat)?;
+                store.begin_run(&hull_store::NewRun {
+                    id: run,
+                    target: hull_core::RunTarget::Project { project, task },
+                    seat,
+                    route_id: "route".into(),
+                    model: "fixture".into(),
+                })
+            })
+            .await
+            .unwrap();
+        let snapshot = runtime.project_active_work_snapshot(project).await.unwrap();
+        let item = snapshot
+            .items
+            .iter()
+            .find(|item| item.task == task)
+            .unwrap();
+        assert_eq!(item.recorded_running_seat_ids, Ok(vec![seat]));
+        assert_eq!(
+            item.observed_active_seat_ids,
+            Err(hull_core::ViewError::Unknown)
+        );
+        assert_eq!(
+            item.observed_active_seat_ids_coverage,
+            Err(hull_core::ViewError::Unknown)
+        );
+        let view = runtime.seat_view_snapshot(project, 500).await.unwrap();
+        let supplied = runtime
+            .project_active_work_snapshot_with_seat_view(project, &view)
+            .await
+            .unwrap();
+        let item = supplied
+            .items
+            .iter()
+            .find(|item| item.task == task)
+            .unwrap();
+        assert_eq!(item.recorded_running_seat_ids, Ok(vec![seat]));
+        assert_eq!(
+            item.observed_active_seat_ids,
+            Err(hull_core::ViewError::Unknown)
+        );
+        assert_eq!(
+            item.observed_active_seat_ids_coverage,
+            Err(hull_core::ViewError::Unknown)
+        );
+        runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    }
+
     #[test]
     fn unavailable_seat_snapshot_preserves_store_work_and_pending_facts() {
         let project = ProjectId::new();
