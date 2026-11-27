@@ -3,6 +3,43 @@ use super::super::{MAX_ACTIVE_READS, ReadAdmission};
 use super::*;
 use hull_runtime::{AnswerDecisionInput, Store};
 
+#[test]
+fn answer_errors_only_release_command_on_definitive_rejection() {
+    use super::super::test_support::{ask_routed_question, routed_question_runtime_fixture};
+    use hull_core::{DecisionId, DecisionOptionId};
+    use hull_runtime::RuntimeError;
+
+    let (_root, runtime, executor, data) = routed_question_runtime_fixture();
+    let answer = ask_routed_question(&data);
+    let mut unavailable = answer.clone();
+    unavailable.answer.decision = DecisionId::new();
+    assert!(matches!(
+        executor.block_on(data.answer_decision(unavailable)),
+        Err(AnswerSubmissionError::Rejected(
+            AnswerRejection::QuestionUnavailable
+        ))
+    ));
+
+    let mut invalid = answer;
+    invalid.answer.selected_option = DecisionOptionId::new();
+    assert!(matches!(
+        executor.block_on(data.answer_decision(invalid)),
+        Err(AnswerSubmissionError::Rejected(
+            AnswerRejection::InvalidAnswer
+        ))
+    ));
+
+    for error in [RuntimeError::ShuttingDown, RuntimeError::StoreWorkerFailed] {
+        assert!(matches!(
+            AnswerSubmissionError::from(error),
+            AnswerSubmissionError::RetrySameCommand(ProjectLoadError::Runtime(_))
+        ));
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 pub(crate) fn create_routed_question(
     data: &RuntimeProjectData,
     store: &Store,
