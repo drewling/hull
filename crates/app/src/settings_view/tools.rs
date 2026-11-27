@@ -4,6 +4,14 @@ use super::SettingsView;
 use crate::components::settings_section;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
+const HEADING_SIZE: f32 = 16.0;
+const LINE_HEIGHT: f32 = 20.0;
+const COLUMN_WIDTH: f32 = 248.0;
+const FILES_COLUMN_WIDTH: f32 = 240.0;
+const CONTENT_WIDTH: f32 = 496.0;
+const PAGE_SHIFT_X: f32 = -14.0;
+const CONTENT_SHIFT_Y: f32 = -9.0;
+
 impl SettingsView {
     pub(super) fn render_tools(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
@@ -87,7 +95,7 @@ impl SettingsView {
                         .children(names.into_iter().map(|name| {
                             div()
                                 .text_size(px(META_SIZE))
-                                .line_height(px(crate::theme::tools_settings::LINE_HEIGHT))
+                                .line_height(px(LINE_HEIGHT))
                                 .whitespace_nowrap()
                                 .text_color(theme.text)
                                 .child(name.clone())
@@ -96,13 +104,13 @@ impl SettingsView {
         };
         let content = div()
             .relative()
-            .top(px(crate::theme::tools_settings::CONTENT_SHIFT_Y))
+            .top(px(CONTENT_SHIFT_Y))
             .flex()
             .flex_col()
             .gap(px(spacing::XS - spacing::XXXS))
             .child(
                 div()
-                    .text_size(px(crate::theme::tools_settings::HEADING_SIZE))
+                    .text_size(px(HEADING_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Built-in tools"),
             )
@@ -115,12 +123,12 @@ impl SettingsView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(crate::theme::tools_settings::CONTENT_WIDTH))
+                    .max_w(px(CONTENT_WIDTH))
                     .flex()
                     .items_start()
                     .gap(px(spacing::XS))
-                    .child(column("Files, shell and web", crate::theme::tools_settings::FILES_COLUMN_WIDTH, files))
-                    .child(column("Hull and projects", crate::theme::tools_settings::COLUMN_WIDTH, team)),
+                    .child(column("Files, shell and web", FILES_COLUMN_WIDTH, files))
+                    .child(column("Hull and projects", COLUMN_WIDTH, team)),
             );
         settings_section("Tools", "Explore Hull’s built-in tools.", None, content, cx)
             .relative()
@@ -128,7 +136,7 @@ impl SettingsView {
                 if window.bounds().size.width < px(crate::theme::NARROW_WINDOW_BREAKPOINT) {
                     spacing::XS
                 } else {
-                    crate::theme::tools_settings::PAGE_SHIFT_X
+                    PAGE_SHIFT_X
                 },
             ))
             .into_any_element()

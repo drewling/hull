@@ -3,13 +3,18 @@
 use super::SeatView;
 use super::command_suggestions::CommandSuggestionKeyAction;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
-use crate::theme::{ActiveHullTheme as _, META_SIZE, WELCOME_TITLE_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{Context, Focusable, Render, Window, div, prelude::*, px, svg};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Enter, Escape, MoveDown, MoveUp};
 use gpui_component::{Icon, Sizable};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
+
+const WELCOME_TITLE_SIZE: f32 = 26.0;
+const WELCOME_TITLE_LINE_HEIGHT: f32 = 31.0;
+const WELCOME_HERO_GAP: f32 = 53.0;
+const WELCOME_TITLE_COMPOSER_GAP: f32 = 55.0;
 
 const WELCOME_TITLE: &str = "What do you want to achieve today?";
 const WELCOME_MARK_SIZE: f32 = 64.0;
@@ -59,9 +64,7 @@ impl SeatView {
                     ))
                     .size(px(WELCOME_MARK_SIZE))
                     .when(first_run, |mark| mark.mb(px(spacing::XS)))
-                    .when(!first_run, |mark| {
-                        mark.mb(px(crate::theme::WELCOME_HERO_GAP))
-                    })
+                    .when(!first_run, |mark| mark.mb(px(WELCOME_HERO_GAP)))
                     .text_color(theme.text),
             )
             .child(
@@ -75,8 +78,8 @@ impl SeatView {
                     .when(first_run, |title| title.mb(px(spacing::XXS)))
                     .when(!first_run, |title| {
                         title
-                            .line_height(px(crate::theme::WELCOME_TITLE_LINE_HEIGHT))
-                            .mb(px(crate::theme::WELCOME_TITLE_COMPOSER_GAP))
+                            .line_height(px(WELCOME_TITLE_LINE_HEIGHT))
+                            .mb(px(WELCOME_TITLE_COMPOSER_GAP))
                     })
                     .child(title)
                     .test_support(),

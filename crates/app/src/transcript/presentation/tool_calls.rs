@@ -10,6 +10,11 @@ use super::{
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 
+/// FigCraft bounds for a collapsed-success transcript tool row.
+const COLLAPSED_TOOL_ROW_MAX_WIDTH: f32 = 672.0;
+const NARROW_TOOL_ROW_MAX_WIDTH: f32 = 464.0;
+const TOOL_ROW_NARROW_BREAKPOINT: f32 = 960.0;
+
 pub(super) fn render_tool_call_row(
     message: &Message,
     key: TranscriptMessageKey,
@@ -139,7 +144,7 @@ fn render_tool_call_card(
         button
             .w_full()
             .min_w_0()
-            .max_w(px(crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH))
+            .max_w(px(COLLAPSED_TOOL_ROW_MAX_WIDTH))
             .h(px(crate::theme::LIST_ROW_HEIGHT))
             .px(px(crate::theme::spacing::XS))
     } else {
@@ -162,18 +167,17 @@ fn render_tool_call_card(
     } else {
         card.px(px(crate::theme::spacing::MD))
             .max_w(px(
-                crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH + 2.0 * crate::theme::spacing::MD
+                COLLAPSED_TOOL_ROW_MAX_WIDTH + 2.0 * crate::theme::spacing::MD
             ))
             .mx_auto()
     };
     if failed_or_denied {
-        let row_width = if render_context.window.bounds().size.width
-            < px(crate::theme::TOOL_ROW_NARROW_BREAKPOINT)
-        {
-            crate::theme::NARROW_TOOL_ROW_MAX_WIDTH
-        } else {
-            crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH
-        };
+        let row_width =
+            if render_context.window.bounds().size.width < px(TOOL_ROW_NARROW_BREAKPOINT) {
+                NARROW_TOOL_ROW_MAX_WIDTH
+            } else {
+                COLLAPSED_TOOL_ROW_MAX_WIDTH
+            };
         card = card.max_w(px(row_width + 2.0 * crate::theme::spacing::MD));
     }
     card = card.child(button);
@@ -202,7 +206,7 @@ fn render_tool_call_card(
                 div()
                     .w_full()
                     .when(message_success, |this| {
-                        this.max_w(px(crate::theme::COLLAPSED_TOOL_ROW_MAX_WIDTH))
+                        this.max_w(px(COLLAPSED_TOOL_ROW_MAX_WIDTH))
                     })
                     .pb(px(crate::theme::spacing::XS))
                     .child(result_block)

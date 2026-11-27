@@ -2,6 +2,10 @@
 use super::labels::weekday_label;
 use super::*;
 
+const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
+const ROUTINE_INSTRUCTION_ERROR_HEIGHT: f32 = 56.0;
+const INLINE_RETRY_WIDTH: f32 = 96.0;
+
 impl RoutinesView {
     pub(in crate::routines_view) fn render_editor(
         &self,
@@ -196,9 +200,9 @@ impl RoutinesView {
                 div()
                     .w_full()
                     .h(px(if failed {
-                        crate::theme::ROUTINE_INSTRUCTION_ERROR_HEIGHT
+                        ROUTINE_INSTRUCTION_ERROR_HEIGHT
                     } else {
-                        crate::theme::ROUTINE_INSTRUCTION_HEIGHT
+                        ROUTINE_INSTRUCTION_HEIGHT
                     }))
                     .p(px(spacing::SM))
                     .rounded(px(crate::theme::CONTROL_RADIUS))
@@ -215,7 +219,7 @@ impl RoutinesView {
             field.child(
                 Textarea::new(&self.instruction_input)
                     .w_full()
-                    .h(px(crate::theme::ROUTINE_INSTRUCTION_HEIGHT)),
+                    .h(px(ROUTINE_INSTRUCTION_HEIGHT)),
             )
         };
         if failed && let Some(editing) = &self.editing {
@@ -225,7 +229,7 @@ impl RoutinesView {
             let retry = crate::components::primary_inline_retry(
                 Button::new(retry_id.clone()),
                 false,
-                crate::theme::INLINE_RETRY_WIDTH,
+                INLINE_RETRY_WIDTH,
                 cx,
             )
             .on_click(cx.listener(move |this, _, window, cx| {

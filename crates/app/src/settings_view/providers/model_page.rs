@@ -21,6 +21,12 @@ use gpui_kit::{
     base::{Checkbox, CheckboxState},
 };
 
+const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
+const PROVIDER_MODEL_LIST_HEIGHT: f32 = 144.0;
+const PROVIDER_MODEL_SAVE_WIDTH: f32 = 144.0;
+const PROVIDER_MODEL_FIND_WIDTH: f32 = 126.0;
+const PROVIDER_MODEL_CHECKBOX_SIZE: f32 = 18.0;
+
 pub(super) fn render_connection_list(
     profiles: &ProviderProfiles,
     routes: &[hull_runtime::ProviderRouteSummary],
@@ -433,7 +439,7 @@ impl ModelPage {
                 let weak = cx.weak_entity();
                 h_flex()
                     .w_full()
-                    .min_h(px(crate::theme::PROVIDER_MODEL_ROW_HEIGHT))
+                    .min_h(px(PROVIDER_MODEL_ROW_HEIGHT))
                     .px(px(spacing::MD))
                     .gap(px(spacing::XXXL))
                     .child(div().flex_1().text_size(px(BODY_SIZE)).child(name.clone()))
@@ -465,7 +471,7 @@ impl ModelPage {
                             .justify_center()
                             .child(
                                 div()
-                                    .size(px(crate::theme::PROVIDER_MODEL_CHECKBOX_SIZE))
+                                    .size(px(PROVIDER_MODEL_CHECKBOX_SIZE))
                                     .rounded(px(spacing::XXS))
                                     .border_1()
                                     .border_color(if selected && !is_default {
@@ -560,7 +566,7 @@ impl ModelPage {
                     .when(self.loading && (has_save_error || count > 0), |row| {
                         row.child(
                             h_flex()
-                                .w(px(crate::theme::PROVIDER_MODEL_FIND_WIDTH))
+                                .w(px(PROVIDER_MODEL_FIND_WIDTH))
                                 .h(px(crate::theme::CONTROL_HEIGHT))
                                 .child(crate::hull_spinner::hull_spinner(
                                     crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
@@ -576,7 +582,7 @@ impl ModelPage {
                                 Button::new("find-provider-models")
                                     .label("Find models")
                                     .small()
-                                    .w(px(crate::theme::PROVIDER_MODEL_FIND_WIDTH))
+                                    .w(px(PROVIDER_MODEL_FIND_WIDTH))
                                     .h(px(crate::theme::CONTROL_HEIGHT))
                                     .outline()
                                     .on_click(cx.listener(|view, _, window, cx| {
@@ -623,7 +629,7 @@ impl ModelPage {
             .disabled(self.saving)
             .bg(theme.accent)
             .text_color(theme.on_accent)
-            .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
+            .w(px(PROVIDER_MODEL_SAVE_WIDTH))
             .on_click(
                 cx.listener(|view, _, window, cx| view.provider_profiles.save_models(window, cx)),
             );
@@ -645,7 +651,7 @@ impl ModelPage {
                 div()
                     .id("provider-model-list")
                     .w_full()
-                    .h(px(crate::theme::PROVIDER_MODEL_LIST_HEIGHT))
+                    .h(px(PROVIDER_MODEL_LIST_HEIGHT))
                     .overflow_y_scroll()
                     .rounded(px(SURFACE_RADIUS))
                     .border_1()

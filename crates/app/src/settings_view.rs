@@ -9,9 +9,15 @@ use crate::components::settings_section;
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionId},
-    theme::{BODY_SIZE, META_SIZE, NARROW_WINDOW_BREAKPOINT, learned_layout, spacing},
+    theme::{BODY_SIZE, META_SIZE, NARROW_WINDOW_BREAKPOINT, spacing},
 };
 use std::collections::HashMap;
+
+const SETTINGS_PROVIDER_COLUMN_SHIFT: f32 = 14.0;
+const COLUMN_SHIFT: f32 = 13.0;
+const HEADER_TITLE_TOP_SHIFT: f32 = -1.0;
+const HEADER_TITLE_LEFT_SHIFT: f32 = 1.0;
+const FOOTER_BOTTOM_INSET: f32 = 43.0;
 
 actions!(
     hull_settings,
@@ -283,12 +289,12 @@ impl SettingsView {
         settings_section(
             div()
                 .relative()
-                .top(px(-learned_layout::HEADER_TITLE_TOP_SHIFT))
-                .left(px(learned_layout::HEADER_TITLE_LEFT_SHIFT))
+                .top(px(-HEADER_TITLE_TOP_SHIFT))
+                .left(px(HEADER_TITLE_LEFT_SHIFT))
                 .child("What Hull has learned"),
             div()
                 .relative()
-                .top(px(-learned_layout::HEADER_SUBTITLE_TOP_SHIFT))
+                .top(px(-spacing::XXS))
                 .child("A global profile learned from your answers and overrides."),
             None,
             self.learned.as_ref().map_or_else(
@@ -313,9 +319,7 @@ impl SettingsView {
             cx,
         )
         .id("settings-learned-section")
-        .when(wide_sidebar, |section| {
-            section.ml(px(-learned_layout::COLUMN_SHIFT))
-        })
+        .when(wide_sidebar, |section| section.ml(px(-COLUMN_SHIFT)))
         .flex_1()
         .flex()
         .flex_col()
@@ -332,10 +336,7 @@ impl SettingsView {
                 .w_full()
                 .when(
                     !self.inline_nav && window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
-                    |page| {
-                        page.relative()
-                            .left(px(-crate::theme::SETTINGS_PROVIDER_COLUMN_SHIFT))
-                    },
+                    |page| page.relative().left(px(-SETTINGS_PROVIDER_COLUMN_SHIFT)),
                 )
                 .child(
                     self.provider_profiles
@@ -413,7 +414,7 @@ impl Render for SettingsView {
                     .pt(px(SETTINGS_PAGE_TOP))
                     .pb(px(spacing::XL))
                     .when(self.page == SettingsPage::Learned, |page| {
-                        page.pb(px(learned_layout::FOOTER_BOTTOM_INSET))
+                        page.pb(px(FOOTER_BOTTOM_INSET))
                     })
                     .flex()
                     .flex_col()

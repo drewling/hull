@@ -19,6 +19,8 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{AppContext as _, ClickEvent, IntoElement as _, ParentElement as _, Styled as _, div};
 use std::rc::Rc;
 
+const INBOX_PENDING_VOICE_OPACITY: f32 = 0.45;
+
 pub(super) const CHOOSE_ANSWER_HINT: &str = "Choose an answer";
 const ANSWER_FAILURE_STATUS: &str = "Couldn’t send your answer.";
 
@@ -68,7 +70,7 @@ impl DecisionsView {
             .flex_shrink_0()
             .when(
                 self.state.selected_has_pending_answer() && self.state.answer_in_flight,
-                |controls| controls.opacity(crate::theme::INBOX_PENDING_VOICE_OPACITY),
+                |controls| controls.opacity(INBOX_PENDING_VOICE_OPACITY),
             )
             .child(
                 render_voice_controls(

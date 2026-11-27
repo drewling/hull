@@ -1,7 +1,6 @@
 use gpui::{FocusHandle, Rgba, Styled, Window, WindowAppearance, div, prelude::*, px, rgb, rgba};
 
 pub(crate) const SIDEBAR_MATERIAL_OPACITY: f32 = 0.92;
-pub(crate) const WIDE_TOAST_WIDTH: f32 = 400.0;
 
 pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::button::Button {
     crate::components::pill_button(
@@ -10,8 +9,7 @@ pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::but
             .flex_shrink_0(),
     )
 }
-pub(crate) const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
-pub(crate) const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
+
 pub(crate) const WIDE_RETRY_WIDTH: f32 = 144.0;
 
 use crate::view_model::AppSeatStatus;
@@ -349,20 +347,7 @@ impl Theme {
 //
 // The kit type defaults (14/16 px) are web sized. Keep Hull on the macOS scale
 // below, which sits between Zed's Small (12) and Default (14) like Finder and Mail.
-pub(crate) mod tools_settings {
-    pub const HEADING_SIZE: f32 = 16.0;
-    pub const LINE_HEIGHT: f32 = 20.0;
-    pub const COLUMN_WIDTH: f32 = 248.0;
-    pub const FILES_COLUMN_WIDTH: f32 = 240.0;
-    pub const CONTENT_WIDTH: f32 = 496.0;
-    pub const PAGE_SHIFT_X: f32 = -14.0;
-    pub const CONTENT_SHIFT_Y: f32 = -9.0;
-}
 
-pub(crate) const BRIEFING_ROW_GAP: f32 = 5.0;
-pub const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
-pub const ROUTINE_INSTRUCTION_ERROR_HEIGHT: f32 = 56.0;
-pub const INLINE_RETRY_WIDTH: f32 = 96.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub(crate) const META_LINE_HEIGHT: f32 = 14.0;
@@ -372,107 +357,30 @@ pub(crate) const LABEL_LINE_HEIGHT: f32 = 13.0;
 pub(crate) const BODY_LINE_HEIGHT: f32 = 16.0;
 pub(crate) const RELAXED_LINE_HEIGHT: f32 = 18.0;
 pub const TITLE_SIZE: f32 = 15.0;
-pub(crate) const INBOX_QUESTION_SIZE: f32 = 20.0;
-pub(crate) const INBOX_ROW_MIN_HEIGHT: f32 = 64.0;
-pub(crate) const INBOX_ROW_QUESTION_LINE_HEIGHT: f32 = 15.0;
-pub(crate) const INBOX_DETAIL_WIDTH: f32 = 647.0;
-pub(crate) const INBOX_DETAIL_RADIUS: f32 = 10.0;
-pub(crate) const INBOX_CHOICE_HEIGHT: f32 = 52.0;
-pub(crate) const INBOX_COUNT_SIZE: f32 = 20.0;
-pub(crate) const INBOX_SELECTED_BORDER_OPACITY: f32 = 0.4;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
-pub const WELCOME_TITLE_SIZE: f32 = 26.0;
-pub const WELCOME_TITLE_LINE_HEIGHT: f32 = 31.0;
-pub const WELCOME_HERO_GAP: f32 = 53.0;
-pub const WELCOME_TITLE_COMPOSER_GAP: f32 = 55.0;
+pub const PAGE_TITLE_LINE: f32 = 28.0;
+
+pub const CONTROL_RADIUS: f32 = 6.0;
+pub const SURFACE_RADIUS: f32 = 8.0;
+pub(crate) const MENU_RADIUS: f32 = 14.0;
+pub const COMPOSER_RADIUS: f32 = 12.0;
+
 pub const WELCOME_CARD_HEIGHT: f32 = 59.0;
 pub const WELCOME_CARD_WIDTH: f32 = 354.0;
 pub const WELCOME_CARD_PADDING: f32 = 14.0;
-/// The "Settings" heading above the Settings page list.
-pub const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
-pub const PAGE_TITLE_LINE: f32 = 28.0;
-pub const CONTROL_RADIUS: f32 = 6.0;
-/// P3-20 shortcut field geometry from the live FigCraft values sheet.
-pub const SHORTCUT_FIELD_RADIUS: f32 = 5.0;
-pub const SHORTCUT_KEY_MIN_WIDTH: f32 = 34.0;
-pub const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
-pub const SURFACE_RADIUS: f32 = 8.0;
-pub(crate) const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
-pub(crate) const COMMAND_MENU_WIDTH: f32 = 360.0;
-pub(crate) const MENU_RADIUS: f32 = 14.0;
-pub(crate) const COMMAND_MENU_MAX_HEIGHT: f32 = 398.0;
-pub(crate) const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
-pub(crate) const COMMAND_FOOTER_FOCUS_STROKE: f32 = 2.0;
-pub(crate) const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
-pub(crate) const SETTINGS_DEFAULT_MENU_WIDTH: f32 = 280.0;
-pub(crate) const SETTINGS_DEFAULT_MENU_HEIGHT: f32 = 314.0;
-pub(crate) const PROVIDER_ADD_WIDTH: f32 = 120.0;
-pub(crate) const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
-pub(crate) const PROVIDER_MODEL_LIST_HEIGHT: f32 = 144.0;
-pub(crate) const PROVIDER_MODEL_SAVE_WIDTH: f32 = 144.0;
-pub(crate) const PROVIDER_MODEL_FIND_WIDTH: f32 = 126.0;
-pub(crate) const PROVIDER_MODEL_CHECKBOX_SIZE: f32 = 18.0;
-/// The composer card is the largest surface in a chat, so it rounds one step more than menus.
-pub const COMPOSER_RADIUS: f32 = 12.0;
-/// FigCraft color/composer-gradient-blue, -pink, -amber; the doc uses the same values in light and dark.
-pub const COMPOSER_GRADIENT: [u32; 3] = [0x0036_51d4, 0x00d4_36c4, 0x00d4_8a36];
-/// Where the pink stop sits along the outline gradient (FigCraft stop 0.4239).
-pub const COMPOSER_GRADIENT_PINK_STOP: f32 = 0.4239;
-/// CSS angle that reproduces the FigCraft handle line (top right to bottom left of the 720x122 card)
-/// in gpui's aspect-corrected gradient convention.
-pub const COMPOSER_GRADIENT_ANGLE: f32 = 226.95;
-/// Hull chat glow blur radius and opacity (FigCraft Hull chat rest and focused frames): soft at rest, strong
-/// while the composer has focus from typing or a click.
-pub(crate) const COMPOSER_SHADOW_OFFSET: f32 = 2.0;
-pub(crate) const COMPOSER_SHADOW_BLUR: f32 = 8.0;
-pub(crate) const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
-pub const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
-pub const COMPOSER_GLOW_FOCUSED: (f32, f32) = (100.0, 0.30);
 
-/// The single-file chip shown in a composer draft.
-pub const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
-pub(crate) const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
-/// Every button and input. Matches gpui-component `Size::Medium`.
-pub const FILE_VIEWER_WIDTH: f32 = 440.0;
-pub const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
-pub const FILE_TREE_MIN_WIDTH: f32 = 96.0;
 pub const FILE_DIVIDER_HIT_WIDTH: f32 = 8.0;
-pub const FILE_DIVIDER_LINE_WIDTH: f32 = 1.0;
 pub const FILE_VIEWER_NARROW_WINDOW: f32 = 840.0;
-pub const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
-pub const FILE_VIEWER_HEADER_ICON_RADIUS: f32 = 7.0;
-pub const FILE_VIEWER_RETRY_GAP: f32 = 11.0;
-pub const FILE_VIEWER_RETRY_WIDTH: f32 = 64.0;
-pub const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
-pub const FILE_VIEWER_MARKDOWN_LINE_HEIGHT: f32 = 22.0;
-pub(crate) const FILE_VIEWER_STATUS_ICON_SIZE: f32 = 24.0;
-pub const FILE_TREE_WIDTH: f32 = 184.0;
-pub const FILE_TREE_HEADER_HEIGHT: f32 = 44.0;
-pub const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
-pub const BRIEFING_ACTION_WIDTH: f32 = 64.0;
-pub(crate) const AWAY_BADGE_WIDTH: f32 = 112.0;
+
+/// Standard button and input height.
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
 pub const CONTROL_HEIGHT_SM: f32 = 24.0;
-/// FigCraft Inbox answer error action width; height and radius use the shared control tokens.
-pub const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
-pub const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
-pub const INBOX_PENDING_VOICE_OPACITY: f32 = 0.45;
-pub const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
+
 /// Single-line list rows (palette, menus, compact lists).
 pub const LIST_ROW_HEIGHT: f32 = 32.0;
-pub(crate) const STARTUP_DETAILS_ROW_WIDTH: f32 = 320.0;
-pub(crate) const STARTUP_DETAILS_WIDTH: f32 = 480.0;
-/// FigCraft bounds for a collapsed-success transcript tool row.
-pub(crate) const COLLAPSED_TOOL_ROW_MAX_WIDTH: f32 = 672.0;
-pub(crate) const NARROW_TOOL_ROW_MAX_WIDTH: f32 = 464.0;
-pub(crate) const TOOL_ROW_NARROW_BREAKPOINT: f32 = 960.0;
-/// Minimum height of an expanded tool-result panel in the live component frames.
-pub(crate) const RESULT_EVIDENCE_WIDTH: f32 = 320.0;
-pub(crate) const RESULT_EVIDENCE_HEIGHT: f32 = 36.0;
-pub(crate) const RESULT_EVIDENCE_MORE_WIDTH: f32 = 132.0;
-/// Approved Follow latest shadow, shared by its light and dark variants.
-/// The cleaned picker's drop shadow: black at 7.84%, 2px down, 6px blur.
+
+/// Menu drop shadow: black at 7.84%, 2 px down, 6 px blur.
 pub(crate) fn menu_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.0), px(2.0), rgba(0x0000_0014).into()).blur_radius(px(6.0))
 }
@@ -481,18 +389,13 @@ pub(crate) fn sidebar_overlay_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(4.0), px(0.0), rgba(0x0000_002e).into()).blur_radius(px(12.0))
 }
 
+/// Follow latest shadow shared by light and dark appearances.
 pub(crate) fn follow_latest_shadow() -> gpui::BoxShadow {
     gpui::BoxShadow::new(px(0.0), px(3.0), rgba(0x0000_001f).into()).blur_radius(px(10.0))
 }
+
 pub const ICON_SIZE: f32 = 16.0;
 pub const INLINE_ICON_SIZE: f32 = 14.0;
-pub(crate) const OPENROUTER_LIGHT: u32 = 0x7624f4;
-pub(crate) const OPENROUTER_DARK: u32 = 0xa27cff;
-pub(crate) const ANTHROPIC_MARK: u32 = 0xd97757;
-pub const ROUTINE_METADATA_CONTENT_MAX_WIDTH: f32 = 190.0;
-pub const ROUTINE_NEW_BUTTON_WIDTH: f32 = 112.0;
-pub const ROUTINE_RUN_BUTTON_WIDTH: f32 = 76.0;
-pub const ROUTINE_CARD_MIN_HEIGHT: f32 = 126.0;
 pub const ICON_SIZE_SM: f32 = 12.0;
 /// The coloured status dot in chips and rows.
 pub const STATUS_DOT_SIZE: f32 = 6.0;
@@ -520,42 +423,8 @@ pub mod spacing {
     pub const XXXL: f32 = 64.0;
 }
 
-/// Geometry measured from the approved Learned Settings frame (64424513795).
+/// Window threshold shared by the shell and Settings.
 pub(crate) const NARROW_WINDOW_BREAKPOINT: f32 = 960.0;
-pub(crate) const SETTINGS_FONT_FAMILY: &str = "Inter";
-
-pub(crate) mod settings_layout {
-    pub const BACK_BUTTON_TOP_SHIFT: f32 = 11.0;
-    pub const NAV_ROWS_EXTRA_TOP_INSET: f32 = 3.0;
-}
-
-pub(crate) const SETTINGS_PROVIDER_COLUMN_SHIFT: f32 = 14.0;
-
-pub(crate) mod learned_layout {
-    pub const COLUMN_SHIFT: f32 = 13.0;
-    pub const NARROW_SETTINGS_SIDEBAR_MIN_WIDTH: f32 = 760.0;
-    pub const NARROW_SETTINGS_SIDEBAR_WIDTH: f32 = 200.0;
-    pub const HEADER_TITLE_TOP_SHIFT: f32 = -1.0;
-    pub const HEADER_TITLE_LEFT_SHIFT: f32 = 1.0;
-    pub const HEADER_SUBTITLE_TOP_SHIFT: f32 = 4.0;
-    pub const EMPTY_ICON_TOP_INSET: f32 = 70.0;
-    pub const EMPTY_ICON_TITLE_GAP: f32 = 20.0;
-    pub const EMPTY_TITLE_LEFT_SHIFT: f32 = 1.0;
-    pub const EMPTY_COPY_TEXT_TOP_SHIFT: f32 = 1.0;
-    pub const EMPTY_COPY_LINE_HEIGHT: f32 = 21.0;
-    pub const LEARNING_HELPER_TOP_SHIFT: f32 = 1.0;
-    pub const LEARNING_SWITCH_TOP_SHIFT: f32 = -5.0;
-    pub const LEARNING_SWITCH_LEFT_SHIFT: f32 = 1.0;
-    pub const FOOTER_COPY_TOP_SHIFT: f32 = 2.0;
-    pub const BODY_TOP_SHIFT: f32 = 19.0;
-    pub const EVIDENCE_ROW_HEIGHT: f32 = 60.0;
-    pub const EVIDENCE_TEXT_INSET: f32 = 20.0;
-    pub const FORGET_BUTTON_WIDTH: f32 = 70.0;
-    pub const RESET_BUTTON_WIDTH: f32 = 100.0;
-    pub const RESET_BUTTON_Y_SHIFT: f32 = 6.0;
-    pub const FOOTER_BOTTOM_INSET: f32 = 43.0;
-    pub const FOOTER_ROW_SHIFT: f32 = 8.0;
-}
 
 impl gpui::Global for AppearanceOverrides {}
 

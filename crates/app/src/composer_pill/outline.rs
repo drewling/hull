@@ -6,10 +6,17 @@ use gpui::{
 };
 
 use super::ComposerGlow;
-use crate::theme::{
-    COMPOSER_GLOW, COMPOSER_GLOW_FOCUSED, COMPOSER_GRADIENT, COMPOSER_GRADIENT_ANGLE,
-    COMPOSER_GRADIENT_PINK_STOP, COMPOSER_RADIUS,
-};
+use crate::theme::COMPOSER_RADIUS;
+
+/// FigCraft color/composer-gradient-blue, -pink, -amber; the doc uses the same values in light and dark.
+const COMPOSER_GRADIENT: [u32; 3] = [0x0036_51d4, 0x00d4_36c4, 0x00d4_8a36];
+/// Where the pink stop sits along the outline gradient (FigCraft stop 0.4239).
+const COMPOSER_GRADIENT_PINK_STOP: f32 = 0.4239;
+/// CSS angle that reproduces the FigCraft handle line (top right to bottom left of the 720x122 card)
+/// in gpui's aspect-corrected gradient convention.
+const COMPOSER_GRADIENT_ANGLE: f32 = 226.95;
+const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
+const COMPOSER_GLOW_FOCUSED: (f32, f32) = (100.0, 0.30);
 
 /// The glow is drawn as drop shadows and reproduces the design's progressive layer blur (sharp at the card
 /// top, the full radius at the bottom): the card is cut into horizontal slices, each slice casts a shadow
