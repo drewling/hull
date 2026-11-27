@@ -1,9 +1,8 @@
 use super::*;
 use hull_core::{
-    AttemptId, CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, RunState,
-    Scope, SeatId, TaskId,
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
 };
-use hull_runtime::{Runtime, ShutdownMode, Store};
+use hull_runtime::{Runtime, ShutdownMode};
 
 #[gpui::test]
 async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
@@ -34,53 +33,99 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
     drop(runtime);
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    store
-        .create_project(project, "Evidence", &root.path().canonicalize().unwrap())
-        .unwrap();
-    store
-        .create_seat(project, seat, "Reviewer", "worker")
-        .unwrap();
-    store
-        .create_work(hull_core::CreateWorkInput {
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Review".into(),
-            outcome: "Done".into(),
-            done_condition: "Done".into(),
-            owner: seat,
-        })
-        .unwrap();
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
-            route_id: "test".into(),
-            model: "test".into(),
-        })
-        .unwrap();
     let archive = hull_core::ArtifactRef {
         path: hull_core::ProjectRelativePath::new(format!("{project}/archive.zip")).unwrap(),
         content_hash: hull_core::ContentHash::sha256(b"archive"),
         media_type: Some("application/zip".into()),
         integrity_commitment: None,
     };
-    store
-        .declare_work_completed(
-            task,
-            run,
-            AttemptId::FIRST,
-            seat,
-            "Done".into(),
-            vec![artifact.clone(), archive],
+    let archive_path = root.path().join("artifacts").join(archive.path.as_str());
+    std::fs::create_dir_all(archive_path.parent().unwrap()).unwrap();
+    std::fs::write(archive_path, b"archive").unwrap();
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
+    use hull_runtime::{ProviderId, ProviderRegistration, Route, ToolRegistration};
+    let runtime = executor.block_on(async {
+        let scope = Scope::of_project(project);
+        let route = hull_runtime::RouteId::from("evidence-fixture");
+        let evidence = [artifact.clone(), archive];
+        let provider = ScriptedProvider::new(vec![
+            tool_calls_turn(&[(
+                "complete-review",
+                "project.complete_work",
+                serde_json::json!({"result": "Done", "evidence": evidence}),
+            )]),
+            text_turn("Result recorded"),
+        ]);
+        let provider_id = ProviderId::from("evidence-fixture");
+        let runtime = Runtime::open_with_tools(
+            root.path(),
+            vec![Route::new(
+                route.clone(),
+                provider_id.clone(),
+                "https://example.invalid",
+                "fixture",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Evidence fixture".into(),
+                adapter: std::sync::Arc::new(provider),
+            }],
+            vec![ToolRegistration::project_complete_work(project)],
+            None,
         )
+        .await
         .unwrap();
-    store
-        .finish_run(run, RunState::Completed, seat, None)
-        .unwrap();
-    drop(store);
-    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+        runtime
+            .create_project(project, "Evidence".into(), root.path().to_owned())
+            .await
+            .unwrap();
+        runtime
+            .create_seat(project, seat, "Reviewer".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_work(hull_core::CreateWorkInput {
+                task,
+                scope,
+                title: "Review".into(),
+                outcome: "Done".into(),
+                done_condition: "Done".into(),
+                owner: seat,
+            })
+            .await
+            .unwrap();
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Record the review".into(),
+            }],
+        )];
+        let input = runtime
+            .write_work_execution_input_artifact(project, task, messages.clone())
+            .await
+            .unwrap();
+        runtime
+            .set_work_execution_input(project, task, 0, input)
+            .await
+            .unwrap();
+        runtime
+            .generate(
+                seat,
+                hull_runtime::SeatMessageExecution {
+                    run,
+                    work: Some((scope, task)),
+                    route,
+                    max_output_tokens: None,
+                },
+                messages,
+                None,
+            )
+            .await
+            .unwrap();
+        runtime
+    });
     let item = executor
         .block_on(runtime.project_completed_work_page(project, 0))
         .unwrap()
