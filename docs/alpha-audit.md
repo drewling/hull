@@ -130,7 +130,6 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 
 ### Near-term cuts
 
-- **P2-17 · Runtime:** Collapse redundant `generation_admission.rs` admission and project single-flight machinery. Preserve shutdown drain, rejection of late writes and one MCP child.
 - **P2-14 · App + Runtime:** Move remaining orchestration and read admission from `crates/app/src/runtime_data` into Runtime; preserve scoped snapshots, exact counts, paging and stale-response protection.
 - **P2-09 · Store:** Simplify decision cursor state around `decision/commands.rs`; preserve manual answers, full override reasons, Away, drafts and transactional continuation.
 - **P2-71 · Store:** Simplify remaining team-definition and work-admission reads and writes in `team_definition.rs` and `work_validation.rs`. Preserve next-turn model behavior, stable IDs, project ownership, collision and active-work checks, and the team-file UX.
