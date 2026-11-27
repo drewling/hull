@@ -137,7 +137,7 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 - **P2-14 · App + Runtime:** Move remaining orchestration and read admission from `crates/app/src/runtime_data` into Runtime; preserve scoped snapshots, exact counts, paging and stale-response protection.
 - **P2-09 · Store:** Simplify decision cursor state around `decision/commands.rs`; preserve manual answers, full override reasons, Away, drafts and transactional continuation.
 - **P2-16 · Store:** Remove demonstrably redundant CommandId and CAS checks, starting in `generation_admission.rs`. Preserve Run Now and decision Retry identity, edit and admission fences, pending sends, drafts and atomic writes.
-- **P2-10 · Store:** After #4428, remove only proven duplicate reads or serialization in `todo.rs` and `seat_model.rs`. Retain model/todo CAS, revision-bound paging, next-turn promotion, and draft, edit and admission safety.
+- **P2-71 · Store:** Simplify remaining team-definition and work-admission reads and writes in `team_definition.rs` and `work_validation.rs`. Preserve next-turn model behavior, stable IDs, project ownership, collision and active-work checks, and the team-file UX.
 - **P1-07 · Cleanup:** Remove remaining `AppShell.capture_mode` branches only where normal mounted behavior and deterministic stale-read coverage survive. #4444 removed `AppLaunch.fixture`; #4460 removed capture-only destination restore branches.
 - **P3-23 · Cleanup (picker), App (composer):** Collapse duplicate picker projections in `model_picker/choices.rs`. Preserve the selected provider/model route and cached rows during refresh; unify configured/discovered rows and match picker and slash-skill states to live FigCraft.
 
@@ -149,7 +149,6 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 - **P2-20:** Consolidate StoreError variants with their callers; preserve public classifications.
 - **P2-51:** Implement and verify Hull direct access to project-scoped MCP using existing project, session and root guards. Built-ins and cross-seat user skills are covered. Refusal-labelled bound-root MCP and the optional project-folder file-tool limit (#3283) are outside alpha.
 - **P2-53:** Address full-array rescans and unbounded single references in outcome evidence paging. Preserve authorization, continuation and explicit resource errors; do not restore the former 64 KiB declaration/finalization cap.
-- **P2-71:** Simplify team definitions and work admission. Preserve next-turn model behavior, stable IDs, project ownership, collision and active-work checks, and the team-file UX.
 - **P2-72:** Reduce remaining Inbox, Away, Learned and Routines ledger and cursor machinery through P2-09 and P2-11; preserve behavior and FigCraft.
 - **P2-73:** Finish unifying tools and run lifecycle across seats, chat, providers and composer; preserve FigCraft, edit/restore draft ordering, shutdown drain and MCP-child safety.
 
