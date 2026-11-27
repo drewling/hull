@@ -1,5 +1,5 @@
 use super::{
-    CreateDecisionForRunInput, CreateDecisionInput, load_blocker_pin, save_snapshot,
+    CreateDecisionForRunInput, CreateDecisionInput, insert_snapshot, load_blocker_pin,
     validate_linked_work,
 };
 use crate::{Store, StoreError};
@@ -195,7 +195,7 @@ fn persist_decision_create(
         away_triage: None,
         ambiguous_triage_messages: Vec::new(),
     };
-    save_snapshot(&transaction, &snapshot)?;
+    insert_snapshot(&transaction, &snapshot)?;
     super::append_decision_activity(
         &transaction,
         &snapshot,

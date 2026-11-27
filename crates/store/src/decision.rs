@@ -209,7 +209,7 @@ fn append_decision_activity(
     Ok(transaction.last_insert_rowid())
 }
 
-fn save_snapshot(
+fn insert_snapshot(
     transaction: &Transaction<'_>,
     snapshot: &DecisionSnapshot,
 ) -> Result<(), StoreError> {
@@ -256,16 +256,7 @@ fn save_snapshot(
     };
     transaction.execute(
         "INSERT INTO decisions(project_id,decision_id,requester_seat_id,source_run_id,source_attempt,source_message_id,source_call_id,urgency,created_at,current_holder_json,state,revision,mission_id,slice_id,origin_task_id,route_json,current_hop,blocked_json,question_kind,question,response_options_json,evidence_json,proposal_json,review_links_json,blocker_task_id,blocker_owner_id,away_triage_json,ambiguous_triage_json)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)
-         ON CONFLICT(decision_id) DO UPDATE SET
-           urgency=excluded.urgency,current_holder_json=excluded.current_holder_json,state=excluded.state,
-           revision=excluded.revision,mission_id=excluded.mission_id,slice_id=excluded.slice_id,
-           origin_task_id=excluded.origin_task_id,route_json=excluded.route_json,current_hop=excluded.current_hop,
-           blocked_json=excluded.blocked_json,question_kind=excluded.question_kind,question=excluded.question,
-           response_options_json=excluded.response_options_json,evidence_json=excluded.evidence_json,
-           proposal_json=excluded.proposal_json,review_links_json=excluded.review_links_json,
-           blocker_task_id=excluded.blocker_task_id,blocker_owner_id=excluded.blocker_owner_id,
-           away_triage_json=excluded.away_triage_json,ambiguous_triage_json=excluded.ambiguous_triage_json",
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)",
         params![
             request.scope.project().map(|project| project.to_string()),
             request.id.to_string(),
