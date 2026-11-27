@@ -7,7 +7,6 @@ use hull_runtime::{
     ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_calls_turn},
 };
-use hull_store::Store;
 use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
 use tokio::sync::Notify;
 
@@ -22,11 +21,14 @@ struct Target {
     message: MessageId,
 }
 
-fn runtime(root: &std::path::Path, project: ProjectId, provider: Arc<dyn Provider>) -> Runtime {
+async fn runtime(
+    root: &std::path::Path,
+    project: ProjectId,
+    provider: Arc<dyn Provider>,
+) -> Runtime {
     let id = ProviderId::from("fixture");
-    Runtime::new_with_tools(
-        Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
+    Runtime::open_with_tools(
+        root,
         vec![Route::new(
             RouteId::from("fixture"),
             id.clone(),
@@ -42,6 +44,7 @@ fn runtime(root: &std::path::Path, project: ProjectId, provider: Arc<dyn Provide
         vec![ToolRegistration::project_read_task_result(project)],
         None,
     )
+    .await
     .unwrap()
 }
 
@@ -92,7 +95,8 @@ async fn setup(root: &std::path::Path, result: &str) -> (Target, SeatId, SeatId,
         root,
         project,
         Arc::new(ScriptedProvider::new(vec![text_turn(result)]).with_input_tokens(1)),
-    );
+    )
+    .await;
     first
         .create_project(project, "Project".into(), root.to_path_buf())
         .await
@@ -250,7 +254,8 @@ async fn write_long_task_transcript(
         root,
         target.project,
         Arc::new(ScriptedProvider::new(long_task_result_turns(lead_task)).with_input_tokens(1)),
-    );
+    )
+    .await;
     send(
         &worker_runtime,
         target.project,
@@ -275,7 +280,7 @@ async fn task_result_continuation_rejects_project_archived_between_pages() {
         CursorTampering::None,
         Some((started.clone(), release.clone())),
     );
-    let runtime = runtime(root.path(), target.project, provider.provider());
+    let runtime = runtime(root.path(), target.project, provider.provider()).await;
     runtime.pin_project_roots().await.unwrap();
     let running = runtime.clone();
     let turn = tokio::spawn(async move {
@@ -323,7 +328,7 @@ async fn read_unicode_task_result_pages(
     assert!(serialized.len() > 1_048_576);
     let provider =
         TaskResultPageHarness::new(target.task, lead.1, None, CursorTampering::Text, None);
-    let runtime = runtime(root, target.project, provider.provider());
+    let runtime = runtime(root, target.project, provider.provider()).await;
     runtime.pin_project_roots().await.unwrap();
     send(
         &runtime,
@@ -343,7 +348,8 @@ async fn write_newer_task_result(root: &std::path::Path, target: Target, worker:
         root,
         target.project,
         Arc::new(ScriptedProvider::new(vec![text_turn("newer result")]).with_input_tokens(1)),
-    );
+    )
+    .await;
     send(
         &runtime,
         target.project,
@@ -369,7 +375,7 @@ async fn assert_stale_task_result_cursor_rejected(
         CursorTampering::None,
         None,
     );
-    let runtime = runtime(root, target.project, provider.provider());
+    let runtime = runtime(root, target.project, provider.provider()).await;
     runtime.pin_project_roots().await.unwrap();
     send(
         &runtime,
@@ -408,7 +414,7 @@ async fn task_result_scan_continues_past_the_record_cap_to_find_assistant_text()
 
     let provider =
         TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::None, None);
-    let runtime = runtime(root.path(), target.project, provider.provider());
+    let runtime = runtime(root.path(), target.project, provider.provider()).await;
     runtime.pin_project_roots().await.unwrap();
     send(
         &runtime,
@@ -438,7 +444,7 @@ async fn task_result_scan_rejects_forged_later_checkpoint_without_claiming_no_re
 
     let provider =
         TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::Scan, None);
-    let runtime = runtime(root.path(), target.project, provider.provider());
+    let runtime = runtime(root.path(), target.project, provider.provider()).await;
     runtime.pin_project_roots().await.unwrap();
     send(
         &runtime,
@@ -475,7 +481,7 @@ async fn task_result_scan_cancellation_does_not_run_the_next_page() {
         CursorTampering::None,
         Some((started.clone(), release.clone())),
     );
-    let runtime = runtime(root.path(), target.project, provider.provider());
+    let runtime = runtime(root.path(), target.project, provider.provider()).await;
     runtime.pin_project_roots().await.unwrap();
     let run = RunId::new();
     let delivery = runtime
@@ -527,7 +533,7 @@ async fn task_result_scan_cancellation_does_not_run_the_next_page() {
 async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
     let root = tempfile::tempdir().unwrap();
     let (target, worker, lead, lead_task) = setup(root.path(), "INITIAL RESULT").await;
-    let database_path = fs::canonicalize(root.path()).unwrap().join("store.sqlite");
+    let database_path = fs::canonicalize(root.path()).unwrap().join("hull.sqlite");
     let mut key_path = database_path.into_os_string();
     key_path.push(".task-result-cursor-key");
     let key_path = std::path::PathBuf::from(key_path);
@@ -539,7 +545,7 @@ async fn malformed_cursor_key_only_disables_paged_task_result_reads() {
     write_long_task_transcript(root.path(), target, worker, lead_task).await;
     let provider =
         TaskResultPageHarness::new(target.task, lead_task, None, CursorTampering::None, None);
-    let runtime = runtime(root.path(), target.project, provider.provider());
+    let runtime = runtime(root.path(), target.project, provider.provider()).await;
     runtime.pin_project_roots().await.unwrap();
     send(
         &runtime,

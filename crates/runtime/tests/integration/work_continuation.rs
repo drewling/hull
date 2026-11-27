@@ -9,14 +9,17 @@ use hull_runtime::{
     RuntimeStoreErrorKind, SeatMessageExecution, ShutdownMode, ToolRegistration,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_store::{Store, StoreError};
+use hull_store::StoreError;
 use std::{path::Path, sync::Arc};
 
-fn runtime(root: &Path, provider: Arc<ScriptedProvider>, tools: Vec<ToolRegistration>) -> Runtime {
+async fn runtime(
+    root: &Path,
+    provider: Arc<ScriptedProvider>,
+    tools: Vec<ToolRegistration>,
+) -> Runtime {
     let provider_id = ProviderId::from("fixture");
-    Runtime::new_with_tools(
-        Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
+    Runtime::open_with_tools(
+        root,
         vec![Route::new(
             RouteId::from("fixture"),
             provider_id.clone(),
@@ -32,6 +35,7 @@ fn runtime(root: &Path, provider: Arc<ScriptedProvider>, tools: Vec<ToolRegistra
         tools,
         None,
     )
+    .await
     .unwrap()
 }
 
@@ -154,7 +158,7 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
         ])
         .with_input_tokens(1),
     );
-    let save_runtime = runtime(root.path(), save_provider.clone(), Vec::new());
+    let save_runtime = runtime(root.path(), save_provider.clone(), Vec::new()).await;
     create_project_and_task(&save_runtime, root.path(), project, seat, task).await;
     save_runtime.pin_project_roots().await.unwrap();
     send(&save_runtime, project, seat, task, "Save my plan").await;
@@ -203,7 +207,7 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
         ])
         .with_input_tokens(1),
     );
-    let read_runtime = runtime(root.path(), read_provider.clone(), Vec::new());
+    let read_runtime = runtime(root.path(), read_provider.clone(), Vec::new()).await;
     read_runtime.pin_project_roots().await.unwrap();
     send(&read_runtime, project, seat, task, "Read the rest").await;
     let read_outcomes = latest_tool_outcomes(&read_provider);
@@ -245,7 +249,7 @@ async fn todo_save_receipt_and_continuation_preserve_authorized_pages_and_cursor
         ])
         .with_input_tokens(1),
     );
-    let revise_runtime = runtime(root.path(), revise_provider, Vec::new());
+    let revise_runtime = runtime(root.path(), revise_provider, Vec::new()).await;
     revise_runtime.pin_project_roots().await.unwrap();
     send(&revise_runtime, project, seat, task, "Update my plan").await;
 
@@ -322,7 +326,8 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         root.path(),
         complete_provider.clone(),
         vec![ToolRegistration::project_complete_work(project)],
-    );
+    )
+    .await;
     complete_runtime
         .create_project(
             project,
@@ -435,7 +440,8 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         root.path(),
         read_provider.clone(),
         vec![ToolRegistration::project_read_work_outcome(project)],
-    );
+    )
+    .await;
     read_runtime.pin_project_roots().await.unwrap();
     send(
         &read_runtime,
@@ -497,7 +503,8 @@ async fn project_title_pages_are_authorized_and_do_not_split_utf8() {
         root.path(),
         Arc::new(ScriptedProvider::new(vec![])),
         Vec::new(),
-    );
+    )
+    .await;
     title_runtime
         .create_project(
             project,
