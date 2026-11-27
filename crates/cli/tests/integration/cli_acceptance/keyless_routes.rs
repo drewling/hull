@@ -20,13 +20,7 @@ async fn fixture() -> (
     fs::create_dir(&project_root).unwrap();
     let project = ProjectId::new();
     fs::write(data.join("project-id"), project.as_uuid().to_string()).unwrap();
-    let runtime = Runtime::new(
-        Store::open(data.join("hull.sqlite")).unwrap(),
-        data.join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(&data).await.unwrap();
     runtime
         .create_project(project, "Scratch".into(), project_root)
         .await

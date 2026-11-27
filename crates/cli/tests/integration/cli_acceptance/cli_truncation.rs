@@ -15,9 +15,8 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
             max_output_tokens: 16,
         }),
     ]]));
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite")).unwrap(),
-        directory.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        directory.path(),
         vec![route()],
         vec![ProviderRegistration {
             id: ProviderId::from("cli-test-provider"),
@@ -25,6 +24,7 @@ async fn cli_send_reports_output_limit_without_publishing_partial_answer() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();

@@ -5,9 +5,8 @@ use hull_runtime::testing::{ScriptedProvider, text_turn};
 async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
     let directory = TempDir::new().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn("remembered answer")]));
-    let runtime = Runtime::new(
-        Store::open(directory.path().join("hull.sqlite")).unwrap(),
-        directory.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        directory.path(),
         vec![route()],
         vec![ProviderRegistration {
             id: ProviderId::from("cli-test-provider"),
@@ -15,6 +14,7 @@ async fn successive_queue_less_cli_sends_include_prior_chat_turns() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
