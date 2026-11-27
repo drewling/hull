@@ -1,0 +1,8 @@
+# Use 760x480 with HULL_CAPTURE_VIEWER=1 or unsupported.
+sleep:1200
+click:23,133
+sleep:700
+shot conversation
+click:165,166
+sleep:800
+shot file-viewer
