@@ -433,6 +433,10 @@ impl AppShell {
             runtime_data_dir: launch.data_dir,
             destination_restore_task: None,
             destination_read: None,
+            // Seeded mounts start at an explicit destination without a saved screen.
+            #[cfg(test)]
+            destination_restore_finished: capture_mode,
+            #[cfg(not(test))]
             destination_restore_finished: false,
             destination_restore_overridden: false,
             destination_writer: None,

@@ -45,11 +45,6 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
-        #[cfg(test)]
-        if !self.capture_mode && !self.destination_restore_finished {
-            self.destination_restore_overridden = true;
-        }
-        #[cfg(not(test))]
         if !self.destination_restore_finished {
             self.destination_restore_overridden = true;
         }
