@@ -1197,10 +1197,9 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
     ]));
     let route = RouteId::from("brief-route");
     let provider_id = ProviderId::from("brief-provider");
-    let make_runtime = || {
-        Runtime::new_with_tools(
-            Store::open(root.path().join("store.sqlite")).unwrap(),
-            root.path().join("artifacts"),
+    let make_runtime = async || {
+        Runtime::open_with_providers(
+            root.path(),
             vec![Route::new(
                 route.clone(),
                 provider_id.clone(),
@@ -1213,12 +1212,11 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
                 name: "scripted".into(),
                 adapter: provider.clone(),
             }],
-            vec![],
-            None,
         )
+        .await
         .unwrap()
     };
-    let runtime = make_runtime();
+    let runtime = make_runtime().await;
     runtime
         .create_project(project, "Team".into(), root.path().into())
         .await
@@ -1263,7 +1261,7 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
     drop(runtime);
 
     // This checks ordinary history after reopening, not cleared or compacted context.
-    let runtime = make_runtime();
+    let runtime = make_runtime().await;
     let seats = runtime
         .seat_view_snapshot(project, 100)
         .await
