@@ -252,6 +252,7 @@ async fn load_project_home_sources(
         completed_work,
         lead_designation,
         needs_you,
+        mcp_failures,
     } = runtime
         .project_home_snapshot(project, super::PROJECT_SEAT_LIMIT)
         .await;
@@ -277,8 +278,7 @@ async fn load_project_home_sources(
         folder_issue,
         folder_health_confirmed,
         recovery_issue,
-        mcp_failures: runtime
-            .project_mcp_failures(project)
+        mcp_failures: mcp_failures
             .inspect_err(|error| tracing::warn!(%error, "project MCP status unavailable"))
             .ok(),
     }

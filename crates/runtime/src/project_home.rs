@@ -17,6 +17,7 @@ pub struct ProjectHomeSnapshot {
     pub completed_work: Result<Vec<ProjectCompletedWorkItem>, RuntimeError>,
     pub lead_designation: Result<ProjectLeadDesignation, RuntimeError>,
     pub needs_you: Result<usize, RuntimeError>,
+    pub mcp_failures: Result<Vec<crate::McpServerFailure>, RuntimeError>,
 }
 
 impl Runtime {
@@ -64,6 +65,7 @@ impl Runtime {
             completed_work,
             lead_designation,
             needs_you,
+            mcp_failures: self.project_mcp_failures(project),
         }
     }
 
