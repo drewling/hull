@@ -115,7 +115,7 @@ async fn reviewed_turn_limit_stop_waits_for_a_new_user_turn_without_replaying_to
             .unwrap()
             .is_empty()
     );
-    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     let wake_count: i64 = connection
         .query_row(
             "SELECT count(*) FROM wake_intents WHERE project_id = ?1",
@@ -393,7 +393,7 @@ async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() 
         let task = completed_unpinned_task(&garden).await;
         let question = ask_from_project_chat(&garden, task).await;
         let source_run = question.source.unwrap().run();
-        let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+        let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
         connection
             .execute(
                 "UPDATE runs SET state=?1 WHERE id=?2",
@@ -428,7 +428,7 @@ async fn interrupted_project_chat_wake_is_stopped_and_reported_without_replay() 
         assert_eq!(provider.request_count(), 1);
         garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
         drop(garden);
-        let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+        let reopened = Store::open(root.path().join("hull.sqlite")).unwrap();
         let record = reopened
             .get_decision(
                 hull_store::DecisionReadScope::new(&[project], false, Some(project)),

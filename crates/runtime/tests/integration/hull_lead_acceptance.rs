@@ -837,7 +837,7 @@ async fn garden_with_project(
     std::fs::create_dir_all(&project_root).unwrap();
     let (hull_route, hull_provider_id) = route("hull-route");
     let (lead_route, lead_provider_id) = route("lead-route");
-    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let store = Store::open(root.join("hull.sqlite")).unwrap();
     let registration = |id, adapter: Arc<ScriptedProvider>| ProviderRegistration {
         id,
         name: "scripted".into(),
@@ -1057,7 +1057,7 @@ async fn ask_hull_to_contact_project(runtime: &Runtime) {
 #[tokio::test]
 async fn noncanonical_hull_identity_chats_and_messages_a_project_lead() {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("store.sqlite");
+    let path = root.path().join("hull.sqlite");
     drop(Store::open(&path).unwrap());
     let alternate = SeatId::new();
     let connection = rusqlite::Connection::open(&path).unwrap();
@@ -2883,7 +2883,7 @@ async fn admitted_question_routes_to_away_triage_during_drain() {
         turn.await.unwrap().unwrap();
         shutdown.await.unwrap();
         drop(store);
-        let store = Store::open(root.path().join("store.sqlite")).unwrap();
+        let store = Store::open(root.path().join("hull.sqlite")).unwrap();
         let inbox = store
             .decision_inbox_page(
                 Actor::User,
@@ -2998,7 +2998,7 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
     transition.await.unwrap();
     shutdown.await.unwrap();
     drop(store);
-    let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
+    let reopened = Store::open(root.path().join("hull.sqlite")).unwrap();
     let pending = reopened.pending_messages(None).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].seat, runtime.hull_seat_id());
@@ -3428,8 +3428,9 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
         );
     });
     assert_eq!(store.host_chat_history().unwrap().len(), 2);
-    assert_shared_host_transcript(root.path(), store.clone(), project, lead).await;
-    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    drop(store);
+    assert_shared_host_transcript(root.path(), project, lead).await;
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     let host_usage: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM usage WHERE project_id IS NULL AND seat_id = ?1",
@@ -3444,13 +3445,8 @@ async fn hull_lead_delegates_to_a_project_lead_and_hears_back() {
     clippy::too_many_lines,
     reason = "Verify sender attribution, shared transcript paging, and scope isolation together."
 )]
-async fn assert_shared_host_transcript(
-    root: &std::path::Path,
-    store: Store,
-    project: ProjectId,
-    lead: SeatId,
-) {
-    let runtime = Runtime::new(store, root.join("artifacts"), vec![], vec![]).unwrap();
+async fn assert_shared_host_transcript(root: &std::path::Path, project: ProjectId, lead: SeatId) {
+    let runtime = Runtime::open_local(root).await.unwrap();
     let runs = runtime
         .seat_transcript_runs(None, runtime.hull_seat_id())
         .await
@@ -4713,10 +4709,10 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                 text_turn("Answered"),
             ]));
             // Reopening keeps Hull's pinned route; only the provider script changes.
+            drop(store);
             let (route, provider_id) = route("hull-route");
-            let responder_runtime = Runtime::new(
-                store,
-                root.path().join("artifacts"),
+            let responder_runtime = Runtime::open_with_providers(
+                root.path(),
                 vec![route],
                 vec![ProviderRegistration {
                     id: provider_id,
@@ -4724,6 +4720,7 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                     adapter: responder.clone(),
                 }],
             )
+            .await
             .unwrap();
             responder_runtime
                 .send_to_seat_with_cancellation(
