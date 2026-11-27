@@ -134,7 +134,7 @@ fn validate_decision_seat(
             if exists {
                 Ok(())
             } else {
-                Err(StoreError::SeatNotFound)
+                Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
             }
         }
     }

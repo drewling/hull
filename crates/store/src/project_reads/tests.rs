@@ -281,7 +281,7 @@ fn active_work_rejects_source_seat_that_left_its_run_project() {
         fixture
             .store
             .active_project_work_page(fixture.target, None, 1, fixture.caller()),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
 }
 

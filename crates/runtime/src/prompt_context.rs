@@ -89,9 +89,9 @@ impl Runtime {
             .store_call(move |store| store.project_seat(project, seat))
             .await
             .map_err(|error| match error {
-                RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::SeatNotFound)) => {
-                    RuntimeError::PromptContextSeatUnavailable
-                }
+                RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Team(
+                    hull_store::TeamErrorKind::SeatNotFound,
+                ))) => RuntimeError::PromptContextSeatUnavailable,
                 error => error,
             })?;
         let root = project_root(self, &roster.project).await?;

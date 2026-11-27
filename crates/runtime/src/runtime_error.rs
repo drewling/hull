@@ -85,7 +85,9 @@ impl RuntimeStoreFailure {
             StoreError::WorkBlocked => RuntimeStoreErrorKind::WorkBlocked,
             StoreError::CoordinatorAlreadyRunning => RuntimeStoreErrorKind::CoordinatorBusy,
             StoreError::ProjectNotFound => RuntimeStoreErrorKind::ProjectNotFound,
-            StoreError::SeatNotFound => RuntimeStoreErrorKind::SeatNotFound,
+            StoreError::Team(hull_store::TeamErrorKind::SeatNotFound) => {
+                RuntimeStoreErrorKind::SeatNotFound
+            }
             StoreError::WorkNotFound => RuntimeStoreErrorKind::WorkNotFound,
             StoreError::InvalidCursor => RuntimeStoreErrorKind::InvalidContinuationCursor,
             StoreError::RevisionConflict => RuntimeStoreErrorKind::RevisionConflict,

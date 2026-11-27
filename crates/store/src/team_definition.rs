@@ -136,8 +136,11 @@ fn validate_definition(
         }
         super::project_work::roster::validate_seat_identity(&seat.icon, &seat.role_prompt)?;
         if let Some(route) = &seat.model {
-            hull_core::SeatModelRoute::new(route.route_id.clone())
-                .map_err(|_| StoreError::InvalidSeatInput(crate::SeatInputKind::ModelRoute))?;
+            hull_core::SeatModelRoute::new(route.route_id.clone()).map_err(|_| {
+                StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+                    crate::SeatInputKind::ModelRoute,
+                ))
+            })?;
         }
     }
     let mut pod_ids = HashSet::new();
@@ -286,7 +289,7 @@ fn sync_seat_model(
         )
         .optional()?;
     let Some((current_json, pending_json, revision)) = row else {
-        return Err(StoreError::SeatNotFound);
+        return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
     };
     let current = current_json
         .map(|json| serde_json::from_str::<SeatModelRoute>(&json))

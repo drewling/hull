@@ -172,7 +172,7 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
             None,
             (active, Some("recipient"))
         ),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
     ));
     assert!(store.pending_messages(Some(target)).unwrap().is_empty());
     assert!(store.work_snapshot(target, task, 1).is_err());
@@ -192,7 +192,7 @@ fn cross_project_pending_message_requires_a_live_owner_and_valid_target() {
             None,
             (active, Some("recipient"))
         ),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(hull_store::TeamErrorKind::SeatNotFound))
     ));
     assert!(store.pending_messages(Some(target)).unwrap().is_empty());
     assert!(store.work_snapshot(target, task, 1).is_err());

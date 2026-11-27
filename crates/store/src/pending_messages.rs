@@ -155,7 +155,7 @@ fn unique_project_seat(
         }
     }
     if expected.is_some() && matched != expected {
-        return Err(StoreError::SeatNotFound);
+        return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound));
     }
     Ok(matched)
 }
@@ -283,7 +283,7 @@ impl Store {
                     crate::work_validation::validate_active_project(&transaction, project)?;
                     expected_name.map_or(Ok(()), |name| unique_project_seat(&transaction, project, name, Some(message.seat)).map(|_| ()))?;
                 } else {
-                    if expected_name.is_some() { return Err(StoreError::SeatNotFound); }
+                    if expected_name.is_some() { return Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound)); }
                     crate::seat_view::validate_seat_scope(&transaction, None, message.seat)?;
                 }
             }

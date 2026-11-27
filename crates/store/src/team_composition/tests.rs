@@ -98,7 +98,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
             name: "Foreign actor attempt".to_owned(),
             actor: Actor::Seat(other_seat),
         }),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     store
         .create_pod(CreatePodInput {
@@ -159,7 +159,9 @@ fn pod_membership_commands_persist_project_local_assignments() {
             pod: Some(foreign_pod),
             actor: Actor::Seat(seat),
         }),
-        Err(StoreError::Pod(crate::PodErrorKind::NotFound))
+        Err(StoreError::Team(crate::TeamErrorKind::Pod(
+            crate::PodErrorKind::NotFound
+        )))
     ));
     assert!(matches!(
         store.set_seat_pod(SetSeatPodInput {
@@ -168,7 +170,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
             pod: Some(first_pod),
             actor: Actor::Seat(other_seat),
         }),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     assert!(matches!(
         store.set_seat_pod(SetSeatPodInput {
@@ -177,7 +179,7 @@ fn pod_membership_commands_persist_project_local_assignments() {
             pod: Some(first_pod),
             actor: Actor::Seat(other_seat),
         }),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     assert_eq!(store.project_roster(project, 10).unwrap(), before_refusals);
 
@@ -246,7 +248,9 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
             run,
             seat
         ),
-        Err(StoreError::Pod(crate::PodErrorKind::NameAlreadyExists))
+        Err(StoreError::Team(crate::TeamErrorKind::Pod(
+            crate::PodErrorKind::NameAlreadyExists
+        )))
     ));
     assert!(matches!(
         store.rename_pod_for_run_owner(
@@ -257,7 +261,9 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
             run,
             seat
         ),
-        Err(StoreError::Pod(crate::PodErrorKind::InvalidName))
+        Err(StoreError::Team(crate::TeamErrorKind::Pod(
+            crate::PodErrorKind::InvalidName
+        )))
     ));
     assert!(matches!(
         store.rename_pod_for_run_owner(
@@ -270,7 +276,9 @@ fn pod_rename_is_project_scoped_and_domain_noop_safe() {
             run,
             seat
         ),
-        Err(StoreError::Pod(crate::PodErrorKind::NotFound))
+        Err(StoreError::Team(crate::TeamErrorKind::Pod(
+            crate::PodErrorKind::NotFound
+        )))
     ));
     assert!(matches!(
         store.rename_pod_for_run_owner(
@@ -333,21 +341,23 @@ fn seat_rename_is_project_scoped_and_domain_noop_safe() {
             name: " \n".to_owned(),
             ..rename.clone()
         }),
-        Err(StoreError::InvalidSeatInput(crate::SeatInputKind::Name))
+        Err(StoreError::Team(crate::TeamErrorKind::InvalidSeatInput(
+            crate::SeatInputKind::Name
+        )))
     ));
     assert!(matches!(
         store.rename_seat(RenameSeatInput {
             seat: other_seat,
             ..rename.clone()
         }),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     assert!(matches!(
         store.rename_seat(RenameSeatInput {
             actor: Actor::Seat(other_seat),
             ..rename.clone()
         }),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
 
     let record = store

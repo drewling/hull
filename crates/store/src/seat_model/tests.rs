@@ -28,19 +28,19 @@ fn model_changes_reject_a_seat_outside_the_requested_scope() {
     let target = route("selected");
     assert!(matches!(
         store.request_seat_model_change(other_project, seat, 0, target.clone()),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     assert!(matches!(
         store.fail_pending_seat_model_change(other_project, seat, 0),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     assert!(matches!(
         store.request_seat_model_change(project, SeatId::new(), 0, target.clone()),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     assert!(matches!(
         store.fail_pending_seat_model_change(project, SeatId::new(), 0),
-        Err(StoreError::SeatNotFound)
+        Err(StoreError::Team(crate::TeamErrorKind::SeatNotFound))
     ));
     let current = store.seat_model_selection(project, seat).unwrap();
     assert_eq!(current.revision, 0);

@@ -136,7 +136,7 @@ pub(crate) fn begin_run_in_transaction(
         RunTarget::Host => {
             crate::seat_view::validate_seat_scope(transaction, None, new.seat).map_err(
                 |error| match error {
-                    StoreError::SeatNotFound => StoreError::WrongOwner,
+                    StoreError::Team(crate::TeamErrorKind::SeatNotFound) => StoreError::WrongOwner,
                     other => other,
                 },
             )?;
@@ -313,7 +313,7 @@ pub(crate) fn validate_live_message_sender(
         }
         crate::seat_view::validate_seat_scope(transaction, None, owner).map_err(|error| match error
         {
-            StoreError::SeatNotFound => StoreError::WrongOwner,
+            StoreError::Team(crate::TeamErrorKind::SeatNotFound) => StoreError::WrongOwner,
             other => other,
         })
     }

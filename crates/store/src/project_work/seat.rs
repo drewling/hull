@@ -15,7 +15,8 @@ impl Store {
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()?;
-            let (name, role, created_at, pod) = row.ok_or(StoreError::SeatNotFound)?;
+            let (name, role, created_at, pod) =
+                row.ok_or(StoreError::Team(crate::TeamErrorKind::SeatNotFound))?;
             Ok(SeatRecord {
                 id: seat,
                 project,
