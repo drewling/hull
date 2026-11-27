@@ -10,10 +10,11 @@
 
 ## Builds, accounts and evidence
 
-- `/Users/light/.hull-target-dev` is for automatic main Dev builds only. Build with one `CARGO_TARGET_DIR` per seat, `~/.hull-targets.noindex/<seat>`, reused across all your worktrees and PRs (one build at a time per seat); never one per PR. Idle target dirs are swept automatically.
+- `/Users/light/.hull-target-dev` holds the shared signed Dev build; pictures reuse it by SHA instead of building another UI executable. Checks use the shared `~/.hull-targets.noindex/shared-check` target (the `scripts/worktree-cargo-target` default) with the fixed linker path set in the host or rig environment, not the repository.
+- Keep at most two worktrees per seat and 20 in total under one worktree root. Remove a worktree and its branch when the change merges or closes.
 - Sign Hull dev executables, tests and captures with the shared Apple Development identity. Synthetic runs use a unique `HULL_KEYCHAIN_SERVICE_SUFFIX`, scratch `HOME`, `TMPDIR` and `--data-dir`; keep `SHELL`, `CARGO_HOME` and `RUSTUP_HOME`. Developer ID and notarization aren't alpha prerequisites.
 - The owner authorizes use of available accounts, dev certificates and permissions for Hull work. Keep credentials out of commits.
-- UI work: check actual behavior, attach signed captures to the PR, and compare with the approved FigCraft design. FigCraft wins on look and layout.
+- UI work: build from the live FigCraft frames; FigCraft wins on look and layout. Captures and native runs help but never gate a start or merge; say in the PR what was not observed.
 - After tests or captures, close the Hull instances you launched and remove scratch you no longer need.
 
 ## Product decisions
