@@ -9,7 +9,7 @@ use hull_core::{ProjectId, Timestamp, WakeFailure, WakeId, WakeIntent};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
-pub const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(5);
+pub(crate) const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Default)]
 pub struct ScanReport {
@@ -59,7 +59,7 @@ impl Runtime {
 
     /// Polls host wakes independently of project discovery. On stop, any admitted
     /// dispatch drains before this future returns.
-    pub async fn run_host_wakes(
+    pub(crate) async fn run_host_wakes(
         &self,
         fallback_route: Option<RouteId>,
         mut stop: oneshot::Receiver<()>,
