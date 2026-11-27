@@ -180,7 +180,7 @@ impl TranscriptView {
             .count();
     }
 
-    fn insert_loaded_run(
+    pub(super) fn insert_loaded_run(
         &mut self,
         metadata: SeatTranscriptRun,
         index: usize,

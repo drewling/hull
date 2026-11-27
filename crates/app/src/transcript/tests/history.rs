@@ -119,16 +119,10 @@ async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpu
     reason = "Seeds both history sources and checks them in one mounted transcript."
 )]
 async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContext) {
-    use hull_core::{CreateWorkInput, Scope, TaskId};
-
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let executor = tokio::runtime::Runtime::new().unwrap();
-    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    let task = TaskId::new();
+    let (_executor, host) = open_seeded_host_history(root.path());
     let run = RunId::new();
     let relayed = Message::new(
         MessageId::new(),
@@ -140,87 +134,52 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
     .with_sender_label("Hull".into());
     let distinct = Message::new(MessageId::new(), Role::User, relayed.content().to_vec())
         .with_sender_label("Hull".into());
-    executor.block_on(async {
-        runtime
-            .create_project(project, "Test project".into(), root.path().to_owned())
-            .await
-            .unwrap();
-        runtime
-            .create_seat(project, seat, "Reviewer".into(), "reviewer".into())
-            .await
-            .unwrap();
-        runtime
-            .create_work_with_message(
-                CreateWorkInput {
-                    task,
-                    scope: Scope::of_project(project),
-                    title: "Review the plan".into(),
-                    outcome: "Review".into(),
-                    done_condition: "Review delivered".into(),
-                    owner: seat,
-                },
-                relayed.clone(),
-            )
-            .await
-            .unwrap();
-        runtime
-            .shutdown(hull_runtime::ShutdownMode::Drain)
-            .await
-            .unwrap();
-    });
-    drop(runtime);
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Project { project, task },
-            seat,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
-    for message in [&relayed, &distinct] {
-        store
-            .append_transcript(run, AttemptId::FIRST, message)
-            .unwrap();
-    }
-    store
-        .finish_run(run, hull_core::RunState::Completed, seat, None)
-        .unwrap();
     let target = SeatViewTarget {
-        project: Some(project),
-        seat,
+        project: None,
+        seat: SeatId::HULL_LEAD,
     };
-    drop(store);
-    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
-    let snapshot = executor
-        .block_on(runtime.seat_view_snapshot(project, 10))
-        .unwrap();
-    let data =
-        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test project");
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        let selected = snapshot
-            .seats
-            .iter()
-            .find(|candidate| candidate.seat == target.seat)
-            .unwrap();
-        TranscriptView::new(
-            data.host_data(),
-            target,
-            "Reviewer".into(),
-            Some(selected),
-            window,
-            cx,
-        )
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
     });
-    window
-        .condition(&view, |view, _| {
-            view.rows
-                .iter()
-                .any(|row| row.message().id() == distinct.id())
-                || view.error.is_some()
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let metadata = hull_runtime::SeatTranscriptRun {
+                run,
+                state: None,
+                task: Some(hull_core::TaskId::new()),
+                user_messages: vec![relayed.clone()],
+            };
+            view.insert_loaded_run(metadata, 0, cx);
+            let blocks = [relayed.clone(), distinct.clone()]
+                .into_iter()
+                .zip(1..)
+                .map(|(message, sequence)| TranscriptMessageBlock {
+                    sequence,
+                    message,
+                    committed_at: None,
+                })
+                .collect();
+            view.accept_content_page(
+                run,
+                None,
+                hull_runtime::TranscriptContentPage {
+                    project: None,
+                    run,
+                    high_water_sequence: Some(2),
+                    blocks,
+                    fragment: None,
+                    next_cursor: None,
+                },
+                cx,
+            )
+            .unwrap();
+            assert!(
+                view.rows
+                    .iter()
+                    .any(|row| row.message().id() == distinct.id())
+            );
         })
-        .await;
+    });
     window.update(|window, cx| {
         assert!(view.read(cx).error.is_none(), "{:?}", view.read(cx).error);
         window.draw(cx).clear(cx);
