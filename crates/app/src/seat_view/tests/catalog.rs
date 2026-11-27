@@ -686,32 +686,32 @@ pub(in crate::seat_view) fn scripted_model_fixture(
 ) {
     let route_id = RouteId::from("scripted-route");
     let provider_id = ProviderId::from("scripted-provider");
-    let runtime = Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
-        vec![
-            Route::new(
-                route_id.clone(),
-                provider_id.clone(),
-                "https://example.invalid/v1",
-                "fixture-model",
-                Some(hull_runtime::CredentialRef::from("test-credential")),
-            ),
-            Route::new(
-                RouteId::from("alternate-route"),
-                provider_id.clone(),
-                "https://example.invalid/v1",
-                "alternate-model",
-                Some(hull_runtime::CredentialRef::from("test-credential")),
-            ),
-        ],
-        vec![ProviderRegistration {
-            id: provider_id.clone(),
-            name: "Scripted fixture".into(),
-            adapter: provider,
-        }],
-    )
-    .unwrap();
+    let runtime = executor
+        .block_on(Runtime::open_with_providers(
+            root,
+            vec![
+                Route::new(
+                    route_id.clone(),
+                    provider_id.clone(),
+                    "https://example.invalid/v1",
+                    "fixture-model",
+                    Some(hull_runtime::CredentialRef::from("test-credential")),
+                ),
+                Route::new(
+                    RouteId::from("alternate-route"),
+                    provider_id.clone(),
+                    "https://example.invalid/v1",
+                    "alternate-model",
+                    Some(hull_runtime::CredentialRef::from("test-credential")),
+                ),
+            ],
+            vec![ProviderRegistration {
+                id: provider_id.clone(),
+                name: "Scripted fixture".into(),
+                adapter: provider,
+            }],
+        ))
+        .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
