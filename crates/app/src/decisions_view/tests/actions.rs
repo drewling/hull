@@ -47,10 +47,10 @@ async fn mount_waiting_inbox(
 
 #[gpui::test]
 async fn inbox_navigation_actions_move_between_rows(test_cx: &mut gpui::TestAppContext) {
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    crate::runtime_data::test_support::create_routed_question(&data, &store);
-    crate::runtime_data::test_support::create_routed_question(&data, &store);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    crate::runtime_data::test_support::ask_routed_question(&data);
+    crate::runtime_data::test_support::ask_routed_question(&data);
     let (view, window, first, second) = mount_waiting_inbox(test_cx, data.clone()).await;
 
     window.dispatch_action(crate::decisions_view::MoveNextInboxItem);
@@ -69,10 +69,10 @@ async fn inbox_navigation_actions_move_between_rows(test_cx: &mut gpui::TestAppC
 async fn enter_activates_the_selected_item_and_escape_restores_row_focus(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    crate::runtime_data::test_support::create_routed_question(&data, &store);
-    crate::runtime_data::test_support::create_routed_question(&data, &store);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    crate::runtime_data::test_support::ask_routed_question(&data);
+    crate::runtime_data::test_support::ask_routed_question(&data);
     let (view, window, _, second) = mount_waiting_inbox(test_cx, data.clone()).await;
 
     window.dispatch_action(crate::decisions_view::MoveNextInboxItem);
@@ -137,9 +137,9 @@ async fn mount_inline_answer(
 async fn focus_choices_action_moves_focus_from_the_inline_editor(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    let (_root, store, _runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let input = crate::runtime_data::test_support::create_routed_question(&data, &store);
+    let (_root, _runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let input = crate::runtime_data::test_support::ask_routed_question(&data);
     let decision = input.answer.decision;
     let project = data.project();
     let snapshot = executor
@@ -161,9 +161,9 @@ async fn focus_choices_action_moves_focus_from_the_inline_editor(
 
 #[gpui::test]
 async fn escape_from_the_inline_editor_restores_choice_focus(test_cx: &mut gpui::TestAppContext) {
-    let (_root, store, _runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let input = crate::runtime_data::test_support::create_routed_question(&data, &store);
+    let (_root, _runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let input = crate::runtime_data::test_support::ask_routed_question(&data);
     let decision = input.answer.decision;
     let project = data.project();
     let snapshot = executor

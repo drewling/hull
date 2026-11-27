@@ -105,8 +105,8 @@ async fn definitive_retry_rejection_removes_the_old_retry_toast(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
-    let input = test_support::create_routed_question(&data, &store);
+    let (_root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let input = test_support::ask_routed_question(&data);
     let decision = input.answer.decision;
     let project = data.project();
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));

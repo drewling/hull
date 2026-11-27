@@ -102,10 +102,10 @@ async fn history_arriving_during_retry_click_keeps_controls_and_manual_draft(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    crate::runtime_data::test_support::create_routed_question(&data, &store);
-    crate::runtime_data::test_support::create_routed_question(&data, &store);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    crate::runtime_data::test_support::ask_routed_question(&data);
+    crate::runtime_data::test_support::ask_routed_question(&data);
     let initial_data = data.clone();
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new(
@@ -158,9 +158,9 @@ async fn narrow_detail_scroll_reaches_manual_answer_with_retry_visible(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    crate::runtime_data::test_support::create_routed_question(&data, &store);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    crate::runtime_data::test_support::ask_routed_question(&data);
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         DecisionsView::new(
             &data,
