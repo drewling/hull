@@ -19,9 +19,15 @@ case "$TARGET" in
   *) TARGET="$ROOT/$TARGET" ;;
 esac
 printf 'CARGO_TARGET_DIR=%s\n' "$TARGET"
-BIN="$TARGET/release/hull-app"
-CLI_BIN="$TARGET/release/hull"
-STAMP="$TARGET/release/hull-app.sha"
+# Captures read one signed generation, never Cargo's mutable release output, which other release
+# builds in the same target (Main download) overwrite. `signed` is a symlink swapped atomically to
+# a complete generation; resolve it once so the app, CLI and stamp all come from the same build.
+SIGNED="$TARGET/signed"
+[ ! -L "$SIGNED" ] || SIGNED="$TARGET/$(readlink "$SIGNED")"
+BIN="$SIGNED/hull-app"
+CLI_BIN="$SIGNED/hull"
+STAMP="$SIGNED/hull-app.sha"
+SEED="$SIGNED/capture_seed"
 
 make_scratch() {
   python3 - "$1" <<'PYTHON'
@@ -67,7 +73,7 @@ for line in sys.stdin.read().splitlines():
   requirement="=certificate leaf = H\"$identity\""
   codesign --verify --strict -R "$requirement" "$BIN"
   SEED_DIR=$(make_scratch hull-seed.)
-  cp "$TARGET/debug/examples/capture_seed" "$SEED_DIR/capture_seed"
+  cp "$SEED" "$SEED_DIR/capture_seed"
   HULL_DEV_SIGN_IDENTITY="$identity" "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
   codesign --verify --strict -R "$requirement" "$SEED_DIR/capture_seed"
   shasum -a 256 "$SEED_DIR/capture_seed"
@@ -82,8 +88,26 @@ build)
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
-  "$ROOT/scripts/sign-dev" "$BIN" "$CLI_BIN"
-  git rev-parse --short HEAD >"$STAMP"
+  generation=$(mktemp -d "$TARGET/signed-$(git rev-parse --short HEAD).XXXXXX")
+  cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$TARGET/debug/examples/capture_seed" "$generation/"
+  "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull"
+  git rev-parse --short HEAD >"$generation/hull-app.sha"
+  python3 - "$generation" "$TARGET/signed" <<'PYTHON'
+import os, shutil, sys
+from pathlib import Path
+generation, link = Path(sys.argv[1]), Path(sys.argv[2])
+previous = link.resolve() if link.is_symlink() else None
+staging = link.with_name("signed.link")
+staging.unlink(missing_ok=True)
+staging.symlink_to(generation.name)
+os.replace(staging, link)
+for old in link.parent.glob("signed-*"):
+    if old not in (generation, previous) and old.is_dir():
+        shutil.rmtree(old)
+PYTHON
+  BIN="$generation/hull-app"
+  CLI_BIN="$generation/hull"
+  STAMP="$generation/hull-app.sha"
   echo "built $(cat "$STAMP") app $(stat -f %Sm "$BIN") CLI $(stat -f %Sm "$CLI_BIN")"
   ;;
 shot|recording)
