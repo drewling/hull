@@ -143,6 +143,7 @@ pub(crate) struct ProjectHomeModel {
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
+    pub team_file_rejected: bool,
     pub mcp_failures: Vec<hull_runtime::McpServerFailure>,
     pub root_recovery_issue: Option<ProjectRecoveryIssue>,
     pub root_recovery_path: Option<PathBuf>,
@@ -196,6 +197,7 @@ impl ProjectHomeModel {
             active_work: ProjectHomeSection::Loading,
             folder_issue: None,
             recovery_issue: None,
+            team_file_rejected: false,
             mcp_failures: Vec::new(),
             root_recovery_issue: None,
             root_recovery_path: None,
@@ -377,9 +379,13 @@ impl ProjectHomeModel {
             folder_issue: _,
             folder_health_confirmed: _,
             recovery_issue,
+            team_file_rejected,
             mcp_failures,
             ..
         } = outcome;
+        if let Some(rejected) = team_file_rejected {
+            self.team_file_rejected = rejected;
+        }
         if let Some(failures) = mcp_failures {
             self.mcp_failures = failures;
         }

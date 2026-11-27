@@ -43,6 +43,7 @@ pub(crate) enum ProjectTeamFileStatus {
     Found(ProjectTeamDefinition),
     Missing,
     Invalid(String),
+    Unavailable(String),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -58,7 +59,9 @@ impl ProjectTeamFileRead {
             ProjectTeamFileStatus::Missing => {
                 "file is missing; using the current project graph".to_owned()
             }
-            ProjectTeamFileStatus::Invalid(reason) => reason.clone(),
+            ProjectTeamFileStatus::Invalid(reason) | ProjectTeamFileStatus::Unavailable(reason) => {
+                reason.clone()
+            }
         };
         Some(ProjectTeamDefinitionIssue {
             path: TEAM_DEFINITION_FILE_PATH.to_owned(),
@@ -273,16 +276,16 @@ impl TeamDefinitionFile {
 
 pub(crate) fn read_project_team_file(bound: &BoundProjectRoot) -> ProjectTeamFileRead {
     if bound.verify_current().is_err() {
-        return invalid_read("project folder changed or is unavailable", None);
+        return unavailable_read("project folder changed or is unavailable");
     }
     let relative = match ProjectRelativePath::new(TEAM_DEFINITION_FILE_PATH.to_owned()) {
         Ok(path) => path,
-        Err(_) => return invalid_read("team-definition path is invalid", None),
+        Err(_) => return unavailable_read("team-definition path is invalid"),
     };
     let (parent, leaf) = match bound.open_parent(&relative, false) {
         Ok(target) => target,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return missing_read(),
-        Err(_) => return invalid_read("file path cannot be opened safely", None),
+        Err(_) => return unavailable_read("file path cannot be opened safely"),
     };
     // SAFETY: parent is an open directory and leaf is NUL-terminated.
     let descriptor = unsafe {
@@ -295,14 +298,14 @@ pub(crate) fn read_project_team_file(bound: &BoundProjectRoot) -> ProjectTeamFil
     if descriptor < 0 {
         return match std::io::Error::last_os_error().kind() {
             std::io::ErrorKind::NotFound => missing_read(),
-            _ => invalid_read("file cannot be opened safely", None),
+            _ => unavailable_read("file cannot be opened safely"),
         };
     }
     // SAFETY: openat returned a fresh descriptor now owned by this File.
     let mut file = unsafe { File::from_raw_fd(descriptor) };
     let metadata = match file.metadata() {
         Ok(metadata) if metadata.is_file() => metadata,
-        _ => return invalid_read("path is not a regular file", None),
+        _ => return unavailable_read("path is not a regular file"),
     };
     if metadata.len() > MAX_TEAM_DEFINITION_BYTES as u64 {
         return invalid_read("file exceeds the 1 MiB size limit", None);
@@ -314,14 +317,14 @@ pub(crate) fn read_project_team_file(bound: &BoundProjectRoot) -> ProjectTeamFil
         .read_to_end(&mut bytes)
         .is_err()
     {
-        return invalid_read("file could not be read", None);
+        return unavailable_read("file could not be read");
     }
     if bytes.len() > MAX_TEAM_DEFINITION_BYTES {
         return invalid_read("file exceeds the 1 MiB size limit", None);
     }
     let hash = ContentHash::sha256(&bytes);
     if bound.verify_current().is_err() {
-        return invalid_read("project folder changed while reading the file", None);
+        return unavailable_read("project folder changed while reading the file");
     }
     parse_team_definition_file(&bytes, hash)
 }
@@ -356,7 +359,10 @@ pub(crate) fn write_project_team_file(
     }
     let content_hash = ContentHash::sha256(text.as_bytes());
     let current = read_project_team_file(bound);
-    if matches!(current.status, ProjectTeamFileStatus::Invalid(_)) {
+    if matches!(
+        current.status,
+        ProjectTeamFileStatus::Invalid(_) | ProjectTeamFileStatus::Unavailable(_)
+    ) {
         return Err(ProjectTeamFileWriteError::InvalidFile);
     }
     if current.expected_hash.as_ref() != expected_hash {
@@ -397,6 +403,13 @@ pub(crate) fn write_project_team_file(
 fn missing_read() -> ProjectTeamFileRead {
     ProjectTeamFileRead {
         status: ProjectTeamFileStatus::Missing,
+        expected_hash: None,
+    }
+}
+
+fn unavailable_read(reason: &str) -> ProjectTeamFileRead {
+    ProjectTeamFileRead {
+        status: ProjectTeamFileStatus::Unavailable(reason.to_owned()),
         expected_hash: None,
     }
 }
