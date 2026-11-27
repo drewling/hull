@@ -8,23 +8,17 @@ fn unconfirmed_questions(
     tokio::runtime::Runtime,
     crate::runtime_data::RuntimeProjectData,
 ) {
-    use hull_core::{DecisionHopState, DecisionRevision, DecisionRouteHop, Scope};
-    use hull_runtime::{AdvanceDecisionRouteInput, CreateDecisionInput, Runtime, Store};
+    use hull_core::{DecisionHopState, DecisionRouteHop, Scope};
+    use hull_runtime::{Runtime, testing::seed_inbox_questions};
 
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let project = hull_core::ProjectId::new();
-    store
-        .create_project(project, "Inbox", &root.path().canonicalize().unwrap())
-        .unwrap();
     let requester = hull_core::SeatId::new();
-    store
-        .create_seat(project, requester, "Requester", "worker")
-        .unwrap();
+    let project_root = root.path().canonicalize().unwrap();
     // Successful ask_user hooks make questions Ready and hide Ask Hull again.
-    for _ in 0..count {
-        let (mut snapshot, _) = crate::decisions::test_support::fixture();
-        let request = &mut snapshot.request;
+    let requests = (0..count).map(|_| {
+        let (snapshot, _) = crate::decisions::test_support::fixture();
+        let mut request = snapshot.request;
         request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
         request.origin.requester = requester;
         request.route[0].state = DecisionHopState::Waiting;
@@ -36,25 +30,16 @@ fn unconfirmed_questions(
                 state: DecisionHopState::Current,
             },
         );
-        let decision = request.id;
-        store
-            .create_decision(CreateDecisionInput {
-                actor: Actor::Seat(requester),
-                owner: requester,
-                request: snapshot.request,
-            })
-            .unwrap();
-        store
-            .advance_decision_route(AdvanceDecisionRouteInput {
-                decision,
-                expected_revision: DecisionRevision::FIRST,
-                actor: Actor::Seat(requester),
-                owner: Some(requester),
-                user_override_reason: None,
-            })
-            .unwrap();
-    }
-    drop(store);
+        request
+    });
+    seed_inbox_questions(
+        &root,
+        &[(project, "Inbox", &project_root)],
+        &[(project, requester, "Requester")],
+        requests,
+        true,
+    )
+    .unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let data = crate::runtime_data::RuntimeProjectData::for_test(
