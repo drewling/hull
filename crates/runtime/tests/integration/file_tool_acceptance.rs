@@ -34,9 +34,8 @@ async fn explicit_target_absolute_edit_keeps_read_receipt_after_project_root_rep
     ]).with_gate(started.clone(), release.clone()));
     let route = RouteId::from("root-edit");
     let provider_id = ProviderId::from("root-edit");
-    let runtime = Runtime::new_with_tools(
-        Store::open(scratch.path().join("store.sqlite")).unwrap(),
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         vec![file_route(&route, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -49,6 +48,7 @@ async fn explicit_target_absolute_edit_keeps_read_receipt_after_project_root_rep
         ],
         None,
     )
+    .await
     .unwrap();
     create_file_project_and_task(&runtime, project, task, owner, root.clone()).await;
     let generation = runtime.generate(
@@ -101,7 +101,7 @@ fn file_read_provider() -> ScriptedProvider {
 }
 
 #[cfg(unix)]
-fn file_read_runtime(
+async fn file_read_runtime(
     scratch: &std::path::Path,
     project: ProjectId,
     root: &std::path::Path,
@@ -109,9 +109,8 @@ fn file_read_runtime(
     route: &RouteId,
 ) -> Runtime {
     let provider_id = ProviderId::from("root-read-provider");
-    Runtime::new_with_tools(
-        Store::open(scratch.join("hull.sqlite")).unwrap(),
-        scratch.join("artifacts"),
+    Runtime::open_with_tools(
+        scratch,
         vec![file_route(route, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -121,6 +120,7 @@ fn file_read_runtime(
         vec![ToolRegistration::project_file_read(project, root)],
         None,
     )
+    .await
     .unwrap()
 }
 
@@ -167,11 +167,11 @@ async fn reopened_runtime_pins_saved_root_before_its_first_read() {
     let route = RouteId::from("reopen-root");
     let open_runtime =
         || file_read_runtime(scratch.path(), project, &root, provider.clone(), &route);
-    let first = open_runtime();
+    let first = open_runtime().await;
     create_file_project_and_task(&first, project, task, owner, root.clone()).await;
     first.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(first);
-    let reopened = open_runtime();
+    let reopened = open_runtime().await;
     reopened.pin_project_roots().await.unwrap();
     fs::rename(&root, scratch.path().join("original-project")).unwrap();
     fs::create_dir(&root).unwrap();
@@ -198,7 +198,7 @@ async fn async_runtime_startup_pins_saved_project_roots() {
     let owner = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("async-root");
-    let first = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route);
+    let first = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
     create_file_project_and_task(&first, project, task, owner, root.clone()).await;
     first.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(first);
@@ -304,7 +304,7 @@ async fn imported_project_pins_root_before_its_first_tool_call() {
         text_turn("done"),
     ]));
     let route = RouteId::from("imported-root");
-    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route);
+    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
     runtime
         .import_project_folder(root.clone())
         .await
@@ -353,7 +353,7 @@ async fn project_read_rejects_same_path_directory_replacement_after_registration
     let seat = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("root-identity");
-    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route);
+    let runtime = file_read_runtime(scratch.path(), project, &root, provider.clone(), &route).await;
     create_file_project_and_task(&runtime, project, task, seat, root.clone()).await;
     let generation = generate_project_read(&runtime, project, seat, task, route);
     let replace_root = async {
