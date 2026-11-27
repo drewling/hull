@@ -50,7 +50,13 @@ pub fn run_starts(runtime: &Runtime) -> RunStarts {
     RunStarts(runtime.subscribe_changes())
 }
 
-pub async fn answered_host_wake(runtime: &Runtime) -> hull_core::WakeIntent {
+/// Asks and answers the scripted host question, returning its pending continuation.
+///
+/// # Errors
+/// Returns an error if a Runtime operation fails or the expected question, option, or wake is absent.
+pub async fn answered_host_wake(
+    runtime: &Runtime,
+) -> Result<hull_core::WakeIntent, Box<dyn std::error::Error + Send + Sync>> {
     runtime
         .send_to_seat_with_cancellation(
             DeliverSeatMessageInput {
@@ -71,18 +77,19 @@ pub async fn answered_host_wake(runtime: &Runtime) -> hull_core::WakeIntent {
             },
             tokio_util::sync::CancellationToken::new(),
         )
-        .await
-        .unwrap()
+        .await?
         .wait_for_completion()
-        .await
-        .unwrap();
+        .await?;
     let context = DecisionReadContext::for_local_user_including_host(vec![]);
     let page = runtime
         .decision_inbox_page(&context, DecisionInboxFilter::WaitingOnYou, None, 10)
-        .await
-        .unwrap();
-    let decision = &page.decisions[0];
-    let option = &decision.request.response_options[0];
+        .await?;
+    let decision = page.decisions.first().ok_or("expected a host question")?;
+    let option = decision
+        .request
+        .response_options
+        .first()
+        .ok_or("expected a host answer option")?;
     runtime
         .answer_decision(AnswerDecisionInput {
             answer: DecisionAnswer {
@@ -100,14 +107,14 @@ pub async fn answered_host_wake(runtime: &Runtime) -> hull_core::WakeIntent {
             owner: None,
             continuation_wake: Some(WakeId::new()),
         })
-        .await
-        .unwrap();
+        .await?;
     runtime
         .pending_host_wakes_due_page(Timestamp::now(), None, 10)
-        .await
-        .unwrap()
+        .await?
         .wakes
-        .remove(0)
+        .into_iter()
+        .next()
+        .ok_or_else(|| "expected a host continuation wake".into())
 }
 
 pub fn scripted_question() -> Turn {

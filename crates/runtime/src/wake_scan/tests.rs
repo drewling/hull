@@ -33,7 +33,7 @@ async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
         Arc::new(ScriptedProvider::new(vec![scripted_question()])),
     )
     .await;
-    let wake = answered_host_wake(&runtime).await;
+    let wake = answered_host_wake(&runtime).await.unwrap();
     defer_host_dispatch_error(
         &runtime,
         &wake,
@@ -68,7 +68,7 @@ async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
         Arc::new(ScriptedProvider::new(vec![scripted_question()])),
     )
     .await;
-    let wake = answered_host_wake(&runtime).await;
+    let wake = answered_host_wake(&runtime).await.unwrap();
     let project = ProjectId::new();
     handle_dispatch_error(
         &runtime,
