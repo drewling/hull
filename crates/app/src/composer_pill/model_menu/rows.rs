@@ -13,7 +13,9 @@ use super::{
 use crate::composer_pill::{
     ModelChoiceTarget, ModelPickerChoice, ModelPickerChoiceStyle, ModelTag,
 };
-use crate::theme::{LABEL_SIZE, META_SIZE, spacing};
+use crate::theme::{CONTROL_HEIGHT_SM, LABEL_SIZE, META_SIZE, spacing};
+
+const MODEL_LOOKUP_RETRY_WIDTH: f32 = 72.0;
 
 impl ModelMenu {
     pub(super) fn item(
@@ -208,6 +210,22 @@ impl ModelMenu {
                     div()
                         .id(("model-retry", index))
                         .debug_selector(|| "model-selection-retry".to_owned())
+                        .when(
+                            matches!(
+                                self.status,
+                                Some(super::ModelMenuNotice::SelectionUnavailableNoRoutes)
+                            ),
+                            |pill| {
+                                pill.w(px(MODEL_LOOKUP_RETRY_WIDTH))
+                                    .h(px(CONTROL_HEIGHT_SM))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(MODEL_ROW_HEIGHT / 2.))
+                                    .bg(theme.accent)
+                                    .text_color(theme.on_accent)
+                            },
+                        )
                         .child(choice.label.clone()),
                 )
                 .into_any_element(),
