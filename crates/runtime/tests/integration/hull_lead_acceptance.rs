@@ -3694,14 +3694,17 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             "project.ask_user",
             serde_json::json!({"question":"Use the reversible option?", "options":["Yes", "No"]}),
         )]));
+        let database = root.path().join("hull.sqlite");
+        {
+            let store = Store::open(&database).unwrap();
+            super::profile_cadence::seed_profile(&store, root.path(), "Prefers reversible changes");
+        }
         let Garden {
             project,
             lead,
             runtime,
-            store,
             ..
         } = garden_with_providers(root.path(), host.clone(), lead_provider).await;
-        super::profile_cadence::seed_profile(&store, root.path(), "Prefers reversible changes");
         if away {
             let policy = runtime.away_policy().await.unwrap();
             runtime
@@ -3810,7 +3813,8 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             0
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        let still_waiting = store
+        let still_waiting = Store::open(&database)
+            .unwrap()
             .get_decision(
                 hull_store::DecisionReadScope::new(&[project], false, Some(project)),
                 decision,
@@ -3842,7 +3846,6 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                 text_turn("Answered"),
             ]));
             // Reopening keeps Hull's pinned route; only the provider script changes.
-            drop(store);
             let (route, provider_id) = route("hull-route");
             let responder_runtime = Runtime::open_with_providers(
                 root.path(),
