@@ -27,23 +27,27 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
     );
     let route = RouteId::from("fixture");
     let provider_id = ProviderId::from("fixture");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("hull.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![Route::new(
-            route.clone(),
-            provider_id.clone(),
-            "https://example.invalid",
-            "model",
-            None,
-        )],
-        vec![ProviderRegistration {
-            id: provider_id,
-            name: "fixture".into(),
-            adapter: provider.clone(),
-        }],
-    )
-    .unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(Runtime::open_with_providers(
+            root.path(),
+            vec![Route::new(
+                route.clone(),
+                provider_id.clone(),
+                "https://example.invalid",
+                "model",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "fixture".into(),
+                adapter: provider.clone(),
+            }],
+        ))
+        .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
             default_route: Some(route.clone()),
@@ -61,10 +65,6 @@ async fn project_command_failure_keeps_draft_then_user_can_send_once(
             }],
             ..Default::default()
         })
-        .unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
         .unwrap();
     let release_guard = ReleaseProvider(provider_release.clone());
     let project = hull_core::ProjectId::new();
