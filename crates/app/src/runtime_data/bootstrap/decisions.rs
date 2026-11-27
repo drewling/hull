@@ -170,14 +170,8 @@ impl RuntimeHostData {
         before_id: Option<u64>,
     ) -> Result<DecisionHistoryPage, ProjectLoadError> {
         let project = project.into();
-        let guard = self
-            .tracker
-            .begin_when_available()
-            .await
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
+        self.run_tracked_read(async move {
             let context = if project.is_none() {
                 DecisionReadContext::for_local_user_including_host(projects)
             } else {
@@ -186,11 +180,8 @@ impl RuntimeHostData {
             runtime
                 .decision_history_page(&context, project, decision, before_id, 100)
                 .await
-        });
-        tokio_util::task::AbortOnDropHandle::new(task)
-            .await
-            .map_err(super::map_join_error)?
-            .map_err(ProjectLoadError::from)
+        })
+        .await
     }
     /// Retry must pass the identical command. Dropping a waiter does not cancel an admitted write.
     pub async fn answer_decision(
