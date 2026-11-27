@@ -143,8 +143,6 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 - **P2-23 · Runtime:** Consolidate duplicate `tool_dispatch.rs` result paths after #4520 without weakening distinct Host, BuiltinWeb or MCP checks. Keep web provenance, MCP project/session/catalog identity, hooks, targets, cancellation, read-before-edit and skill validation.
 - **P2-44 · Cleanup:** Move behavior-equivalent non-text shortcuts to GPUI actions. Keep priority-, hold- and key-up-sensitive paths, including RoutineEditor Escape and Settings arrows; preserve overlay priority and editable bindings.
 - **P2-51 · Runtime:** Implement Hull direct access to project-scoped MCP: an explicit, visible per-message project scope chosen before Send (one project, no carry-over), validated and bound at admission; tool advertisement and invocation read the same scope with no tool-argument override; stale project, root or session fails closed. Bound-root refusal labels and the optional project-folder file-tool limit (#3283) are outside alpha.
-- **P2-53 · Store + Runtime:** Remove full-array rescans and unbounded single references in outcome evidence paging: Store list pages without instantiating every reference; Runtime selects once per local text open instead of per 64 KiB chunk. Preserve authorization, continuation, per-chunk integrity and explicit resource errors; do not restore the 64 KiB cap.
-- **P2-72 · FigCraft:** Reduce remaining Learned and Routines ledger and cursor machinery (Learned Forget, Routines stale page) after #4539 and #4540; preserve behavior and FigCraft.
 - **P3-27 · Cleanup:** Simplify OAuth in `openai_siwc.rs` after #4523 and #4547 without changing provider behavior, losing credentials or automatically retrying sign-in.
 
 
