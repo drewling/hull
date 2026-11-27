@@ -86,6 +86,7 @@ impl SeatView {
     }
 
     fn open_confirmed_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.target;
         self.file_viewer = Some(FileViewer {
             path: path.clone(),
             content: FileContent::Loading,
@@ -96,10 +97,10 @@ impl SeatView {
             let result = data.read_user_confirmed_file(path.clone()).await;
             // The seat or window may close before the read finishes.
             this.update_in(cx, |this, window, cx| {
-                if this
-                    .file_viewer
-                    .as_ref()
-                    .is_some_and(|viewer| viewer.path == path)
+                if this.target == target
+                    && this.file_viewer.as_ref().is_some_and(|viewer| {
+                        viewer.path == path && matches!(viewer.content, FileContent::Loading)
+                    })
                 {
                     let content = result.map_or(FileContent::Error, |bytes| {
                         file_content(&path, bytes, window, cx)
@@ -370,13 +371,31 @@ impl SeatView {
                         .h(px(CONTROL_HEIGHT))
                         .rounded(px(CONTROL_HEIGHT / 2.0))
                         .outline()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(viewer) = &this.file_viewer {
-                                let path = viewer.path.clone();
-                                if matches!(viewer.content, FileContent::ResolutionError) {
-                                    this.request_file(path, window, cx);
-                                } else {
-                                    this.open_confirmed_file(path, window, cx);
+                        .on_click(cx.listener({
+                            let path = viewer.path.clone();
+                            let target = self.target;
+                            move |this, _, window, cx| {
+                                if this.target != target {
+                                    return;
+                                }
+                                match this
+                                    .file_viewer
+                                    .as_ref()
+                                    .filter(|viewer| viewer.path == path)
+                                {
+                                    Some(FileViewer {
+                                        content: FileContent::ResolutionError,
+                                        ..
+                                    }) => {
+                                        this.request_file(path.clone(), window, cx);
+                                    }
+                                    Some(FileViewer {
+                                        content: FileContent::Error,
+                                        ..
+                                    }) => {
+                                        this.open_confirmed_file(path.clone(), window, cx);
+                                    }
+                                    _ => {}
                                 }
                             }
                         })),
@@ -418,7 +437,13 @@ impl SeatView {
                                     .px(px(spacing::XS))
                                     .rounded(px(CONTROL_HEIGHT / 2.0))
                                     .text_size(px(BODY_SIZE))
-                                    .on_click(move |_, _, cx| cx.open_with_system(&open)),
+                                    .on_click(move |_, window, cx| {
+                                        crate::transcript::links::confirm_external_file(
+                                            open.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
                             )
                             .child(
                                 Button::new("reveal-file-finder")
@@ -435,6 +460,8 @@ impl SeatView {
             }
             FileContent::Image(image) => {
                 let weak = cx.entity().downgrade();
+                let target = self.target;
+                let path = viewer.path.clone();
                 div()
                     .w_full()
                     .flex()
@@ -445,6 +472,7 @@ impl SeatView {
                             .max_h_full()
                             .with_fallback(move || {
                                 let weak = weak.clone();
+                                let path = path.clone();
                                 div()
                                     .flex()
                                     .flex_col()
@@ -459,9 +487,19 @@ impl SeatView {
                                             .on_click(move |_, window, cx| {
                                                 // The seat may have closed before the click.
                                                 weak.update(cx, |this, cx| {
-                                                    if let Some(viewer) = &this.file_viewer {
+                                                    if this.target == target
+                                                        && this.file_viewer.as_ref().is_some_and(
+                                                            |viewer| {
+                                                                viewer.path == path
+                                                                    && matches!(
+                                                                        viewer.content,
+                                                                        FileContent::Image(_)
+                                                                    )
+                                                            },
+                                                        )
+                                                    {
                                                         this.open_confirmed_file(
-                                                            viewer.path.clone(),
+                                                            path.clone(),
                                                             window,
                                                             cx,
                                                         );
