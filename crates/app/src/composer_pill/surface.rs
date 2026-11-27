@@ -185,13 +185,18 @@ impl Composer {
     pub(super) fn surface(
         &self,
         editor_height: gpui::Pixels,
-        glow: super::outline::GlowLevel,
+        window: &Window,
         voice_busy: bool,
         status_messages: Vec<gpui::AnyElement>,
         attachment_tray: Option<AnyElement>,
         cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
+        let editor_focused = self.editor.read(cx).focus_handle(cx).is_focused(window);
+        let keyboard_ring = outline::keyboard_ring_visible(
+            self.status.glow,
+            editor_focused && window.last_input_was_keyboard(),
+        );
         div()
             .id(format!("{}.surface", self.config.id_prefix))
             .relative()
@@ -209,11 +214,15 @@ impl Composer {
             .rounded(px(COMPOSER_RADIUS))
             .border_1()
             .border_color(gpui::transparent_black())
+            .when(keyboard_ring, |surface| {
+                surface.border_2().border_color(theme.accent)
+            })
             .shadow_md()
             .text_color(theme.text)
-            .children(super::outline::outline_layers(
-                glow,
-                theme.border,
+            .children(outline::outline_layers(
+                outline::GlowLevel::of(self.status.glow, editor_focused),
+                // The neutral edge would paint over the inner pixel of the focus ring.
+                (!keyboard_ring).then_some(theme.border),
                 theme.raised,
             ))
             .when(!self.status.initial_history_pending, |surface| {

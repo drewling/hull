@@ -435,7 +435,6 @@ impl Render for Composer {
         self.sync_recovery_focus(window, cx);
         let editor = self.editor.read(cx);
         let ask = editor.value().to_string();
-        let editor_focused = editor.focus_handle(cx).is_focused(window);
         let voice_busy = self.voice_state(cx).is_busy();
         let status = &self.status;
         let mut presentation = presentation(&ask, status, voice_busy);
@@ -471,22 +470,15 @@ impl Render for Composer {
         let recovery_notice = (!status.initial_history_pending)
             .then(|| self.recovery_notice_element(cx))
             .flatten();
-        let keyboard_ring = outline::keyboard_ring_visible(
-            self.status.glow,
-            editor_focused && window.last_input_was_keyboard(),
-        );
         let pill = self
             .surface(
                 editor_height,
-                outline::GlowLevel::of(self.status.glow, editor_focused),
+                window,
                 voice_busy,
                 status_messages,
                 attachment_tray,
                 cx,
             )
-            .when(keyboard_ring, |pill| {
-                pill.border_2().border_color(cx.hull_theme().accent)
-            })
             // Status above the editor keeps both the editor and toolbar fixed as it changes.
             .when(!status.initial_history_pending, |pill| pill.child(toolbar));
         let open_folder = (!status.initial_history_pending)
