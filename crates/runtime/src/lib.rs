@@ -161,6 +161,7 @@ mod tools;
 pub mod wake_diagnostics;
 mod wake_runtime;
 mod wake_scan;
+pub use wake_scan::WAKE_POLL_INTERVAL;
 
 pub use hull_core::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DueWakePage,

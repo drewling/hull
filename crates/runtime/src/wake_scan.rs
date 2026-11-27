@@ -6,7 +6,10 @@ use crate::{
     },
 };
 use hull_core::{ProjectId, Timestamp, WakeFailure, WakeId, WakeIntent};
+use std::time::Duration;
 use tokio::sync::oneshot;
+
+pub const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Default)]
 pub struct ScanReport {
@@ -19,6 +22,62 @@ pub enum ScanOutcome {
 }
 
 impl Runtime {
+    /// Reads one bounded project-discovery page for the wake supervisor.
+    ///
+    /// # Errors
+    /// Returns the project-list read error so the supervisor can restart the sweep.
+    pub async fn wake_discovery_page(
+        &self,
+        offset: usize,
+    ) -> Result<hull_core::ProjectListPage, RuntimeError> {
+        let mut page = self.list_projects(offset, 100).await?;
+        if page.next_offset.is_some_and(|next| next <= offset) {
+            tracing::error!(
+                offset,
+                "project discovery pagination stalled; restarting the sweep"
+            );
+            page.next_offset = None;
+        }
+        Ok(page)
+    }
+
+    /// Checks one selected project's due work at the supervisor's scan cutoff.
+    pub async fn project_has_due_wakes(&self, project: ProjectId, cutoff: Timestamp) -> bool {
+        match self.pending_wakes_due_page(project, cutoff, None, 1).await {
+            Ok(page) => !page.wakes.is_empty(),
+            Err(error) => {
+                report_runtime_error(
+                    Severity::Warning,
+                    Some(project),
+                    "project_wake_due_query",
+                    &error,
+                );
+                false
+            }
+        }
+    }
+
+    /// Polls host wakes independently of project discovery. On stop, any admitted
+    /// dispatch drains before this future returns.
+    pub async fn run_host_wakes(
+        &self,
+        fallback_route: Option<RouteId>,
+        mut stop: oneshot::Receiver<()>,
+    ) {
+        loop {
+            if self
+                .scan_scheduled_wakes(None, fallback_route.clone(), &mut stop)
+                .await
+            {
+                return;
+            }
+            tokio::select! {
+                _ = &mut stop => return,
+                () = tokio::time::sleep_until(tokio::time::Instant::now() + WAKE_POLL_INTERVAL) => {},
+            }
+        }
+    }
+
     /// Runs a due-wake scan with a fixed cutoff, using the active route when available.
     /// Returns true when the caller requested a stop. An admitted dispatch is never interrupted
     /// by the stop receipt.
