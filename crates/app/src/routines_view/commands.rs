@@ -353,32 +353,19 @@ impl RoutinesView {
         cx.spawn(async move |this, cx| {
             let submitted = command.clone();
             let is_save = matches!(submitted, PendingCommand::Create(_) | PendingCommand::Edit(_));
-            let (outcome_selection, result) = match command {
-                PendingCommand::Pause(input) => {
-                    let outcome = data.set_routine_paused(selection, input).await;
-                    (outcome.selection, outcome.result)
-                }
-                PendingCommand::Delete(input) => {
-                    let outcome = data.delete_routine(selection, input).await;
-                    (outcome.selection, outcome.result)
-                }
+            let result = match command {
+                PendingCommand::Pause(input) => data.set_routine_paused(selection, input).await,
+                PendingCommand::Delete(input) => data.delete_routine(selection, input).await,
                 PendingCommand::RunNow(input) => {
-                    let outcome = data.run_routine_now(selection, input).await;
-                    (outcome.selection, outcome.result.map(|_| ()))
+                    data.run_routine_now(selection, input).await.map(|_| ())
                 }
-                PendingCommand::Create(input) => {
-                    let outcome = data.create_routine(selection, input).await;
-                    (outcome.selection, outcome.result)
-                }
-                PendingCommand::Edit(input) => {
-                    let outcome = data.edit_routine(selection, input).await;
-                    (outcome.selection, outcome.result)
-                }
+                PendingCommand::Create(input) => data.create_routine(selection, input).await,
+                PendingCommand::Edit(input) => data.edit_routine(selection, input).await,
             };
             // The view or window may already be closed.
             let show_error = this.update(cx, move |view, cx| {
                 let matches_pending = view.pending_command.as_ref() == Some(&submitted);
-                if view.selection != outcome_selection || !matches_pending {
+                if view.selection != selection || !matches_pending {
                     return None;
                 }
                 let draft_changed = match &submitted {

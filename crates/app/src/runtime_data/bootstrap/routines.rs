@@ -18,12 +18,6 @@ pub(crate) struct RoutineListLoadOutcome {
     pub result: Result<RoutineListPage, ProjectLoadError>,
 }
 
-/// A completed routine command for the project selection.
-pub(crate) struct RoutineCommandOutcome<T> {
-    pub selection: ProjectSelection,
-    pub result: Result<T, ProjectCommandError>,
-}
-
 /// Result of creating the immutable artifact pins for a routine's authored instruction.
 pub(crate) struct RoutineArtifactOutcome {
     pub selection: ProjectSelection,
@@ -74,10 +68,8 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: CreateRoutineInput,
-    ) -> RoutineCommandOutcome<()> {
-        let result = if selection.project() == self.project
-            && input.definition.scope.project() == self.project
-        {
+    ) -> Result<(), ProjectCommandError> {
+        if selection.project() == self.project && input.definition.scope.project() == self.project {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move { runtime.create_routine(input).await })
@@ -86,8 +78,7 @@ impl RuntimeProjectData {
                 .and_then(|result| result.map_err(ProjectCommandError::Runtime))
         } else {
             Err(invalid_routine_project())
-        };
-        RoutineCommandOutcome { selection, result }
+        }
     }
 
     /// Reads the verified instruction for one routine in this project.
@@ -109,10 +100,8 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: EditRoutineInput,
-    ) -> RoutineCommandOutcome<()> {
-        let result = if selection.project() == self.project
-            && input.definition.scope.project() == self.project
-        {
+    ) -> Result<(), ProjectCommandError> {
+        if selection.project() == self.project && input.definition.scope.project() == self.project {
             let runtime = self.runtime.clone();
             self.executor
                 .spawn(async move { runtime.edit_routine(input).await })
@@ -121,8 +110,7 @@ impl RuntimeProjectData {
                 .and_then(|result| result.map_err(ProjectCommandError::Runtime))
         } else {
             Err(invalid_routine_project())
-        };
-        RoutineCommandOutcome { selection, result }
+        }
     }
 
     /// Pauses or resumes one routine, requiring that it belongs to the selected project.
@@ -134,8 +122,8 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: SetRoutinePausedInput,
-    ) -> RoutineCommandOutcome<()> {
-        let result = if selection.project() == self.project {
+    ) -> Result<(), ProjectCommandError> {
+        if selection.project() == self.project {
             let runtime = self.runtime.clone();
             let project = self.project;
             self.executor
@@ -151,8 +139,7 @@ impl RuntimeProjectData {
                 .and_then(|result| result)
         } else {
             Err(invalid_routine_project())
-        };
-        RoutineCommandOutcome { selection, result }
+        }
     }
 
     /// Soft-deletes one routine, requiring that it belongs to the selected project.
@@ -164,8 +151,8 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: DeleteRoutineInput,
-    ) -> RoutineCommandOutcome<()> {
-        let result = if selection.project() == self.project {
+    ) -> Result<(), ProjectCommandError> {
+        if selection.project() == self.project {
             let runtime = self.runtime.clone();
             let project = self.project;
             self.executor
@@ -181,8 +168,7 @@ impl RuntimeProjectData {
                 .and_then(|result| result)
         } else {
             Err(invalid_routine_project())
-        };
-        RoutineCommandOutcome { selection, result }
+        }
     }
 
     /// Queues one explicit Run now command without changing the routine's recurring enabled state.
@@ -194,8 +180,8 @@ impl RuntimeProjectData {
         &self,
         selection: ProjectSelection,
         input: Occurrence,
-    ) -> RoutineCommandOutcome<Occurrence> {
-        let result = if selection.project() == self.project {
+    ) -> Result<Occurrence, ProjectCommandError> {
+        if selection.project() == self.project {
             let runtime = self.runtime.clone();
             let project = self.project;
             self.executor
@@ -211,8 +197,7 @@ impl RuntimeProjectData {
                 .and_then(|result| result)
         } else {
             Err(invalid_routine_project())
-        };
-        RoutineCommandOutcome { selection, result }
+        }
     }
 
     /// Loads one routine page through Runtime, never through Store on the UI thread.
