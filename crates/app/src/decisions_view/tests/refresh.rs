@@ -412,18 +412,20 @@ async fn answered_team_question_leaves_handling_group(cx: &mut gpui::TestAppCont
     let root = tempfile::tempdir().expect("scratch data");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let store = Store::open(root.path().join("inbox.sqlite")).expect("scratch store");
-    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
-        .expect("runtime");
+    let store = Store::open(root.path().join("hull.sqlite")).expect("scratch store");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("executor");
-    executor
-        .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
+    store
+        .create_project(
+            project,
+            "Inbox",
+            &root.path().canonicalize().expect("scratch root"),
+        )
         .expect("project");
-    executor
-        .block_on(runtime.create_seat(project, seat, "Requester".into(), "worker".into()))
+    store
+        .create_seat(project, seat, "Requester", "worker")
         .expect("seat");
     let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
     snapshot.request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
@@ -439,6 +441,13 @@ async fn answered_team_question_leaves_handling_group(cx: &mut gpui::TestAppCont
             request: snapshot.request,
         })
         .expect("question");
+    drop(store);
+    let runtime = executor
+        .block_on(Runtime::open_local(root.path()))
+        .expect("runtime");
+    executor
+        .block_on(runtime.pin_project_roots())
+        .expect("pin scratch project roots");
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
     let answering_data = data.clone();
     let (view, window) = cx.add_window_view(move |window, cx| {
