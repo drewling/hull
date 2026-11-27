@@ -11,12 +11,9 @@ if [[ -n ${CARGO_TARGET_DIR:-} ]]; then
   exit 0
 fi
 
-git_directory=$(git rev-parse --absolute-git-dir)
-git_directory=$(cd "$git_directory" && pwd -P)
-worktree_id=$(printf '%s' "$git_directory" | shasum -a 256 | cut -c 1-24)
-worktree_root=$(git rev-parse --show-toplevel)
-worktree_name=${worktree_root##*/}
+# One shared check target for every worktree: per-worktree targets rebuilt the
+# whole dependency tree for each lane and filled the disk.
 home=$(cd "$HOME" && pwd -P)
-target="$home/.hull-targets.noindex/$worktree_name-$worktree_id"
+target="$home/.hull-targets.noindex/shared-check"
 mkdir -p "$target"
 printf '%s\n' "$target"

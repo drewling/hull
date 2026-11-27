@@ -1,4 +1,4 @@
-"""Keep developer Cargo lanes isolated by Git worktree, not checkout basename."""
+"""Every worktree shares one Cargo check target unless the caller sets one."""
 import os
 import subprocess
 import tempfile
@@ -45,14 +45,10 @@ with tempfile.TemporaryDirectory() as temporary:
             text=True,
         )
         target = result.stdout.strip()
-        assert target.startswith(
-            f"{home.resolve()}/.hull-targets.noindex/same-name-"
-        ), target
-        assert Path(target).is_absolute(), target
-        assert Path(target).parent.parent == home.resolve(), target
-        assert Path(target).is_dir(), "the default worktree target is created as needed"
+        assert target == f"{home.resolve()}/.hull-targets.noindex/shared-check", target
+        assert Path(target).is_dir(), "the shared target is created as needed"
         targets.append(target)
-    assert targets[0] != targets[1], "same-basename worktrees must not share a target"
+    assert targets[0] == targets[1], "worktrees share one check target"
     stable = subprocess.run(
         [str(helper)],
         cwd=worktrees[0],
@@ -61,7 +57,7 @@ with tempfile.TemporaryDirectory() as temporary:
         capture_output=True,
         text=True,
     )
-    assert stable.stdout.strip() == targets[0], "a worktree target must remain stable"
+    assert stable.stdout.strip() == targets[0], "the shared target must remain stable"
 
     explicit = str(root / "caller-target")
     result = subprocess.run(
@@ -214,4 +210,4 @@ assert 'HULL_DEV_TARGET="$HOME/.hull-target-dev"' in (
 assert 'CARGO_TARGET_DIR=$HOME/.hull-ci-target-$RUNNER_NAME' in (
     repository / ".github/workflows/ci.yml"
 ).read_text()
-print("PASS worktree targets: distinct identities, explicit override, and lane entry points")
+print("PASS worktree targets: shared default, explicit override, and lane entry points")
