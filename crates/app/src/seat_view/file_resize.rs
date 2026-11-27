@@ -133,12 +133,13 @@ impl SeatView {
                     .min(viewport - crate::sidebar::SIDEBAR_MAX_WIDTH - FILE_DIVIDER_HIT_WIDTH),
             ),
             FileDivider::Tree => {
-                let pane = if viewport < FILE_VIEWER_NARROW_WINDOW {
-                    viewport
+                let maximum = if viewport < FILE_VIEWER_NARROW_WINDOW {
+                    // The narrow viewer replaces chat. Leave space for its reading pane.
+                    (viewport * 0.75).min(viewport - FILE_VIEWER_MIN_WIDTH - FILE_DIVIDER_HIT_WIDTH)
                 } else {
-                    self.file_panel_width(FileDivider::Viewer, window)
+                    self.file_panel_width(FileDivider::Viewer, window) * 0.75
                 };
-                (FILE_TREE_MIN_WIDTH, pane * 0.75)
+                (FILE_TREE_MIN_WIDTH, maximum)
             }
         };
         width.clamp(minimum, maximum.max(minimum))
