@@ -75,7 +75,7 @@ fn no_route_with_profiles_offers_one_connect_action_to_settings() {
 
     assert_eq!(feedback.message, "Connect a provider to start work.");
     assert_eq!(feedback.action_label, "Connect");
-    assert_eq!(feedback.actions, vec![Action::OpenSettings]);
+    assert_eq!(feedback.actions, vec![Action::OpenProviders]);
     assert!(feedback.blocks_send);
 }
 
@@ -85,7 +85,7 @@ fn no_route_without_profiles_still_offers_connect_to_settings() {
         .expect("missing route has recovery guidance");
 
     assert_eq!(feedback.action_label, "Connect");
-    assert_eq!(feedback.actions, vec![Action::OpenSettings]);
+    assert_eq!(feedback.actions, vec![Action::OpenProviders]);
     assert!(feedback.blocks_send);
 }
 
@@ -108,7 +108,7 @@ fn missing_credentials_with_profile_offers_connect_to_settings() {
 
     assert_eq!(feedback.message, "Connect Anthropic to start work.");
     assert_eq!(feedback.action_label, "Connect");
-    assert_eq!(feedback.actions, vec![Action::OpenSettings]);
+    assert_eq!(feedback.actions, vec![Action::OpenProviders]);
     assert!(feedback.blocks_send);
 }
 
@@ -181,7 +181,7 @@ fn unavailable_route_with_profiles_offers_connect_to_settings() {
 
     assert!(feedback.message.contains("Refresh provider settings"));
     assert_eq!(feedback.action_label, "Connect");
-    assert_eq!(feedback.actions, vec![Action::OpenSettings]);
+    assert_eq!(feedback.actions, vec![Action::OpenProviders]);
     assert!(feedback.blocks_send);
 }
 
