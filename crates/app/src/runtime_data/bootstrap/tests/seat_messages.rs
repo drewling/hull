@@ -18,6 +18,7 @@ fn unconfirmed_host_submission_has_safe_copy_and_does_not_claim_admission() {
             "saved draft".to_owned(),
             hull_core::RunId::new(),
             None,
+            None,
         ));
     assert!(
         matches!(result, Err(error) if error == "Couldn't confirm the message. Check the transcript before sending again.")
