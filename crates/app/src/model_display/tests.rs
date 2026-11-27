@@ -7,6 +7,20 @@ fn model_names_preserve_version_and_family() {
 }
 
 #[test]
+fn claude_catalog_ranks_the_release_before_its_snapshot_date() {
+    let ids = [
+        "claude-sonnet-4-20250514",
+        "claude-sonnet-4-5",
+        "claude-sonnet-4-5-20250929",
+        "claude-opus-4-20250514",
+    ];
+    assert_eq!(
+        latest(ids),
+        vec!["claude-sonnet-4-5-20250929", "claude-opus-4-20250514"]
+    );
+}
+
+#[test]
 fn latest_versions_keep_distinct_families_and_unknown_models() {
     let ids = [
         "claude-3-5-haiku",
