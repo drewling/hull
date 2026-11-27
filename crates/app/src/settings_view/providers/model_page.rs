@@ -515,7 +515,7 @@ impl ModelPage {
                         )
                         .flex_1(),
                     )
-                    .when(self.loading && has_save_error, |row| {
+                    .when(self.loading && (has_save_error || count > 0), |row| {
                         row.child(
                             h_flex()
                                 .w(px(crate::theme::PROVIDER_MODEL_FIND_WIDTH))
@@ -544,10 +544,7 @@ impl ModelPage {
                         },
                     ),
             );
-        if self.loading && has_save_error {
-            return page.into_any_element();
-        }
-        if self.loading {
+        if self.loading && count == 0 && !has_save_error {
             return page
                 .child(
                     h_flex()
@@ -564,13 +561,10 @@ impl ModelPage {
                 )
                 .into_any_element();
         }
-        if self.load_error {
+        if count == 0 && (self.load_error || has_save_error) {
             return page.into_any_element();
         }
-        if rows.is_empty() && has_save_error {
-            return page.into_any_element();
-        }
-        if rows.is_empty() {
+        if count == 0 {
             return page
                 .child(
                     div()
