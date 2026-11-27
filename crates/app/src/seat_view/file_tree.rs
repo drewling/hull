@@ -15,8 +15,8 @@ use super::{
     file_viewer::{FileContent, FileViewer},
 };
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, FILE_TREE_HEADER_HEIGHT, FILE_TREE_ROW_HEIGHT,
-    FILE_TREE_WIDTH, ICON_SIZE, ICON_SIZE_SM, INLINE_ICON_SIZE, spacing,
+    ActiveHullTheme as _, BODY_SIZE, FILE_TREE_HEADER_HEIGHT, FILE_TREE_ROW_HEIGHT, ICON_SIZE,
+    ICON_SIZE_SM, INLINE_ICON_SIZE, spacing,
 };
 
 pub(super) struct FileTree {
@@ -171,7 +171,11 @@ impl SeatView {
         cx.notify();
     }
 
-    pub(super) fn render_file_tree(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn render_file_tree(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let Some(tree) = &self.file_tree else {
             return div().into_any_element();
         };
@@ -180,13 +184,14 @@ impl SeatView {
         append_rows(tree, &tree.root, 0, &mut rows);
         let mut body = div()
             .id("project-file-tree")
-            .w(px(FILE_TREE_WIDTH))
+            .w(px(self.file_panel_width(
+                super::file_resize::FileDivider::Tree,
+                window,
+            )))
             .h_full()
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(theme.border)
             .child(
                 div()
                     .h(px(FILE_TREE_HEADER_HEIGHT))
