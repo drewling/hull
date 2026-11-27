@@ -36,6 +36,31 @@ pub struct PreparedWorkDelivery {
     pub handle: mpsc::Receiver<ProvisionalOutput>,
 }
 
+/// Why a run could not be confirmed as admitted.
+pub enum RunAdmissionFailure {
+    Rejected(RuntimeError),
+    Unconfirmed,
+    WorkerStopped,
+}
+
+/// Waits for durable admission, consuming completion only if no admission arrives.
+///
+/// # Errors
+/// Returns the reason the run could not be confirmed as admitted.
+pub async fn confirm_run_admission(
+    admitted: oneshot::Receiver<RunAdmitted>,
+    completion: &mut oneshot::Receiver<Result<(), RuntimeError>>,
+) -> Result<RunAdmitted, RunAdmissionFailure> {
+    match admitted.await {
+        Ok(admitted) => Ok(admitted),
+        Err(_) => Err(match completion.await {
+            Ok(Err(error)) => RunAdmissionFailure::Rejected(error),
+            Ok(Ok(())) => RunAdmissionFailure::Unconfirmed,
+            Err(_) => RunAdmissionFailure::WorkerStopped,
+        }),
+    }
+}
+
 impl Runtime {
     /// Generates a fresh turn using the seat's saved route selection, applying any pending target
     /// atomically with Store admission.
