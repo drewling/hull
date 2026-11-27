@@ -325,9 +325,12 @@ fn todo_item_row(item: &TodoItem, needs_restart: bool, cx: &gpui::App) -> impl I
             .into_any_element()
     } else {
         match item.status {
-            TodoStatus::Pending => Icon::new(IconName::Circle)
-                .size(px(INLINE_ICON_SIZE))
-                .text_color(theme.text_muted)
+            TodoStatus::Pending => div()
+                .size(px(ICON_SIZE_SM))
+                .m(px(spacing::XXXS / 2.))
+                .rounded_full()
+                .border_1()
+                .border_color(theme.text_muted)
                 .into_any_element(),
             TodoStatus::InProgress => div()
                 .size(px(ICON_SIZE_SM))

@@ -22,7 +22,10 @@ fn link_target(value: &str) -> Option<LinkTarget> {
         return None;
     }
     match url::Url::parse(value) {
-        Ok(url) if matches!(url.scheme(), "http" | "https") => Some(LinkTarget::Web(url.into())),
+        Ok(url) if matches!(url.scheme(), "http" | "https") => {
+            let decoded = percent_encoding::percent_decode_str(url.as_str()).decode_utf8_lossy();
+            (without_control_and_bidi(&decoded) == decoded).then(|| LinkTarget::Web(url.into()))
+        }
         Ok(url) if url.scheme() == "file" && valid_escapes(value) => {
             let path = url.to_file_path().ok()?;
             let text = path.to_str()?;
@@ -67,14 +70,34 @@ pub(crate) fn confirm_link(
             } else {
                 path
             };
-            // The transcript may have closed before the click.
-            weak.update(cx, |view, cx| {
-                cx.emit(TranscriptEvent::OpenFileRequested {
-                    target: view.target,
-                    path,
-                });
+            let Some(label) = path.to_str() else { return };
+            if without_control_and_bidi(label) != label {
+                return;
+            }
+            let Some(transcript) = weak.upgrade() else {
+                return;
+            };
+            let target = transcript.read(cx).target;
+            let weak = weak.clone();
+            let response = window.prompt(
+                PromptLevel::Info,
+                "Open this file in Hull?",
+                Some(label),
+                &[PromptButton::cancel("Cancel"), PromptButton::new("Open")],
+                cx,
+            );
+            cx.spawn(async move |cx| {
+                if response.await == Ok(1) {
+                    // A dismissed or retargeted transcript no longer owns this confirmation.
+                    weak.update(cx, |view, cx| {
+                        if view.target == target {
+                            cx.emit(TranscriptEvent::OpenFileRequested { target, path });
+                        }
+                    })
+                    .ok();
+                }
             })
-            .ok();
+            .detach();
             return;
         }
         LinkTarget::Web(url) => url,
