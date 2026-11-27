@@ -219,7 +219,7 @@ pub(super) fn validate_and_apply_admission(
 fn validate_route(route: &SeatModelRoute) -> Result<(), StoreError> {
     SeatModelRoute::new(route.route_id.clone())
         .map(|_| ())
-        .map_err(|_| StoreError::InvalidSeatModelRoute)
+        .map_err(|_| StoreError::InvalidSeatInput(crate::SeatInputKind::ModelRoute))
 }
 
 pub(super) fn seat_has_active_work(

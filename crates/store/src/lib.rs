@@ -173,10 +173,6 @@ pub enum StoreError {
         "pod name must be non-empty, contain no control characters, and be at most 128 characters"
     )]
     InvalidPodName,
-    #[error("seat turn limit must be greater than zero")]
-    InvalidSeatTurnLimit,
-    #[error("seat model route identifier is invalid")]
-    InvalidSeatModelRoute,
     #[error("mission does not belong to the requested project")]
     MissionNotFound,
     #[error("slice does not belong to the requested mission and project")]
@@ -304,6 +300,8 @@ pub enum SeatInputKind {
     Name,
     Role,
     Identity,
+    ModelRoute,
+    TurnLimit,
 }
 
 impl SeatInputKind {
@@ -314,6 +312,8 @@ impl SeatInputKind {
                 "seat role must be a non-empty descriptive value of at most 128 characters"
             }
             Self::Identity => "seat icon or role instructions are invalid",
+            Self::ModelRoute => "seat model route identifier is invalid",
+            Self::TurnLimit => "seat turn limit must be greater than zero",
         }
     }
 }
