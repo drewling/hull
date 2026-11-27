@@ -40,32 +40,25 @@ pub(super) fn validate_scope_parents(
     scope: &Scope,
 ) -> Result<(), StoreError> {
     validate_project_exists(transaction, scope.project())?;
-    if let Some(mission) = scope.mission() {
-        let exists: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM missions WHERE id=?1 AND project_id=?2)",
-            params![mission.to_string(), scope.project().to_string()],
-            |row| row.get(0),
-        )?;
-        if !exists {
-            return Err(StoreError::MissionNotFound);
-        }
-    }
-    if let Some(slice) = scope.slice() {
-        let Some(mission) = scope.mission() else {
-            return Err(StoreError::SliceNotFound);
-        };
-        let exists: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM slices WHERE id=?1 AND project_id=?2 AND mission_id=?3)",
+    let Some(mission) = scope.mission() else {
+        return Ok(());
+    };
+    let slice_matches: bool = transaction
+        .query_row(
+            "SELECT ?3 IS NULL OR EXISTS(
+                 SELECT 1 FROM slices WHERE id=?3 AND project_id=?1 AND mission_id=?2
+             ) FROM missions WHERE project_id=?1 AND id=?2",
             params![
-                slice.to_string(),
                 scope.project().to_string(),
-                mission.to_string()
+                mission.to_string(),
+                scope.slice().map(|id| id.to_string()),
             ],
             |row| row.get(0),
-        )?;
-        if !exists {
-            return Err(StoreError::SliceNotFound);
-        }
+        )
+        .optional()?
+        .ok_or(StoreError::MissionNotFound)?;
+    if !slice_matches {
+        return Err(StoreError::SliceNotFound);
     }
     Ok(())
 }
