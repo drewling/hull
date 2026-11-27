@@ -40,7 +40,12 @@ pub(super) fn project_rename_overlay(
                 .bg(theme.raised)
                 .text_color(theme.text)
                 .child(div().text_size(px(TITLE_SIZE)).child("Rename project"))
-                .child(Input::new(input).w_full().disabled(saving))
+                .child(crate::components::text_input_state(
+                    Input::new(input).w_full(),
+                    saving,
+                    empty,
+                    cx,
+                ))
                 .when_some(error, |dialog, message| {
                     dialog.child(
                         div()

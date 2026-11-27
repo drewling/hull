@@ -407,11 +407,15 @@ fn render_server_fields(
             .gap(px(spacing::XS))
             .child(div().text_size(px(META_SIZE)).child("Server URL"))
             .child(
-                Input::new(server)
-                    .w_full()
-                    .aria_label("Server URL")
-                    .content_type(InputContentType::Url)
-                    .disabled(busy),
+                crate::components::text_input_state(
+                    Input::new(server)
+                        .w_full()
+                        .aria_label("Server URL")
+                        .content_type(InputContentType::Url),
+                    busy,
+                    false,
+                    cx,
+                ),
             )
             .child(
                 div()
@@ -444,11 +448,15 @@ fn render_api_key_fields(
                 "API key (optional)"
             }))
             .child(
-                Input::new(key)
-                    .w_full()
-                    .aria_label("API key")
-                    .content_type(InputContentType::Password)
-                    .disabled(busy),
+                crate::components::text_input_state(
+                    Input::new(key)
+                        .w_full()
+                        .aria_label("API key")
+                        .content_type(InputContentType::Password),
+                    busy,
+                    false,
+                    cx,
+                ),
             )
             .child(
                 div()
