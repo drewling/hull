@@ -3,6 +3,8 @@ use crate::components::page_title;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT};
 use gpui_component::FocusableExt as _;
 
+const INBOX_COUNT_SIZE: f32 = 20.0;
+
 pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponsePayload) -> String {
     match payload {
         DecisionResponsePayload::Choose { value } => {
@@ -103,8 +105,8 @@ impl DecisionsView {
                             |row, count| {
                                 row.child(
                                     div()
-                                        .min_w(px(crate::theme::INBOX_COUNT_SIZE))
-                                        .h(px(crate::theme::INBOX_COUNT_SIZE))
+                                        .min_w(px(INBOX_COUNT_SIZE))
+                                        .h(px(INBOX_COUNT_SIZE))
                                         .px(px(spacing::XXS))
                                         .rounded_full()
                                         .bg(theme.selected)

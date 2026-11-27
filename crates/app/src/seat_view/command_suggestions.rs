@@ -10,12 +10,14 @@ use gpui_component::{
 use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, CommandScope};
 
-use crate::theme::{
-    ActiveHullTheme as _, COMMAND_FOOTER_FOCUS_STROKE, CONTROL_RADIUS, INLINE_ICON_SIZE, META_SIZE,
-    spacing,
-};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
+
+const COMMAND_MENU_WIDTH: f32 = 360.0;
+const COMMAND_MENU_MAX_HEIGHT: f32 = 398.0;
+const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
+const COMMAND_FOOTER_FOCUS_STROKE: f32 = 2.0;
 
 pub(crate) fn command_footer_bindings() -> [gpui::KeyBinding; 2] {
     [
@@ -118,7 +120,7 @@ impl SeatView {
         let registry = self.command_registry.as_ref()?;
         // Leave room for the composer in short windows; only the rows scroll.
         let half_height = window.viewport_size().height / 2.0;
-        let height_limit = px(crate::theme::COMMAND_MENU_MAX_HEIGHT);
+        let height_limit = px(COMMAND_MENU_MAX_HEIGHT);
         let menu_height = height_limit.min(half_height);
         let shell_height = height_limit.min((half_height - px(spacing::XXS)).max(px(0.)));
         let mut panel = div()
@@ -214,7 +216,7 @@ impl SeatView {
         }
         Some(
             crate::components::composer_menu_shell("seat-command-suggestions", shell_height, cx)
-                .w(px(crate::theme::COMMAND_MENU_WIDTH))
+                .w(px(COMMAND_MENU_WIDTH))
                 .max_w_full()
                 .min_h_0()
                 .child(panel)
@@ -314,7 +316,7 @@ impl SeatView {
                     .gap(px(spacing::XS))
                     .child(
                         div()
-                            .w(px(crate::theme::COMMAND_MENU_NAME_WIDTH))
+                            .w(px(COMMAND_MENU_NAME_WIDTH))
                             .flex_shrink_0()
                             .text_size(px(crate::theme::BODY_SIZE))
                             .font_weight(gpui::FontWeight::MEDIUM)

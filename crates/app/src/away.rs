@@ -10,6 +10,8 @@ use hull_core::{
 use crate::runtime_data::RuntimeHostData;
 use footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 
+const AWAY_BADGE_WIDTH: f32 = 112.0;
+
 pub(crate) mod footer;
 mod rendering;
 mod requests;
@@ -22,7 +24,7 @@ pub(crate) fn status_badge(cx: &gpui::App) -> impl IntoElement {
         .id("away-status")
         .role(gpui::Role::Status)
         .aria_label("Away is on")
-        .w(px(crate::theme::AWAY_BADGE_WIDTH))
+        .w(px(AWAY_BADGE_WIDTH))
         .h(px(crate::theme::CONTROL_HEIGHT))
         .rounded_full()
         .border_1()

@@ -9,6 +9,8 @@ use super::{SettingsEvent, SettingsView};
 use crate::components::settings_section;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
+const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
+
 impl SettingsView {
     fn appearance_select(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = self.appearance;
@@ -23,7 +25,7 @@ impl SettingsView {
             .dropdown_caret(true)
             .small()
             .outline()
-            .w(px(crate::theme::SETTINGS_APPEARANCE_WIDTH))
+            .w(px(SETTINGS_APPEARANCE_WIDTH))
             .h(px(crate::theme::CONTROL_HEIGHT))
             .dropdown_menu(move |menu, _, _| {
                 [
@@ -81,7 +83,7 @@ impl SettingsView {
             )
             .child(
                 div()
-                    .w(px(crate::theme::SETTINGS_APPEARANCE_WIDTH))
+                    .w(px(SETTINGS_APPEARANCE_WIDTH))
                     .flex()
                     .items_center()
                     .justify_between()

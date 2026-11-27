@@ -32,6 +32,9 @@ use crate::{
     runtime_data::{PendingAttachment, RuntimeHostData, RuntimeProjectData},
 };
 
+const FILE_VIEWER_WIDTH: f32 = 440.0;
+const FILE_TREE_WIDTH: f32 = 184.0;
+
 gpui::actions!(hull_seat, [OpenSkillsSettings, OpenProviderSettings]);
 
 const MAX_FAILED_DRAFTS: usize = 8;
@@ -447,8 +450,8 @@ impl SeatView {
             file_panel_focus: cx.focus_handle().tab_stop(true),
             file_viewer_resize_focus: cx.focus_handle().tab_stop(true),
             file_tree_resize_focus: cx.focus_handle().tab_stop(true),
-            file_viewer_width: crate::theme::FILE_VIEWER_WIDTH,
-            file_tree_width: crate::theme::FILE_TREE_WIDTH,
+            file_viewer_width: FILE_VIEWER_WIDTH,
+            file_tree_width: FILE_TREE_WIDTH,
             _transcript_subscription: transcript_subscription,
             context_usage: hull_runtime::ContextUsageState::Unknown,
             todo_view,

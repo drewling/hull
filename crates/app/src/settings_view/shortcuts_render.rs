@@ -11,10 +11,7 @@ use crate::settings_view::SHORTCUT_ROW_HEIGHT;
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
-    theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SHORTCUT_FIELD_RADIUS, SHORTCUT_KEY_MIN_WIDTH,
-        SHORTCUT_RECORDING_FIELD_WIDTH, SURFACE_RADIUS, spacing,
-    },
+    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SURFACE_RADIUS, spacing},
 };
 use gpui_kit::TestSupportExt as _;
 
@@ -29,6 +26,11 @@ use super::{
 };
 use crate::components::settings_section;
 use gpui::AnyElement;
+
+/// P3-20 shortcut field geometry from the live FigCraft values sheet.
+const SHORTCUT_FIELD_RADIUS: f32 = 5.0;
+const SHORTCUT_KEY_MIN_WIDTH: f32 = 34.0;
+const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
 
 impl SettingsView {
     pub(super) fn render_shortcuts(

@@ -15,6 +15,10 @@ use gpui_component::{Disableable, Icon, IconName, Sizable};
 use gpui_kit::TestSupportExt;
 use hull_core::{ProjectCompletedWorkItem, WorkEvidenceArtifactSelection};
 
+const RESULT_EVIDENCE_WIDTH: f32 = 320.0;
+const RESULT_EVIDENCE_HEIGHT: f32 = 36.0;
+const RESULT_EVIDENCE_MORE_WIDTH: f32 = 132.0;
+
 const EVIDENCE_PAGE_CHARS: usize = 2_000;
 struct EvidenceErrorToast;
 
@@ -216,9 +220,9 @@ impl CompletedResults {
             .debug_selector(|| "completed-result-evidence-action".to_owned())
             .accessibility_label(name.clone())
             .outline()
-            .w(px(crate::theme::RESULT_EVIDENCE_WIDTH))
+            .w(px(RESULT_EVIDENCE_WIDTH))
             .max_w_full()
-            .h(px(crate::theme::RESULT_EVIDENCE_HEIGHT))
+            .h(px(RESULT_EVIDENCE_HEIGHT))
             .px(px(crate::theme::spacing::COMPACT))
             .rounded(px(crate::theme::CONTROL_RADIUS))
             .disabled(state.is_some_and(|state| state.loading))
@@ -314,7 +318,7 @@ impl CompletedResults {
                                 .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                                 .child("Show more text"),
                         )
-                        .w(px(crate::theme::RESULT_EVIDENCE_MORE_WIDTH))
+                        .w(px(RESULT_EVIDENCE_MORE_WIDTH))
                         .h(px(crate::theme::CONTROL_HEIGHT))
                         .rounded(px(crate::theme::CONTROL_HEIGHT / 2.0))
                         .small()

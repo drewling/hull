@@ -3,12 +3,18 @@ use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
-    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, INBOX_CHOICE_HEIGHT, INBOX_DETAIL_RADIUS,
-    INBOX_DETAIL_WIDTH, INBOX_QUESTION_SIZE, INBOX_RETRY_BUTTON_WIDTH, LABEL_SIZE, STATUS_DOT_SIZE,
-    SURFACE_RADIUS, spacing,
+    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::IconName;
+
+const INBOX_QUESTION_SIZE: f32 = 20.0;
+const INBOX_DETAIL_WIDTH: f32 = 647.0;
+const INBOX_DETAIL_RADIUS: f32 = 10.0;
+const INBOX_CHOICE_HEIGHT: f32 = 52.0;
+/// FigCraft Inbox answer error action width; height and radius use the shared control tokens.
+const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
+const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
 
 mod list;
 
@@ -694,7 +700,7 @@ impl DecisionsView {
             }));
         }
         if busy {
-            row = row.opacity(crate::theme::INBOX_PENDING_CHOICE_OPACITY);
+            row = row.opacity(INBOX_PENDING_CHOICE_OPACITY);
         }
         if index < 2 {
             row.tooltip(format!("Choose · {}", index + 1))

@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::{
-    COMPOSER_ATTACHMENT_CHIP_WIDTH, COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_RADIUS,
-    INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
+    COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_RADIUS, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE,
+    SURFACE_RADIUS, spacing,
 };
 use gpui::AnyElement;
 use gpui_component::{
@@ -11,6 +11,13 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 use gpui_kit::TestSupportExt;
+
+const COMPOSER_SHADOW_OFFSET: f32 = 2.0;
+const COMPOSER_SHADOW_BLUR: f32 = 8.0;
+const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
+/// The single-file chip shown in a composer draft.
+const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
+const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
 
 impl Composer {
     pub(super) fn open_folder_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -243,10 +250,10 @@ impl Composer {
             .shadow(vec![
                 gpui::BoxShadow::new(
                     px(0.),
-                    px(crate::theme::COMPOSER_SHADOW_OFFSET),
-                    gpui::hsla(0., 0., 0., crate::theme::COMPOSER_SHADOW_OPACITY),
+                    px(COMPOSER_SHADOW_OFFSET),
+                    gpui::hsla(0., 0., 0., COMPOSER_SHADOW_OPACITY),
                 )
-                .blur_radius(px(crate::theme::COMPOSER_SHADOW_BLUR)),
+                .blur_radius(px(COMPOSER_SHADOW_BLUR)),
             ])
             .text_color(theme.text)
             .children(outline::outline_layers(
@@ -285,7 +292,7 @@ impl Composer {
                             .role(gpui::Role::Status)
                             .aria_label(notice.message.clone())
                             .text_size(px(crate::theme::META_SIZE))
-                            .line_height(px(crate::theme::COMPOSER_RECOVERY_LINE_HEIGHT))
+                            .line_height(px(COMPOSER_RECOVERY_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child(notice.message.clone())
                             .test_support()
