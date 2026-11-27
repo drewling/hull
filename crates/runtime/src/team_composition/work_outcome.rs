@@ -93,7 +93,7 @@ fn read_failure(error: &RuntimeError) -> ToolOutcome {
         ),
         RuntimeError::Store(
             StoreError::WorkNotAuthorized
-            | StoreError::TodoNotAuthorized
+            | StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized)
             | StoreError::WrongOwner
             | StoreError::RunNotFound
             | StoreError::InvalidTransition,

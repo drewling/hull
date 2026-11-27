@@ -245,10 +245,8 @@ pub enum StoreError {
     RoutineNotFound,
     #[error("away interval does not exist")]
     AwayIntervalNotFound,
-    #[error("todo plan is invalid")]
-    InvalidTodoPlan,
-    #[error("todo plan access is not authorized for this actor")]
-    TodoNotAuthorized,
+    #[error("{}", .0.message())]
+    Todo(TodoErrorKind),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -304,6 +302,21 @@ impl WorkParentKind {
         match self {
             Self::Mission => "mission does not belong to the requested project",
             Self::Slice => "slice does not belong to the requested mission and project",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TodoErrorKind {
+    InvalidPlan,
+    NotAuthorized,
+}
+
+impl TodoErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidPlan => "todo plan is invalid",
+            Self::NotAuthorized => "todo plan access is not authorized for this actor",
         }
     }
 }
@@ -373,6 +386,7 @@ impl StoreError {
             (Self::WorkParentNotFound(actual), Self::WorkParentNotFound(expected)) => {
                 actual == expected
             }
+            (Self::Todo(actual), Self::Todo(expected)) => actual == expected,
             (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
                 actual == expected
             }
