@@ -928,7 +928,7 @@ impl SeatView {
         if failed_check.is_none() && (!restore_focus || self.provider_recovery.is_none()) {
             self.provider_recovery = Some(provider_recovery::Feedback {
                 message: "Refreshing provider settings…".to_owned(),
-                action_label: String::new(),
+                action_label: "Working…".to_owned(),
                 actions: Vec::new(),
                 blocks_send: true,
             });
