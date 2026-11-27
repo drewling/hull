@@ -21,9 +21,11 @@ use super::{AddDialogDisplay, RouteManagement};
 
 pub(super) fn render_add_dialog(
     route_management: &RouteManagement,
+    _glass: bool,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let enabled = route_management.can_add_route();
+    let radius = crate::theme::CONTROL_HEIGHT / 2.;
     let display = route_management.dialog_display();
     let weak_content = cx.weak_entity();
     let weak_close = weak_content.clone();
@@ -44,6 +46,7 @@ pub(super) fn render_add_dialog(
         })
         .w(px(crate::theme::PROVIDER_ADD_WIDTH))
         .h(px(crate::theme::CONTROL_HEIGHT))
+        .rounded(px(radius))
         .disabled(!enabled)
         .on_click(move |event, window, app| {
             if !matches!(event, gpui::ClickEvent::Keyboard(_))
@@ -59,6 +62,23 @@ pub(super) fn render_add_dialog(
                 keyboard_close.clone(),
             );
         });
+    #[cfg(target_os = "macos")]
+    let trigger = if enabled && _glass {
+        div()
+            .relative()
+            .child(
+                trigger
+                    .bg(gpui::transparent_black())
+                    .text_color(cx.hull_theme().text),
+            )
+            .child(crate::composer_pill::control_glass::backplate(
+                "settings-provider-add-glass".to_owned(),
+                radius,
+            ))
+            .into_any_element()
+    } else {
+        trigger.into_any_element()
+    };
     // The component trigger omits title/footer on pointer open. Use the full builder
     // for both activation paths.
     gpui_kit::base::DialogTrigger::new(trigger)
