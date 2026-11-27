@@ -37,6 +37,7 @@ impl RoutinesView {
                     .tab_stop(false)
                     .w_full()
                     .max_w(px(ROUTINES_EDITOR_MAX_WIDTH))
+                    .max_h_full()
                     .mx(px(spacing::LG))
                     .p(px(spacing::LG))
                     .flex()
@@ -58,7 +59,13 @@ impl RoutinesView {
                                 "New routine"
                             }),
                     )
-                    .child(self.render_editor_fields(target_name, cx))
+                    .child(
+                        div()
+                            .id("routine-editor-fields")
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(self.render_editor_fields(target_name, cx)),
+                    )
                     .when_some(self.editor_error, |panel, error| {
                         panel.child(
                             div()
@@ -257,14 +264,29 @@ impl RoutinesView {
     ) -> gpui::Div {
         let theme = cx.hull_theme();
         let recurrence = self.editing.as_ref().map(|item| &item.recurrence);
-        let frequency_changed = self.frequency_change == super::FrequencyChange::UserSelected;
-        let frequency_label = editor_frequency_label(self.weekly, frequency_changed, recurrence);
-        let zone_name = recurrence.and_then(recurrence_zone_name);
-        let one_off = matches!(recurrence, Some(Recurrence::OneOff { .. }));
-        let show_custom_days_note = !frequency_changed
-            && matches!(recurrence, Some(Recurrence::Weekly { .. }))
-            && frequency_label != "Weekdays"
-            && frequency_label != "Daily";
+        let zone_name = (self.frequency != Frequency::Once)
+            .then(|| recurrence.and_then(recurrence_zone_name))
+            .flatten();
+        let today = jiff::Zoned::now().date();
+        let weekday = today.weekday();
+        let day = today.day().cast_unsigned();
+        let weekly = match self.frequency {
+            Frequency::Weekly(day) => day,
+            _ => weekday,
+        };
+        let monthly = match self.frequency {
+            Frequency::Monthly(day) => day,
+            _ => day,
+        };
+        let choices = [
+            Frequency::Once,
+            Frequency::Daily,
+            Frequency::Weekdays,
+            Frequency::Weekly(weekly),
+            Frequency::Monthly(monthly),
+        ];
+        let weak = cx.weak_entity();
+        let selected = self.frequency;
 
         div()
             .flex()
@@ -285,10 +307,32 @@ impl RoutinesView {
                     )
                     .child(
                         Button::new("routine-frequency")
-                            .label(frequency_label)
+                            .label(self.frequency.label())
+                            .dropdown_caret(true)
                             .small()
                             .outline()
-                            .on_click(cx.listener(|this, _, window, cx| this.toggle_weekly(window, cx))),
+                            .dropdown_menu(move |menu, _, _| {
+                                choices.into_iter().fold(menu, |menu, frequency| {
+                                    let weak = weak.clone();
+                                    menu.item(
+                                        PopupMenuItem::new(frequency.label())
+                                            .checked(frequency == selected)
+                                            .on_click(move |_, window, cx| {
+                                                weak.update(cx, |view, cx| {
+                                                    view.select_frequency(frequency, window, cx)
+                                                })
+                                                .ok();
+                                            }),
+                                    )
+                                })
+                            }),
+                    )
+                    .when(self.frequency == Frequency::Once, |row| {
+                        row.child(DatePicker::new(&self.date_picker).placeholder("Choose date"))
+                    })
+                    .when(
+                        matches!(self.frequency, Frequency::Weekly(_) | Frequency::Monthly(_)),
+                        |row| row.child(self.render_recurrence_day(cx)),
                     )
                     .child(
                         div()
@@ -316,23 +360,57 @@ impl RoutinesView {
                         .child(format!("Time zone: {zone}")),
                 )
             })
-            .when(show_custom_days_note, |panel| {
-                panel.child(
-                    div()
-                        .w_full()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("Custom days. Choose Daily or Weekdays to replace them."),
+    }
+
+    fn render_recurrence_day(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (label, field, choices) = match self.frequency {
+            Frequency::Weekly(day) => {
+                let days = (1..=7)
+                    .filter_map(|offset| jiff::civil::Weekday::from_monday_one_offset(offset).ok())
+                    .map(|day| {
+                        (
+                            weekday_label(day.to_monday_one_offset()).to_owned(),
+                            Frequency::Weekly(day),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                (
+                    weekday_label(day.to_monday_one_offset()).to_owned(),
+                    "Day of week",
+                    days,
                 )
-            })
-            .when(self.weekly.is_none() && one_off, |panel| {
-                panel.child(
-                    div()
-                        .w_full()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child("This one-off keeps its scheduled time. Choose Daily or Weekdays to change it."),
-                )
+            }
+            Frequency::Monthly(day) => (
+                day.to_string(),
+                "Day of month",
+                (1..=31)
+                    .map(|day| (day.to_string(), Frequency::Monthly(day)))
+                    .collect(),
+            ),
+            _ => (String::new(), "Day", Vec::new()),
+        };
+        let weak = cx.weak_entity();
+        Button::new("routine-recurrence-day")
+            .label(label)
+            .accessibility_label(field)
+            .dropdown_caret(true)
+            .small()
+            .outline()
+            .dropdown_menu(move |menu, _, _| {
+                choices
+                    .iter()
+                    .fold(menu.scrollable(true), |menu, (label, frequency)| {
+                        let weak = weak.clone();
+                        let frequency = *frequency;
+                        menu.item(PopupMenuItem::new(label.clone()).on_click(
+                            move |_, window, cx| {
+                                weak.update(cx, |view, cx| {
+                                    view.select_frequency(frequency, window, cx)
+                                })
+                                .ok();
+                            },
+                        ))
+                    })
             })
     }
 
@@ -380,26 +458,6 @@ pub(in crate::routines_view) fn parse_clock(value: &str) -> Option<(i8, i8)> {
     Some((hour, minute))
 }
 
-pub(in crate::routines_view) fn editor_frequency_label(
-    weekly: Option<bool>,
-    frequency_touched: bool,
-    recurrence: Option<&Recurrence>,
-) -> String {
-    if !frequency_touched && let Some(recurrence) = recurrence {
-        return match recurrence {
-            Recurrence::OneOff { .. } => "One-time".to_owned(),
-            Recurrence::Daily { .. } => "Daily".to_owned(),
-            Recurrence::Monthly { .. } => "Monthly".to_owned(),
-            Recurrence::Weekly { weekdays, .. } => weekly_pattern_label(weekdays),
-        };
-    }
-    match weekly {
-        Some(true) => "Weekdays".to_owned(),
-        Some(false) => "Daily".to_owned(),
-        None => "Choose frequency".to_owned(),
-    }
-}
-
 pub(in crate::routines_view) fn weekly_pattern_label(weekdays: &[jiff::civil::Weekday]) -> String {
     let days = weekdays
         .iter()
@@ -423,93 +481,77 @@ pub(in crate::routines_view) fn recurrence_zone_name(recurrence: &Recurrence) ->
     }
 }
 
-pub(in crate::routines_view) fn edited_recurring_recurrence(
-    original: &Recurrence,
-    weekly: bool,
-    frequency_touched: bool,
+pub(in crate::routines_view) fn recurring_schedule(
+    original: Option<&Recurrence>,
+    frequency: Frequency,
+    changed: FrequencyChange,
     hour: i8,
     minute: i8,
-) -> Option<Recurrence> {
+) -> Result<Recurrence, &'static str> {
+    let system_zone = jiff::tz::TimeZone::system();
+    let name = original
+        .and_then(recurrence_zone_name)
+        .unwrap_or_else(|| system_zone.iana_name().unwrap_or("Etc/UTC"));
+    let zone = ValidatedZone::parse(name).map_err(|_| "The schedule time zone is unavailable.")?;
     let at_local = match original {
-        Recurrence::Daily { at_local, .. }
-        | Recurrence::Weekly { at_local, .. }
-        | Recurrence::Monthly { at_local, .. }
-            if at_local.hour() == hour && at_local.minute() == minute =>
-        {
-            *at_local
-        }
+        Some(
+            Recurrence::Daily { at_local, .. }
+            | Recurrence::Weekly { at_local, .. }
+            | Recurrence::Monthly { at_local, .. },
+        ) if at_local.hour() == hour && at_local.minute() == minute => *at_local,
         _ => jiff::civil::time(hour, minute, 0, 0),
     };
-    match (original, weekly, frequency_touched) {
-        (
-            Recurrence::Monthly {
-                day_of_month, zone, ..
-            },
-            _,
-            false,
-        ) => Some(Recurrence::Monthly {
-            day_of_month: *day_of_month,
-            at_local,
-            zone: zone.clone(),
-        }),
-        (
-            Recurrence::Daily { zone, .. }
-            | Recurrence::Weekly { zone, .. }
-            | Recurrence::Monthly { zone, .. },
-            false,
-            _,
-        ) => Some(Recurrence::Daily {
-            at_local,
-            zone: zone.clone(),
-        }),
-        (
-            Recurrence::Daily { zone, .. }
-            | Recurrence::Weekly { zone, .. }
-            | Recurrence::Monthly { zone, .. },
-            true,
-            true,
-        ) => Some(Recurrence::Weekly {
-            weekdays: standard_weekdays(),
-            at_local,
-            zone: zone.clone(),
-        }),
-        (Recurrence::Weekly { weekdays, zone, .. }, true, false) => Some(Recurrence::Weekly {
-            weekdays: weekdays.clone(),
-            at_local,
-            zone: zone.clone(),
-        }),
-        _ => None,
-    }
-}
-
-pub(in crate::routines_view) fn standard_weekdays() -> Vec<jiff::civil::Weekday> {
-    vec![
-        jiff::civil::Weekday::Monday,
-        jiff::civil::Weekday::Tuesday,
-        jiff::civil::Weekday::Wednesday,
-        jiff::civil::Weekday::Thursday,
-        jiff::civil::Weekday::Friday,
-    ]
-}
-
-pub(in crate::routines_view) fn make_recurrence(
-    weekly: bool,
-    hour: i8,
-    minute: i8,
-) -> Result<Recurrence, ()> {
-    let system_zone = jiff::tz::TimeZone::system();
-    let zone_name = system_zone.iana_name().unwrap_or("Etc/UTC");
-    let zone = ValidatedZone::parse(zone_name).map_err(|_| ())?;
-    let at_local = jiff::civil::time(hour, minute, 0, 0);
-    if weekly {
-        Ok(Recurrence::Weekly {
-            weekdays: standard_weekdays(),
+    Ok(match frequency {
+        Frequency::Daily => Recurrence::Daily { at_local, zone },
+        Frequency::Weekdays => Recurrence::Weekly {
+            weekdays: (1..=5)
+                .filter_map(|day| jiff::civil::Weekday::from_monday_one_offset(day).ok())
+                .collect(),
             at_local,
             zone,
-        })
-    } else {
-        Ok(Recurrence::Daily { at_local, zone })
+        },
+        Frequency::Weekly(day) => Recurrence::Weekly {
+            weekdays: match original {
+                Some(Recurrence::Weekly { weekdays, .. })
+                    if changed == FrequencyChange::Unchanged =>
+                {
+                    weekdays.clone()
+                }
+                _ => vec![day],
+            },
+            at_local,
+            zone,
+        },
+        Frequency::Monthly(day_of_month) => Recurrence::Monthly {
+            day_of_month,
+            at_local,
+            zone,
+        },
+        Frequency::Once => return Err("Choose a date for this one-off routine."),
+    })
+}
+
+pub(in crate::routines_view) fn one_off_schedule(
+    original: Option<&Recurrence>,
+    date: jiff::civil::Date,
+    time: jiff::civil::Time,
+    zone: &jiff::tz::TimeZone,
+) -> Result<Recurrence, &'static str> {
+    if let Some(Recurrence::OneOff { at }) = original {
+        let local = at.as_utc().to_zoned(zone.clone());
+        if local.date() == date && local.hour() == time.hour() && local.minute() == time.minute() {
+            return Ok(Recurrence::OneOff { at: *at });
+        }
     }
+    let time = zone.to_ambiguous_timestamp(date.to_datetime(time));
+    if matches!(time.offset(), jiff::tz::AmbiguousOffset::Gap { .. }) {
+        return Err("That time does not exist on the selected date.");
+    }
+    time.earlier()
+        .ok()
+        .and_then(Timestamp::from_utc)
+        .map(|at| Recurrence::OneOff { at })
+        .ok_or("Choose a valid date and time.")
 }
 
 pub(in crate::routines_view) fn recurrence_time(recurrence: &Recurrence) -> String {
@@ -523,16 +565,6 @@ pub(in crate::routines_view) fn recurrence_time(recurrence: &Recurrence) -> Stri
         | Recurrence::Monthly { at_local, .. } => at_local,
     };
     format!("{:02}:{:02}", time.hour(), time.minute())
-}
-
-pub(in crate::routines_view) fn unchanged_one_off(
-    recurrence: &Recurrence,
-    hour: i8,
-    minute: i8,
-) -> Option<Recurrence> {
-    (matches!(recurrence, Recurrence::OneOff { .. })
-        && recurrence_time(recurrence) == format!("{hour:02}:{minute:02}"))
-    .then(|| recurrence.clone())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -6,8 +6,8 @@ mod loading;
 mod presentation;
 
 use presentation::{
-    EditorKeyAction, edited_recurring_recurrence, editor_key_action, make_recurrence, parse_clock,
-    recurrence_time, unchanged_one_off,
+    EditorKeyAction, editor_key_action, one_off_schedule, parse_clock, recurrence_time,
+    recurring_schedule,
 };
 use std::{collections::HashMap, rc::Rc};
 
@@ -18,6 +18,8 @@ use gpui::{
 use gpui_component::{
     Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
+    calendar::Date,
+    date_picker::{DatePicker, DatePickerState},
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
@@ -84,11 +86,13 @@ pub(crate) struct RoutinesView {
     outcome_input: Entity<InputState>,
     instruction_input: Entity<TextareaState>,
     time_input: Entity<InputState>,
+    date_picker: Entity<DatePickerState>,
+    _date_subscription: Subscription,
     _outcome_subscription: Subscription,
     _instruction_subscription: Subscription,
     _time_subscription: Subscription,
     selected_target: Option<SeatId>,
-    weekly: Option<bool>,
+    frequency: Frequency,
     frequency_change: FrequencyChange,
     #[cfg(test)]
     routine_load_gate: Option<std::sync::Arc<(tokio::sync::Notify, tokio::sync::Notify)>>,
@@ -214,21 +218,79 @@ fn declared_result_value(
     DeclaredResultValue::Text(page.text.clone())
 }
 
-fn frequency_for_recurrence(recurrence: &Recurrence) -> Option<bool> {
-    match recurrence {
-        Recurrence::Weekly { .. } => Some(true),
-        Recurrence::Daily { .. } | Recurrence::Monthly { .. } => Some(false),
-        Recurrence::OneOff { .. } => None,
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Frequency {
+    #[default]
+    Once,
+    Daily,
+    Weekdays,
+    Weekly(jiff::civil::Weekday),
+    Monthly(u8),
+}
+
+impl Frequency {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Once => "Once",
+            Self::Daily => "Daily",
+            Self::Weekdays => "Weekdays",
+            Self::Weekly(_) => "Weekly",
+            Self::Monthly(_) => "Monthly",
+        }
     }
 }
 
-fn reconcile_unmodified_frequency(
-    frequency_change: FrequencyChange,
-    weekly: &mut Option<bool>,
-    recurrence: &Recurrence,
-) {
-    if frequency_change == FrequencyChange::Unchanged {
-        *weekly = frequency_for_recurrence(recurrence);
+fn frequency_for_recurrence(recurrence: &Recurrence) -> Frequency {
+    match recurrence {
+        Recurrence::Weekly { weekdays, .. }
+            if weekdays
+                == &[
+                    jiff::civil::Weekday::Monday,
+                    jiff::civil::Weekday::Tuesday,
+                    jiff::civil::Weekday::Wednesday,
+                    jiff::civil::Weekday::Thursday,
+                    jiff::civil::Weekday::Friday,
+                ] =>
+        {
+            Frequency::Weekdays
+        }
+        Recurrence::Weekly { weekdays, .. } => Frequency::Weekly(
+            weekdays
+                .first()
+                .copied()
+                .unwrap_or(jiff::civil::Weekday::Monday),
+        ),
+        Recurrence::Daily { .. } => Frequency::Daily,
+        Recurrence::Monthly { day_of_month, .. } => Frequency::Monthly(*day_of_month),
+        Recurrence::OneOff { .. } => Frequency::Once,
+    }
+}
+
+fn recurrence_date(recurrence: &Recurrence) -> Date {
+    let Recurrence::OneOff { at } = recurrence else {
+        return Date::Single(None);
+    };
+    Date::Single(
+        at.as_utc()
+            .to_zoned(jiff::tz::TimeZone::system())
+            .date()
+            .to_string()
+            .parse()
+            .ok(),
+    )
+}
+
+fn reconcile_unmodified_schedule(draft: &mut ConflictDraft, recurrence: &Recurrence) {
+    let date_changed = draft.frequency == Frequency::Once
+        && draft.date != recurrence_date(&draft.editing.recurrence);
+    if date_changed {
+        draft.frequency_change = FrequencyChange::UserSelected;
+    } else if draft.frequency_change == FrequencyChange::Unchanged {
+        draft.frequency = frequency_for_recurrence(recurrence);
+        draft.date = recurrence_date(recurrence);
+    }
+    if draft.time == recurrence_time(&draft.editing.recurrence) {
+        draft.time = recurrence_time(recurrence);
     }
 }
 
@@ -236,10 +298,11 @@ fn reconcile_unmodified_frequency(
 struct ConflictDraft {
     editing: RoutineDefinition,
     selected_target: Option<SeatId>,
-    weekly: Option<bool>,
+    frequency: Frequency,
     frequency_change: FrequencyChange,
     title: String,
     time: String,
+    date: Date,
     instruction: String,
     instruction_editable: bool,
 }
@@ -298,6 +361,11 @@ impl RoutinesView {
         let instruction_input =
             cx.new(|cx| TextareaState::new(window, cx).placeholder("Describe the work to run"));
         let time_input = cx.new(|cx| InputState::new(window, cx).placeholder("09:00"));
+        let date_picker = cx.new(|cx| DatePickerState::new(window, cx));
+        let date_subscription = cx.subscribe_in(&date_picker, window, |view, _, _, window, cx| {
+            view.discard_failed_save(window, cx);
+            cx.notify();
+        });
         let outcome_subscription =
             cx.subscribe_in(&outcome_input, window, |view, _, event, window, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -350,11 +418,13 @@ impl RoutinesView {
             outcome_input,
             instruction_input,
             time_input,
+            date_picker,
+            _date_subscription: date_subscription,
             _outcome_subscription: outcome_subscription,
             _instruction_subscription: instruction_subscription,
             _time_subscription: time_subscription,
             selected_target: None,
-            weekly: None,
+            frequency: Frequency::Once,
             frequency_change: FrequencyChange::Unchanged,
             #[cfg(test)]
             routine_load_gate: None,

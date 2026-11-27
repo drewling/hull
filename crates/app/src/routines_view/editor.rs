@@ -13,9 +13,9 @@ impl RoutinesView {
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
-        self.weekly = routine
-            .as_ref()
-            .and_then(|item| frequency_for_recurrence(&item.recurrence));
+        self.frequency = routine
+            .map(|item| frequency_for_recurrence(&item.recurrence))
+            .unwrap_or_default();
         self.frequency_change = FrequencyChange::Unchanged;
         let target = routine
             .as_ref()
@@ -32,6 +32,10 @@ impl RoutinesView {
             .update(cx, |input, cx| input.set_value(title, window, cx));
         self.time_input
             .update(cx, |input, cx| input.set_value(time, window, cx));
+        let date = routine.map_or(Date::Single(None), |item| recurrence_date(&item.recurrence));
+        self.date_picker.update(cx, |picker, cx| {
+            picker.set_date(date, window, cx);
+        });
         self.instruction_input
             .update(cx, |input, cx| input.set_value(String::new(), window, cx));
         self.editor_open = true;
@@ -124,10 +128,11 @@ impl RoutinesView {
                 .clone()
                 .unwrap_or_else(|| draft.editing.clone());
             draft.selected_target = self.selected_target;
-            draft.weekly = self.weekly;
+            draft.frequency = self.frequency;
             draft.frequency_change = self.frequency_change;
             draft.title = self.outcome_input.read(cx).value().to_string();
             draft.time = self.time_input.read(cx).value().to_string();
+            draft.date = self.date_picker.read(cx).date();
             draft.instruction = self.instruction_input.read(cx).value().to_string();
             draft.instruction_editable = self.instruction_editable;
         }
@@ -200,9 +205,17 @@ impl RoutinesView {
         cx.notify();
     }
 
-    pub(super) fn toggle_weekly(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn select_frequency(
+        &mut self,
+        frequency: Frequency,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.frequency == frequency {
+            return;
+        }
         self.discard_failed_save(window, cx);
-        self.weekly = Some(!self.weekly.unwrap_or(true));
+        self.frequency = frequency;
         self.frequency_change = FrequencyChange::UserSelected;
         cx.notify();
     }
@@ -211,26 +224,31 @@ impl RoutinesView {
         &self,
         hour: i8,
         minute: i8,
+        cx: &Context<Self>,
     ) -> Result<Recurrence, &'static str> {
-        match (self.weekly, self.editing.as_ref()) {
-            (Some(weekly), Some(original)) => match &original.recurrence {
-                Recurrence::OneOff { .. } => make_recurrence(weekly, hour, minute)
-                    .map_err(|()| "The local time zone is unavailable. Try again later."),
-                recurrence => edited_recurring_recurrence(
-                    recurrence,
-                    weekly,
-                    self.frequency_change == FrequencyChange::UserSelected,
-                    hour,
-                    minute,
-                )
-                .ok_or("Choose Daily or Weekdays to change this routine's schedule."),
-            },
-            (Some(weekly), None) => make_recurrence(weekly, hour, minute)
-                .map_err(|()| "The local time zone is unavailable. Try again later."),
-            (None, Some(original)) => unchanged_one_off(&original.recurrence, hour, minute)
-                .ok_or("Choose Daily or Weekdays to change this one-off time."),
-            (None, None) => Err("Choose a recurrence before saving this routine."),
+        let original = self.editing.as_ref().map(|item| &item.recurrence);
+        if self.frequency != Frequency::Once {
+            return recurring_schedule(
+                original,
+                self.frequency,
+                self.frequency_change,
+                hour,
+                minute,
+            );
         }
+        let date = self
+            .date_picker
+            .read(cx)
+            .date()
+            .start()
+            .and_then(|date| date.to_string().parse::<jiff::civil::Date>().ok())
+            .ok_or("Choose a date for this one-off routine.")?;
+        one_off_schedule(
+            original,
+            date,
+            jiff::civil::time(hour, minute, 0, 0),
+            &jiff::tz::TimeZone::system(),
+        )
     }
 
     pub(super) fn editor_recurrence(
@@ -239,7 +257,7 @@ impl RoutinesView {
         minute: i8,
         cx: &mut Context<Self>,
     ) -> Option<Recurrence> {
-        self.build_editor_recurrence(hour, minute)
+        self.build_editor_recurrence(hour, minute, cx)
             .map_err(|message| {
                 self.editor_error = Some(message);
                 cx.notify();
