@@ -1339,8 +1339,8 @@ struct OversizedOnlyTranscriptFixture {
 }
 
 fn oversized_only_transcript_fixture() -> OversizedOnlyTranscriptFixture {
-    let (root, store, _runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     let message = oversized_mixed_message();
     store
@@ -1358,6 +1358,8 @@ fn oversized_only_transcript_fixture() -> OversizedOnlyTranscriptFixture {
     store
         .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
+    drop(store);
+    let (executor, data) = open_fragmented_history_project(root.path());
     OversizedOnlyTranscriptFixture {
         _root: root,
         _executor: executor,
@@ -1378,8 +1380,8 @@ struct OversizedTranscriptFixture {
 }
 
 fn oversized_transcript_fixture() -> OversizedTranscriptFixture {
-    let (root, store, _runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     let large = oversized_mixed_message();
     assert!(serde_json::to_vec(&large).unwrap().len() > 1_048_576);
@@ -1418,6 +1420,8 @@ fn oversized_transcript_fixture() -> OversizedTranscriptFixture {
     store
         .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
+    drop(store);
+    let (executor, data) = open_fragmented_history_project(root.path());
     OversizedTranscriptFixture {
         root,
         _executor: executor,
@@ -1427,6 +1431,24 @@ fn oversized_transcript_fixture() -> OversizedTranscriptFixture {
         before: before.id(),
         after: after.id(),
     }
+}
+
+fn open_fragmented_history_project(
+    root: &std::path::Path,
+) -> (tokio::runtime::Runtime, RuntimeProjectData) {
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let project = ProjectId::new();
+    let runtime = executor.block_on(async {
+        let runtime = Runtime::open_local(root).await.unwrap();
+        runtime
+            .create_project(project, "Test project".into(), root.to_path_buf())
+            .await
+            .unwrap();
+        runtime
+    });
+    let data =
+        RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test project");
+    (executor, data)
 }
 
 fn oversized_mixed_message() -> Message {
