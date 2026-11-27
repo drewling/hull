@@ -10,7 +10,6 @@ async fn send_message_reports_failure_without_resending() {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     let context = crate::ToolExecutionContext {
-        host_mcp_tool: None,
         runtime: runtime.clone(),
         run: hull_core::RunContext {
             run: RunId::new(),
