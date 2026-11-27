@@ -4,7 +4,6 @@ use hull_core::{
     ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, Scope, SeatId, TaskId,
     TodoItem, TodoItemId, TodoStatus, ToolCall, ToolOutcome, ToolSchema,
 };
-use hull_runtime::Store;
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
 use hull_runtime::{
     ConfiguredRouteSummary, HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
@@ -559,15 +558,20 @@ fn app_runtime_host_records_prompt_hook_veto_without_dispatching_provider_reques
     )
     .unwrap();
     let project = ProjectId::new();
-    let store = Store::open(data_dir.join("hull.sqlite")).unwrap();
-    store
-        .create_project(
-            project,
-            "App hook proof",
-            &fs::canonicalize(&project_root).unwrap(),
-        )
-        .unwrap();
-    drop(store);
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    executor.block_on(async {
+        let runtime = Runtime::open_local(&data_dir).await.unwrap();
+        runtime
+            .create_project(
+                project,
+                "App hook proof".into(),
+                fs::canonicalize(&project_root).unwrap(),
+            )
+            .await
+            .unwrap();
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
+    drop(executor);
     fs::write(data_dir.join("project-id"), project.as_uuid().to_string()).unwrap();
 
     let control_listener = listener.try_clone().unwrap();
