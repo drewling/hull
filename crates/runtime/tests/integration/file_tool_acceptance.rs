@@ -672,8 +672,13 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
         FILE_CONTENT,
     );
-    let transcript = acceptance
-        .store_observer
+    acceptance
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
+    let transcript = Store::open(acceptance.root.path().join("hull.sqlite"))
+        .unwrap()
         .transcripts_for_run(acceptance.run)
         .unwrap();
     assert!(transcript.iter().any(
@@ -693,22 +698,16 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
     let FileAcceptance {
         root,
         project_root,
-        store_path,
-        artifacts,
         project,
         runtime,
-        store_observer,
         provider,
         route_id,
         ..
     } = acceptance;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    drop(store_observer);
     let provider_id = ProviderId::from("qa-scripted-provider");
-    let reopened = Runtime::new_with_tools(
-        Store::open(&store_path).unwrap(),
-        artifacts,
+    let reopened = Runtime::open_with_tools(
+        root.path(),
         vec![file_route(&route_id, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -721,6 +720,7 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         )],
         None,
     )
+    .await
     .unwrap();
     assert_eq!(provider.request_count(), 2);
     assert_eq!(
@@ -862,11 +862,8 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
 struct FileAcceptance {
     root: tempfile::TempDir,
     project_root: std::path::PathBuf,
-    store_path: std::path::PathBuf,
-    artifacts: std::path::PathBuf,
     project: ProjectId,
     runtime: Runtime,
-    store_observer: Store,
     provider: Arc<ScriptedProvider>,
     task: TaskId,
     owner: SeatId,
@@ -880,17 +877,12 @@ async fn setup_file_acceptance() -> FileAcceptance {
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let project = ProjectId::new();
-    let store_path = root.path().join("store.sqlite");
-    let store = Store::open(&store_path).unwrap();
-    let store_observer = store.clone();
     let provider = file_tool_provider();
     let route_id = RouteId::from("qa-file-route");
     let provider_id = ProviderId::from("qa-scripted-provider");
     let route = file_route(&route_id, &provider_id);
-    let artifacts = root.path().join("artifacts");
-    let runtime = Runtime::new_with_tools(
-        store.clone(),
-        &artifacts,
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -903,6 +895,7 @@ async fn setup_file_acceptance() -> FileAcceptance {
         )],
         None,
     )
+    .await
     .unwrap();
 
     let owner = SeatId::new();
@@ -911,11 +904,8 @@ async fn setup_file_acceptance() -> FileAcceptance {
     FileAcceptance {
         root,
         project_root,
-        store_path,
-        artifacts,
         project,
         runtime,
-        store_observer,
         provider,
         task,
         owner,
