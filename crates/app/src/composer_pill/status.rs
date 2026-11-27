@@ -392,10 +392,6 @@ impl Composer {
                     .when(notice.inline && !self.status.show_open_folder, |button| {
                         button.h(px(crate::theme::CONTROL_HEIGHT)).py_0()
                     })
-                    .when(notice.provider_recheck, |button| {
-                        let height = crate::theme::CONTROL_HEIGHT_SM;
-                        button.h(px(height)).py_0().rounded(px(height / 2.))
-                    })
                     .into_any_element(),
             )
         } else if let Some(focus) = focus {
@@ -487,11 +483,6 @@ impl Composer {
             return None;
         }
         let action = self.recovery_action(&notice, cx);
-        let (leading_action, trailing_action) = if notice.provider_recheck {
-            (None, action)
-        } else {
-            (action, None)
-        };
         let id_prefix = self.config.id_prefix;
         Some(
             div()
@@ -501,10 +492,7 @@ impl Composer {
                 .gap(px(spacing::SM))
                 .text_size(px(META_SIZE))
                 .text_color(theme.text_muted)
-                .when(notice.provider_recheck, |notice| {
-                    notice.flex_col().items_start().gap(px(spacing::XS))
-                })
-                .children(leading_action)
+                .children(action)
                 .child(
                     div()
                         .min_w_0()
@@ -514,15 +502,10 @@ impl Composer {
                         .id(format!("{id_prefix}.recovery-status"))
                         .role(gpui::Role::Status)
                         .aria_label(notice.message.clone())
-                        .text_color(if notice.provider_recheck {
-                            theme.text_muted
-                        } else {
-                            theme.status_waiting
-                        })
+                        .text_color(theme.status_waiting)
                         .child(notice.message)
                         .test_support(),
                 )
-                .children(trailing_action)
                 .into_any_element(),
         )
     }
