@@ -1,7 +1,7 @@
 use super::*;
 use gpui::Focusable as _;
 use hull_core::{Actor, DecisionScope};
-use hull_runtime::{CreateDecisionInput, Runtime, Store};
+use hull_runtime::{Runtime, testing::seed_inbox_questions};
 
 fn answer_host_question(
     window: &mut gpui::VisualTestContext,
@@ -58,8 +58,7 @@ async fn host_seat_held_question_allows_manual_answer_but_not_retry(
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let hull = store.hull_seat_id();
+    let hull = hull_core::SeatId::HULL_LEAD;
     let (mut snapshot, _) = crate::decisions::test_support::fixture();
     snapshot.request.scope = DecisionScope::Host;
     snapshot.request.origin.requester = hull;
@@ -69,14 +68,7 @@ async fn host_seat_held_question_allows_manual_answer_but_not_retry(
             hull_core::DecisionValue::Text("A manual host answer".into()),
         ])];
     let decision = snapshot.request.id;
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(hull),
-            owner: hull,
-            request: snapshot.request,
-        })
-        .unwrap();
-    drop(store);
+    seed_inbox_questions(&root, &[], &[], [snapshot.request], false).unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let data = crate::runtime_data::test_support::host_without_projects(
