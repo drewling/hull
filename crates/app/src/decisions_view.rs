@@ -111,7 +111,7 @@ fn retry_toast(
     use crate::toast_stack::ToastWindowExt as _;
     let retry = Rc::new(retry);
     window.push_toast(
-        crate::toast_stack::Notice::default()
+        crate::toast_stack::Notice::error()
             .id1::<DecisionsView>(message)
             .content(move || {
                 div()

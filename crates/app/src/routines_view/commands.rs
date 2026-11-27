@@ -8,7 +8,7 @@ fn show_save_error(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    let notification = crate::toast_stack::Notice::default()
+    let notification = crate::toast_stack::Notice::error()
         .id::<RoutinesView>()
         .message("Couldn’t save routine.");
     let notification = if retry {
