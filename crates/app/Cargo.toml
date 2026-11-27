@@ -43,7 +43,11 @@ voice = ["dep:hull-voice", "gpui-component/speech"]
 # the renderer. Used by scripts/ui-capture/dev.sh; never shipped.
 offscreen-capture = ["gpui/test-support", "gpui-component/test-support", "dep:gpui-platform", "gpui-platform/test-support"]
 
+[build-dependencies]
+cc = "=1.11.3"
+
 [target.'cfg(target_os = "macos")'.dependencies]
+raw-window-handle = "=0.6.2"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
 
 [lints]

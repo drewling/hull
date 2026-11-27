@@ -266,12 +266,25 @@ impl Composer {
         let theme = cx.hull_theme();
         let (config, status) = (&self.config, &self.status);
         let id = format!("{}.send", config.id_prefix);
+        #[cfg(target_os = "macos")]
+        let glass = self.status.glow == ComposerGlow::Hull
+            && !presentation.send_disabled
+            && !status.stop_active
+            && !status.sending
+            && super::send_glass::enabled(window);
+        #[cfg(not(target_os = "macos"))]
+        let glass = false;
         let (send_fill, send_text) = if presentation.send_disabled {
             (theme.disabled_surface, theme.disabled_text)
         } else if status.stop_active || status.sending {
             (theme.text, theme.on_accent)
         } else {
             (theme.send_fallback, theme.send_foreground)
+        };
+        let send_fill = if glass {
+            send_fill.opacity(0.)
+        } else {
+            send_fill
         };
         let tooltip = if status.stop_active {
             "Stop (Esc)".to_owned()
@@ -325,10 +338,18 @@ impl Composer {
             Self::focusable_control(ring, &handler).into_any_element()
         };
         let selector = format!("{}.send", config.id_prefix);
-        div()
+        let control = div()
+            .relative()
             .debug_selector(move || selector.clone())
-            .child(send_button)
-            .into_any_element()
+            .child(send_button);
+        #[cfg(target_os = "macos")]
+        let control = control.when(glass, |control| {
+            control.child(super::send_glass::backplate(format!(
+                "{}.send-glass",
+                config.id_prefix
+            )))
+        });
+        control.into_any_element()
     }
 
     fn voice_control_group(
