@@ -2,6 +2,7 @@
 //! Completion failures are not inferred here or replayed automatically.
 
 use gpui::{Context, Window};
+use gpui_component::Disableable as _;
 use hull_core::CommandId;
 use hull_runtime::{
     PROVIDER_CHECK_FAILED_MESSAGE, ProviderConnectionError, ProviderConnectionOption,
@@ -11,7 +12,7 @@ use hull_runtime::{
 use crate::runtime_data::RuntimeHostData;
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
-struct ProviderCheckToast;
+struct ProviderRecoveryToast;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {
@@ -21,67 +22,107 @@ pub(super) enum Action {
 }
 
 impl super::SeatView {
-    fn show_provider_check_toast(&self, cx: &Context<Self>) -> bool {
-        self.active
-            && !self.provider_recovery_busy
-            && self
-                .provider_recovery
-                .as_ref()
-                .is_some_and(|feedback| feedback.actions == [Action::Recheck])
-            && self.provider_recovery_blocks_send_now(cx)
+    pub(super) fn inline_provider_recovery(&self, feedback: &Feedback) -> bool {
+        matches!(
+            self.data.provider_recovery_status(),
+            ProviderRecoveryStatus::NoRoute
+        ) && feedback.actions == [Action::OpenProviders]
     }
 
-    pub(super) fn sync_provider_check_toast(&self, window: &Window, cx: &mut Context<Self>) {
-        let key = ("provider-check", cx.entity_id());
-        if self.show_provider_check_toast(cx) == window.has_toast1::<ProviderCheckToast>(key, cx) {
+    fn provider_toast_feedback(&self, cx: &Context<Self>) -> Option<(&Feedback, bool)> {
+        self.provider_recovery
+            .as_ref()
+            .filter(|feedback| {
+                self.active
+                    && !self.inline_provider_recovery(feedback)
+                    && (self.provider_recovery_busy || self.provider_feedback_visible(cx))
+            })
+            .map(|feedback| (feedback, self.provider_recovery_busy))
+    }
+
+    pub(super) fn sync_provider_recovery_toast(&self, window: &Window, cx: &mut Context<Self>) {
+        let current = self
+            .provider_toast
+            .as_ref()
+            .map(|(feedback, busy)| (feedback, *busy));
+        if self.provider_toast_feedback(cx) == current {
             return;
         }
-        cx.defer_in(window, move |view, window, cx| {
-            let visible = window.has_toast1::<ProviderCheckToast>(key, cx);
-            match (view.show_provider_check_toast(cx), visible) {
-                (false, true) => window.remove_toast1::<ProviderCheckToast>(key, cx),
-                (true, false) => {
-                    let weak = cx.weak_entity();
-                    window.push_toast(
-                        Notice::error()
-                            .id1::<ProviderCheckToast>(key)
-                            .top()
-                            .message("Couldn’t check providers.")
-                            .action(move |_, _| {
-                                let weak = weak.clone();
-                                crate::theme::toast_retry("retry-provider-check")
-                                    .label("Try again")
-                                    .on_click(move |_, window, cx| {
-                                        window.remove_toast1::<ProviderCheckToast>(key, cx);
-                                        // A retained toast can outlive its seat.
-                                        drop(weak.update(cx, |view, cx| {
-                                            if view.show_provider_check_toast(cx) {
-                                                view.run_provider_settings_refresh(true, cx);
-                                            }
-                                        }));
-                                    })
-                            }),
-                        cx,
-                    );
-                }
-                _ => {}
+        cx.defer_in(window, |view, window, cx| {
+            let next = view
+                .provider_toast_feedback(cx)
+                .map(|(feedback, busy)| (feedback.clone(), busy));
+            if view.provider_toast == next {
+                return;
             }
+            view.provider_toast = next.clone();
+            let key = ("provider-recovery", cx.entity_id());
+            let Some((feedback, busy)) = next else {
+                window.remove_toast1::<ProviderRecoveryToast>(key, cx);
+                return;
+            };
+            let mut notice = if feedback.blocks_send && !busy {
+                Notice::error()
+            } else {
+                Notice::default()
+            }
+            .id1::<ProviderRecoveryToast>(key)
+            .top()
+            .message(feedback.message.clone());
+            if busy || !feedback.actions.is_empty() {
+                let weak = cx.weak_entity();
+                let target = view.target;
+                notice = notice.action(move |_, _| {
+                    let button = crate::theme::toast_retry("provider-recovery-action");
+                    if busy {
+                        return button
+                            .label(if feedback.action_label.is_empty() {
+                                "Working…".to_owned()
+                            } else {
+                                feedback.action_label.clone()
+                            })
+                            .loading(true)
+                            .accessibility_label("Refreshing provider settings")
+                            .disabled(true);
+                    }
+                    let weak = weak.clone();
+                    let feedback = feedback.clone();
+                    button
+                        .label(feedback.action_label.clone())
+                        .on_click(move |_, window, cx| {
+                            // A retained toast can outlive the seat that created it.
+                            drop(weak.update(cx, |view, cx| {
+                                if view.target == target
+                                    && view.provider_toast_feedback(cx) == Some((&feedback, false))
+                                {
+                                    view.run_recovery_action(0, true, window, cx);
+                                }
+                            }));
+                        })
+                });
+            }
+            window.push_toast(notice, cx);
         });
     }
 
-    pub(super) fn dismiss_provider_check_toast(&self, cx: &mut Context<Self>) {
+    pub(super) fn dismiss_provider_recovery_toast(&mut self, cx: &mut Context<Self>) {
+        if self.provider_toast.take().is_none() {
+            return;
+        }
         let window = self.window_handle;
-        let key = ("provider-check", cx.entity_id());
+        let key = ("provider-recovery", cx.entity_id());
         cx.defer(move |cx| {
-            // The window may have closed before the seat was deactivated.
+            // The window may close before the seat is deactivated.
             drop(window.update(cx, |_, window, cx| {
-                window.remove_toast1::<ProviderCheckToast>(key, cx);
+                window.remove_toast1::<ProviderRecoveryToast>(key, cx);
             }));
         });
     }
+
     pub(super) fn run_recovery_action(
         &mut self,
         index: usize,
+        restore_focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -94,11 +135,10 @@ impl super::SeatView {
             return;
         };
         match action {
-            Action::OpenProviders => {
-                window.dispatch_action(Box::new(super::OpenProviderSettings), cx)
-            }
+            Action::OpenProviders => window.defer(cx, |window, cx| {
+                window.dispatch_action(Box::new(super::OpenProviderSettings), cx);
+            }),
             Action::Refresh | Action::Recheck => {
-                let restore_focus = self.composer.read(cx).recovery_action_focused(window);
                 self.run_provider_settings_refresh(restore_focus, cx);
             }
         }
