@@ -24,9 +24,8 @@ use super::{SeatView, file_resize::FileDivider};
 mod tests;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, FILE_VIEWER_HEADER_HEIGHT,
-    FILE_VIEWER_HEADER_ICON_GAP, FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_RETRY_GAP,
-    FILE_VIEWER_RETRY_WIDTH, FILE_VIEWER_STATUS_ICON_SIZE, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE,
-    spacing,
+    FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_RETRY_GAP, FILE_VIEWER_RETRY_WIDTH,
+    FILE_VIEWER_STATUS_ICON_SIZE, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing,
 };
 
 pub(super) enum FileContent {
@@ -198,7 +197,7 @@ impl SeatView {
                         div()
                             .size(px(CONTROL_HEIGHT))
                             .flex_shrink_0()
-                            .mr(px(FILE_VIEWER_HEADER_ICON_GAP - spacing::XS))
+                            .mr(px(spacing::COMPACT - spacing::XS))
                             .rounded(px(FILE_VIEWER_HEADER_ICON_RADIUS))
                             .bg(theme.bg)
                             .border_1()

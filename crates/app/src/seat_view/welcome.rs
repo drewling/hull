@@ -201,7 +201,7 @@ impl SeatView {
                     .w_full()
                     .flex()
                     .items_start()
-                    .gap(px(crate::theme::WELCOME_CARD_ICON_GAP))
+                    .gap(px(spacing::COMPACT))
                     .child(icon.flex_shrink_0())
                     .child(
                         div()
