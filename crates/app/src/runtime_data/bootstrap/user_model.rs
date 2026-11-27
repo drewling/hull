@@ -27,27 +27,22 @@ impl RuntimeHostData {
         project: Option<hull_core::ProjectId>,
         correction: hull_core::user_profile::UserCorrection,
     ) -> Result<hull_core::user_profile::UserCorrectionOutcome, ProfileChangeError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProfileChangeError::Closing)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = if project.is_none() {
-                    hull_runtime::DecisionReadContext::for_local_user_including_host(projects)
-                } else {
-                    hull_runtime::DecisionReadContext::for_local_user(projects)
-                        .map_err(ProfileChangeError::Runtime)?
-                };
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                let context =
+                    hull_runtime::DecisionReadContext::for_local_detail(projects, project)
+                        .map_err(ProfileChangeError::Runtime)?;
                 runtime
                     .record_user_correction(&context, project, correction)
                     .await
                     .map_err(ProfileChangeError::Runtime)
             })
             .await
-            .map_err(|_| ProfileChangeError::ExecutorStopped)?
+            .map_err(|error| match error {
+                hull_runtime::ReadExecutionError::Closed => ProfileChangeError::Closing,
+                _ => ProfileChangeError::ExecutorStopped,
+            })?
     }
 
     pub async fn load_user_profile(&self) -> Result<UserProfileSnapshot, ProjectLoadError> {

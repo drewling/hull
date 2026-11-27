@@ -192,6 +192,26 @@ impl ReadTracker {
         run_cancellable(executor, guard, future).await
     }
 
+    /// Runs tracked work without taking a foreground slot. Once admitted, it drains even if
+    /// the caller drops the result.
+    ///
+    /// # Errors
+    /// Returns Closed before spawning, or TaskFailed if the executor task fails.
+    pub async fn drain_operation<F>(
+        self: &Arc<Self>,
+        executor: &Handle,
+        future: F,
+    ) -> Result<F::Output, ReadExecutionError>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let guard = self.begin_operation().ok_or(ReadExecutionError::Closed)?;
+        spawn_tracked(executor, guard, future)
+            .await
+            .map_err(ReadExecutionError::TaskFailed)
+    }
+
     /// Tries a foreground slot without waiting. Once admitted, work drains even if its caller drops.
     ///
     /// # Errors

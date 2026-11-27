@@ -14,10 +14,8 @@ impl RuntimeHostData {
     ) -> Result<TodoPlanPage, ProjectLoadError> {
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move {
-            let context = match project {
-                Some(project) => DecisionReadContext::for_local_user(vec![project])?,
-                None => DecisionReadContext::for_local_user_including_host(vec![]),
-            };
+            let context =
+                DecisionReadContext::for_local_detail(project.into_iter().collect(), project)?;
             runtime
                 .seat_todo_plan_page_for_user(&context, project, seat, cursor)
                 .await
