@@ -773,12 +773,6 @@ where
         })
 }
 
-impl RuntimeHostData {
-    pub async fn wait_for_read_capacity(&self) -> bool {
-        self.tracker.wait_for_capacity().await
-    }
-}
-
 fn routine_target_guidance(requested_seat: Option<(SeatId, String)>) -> String {
     requested_seat.map_or_else(
         || "The user did not select a target seat. Call project.list_seats to inspect current project seat IDs, names, and roles. If the result is truncated, ask the user to choose a target; otherwise choose a suitable target or ask if unclear.".to_owned(),

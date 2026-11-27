@@ -190,7 +190,6 @@ pub struct AppShell {
     decision_notification_task: Option<Task<()>>,
     actionable_decisions:
         Option<std::collections::HashSet<(Option<ProjectId>, hull_core::DecisionId)>>,
-    capacity_wait_task: Option<Task<()>>,
     _appearance_subscription: Subscription,
     _window_bounds_subscription: Subscription,
     _contrast_task: Task<()>,
@@ -475,7 +474,6 @@ impl AppShell {
             run_change_task: None,
             decision_notification_task: None,
             actionable_decisions: None,
-            capacity_wait_task: None,
             _appearance_subscription: appearance_subscription,
             _window_bounds_subscription: window_bounds_subscription,
             _contrast_task: contrast_task,
