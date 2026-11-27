@@ -228,12 +228,10 @@ pub enum StoreError {
     RevisionConflict,
     #[error("{}", .0.message())]
     Decision(DecisionErrorKind),
-    #[error("routine definition or occurrence is invalid")]
-    InvalidRoutine,
+    #[error("{}", .0.message())]
+    Routine(RoutineErrorKind),
     #[error("{0}")]
     Conflict(&'static str),
-    #[error("routine does not exist in the requested project")]
-    RoutineNotFound,
     #[error("{}", .0.message())]
     Todo(TodoErrorKind),
 }
@@ -391,6 +389,21 @@ impl PodErrorKind {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RoutineErrorKind {
+    Invalid,
+    NotFound,
+}
+
+impl RoutineErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Invalid => "routine definition or occurrence is invalid",
+            Self::NotFound => "routine does not exist in the requested project",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TodoErrorKind {
     InvalidPlan,
     NotAuthorized,
@@ -474,6 +487,7 @@ impl StoreError {
             (Self::Pod(actual), Self::Pod(expected)) => actual == expected,
             (Self::Todo(actual), Self::Todo(expected)) => actual == expected,
             (Self::Decision(actual), Self::Decision(expected)) => actual == expected,
+            (Self::Routine(actual), Self::Routine(expected)) => actual == expected,
             (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
                 actual == expected
             }

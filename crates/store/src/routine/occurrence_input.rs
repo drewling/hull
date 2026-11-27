@@ -15,18 +15,21 @@ pub(super) fn validate_run_now_occurrence(
     occurrence: &Occurrence,
 ) -> Result<hull_core::CommandId, StoreError> {
     let OccurrenceKey::RunNow { command } = occurrence.key else {
-        return Err(StoreError::InvalidRoutine);
+        return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
     };
     if occurrence.disposition != OccurrenceDisposition::Pending
         || occurrence.task.is_none()
         || occurrence.wake.is_none()
         || occurrence.run.is_some()
     {
-        return Err(StoreError::InvalidRoutine);
+        return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
     }
-    occurrence
-        .validate()
-        .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))?;
+    occurrence.validate().map_err(|source| {
+        StoreError::caused(
+            StoreError::Routine(crate::RoutineErrorKind::Invalid),
+            source,
+        )
+    })?;
     Ok(command)
 }
 
@@ -36,7 +39,7 @@ fn validate_scheduled_history(
 ) -> Result<(), StoreError> {
     for (index, occurrence) in input.history.iter().enumerate() {
         let OccurrenceKey::Scheduled(key) = &occurrence.key else {
-            return Err(StoreError::InvalidRoutine);
+            return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
         };
         if occurrence.id == input.occurrence.id
             || occurrence.routine != input.occurrence.routine
@@ -46,7 +49,7 @@ fn validate_scheduled_history(
                 .iter()
                 .any(|prior| prior.id == occurrence.id || prior.key == occurrence.key)
         {
-            return Err(StoreError::InvalidRoutine);
+            return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
         }
         match &occurrence.disposition {
             OccurrenceDisposition::Coalesced { into, covered, .. }
@@ -62,11 +65,14 @@ fn validate_scheduled_history(
                     | hull_core::SkipReason::RoutinePaused
                     | hull_core::SkipReason::SupersededByCatchUp,
             } => {}
-            _ => return Err(StoreError::InvalidRoutine),
+            _ => return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid)),
         }
-        occurrence
-            .validate()
-            .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))?;
+        occurrence.validate().map_err(|source| {
+            StoreError::caused(
+                StoreError::Routine(crate::RoutineErrorKind::Invalid),
+                source,
+            )
+        })?;
     }
     Ok(())
 }
@@ -124,10 +130,12 @@ pub(super) fn validate_scheduled_occurrence_input(
     let occurrence = &input.occurrence;
     let key = match &occurrence.key {
         OccurrenceKey::Scheduled(key) => key,
-        OccurrenceKey::RunNow { .. } => return Err(StoreError::InvalidRoutine),
+        OccurrenceKey::RunNow { .. } => {
+            return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
+        }
     };
     if occurrence.run.is_some() || input.history.len() > MAX_SCHEDULED_HISTORY_ROWS {
-        return Err(StoreError::InvalidRoutine);
+        return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
     }
     match (&occurrence.timing, &occurrence.disposition) {
         (
@@ -184,7 +192,7 @@ pub(super) fn validate_scheduled_occurrence_input(
         ) if (key != &input.expected_due.nominal || input.expected_due.resolved_at.is_none())
             && occurrence.task.is_none()
             && occurrence.wake.is_none() => {}
-        _ => return Err(StoreError::InvalidRoutine),
+        _ => return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid)),
     }
     match (&input.expected_due.nominal, &input.following_due) {
         (NominalScheduledOccurrenceKey::OneOff { .. }, None) => {}
@@ -192,18 +200,21 @@ pub(super) fn validate_scheduled_occurrence_input(
             let next_key = match &next.nominal {
                 NominalScheduledOccurrenceKey::Recurring { local, .. } => local,
                 NominalScheduledOccurrenceKey::OneOff { .. } => {
-                    return Err(StoreError::InvalidRoutine);
+                    return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
                 }
             };
             if next_key <= local {
-                return Err(StoreError::InvalidRoutine);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
         }
-        _ => return Err(StoreError::InvalidRoutine),
+        _ => return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid)),
     }
-    occurrence
-        .validate()
-        .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))?;
+    occurrence.validate().map_err(|source| {
+        StoreError::caused(
+            StoreError::Routine(crate::RoutineErrorKind::Invalid),
+            source,
+        )
+    })?;
     validate_scheduled_history(input, key)
 }
 
@@ -212,7 +223,7 @@ pub(super) fn validate_scheduled_occurrence_definition(
     definition: &RoutineDefinition,
 ) -> Result<(), StoreError> {
     let OccurrenceKey::Scheduled(anchor_key) = &input.occurrence.key else {
-        return Err(StoreError::InvalidRoutine);
+        return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
     };
     if !scheduled_nominal_matches(&input.expected_due.nominal, definition)
         || !scheduled_nominal_matches(anchor_key, definition)
@@ -223,7 +234,7 @@ pub(super) fn validate_scheduled_occurrence_definition(
             !scheduled_nominal_matches(key, definition)
         })
     {
-        return Err(StoreError::InvalidRoutine);
+        return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
     }
     match (anchor_key, &input.following_due) {
         (NominalScheduledOccurrenceKey::OneOff { .. }, None) => Ok(()),
@@ -232,14 +243,14 @@ pub(super) fn validate_scheduled_occurrence_definition(
                 local: next_local, ..
             } = &next.nominal
             else {
-                return Err(StoreError::InvalidRoutine);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             };
             if next_local <= local || !scheduled_nominal_matches(&next.nominal, definition) {
-                return Err(StoreError::InvalidRoutine);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
             Ok(())
         }
-        _ => Err(StoreError::InvalidRoutine),
+        _ => Err(StoreError::Routine(crate::RoutineErrorKind::Invalid)),
     }
 }
 

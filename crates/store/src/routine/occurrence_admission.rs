@@ -18,8 +18,12 @@ fn persist_routine_work(
     occurrence: &Occurrence,
     title: &str,
 ) -> Result<(), StoreError> {
-    let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
-    let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
+    let task = occurrence
+        .task
+        .ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
+    let wake = occurrence
+        .wake
+        .ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
     let task = task.to_string();
     let project = project.to_string();
     let target = definition.target.to_string();
@@ -64,7 +68,7 @@ impl Store {
             }
             let record = load_routine(&transaction, project, occurrence.routine)?;
             if record.deleted_at.is_some() {
-                return Err(StoreError::RoutineNotFound);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
             }
             if record.definition.revision != occurrence.routine_revision {
                 return Err(StoreError::RevisionConflict);
@@ -73,8 +77,8 @@ impl Store {
             validate_scope_parents(&transaction, &definition.scope)?;
             validate_seat_membership(&transaction, project, definition.target)?;
 
-            let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
-            let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
+            let task = occurrence.task.ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
+            let wake = occurrence.wake.ok_or(StoreError::Routine(crate::RoutineErrorKind::Invalid))?;
             let identifiers_exist: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
                      OR EXISTS(SELECT 1 FROM wake_intents WHERE id=?2)
@@ -142,21 +146,21 @@ impl Store {
                     "SELECT definition_json,deleted_at,project_id FROM routines WHERE routine_id=?1",
                 )?;
                 let mut rows = statement.query([routine.to_string()])?;
-                let row = rows.next()?.ok_or(StoreError::RoutineNotFound)?;
+                let row = rows.next()?.ok_or(StoreError::Routine(crate::RoutineErrorKind::NotFound))?;
                 let saved_project: String = row.get(2)?;
                 if crate::parse_id::<super::ProjectId>(&saved_project)? != project {
                     return Err(StoreError::ProjectNotFound);
                 }
                 // The scoped lookup matched the canonical project ID.
                 if saved_project != project.to_string() {
-                    return Err(StoreError::RoutineNotFound);
+                    return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
                 }
                 let definition: String = row.get(0)?;
                 let deleted_at: Option<String> = row.get(1)?;
                 decode_routine(&transaction, project, routine, &definition, deleted_at.as_deref())?
             };
             if record.deleted_at.is_some() {
-                return Err(StoreError::RoutineNotFound);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
             }
             let definition = &record.definition;
             if definition.revision != expected_revision
@@ -190,7 +194,7 @@ impl Store {
             let wake = occurrence.wake;
             if creates_work {
                 let (Some(task), Some(wake)) = (task, wake) else {
-                    return Err(StoreError::InvalidRoutine);
+                    return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
                 };
                 let identifiers_exist: bool = transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)
@@ -205,7 +209,7 @@ impl Store {
             } else if occurrence.task.is_some()
                 || occurrence.wake.is_some()
             {
-                return Err(StoreError::InvalidRoutine);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
 
             let mut advanced = record.definition;
