@@ -387,7 +387,7 @@ impl McpSession {
             std::time::Duration::try_from(call.deadline.as_utc() - Timestamp::now().as_utc())
                 .map_err(|source| McpError::caused(McpError::DeadlineBeforeDispatch, source))?;
         let deadline = tokio::time::Instant::now() + timeout;
-        if call.context.project() != Some(self.key.project) {
+        if call.project() != Some(self.key.project) {
             return Err(McpError::ScopeMismatch);
         }
         if self.catalog_dirty.load(Ordering::SeqCst) {

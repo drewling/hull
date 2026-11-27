@@ -68,6 +68,7 @@ impl Runtime {
             mut provider,
             mut fallbacks,
             context,
+            host_mcp_project,
             transcript_history,
             prior_chat_history,
             prior_transcript_sequence,
@@ -82,9 +83,17 @@ impl Runtime {
         {
             let project = context.project();
             let mut pre_dispatch_error = pre_dispatch_error.take();
+            let host_mcp_tools = match setup::host_mcp_tools(self, host_mcp_project).await {
+                Ok(tools) => tools,
+                Err(error) => {
+                    pre_dispatch_error.get_or_insert(error);
+                    Vec::new()
+                }
+            };
             let mut tool_schemas = match setup::prepare_tool_schemas(
                 self,
                 project,
+                &host_mcp_tools,
                 pre_dispatch_error.is_none(),
             )
             .await
@@ -512,6 +521,7 @@ impl Runtime {
                             turn,
                             attempt,
                             context: &context,
+                            host_mcp_tools: &host_mcp_tools,
                             provider_adapter: &provider.adapter,
                             route: &route,
                             request_tool_names: &request_tool_names,
@@ -535,7 +545,7 @@ impl Runtime {
                         break 'generation_turns;
                     }
                     if refresh_tools {
-                        tool_schemas = setup::prepare_tool_schemas(self, project, true).await?;
+                        tool_schemas = setup::prepare_tool_schemas(self, project, &host_mcp_tools, true).await?;
                     }
                 }
                 Ok(())

@@ -183,6 +183,7 @@ pub struct ToolExecutionContext {
     pub(crate) project_root: Option<PathBuf>,
     pub(crate) tool_round: u64,
     pub(crate) code_mode: Option<Arc<code_mode::CodeModeContext>>,
+    pub(crate) host_mcp_tool: Option<ToolRegistration>,
     pub run: RunContext,
     pub attempt: AttemptId,
     /// Persisted assistant proposal containing this tool call.
