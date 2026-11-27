@@ -36,6 +36,25 @@ impl ModelPicker {
         }
     }
 
+    pub fn configured_provider(&self) -> Option<&'static str> {
+        let selection = self.selection.as_ref()?;
+        let SeatModelRouteStatus::Configured {
+            route_id,
+            provider_id,
+            ..
+        } = &selection.current_route
+        else {
+            return None;
+        };
+        selection
+            .route_settings
+            .as_ref()?
+            .route_summaries
+            .iter()
+            .find(|route| &route.id == route_id && &route.provider_id == provider_id)
+            .map(|route| route.provider_name)
+    }
+
     pub fn label(&self) -> String {
         if matches!(
             self.menu_notice.as_ref(),

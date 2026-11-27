@@ -18,14 +18,15 @@ use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, s
 const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
 
 fn model_trigger(
+    composer: &Composer,
     id: String,
     label: &str,
-    stable_width: bool,
     quiet: bool,
     cx: &gpui::App,
 ) -> Button {
     let theme = cx.hull_theme();
     let no_model = label == crate::model_picker::NO_MODEL_SELECTED;
+    let provider = composer.status.model_provider.filter(|_| !no_model);
     Button::new(id.clone())
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
@@ -33,6 +34,10 @@ fn model_trigger(
         .tooltip("Change model")
         .icon(if no_model {
             Icon::new(gpui_kit::assets::IconName::Box)
+        } else if let Some((path, ink)) =
+            provider.and_then(|name| model_menu::provider_mark(name, theme.dark))
+        {
+            Icon::empty().path(path).text_color(gpui::rgb(ink))
         } else {
             Icon::new(IconName::Cpu)
         })
@@ -41,8 +46,13 @@ fn model_trigger(
         .ghost()
         .rounded(px(CONTROL_RADIUS))
         .h(px(CONTROL_HEIGHT_SM))
+        .when(provider.is_some(), |button| {
+            button.rounded(px(CONTROL_HEIGHT_SM / 2.0))
+        })
         .max_w(px(CHIP_MAX_WIDTH))
-        .when(stable_width, |this| this.w(px(CHIP_STABLE_WIDTH)))
+        .when(composer.config.reserve_model_status_line, |this| {
+            this.w(px(CHIP_STABLE_WIDTH))
+        })
         .min_w_0()
         .flex_shrink_1()
         .px(px(if no_model {
@@ -52,7 +62,7 @@ fn model_trigger(
         }))
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
-        .text_color(if no_model {
+        .text_color(if no_model || provider.is_some() {
             theme.text
         } else {
             theme.text_muted
@@ -305,14 +315,7 @@ impl Composer {
             }));
         let open_handler = Self::open_listener(cx);
         let focus = self.focus.model.clone();
-        let trigger = model_trigger(
-            id.to_owned(),
-            label,
-            self.config.reserve_model_status_line,
-            quiet,
-            cx,
-        )
-        .when(!open, |button| {
+        let trigger = model_trigger(self, id.to_owned(), label, quiet, cx).when(!open, |button| {
             button.focus_visible(|style| style.border_color(theme.focus))
         });
         let return_focus = focus.clone();

@@ -18,6 +18,7 @@ pub(super) const MODEL_NOT_CONNECTED_LABEL_SIZE: f32 = 11.0;
 pub(super) const MODEL_DIVIDER_HEIGHT: f32 = 1.0;
 mod render;
 mod rows;
+pub(super) use rows::provider_mark;
 #[cfg(test)]
 mod tests;
 
