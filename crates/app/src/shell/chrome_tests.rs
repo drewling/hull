@@ -2,27 +2,52 @@ use super::*;
 use crate::{sidebar::PROJECT_PAGE_SIZE, test_wait::RealCondition as _};
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, size};
 
-fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
-    mount_populated(window, cx, tempfile::tempdir().unwrap().keep())
+pub(super) async fn mount_roster_shell(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Entity<AppShell>,
+    &mut gpui::VisualTestContext,
+    tempfile::TempDir,
+) {
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().expect("scratch shell data");
+    let (shell, window) = mount_roster_shell_at(cx, root.path()).await;
+    (shell, window, root)
 }
 
-fn mount_populated(
-    window: &mut Window,
-    cx: &mut Context<AppShell>,
-    data_dir: std::path::PathBuf,
-) -> AppShell {
-    AppShell::mount(
-        window,
-        cx,
-        crate::launch::AppLaunch {
-            data_dir: Some(data_dir),
-            shell_path: None,
-            inherited_shell_environment: Vec::new(),
-        },
-        Some(crate::view_model::fixture_snapshot(
-            crate::view_model::CaptureState::Populated,
-        )),
-    )
+pub(super) async fn mount_roster_shell_at<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    root: &std::path::Path,
+) -> (gpui::Entity<AppShell>, &'a mut gpui::VisualTestContext) {
+    cx.executor().allow_parking();
+    let launch = roster_launch(root);
+    let (shell, window) = cx.add_window_view(move |window, cx| AppShell::new(window, cx, launch));
+    restore_and_set_roster(&shell, window).await;
+    (shell, window)
+}
+
+fn roster_launch(root: &std::path::Path) -> crate::launch::AppLaunch {
+    let shell = super::startup_tests::controlled_shell(root, "exec /bin/sh -c \"$3\"");
+    super::startup_tests::scratch_launch(root, &shell)
+}
+
+async fn restore_and_set_roster(
+    shell: &gpui::Entity<AppShell>,
+    window: &mut gpui::VisualTestContext,
+) {
+    window
+        .real_condition(shell, "scratch shell restored", |shell, _| {
+            shell.runtime_host.is_some() && shell.destination_restore_finished
+        })
+        .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.snapshot =
+                crate::view_model::fixture_snapshot(crate::view_model::CaptureState::Populated);
+            shell.set_destination(AppDestination::Seats, cx);
+            cx.notify();
+        })
+    });
 }
 
 async fn focus_visible_label(window: &mut gpui::VisualTestContext, label: &str) -> bool {
@@ -101,7 +126,7 @@ fn open_settings_with_test_host(
     });
 }
 
-fn full_shell_window(
+async fn full_shell_window(
     test_cx: &mut gpui::TestAppContext,
 ) -> (
     tempfile::TempDir,
@@ -114,20 +139,21 @@ fn full_shell_window(
         cx.set_global(KeymapState::default());
     });
     let app_root = tempfile::tempdir().expect("scratch app data");
-    let data_dir = app_root.path().to_owned();
+    let launch = roster_launch(app_root.path());
     let (window_handle, shell) = test_cx
         .update(|cx| {
             gpui_kit::open_window(gpui::WindowOptions::default(), cx, move |window, cx| {
-                cx.new(|cx| mount_populated(window, cx, data_dir))
+                cx.new(|cx| AppShell::new(window, cx, launch))
             })
         })
         .expect("full Shell window opens");
-    let window = gpui::VisualTestContext::from_window(window_handle, test_cx);
+    let mut window = gpui::VisualTestContext::from_window(window_handle, test_cx);
     window.simulate_resize(size(px(1280.), px(800.)));
+    restore_and_set_roster(&shell, &mut window).await;
     (app_root, shell, window)
 }
 
-fn full_shell_with_test_host(
+async fn full_shell_with_test_host(
     test_cx: &mut gpui::TestAppContext,
 ) -> (
     tempfile::TempDir,
@@ -136,7 +162,7 @@ fn full_shell_with_test_host(
     gpui::Entity<AppShell>,
     gpui::VisualTestContext,
 ) {
-    let (app_root, shell, mut window) = full_shell_window(test_cx);
+    let (app_root, shell, mut window) = full_shell_window(test_cx).await;
     let host_root = tempfile::tempdir().expect("scratch provider host data");
     let host = crate::runtime_data::test_support::start_test_host(host_root.path().to_owned())
         .expect("scratch provider host starts");
@@ -161,11 +187,11 @@ fn dialog_state(
 }
 
 #[gpui::test]
-fn preserved_data_notice_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestAppContext) {
+async fn preserved_data_notice_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.bind_keys(super::reset_notice_bindings()));
-    let (shell, window) = test_cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -223,7 +249,7 @@ async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::T
         project: Some(seat.project),
         seat: seat.seat,
     };
-    let (shell, window) = test_cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -320,14 +346,14 @@ fn sidebar_width_clamps_to_bounds_and_leaves_content_room() {
 }
 
 #[gpui::test]
-fn sidebar_toggle_preserves_keyboard_focus_and_button_restores_its_focus(
+async fn sidebar_toggle_preserves_keyboard_focus_and_button_restores_its_focus(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         let focus = shell.read(cx).main_content_focus.clone();
@@ -460,13 +486,13 @@ fn mount_seat_project(
 }
 
 #[gpui::test]
-fn failed_seat_mount_does_not_relabel_the_previous_view(test_cx: &mut gpui::TestAppContext) {
+async fn failed_seat_mount_does_not_relabel_the_previous_view(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
-    let (shell, window) = test_cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             mount_seat_project(shell, data, seat.clone(), window, cx);
@@ -494,14 +520,16 @@ fn failed_seat_mount_does_not_relabel_the_previous_view(test_cx: &mut gpui::Test
 }
 
 #[gpui::test]
-fn settings_return_keeps_the_mounted_seat_draft_and_focus(test_cx: &mut gpui::TestAppContext) {
+async fn settings_return_keeps_the_mounted_seat_draft_and_focus(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(KeymapState::default()));
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
-    let (shell, window) = test_cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     let (view, target, focus) = window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -536,7 +564,7 @@ fn settings_return_keeps_the_mounted_seat_draft_and_focus(test_cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn lead_chat_shortcut_works_with_project_row_focused(cx: &mut gpui::TestAppContext) {
+async fn lead_chat_shortcut_works_with_project_row_focused(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(KeymapState::default()));
@@ -550,7 +578,7 @@ fn lead_chat_shortcut_works_with_project_row_focused(cx: &mut gpui::TestAppConte
         project: Some(seat.project),
         seat: seat.seat,
     };
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -615,7 +643,7 @@ fn focus_sidebar_descendant(window: &mut gpui::VisualTestContext, shell: &gpui::
 }
 
 #[gpui::test]
-fn keyboard_collapse_from_sidebar_row_moves_focus_to_rail_not_composer(
+async fn keyboard_collapse_from_sidebar_row_moves_focus_to_rail_not_composer(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.executor().allow_parking();
@@ -629,7 +657,7 @@ fn keyboard_collapse_from_sidebar_row_moves_focus_to_rail_not_composer(
         .build()
         .unwrap();
     let (runtime, data, seat) = seat_fixture(root.path(), &executor);
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -663,8 +691,8 @@ fn keyboard_collapse_from_sidebar_row_moves_focus_to_rail_not_composer(
 }
 
 #[gpui::test]
-fn enter_on_sidebar_toggle_does_not_open_a_roster_seat(cx: &mut gpui::TestAppContext) {
-    let (_app_root, shell, mut window) = full_shell_window(cx);
+async fn enter_on_sidebar_toggle_does_not_open_a_roster_seat(cx: &mut gpui::TestAppContext) {
+    let (_app_root, shell, mut window) = full_shell_window(cx).await;
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.destination = AppDestination::Seats;
@@ -693,7 +721,8 @@ fn enter_on_sidebar_toggle_does_not_open_a_roster_seat(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 async fn enter_activates_provider_choice_in_full_shell(test_cx: &mut gpui::TestAppContext) {
-    let (_app_root, _host_root, mut host, shell, mut window) = full_shell_with_test_host(test_cx);
+    let (_app_root, _host_root, mut host, shell, mut window) =
+        full_shell_with_test_host(test_cx).await;
     assert!(focus_visible_label(&mut window, "Add provider").await);
 
     press_offscreen_key(&mut window, "enter");
@@ -734,8 +763,8 @@ async fn enter_activates_provider_choice_in_full_shell(test_cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-fn enter_still_selects_roster_outside_settings(test_cx: &mut gpui::TestAppContext) {
-    let (_app_root, shell, mut window) = full_shell_window(test_cx);
+async fn enter_still_selects_roster_outside_settings(test_cx: &mut gpui::TestAppContext) {
+    let (_app_root, shell, mut window) = full_shell_window(test_cx).await;
     window.update(|window, cx| {
         shell.update(cx, |shell, _cx| {
             assert!(!shell.snapshot.seats.is_empty());
@@ -755,8 +784,10 @@ fn enter_still_selects_roster_outside_settings(test_cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
-fn closing_project_file_browser_returns_keyboard_focus_to_folder(cx: &mut gpui::TestAppContext) {
-    let (_app_root, shell, mut window) = full_shell_window(cx);
+async fn closing_project_file_browser_returns_keyboard_focus_to_folder(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_app_root, shell, mut window) = full_shell_window(cx).await;
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -802,12 +833,14 @@ fn closing_project_file_browser_returns_keyboard_focus_to_folder(cx: &mut gpui::
 }
 
 #[gpui::test]
-fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(cx: &mut gpui::TestAppContext) {
+async fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -843,12 +876,12 @@ fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(cx: &mut gpui::Te
 }
 
 #[gpui::test]
-fn shortcut_moves_sidebar_focus_to_the_collapsed_rail(cx: &mut gpui::TestAppContext) {
+async fn shortcut_moves_sidebar_focus_to_the_collapsed_rail(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -869,12 +902,12 @@ fn shortcut_moves_sidebar_focus_to_the_collapsed_rail(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
-fn shortcut_keeps_focus_on_the_project_switcher(cx: &mut gpui::TestAppContext) {
+async fn shortcut_keeps_focus_on_the_project_switcher(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     let switcher = window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -934,13 +967,15 @@ fn project_switcher_bounds(
 }
 
 #[gpui::test]
-fn project_switcher_menu_fits_and_omits_appearance_choices(test_cx: &mut gpui::TestAppContext) {
+async fn project_switcher_menu_fits_and_omits_appearance_choices(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| {
         cx.bind_keys(crate::sidebar::switcher_bindings());
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = test_cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
     window.simulate_resize(size(px(crate::MAIN_WINDOW_MIN_WIDTH), px(800.)));
 
     let open_menu = |window: &mut gpui::VisualTestContext| {
@@ -984,10 +1019,10 @@ fn project_switcher_menu_fits_and_omits_appearance_choices(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
-fn settings_appearance_changes_apply_globally(test_cx: &mut gpui::TestAppContext) {
+async fn settings_appearance_changes_apply_globally(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(KeymapState::default()));
-    let (shell, window) = test_cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| shell.open_settings(window, cx));
@@ -1050,7 +1085,7 @@ async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppConte
         .unwrap();
     let (runtime, data, seat) = switcher_projects_fixture(root.path(), &executor);
     let host = data.host_data();
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     let sidebar = window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -1455,12 +1490,12 @@ async fn hull_chat_escape_closes_narrow_overlay_from_sidebar_row_focus(
 }
 
 #[gpui::test]
-fn crossing_wide_breakpoint_closes_narrow_sidebar_overlay(cx: &mut gpui::TestAppContext) {
+async fn crossing_wide_breakpoint_closes_narrow_sidebar_overlay(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(959.), px(800.)));
     window.update(|window, cx| window.draw(cx).clear(cx));
     let toggle = window.debug_bounds("sidebar-toggle").unwrap();
@@ -1491,12 +1526,12 @@ fn crossing_wide_breakpoint_closes_narrow_sidebar_overlay(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
-fn shortcut_hands_off_focus_from_narrow_overlay(cx: &mut gpui::TestAppContext) {
+async fn shortcut_hands_off_focus_from_narrow_overlay(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(760.), px(800.)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1535,12 +1570,12 @@ fn shortcut_hands_off_focus_from_narrow_overlay(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn sidebar_drag_clamps_and_double_click_resets_width(cx: &mut gpui::TestAppContext) {
+async fn sidebar_drag_clamps_and_double_click_resets_width(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);

@@ -2,18 +2,18 @@ use super::*;
 use crate::{
     away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus},
     decisions::InboxCountState,
+    shell::chrome_tests::{mount_roster_shell, mount_roster_shell_at},
     sidebar::{Active, SeatList, SidebarProps, WideFocus},
-    view_model::{CaptureState, fixture_snapshot},
 };
 use gpui::{FocusHandle, size};
 
 #[gpui::test]
-fn rail_seats_have_space_between_focusable_rows(cx: &mut gpui::TestAppContext) {
+async fn rail_seats_have_space_between_focusable_rows(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     prepare_sidebar(&shell, window, true, 0, None);
     let (_, seats) = rail_tab_stops(&shell, window, 1280.);
@@ -31,20 +31,6 @@ fn rail_seats_have_space_between_focusable_rows(cx: &mut gpui::TestAppContext) {
         }
         previous = Some(bounds.origin.y + bounds.size.height);
     }
-}
-
-fn fixture(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
-    let launch = crate::launch::AppLaunch {
-        data_dir: Some(tempfile::tempdir().unwrap().keep()),
-        shell_path: None,
-        inherited_shell_environment: Vec::new(),
-    };
-    AppShell::mount(
-        window,
-        cx,
-        launch,
-        Some(fixture_snapshot(CaptureState::Populated)),
-    )
 }
 
 fn prepare_rail(shell: &gpui::Entity<AppShell>, window: &mut gpui::VisualTestContext, width: f32) {
@@ -276,19 +262,24 @@ fn assert_rail_actions(
     );
 }
 
-fn tab_reaches_rail_at_width(cx: &mut gpui::TestAppContext, width: f32) {
-    let (shell, window) = cx.add_window_view(fixture);
+async fn tab_reaches_rail_at_width(
+    cx: &mut gpui::TestAppContext,
+    root: &std::path::Path,
+    width: f32,
+) {
+    let (shell, window) = mount_roster_shell_at(cx, root).await;
     window.simulate_resize(size(px(width), px(800.)));
     prepare_rail(&shell, window, width);
     let (stops, seat_stops) = rail_tab_stops(&shell, window, width);
     assert_rail_actions(&shell, window, width, &stops, &seat_stops);
 }
 
-fn escape_returns_focus_from_expanded_sidebar_row(
+async fn escape_returns_focus_from_expanded_sidebar_row(
     cx: &mut gpui::TestAppContext,
+    root: &std::path::Path,
     destination: AppDestination,
 ) {
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window) = mount_roster_shell_at(cx, root).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -322,8 +313,11 @@ fn escape_returns_focus_from_expanded_sidebar_row(
     assert!(window.update(|window, cx| shell.read(cx).main_content_focus.is_focused(window)));
 }
 
-fn narrow_overlay_escape_closes_and_returns_focus_to_toggle(cx: &mut gpui::TestAppContext) {
-    let (shell, window) = cx.add_window_view(fixture);
+async fn narrow_overlay_escape_closes_and_returns_focus_to_toggle(
+    cx: &mut gpui::TestAppContext,
+    root: &std::path::Path,
+) {
+    let (shell, window) = mount_roster_shell_at(cx, root).await;
     window.simulate_resize(size(px(760.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -355,8 +349,8 @@ fn narrow_overlay_escape_closes_and_returns_focus_to_toggle(cx: &mut gpui::TestA
     });
 }
 
-fn up_down_roves_rail(cx: &mut gpui::TestAppContext) {
-    let (shell, window) = cx.add_window_view(fixture);
+async fn up_down_roves_rail(cx: &mut gpui::TestAppContext, root: &std::path::Path) {
+    let (shell, window) = mount_roster_shell_at(cx, root).await;
     window.simulate_resize(size(px(760.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -377,12 +371,14 @@ fn up_down_roves_rail(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn narrow_arrow_roving_moves_focus_from_seat_detail_to_inline_rail(cx: &mut gpui::TestAppContext) {
+async fn narrow_arrow_roving_moves_focus_from_seat_detail_to_inline_rail(
+    cx: &mut gpui::TestAppContext,
+) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(760.), px(800.)));
     let seat_count = window.update(|_, cx| shell.read(cx).snapshot.seats.len());
     assert!(seat_count > 1, "fixture needs adjacent seats");
@@ -430,23 +426,30 @@ fn narrow_arrow_roving_moves_focus_from_seat_detail_to_inline_rail(cx: &mut gpui
 }
 
 #[gpui::test]
-fn rail_tab_activation_escape_and_roving_work(cx: &mut gpui::TestAppContext) {
+async fn rail_tab_activation_escape_and_roving_work(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.bind_keys(super::overlay_bindings());
         cx.set_global(KeymapState::default());
     });
 
-    tab_reaches_rail_at_width(cx, 760.);
-    tab_reaches_rail_at_width(cx, 1280.);
-    escape_returns_focus_from_expanded_sidebar_row(cx, AppDestination::HullConversation);
-    escape_returns_focus_from_expanded_sidebar_row(cx, AppDestination::ProjectHome);
-    narrow_overlay_escape_closes_and_returns_focus_to_toggle(cx);
-    up_down_roves_rail(cx);
+    let root = tempfile::tempdir().unwrap();
+    tab_reaches_rail_at_width(cx, root.path(), 760.).await;
+    tab_reaches_rail_at_width(cx, root.path(), 1280.).await;
+    escape_returns_focus_from_expanded_sidebar_row(
+        cx,
+        root.path(),
+        AppDestination::HullConversation,
+    )
+    .await;
+    escape_returns_focus_from_expanded_sidebar_row(cx, root.path(), AppDestination::ProjectHome)
+        .await;
+    narrow_overlay_escape_closes_and_returns_focus_to_toggle(cx, root.path()).await;
+    up_down_roves_rail(cx, root.path()).await;
 }
 
-fn down_roves_hull_chat_rail(cx: &mut gpui::TestAppContext) {
-    let (shell, window) = cx.add_window_view(fixture);
+async fn down_roves_hull_chat_rail(cx: &mut gpui::TestAppContext) {
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     prepare_rail(&shell, window, 1280.);
     let (_, seat_stops) = rail_tab_stops(&shell, window, 1280.);
@@ -477,24 +480,24 @@ fn down_roves_hull_chat_rail(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn hull_chat_rail_down_roves_from_a_focused_first_seat(cx: &mut gpui::TestAppContext) {
+async fn hull_chat_rail_down_roves_from_a_focused_first_seat(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
 
-    down_roves_hull_chat_rail(cx);
+    down_roves_hull_chat_rail(cx).await;
 }
 
 #[gpui::test]
-fn hull_chat_rail_up_roves_from_a_focused_second_seat_with_stale_index(
+async fn hull_chat_rail_up_roves_from_a_focused_second_seat_with_stale_index(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     prepare_rail(&shell, window, 1280.);
     let (_, seat_stops) = rail_tab_stops(&shell, window, 1280.);
@@ -523,14 +526,14 @@ fn hull_chat_rail_up_roves_from_a_focused_second_seat_with_stale_index(
 }
 
 #[gpui::test]
-fn hull_chat_down_roves_from_the_focused_seat_not_a_stale_rail_index(
+async fn hull_chat_down_roves_from_the_focused_seat_not_a_stale_rail_index(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     prepare_rail(&shell, window, 1280.);
     let (_, seat_stops) = rail_tab_stops(&shell, window, 1280.);
@@ -559,12 +562,12 @@ fn hull_chat_down_roves_from_the_focused_seat_not_a_stale_rail_index(
 }
 
 #[gpui::test]
-fn hull_chat_down_at_last_seat_does_not_leave_the_rail(cx: &mut gpui::TestAppContext) {
+async fn hull_chat_down_at_last_seat_does_not_leave_the_rail(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     prepare_rail(&shell, window, 1280.);
     let (_, seat_stops) = rail_tab_stops(&shell, window, 1280.);
@@ -587,12 +590,12 @@ fn hull_chat_down_at_last_seat_does_not_leave_the_rail(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
-fn hull_chat_nonseat_rail_focus_does_not_roam_seats(cx: &mut gpui::TestAppContext) {
+async fn hull_chat_nonseat_rail_focus_does_not_roam_seats(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     prepare_rail(&shell, window, 1280.);
     let (rail_stops, _) = rail_tab_stops(&shell, window, 1280.);
@@ -722,11 +725,12 @@ async fn lookalike_seat_labels_open_the_selected_seat_id(cx: &mut gpui::TestAppC
 }
 
 /// A 1280x600 window whose expanded sidebar lists one project, selected, with 40 more seats.
-fn long_roster_window(
+async fn long_roster_window(
     cx: &mut gpui::TestAppContext,
 ) -> (
     gpui::Entity<AppShell>,
     &mut gpui::VisualTestContext,
+    tempfile::TempDir,
     tempfile::TempDir,
     crate::runtime_data::RuntimeHost,
 ) {
@@ -734,7 +738,7 @@ fn long_roster_window(
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
     window.simulate_resize(size(px(1280.), px(600.)));
     let project = window.update(|_, cx| shell.read(cx).snapshot.seats[0].project);
     let root = tempfile::tempdir().unwrap();
@@ -757,12 +761,12 @@ fn long_roster_window(
         });
     });
     prepare_sidebar(&shell, window, false, 40, None);
-    (shell, window, root, host)
+    (shell, window, _shell_root, root, host)
 }
 
 #[gpui::test]
-fn a_long_roster_scrolls_and_keeps_footer_inside_the_window(cx: &mut gpui::TestAppContext) {
-    let (_shell, window, _root, _host) = long_roster_window(cx);
+async fn a_long_roster_scrolls_and_keeps_footer_inside_the_window(cx: &mut gpui::TestAppContext) {
+    let (_shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
     let footer = window
         .debug_bounds("sidebar-footer")
         .expect("expanded footer is laid out");
@@ -828,10 +832,10 @@ fn draw(window: &mut gpui::VisualTestContext) {
 }
 
 #[gpui::test]
-fn keyboard_focus_keeps_a_late_seat_visible_and_the_wheel_is_not_undone(
+async fn keyboard_focus_keeps_a_late_seat_visible_and_the_wheel_is_not_undone(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (shell, window, _root, _host) = long_roster_window(cx);
+    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
     assert!(
         !seat_visible(window, 30),
         "seat 30 starts below the viewport"
@@ -865,10 +869,10 @@ fn keyboard_focus_keeps_a_late_seat_visible_and_the_wheel_is_not_undone(
 }
 
 #[gpui::test]
-fn a_replaced_roster_with_the_same_focused_index_scrolls_to_its_focused_seat(
+async fn a_replaced_roster_with_the_same_focused_index_scrolls_to_its_focused_seat(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (shell, window, _root, _host) = long_roster_window(cx);
+    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
     prepare_sidebar(&shell, window, false, 40, Some(30));
     draw(window);
     wheel_to_top(window);
@@ -886,8 +890,8 @@ fn a_replaced_roster_with_the_same_focused_index_scrolls_to_its_focused_seat(
 }
 
 #[gpui::test]
-fn an_inserted_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAppContext) {
-    let (shell, window, _root, _host) = long_roster_window(cx);
+async fn an_inserted_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAppContext) {
+    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
     let props = window.update(|_, cx| {
         let app = shell.read(cx);
         let seats = with_extra_seats(app.snapshot.seats.clone(), 40);
@@ -926,8 +930,8 @@ fn an_inserted_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-fn a_removed_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAppContext) {
-    let (shell, window, _root, _host) = long_roster_window(cx);
+async fn a_removed_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAppContext) {
+    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
     let props = window.update(|_, cx| {
         let app = shell.read(cx);
         let seats = with_extra_seats(app.snapshot.seats.clone(), 40);
@@ -967,8 +971,8 @@ fn a_removed_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
-fn a_shorter_window_keeps_the_focused_seat_in_view(cx: &mut gpui::TestAppContext) {
-    let (shell, window, _root, _host) = long_roster_window(cx);
+async fn a_shorter_window_keeps_the_focused_seat_in_view(cx: &mut gpui::TestAppContext) {
+    let (shell, window, _shell_root, _root, _host) = long_roster_window(cx).await;
     prepare_sidebar(&shell, window, false, 40, Some(30));
     draw(window);
     assert!(
