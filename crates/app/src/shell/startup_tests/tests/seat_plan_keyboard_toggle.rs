@@ -147,26 +147,27 @@ async fn check_pagination(
     );
     for tab in 1..=4 {
         dispatch_matched_platform_key(window, "tab");
-        let (focused_labels, continuation) = window.update(|window, _| {
+        let (close_focused, focus_moved, continuation) = window.update(|window, cx| {
             let items = gpui_kit::base::test_support::snapshots(window);
-            let focused_labels: Vec<_> = items
+            let close_focused = items
                 .iter()
-                .filter(|item| item.focused() == Some(true))
-                .filter_map(|item| item.label().map(str::to_owned))
-                .collect();
+                .find(|item| item.label() == Some("Close work plan"))
+                .and_then(|item| item.focused());
+            let focus_moved = window.focused(cx).as_ref() != Some(open_focus);
             let continuation = items
                 .iter()
                 .find(|item| item.label() == Some("Load more saved steps"))
                 .map(|item| (item.focused(), reachable(item), item.bounds()));
-            (focused_labels, continuation)
+            (close_focused, focus_moved, continuation)
         });
-        eprintln!("Tab {tab}: focused labels={focused_labels:?}; continuation={continuation:?}");
+        eprintln!(
+            "Tab {tab}: Close focused={close_focused:?}; focus moved from dialog={focus_moved}; continuation={continuation:?}"
+        );
         if tab == 1 {
-            assert!(
-                focused_labels
-                    .iter()
-                    .any(|label| label == "Close work plan"),
-                "first Tab from the opened popover must focus Close work plan: {focused_labels:?}"
+            assert_eq!(
+                close_focused,
+                Some(true),
+                "first Tab from the opened popover must focus Close work plan"
             );
         }
         if let Some((Some(true), visible, bounds)) = continuation {
