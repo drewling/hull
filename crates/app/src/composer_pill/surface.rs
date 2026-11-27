@@ -169,8 +169,9 @@ impl Composer {
             .tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
             .child(name.to_owned())
             .test_support();
-        div()
+        let chip = div()
             .id(format!("{}.attachment-chip", self.config.id_prefix))
+            .relative()
             .w(px(COMPOSER_ATTACHMENT_CHIP_WIDTH))
             .h(px(super::COMPOSER_ACTION_SIZE))
             .flex()
@@ -185,8 +186,19 @@ impl Composer {
             .aria_label(format!("Attached file: {name}"))
             .child(Icon::new(IconName::FileText).with_size(px(INLINE_ICON_SIZE)))
             .child(label)
-            .child(remove)
-            .into_any_element()
+            .child(remove);
+        #[cfg(target_os = "macos")]
+        let chip = chip.when(
+            self.status.glow == super::ComposerGlow::Hull && super::control_glass::enabled(window),
+            |chip| {
+                chip.bg(theme.raised.opacity(0.))
+                    .child(super::control_glass::backplate(
+                        format!("{}.attachment-glass", self.config.id_prefix),
+                        CONTROL_RADIUS,
+                    ))
+            },
+        );
+        chip.into_any_element()
     }
 
     pub(super) fn surface(
