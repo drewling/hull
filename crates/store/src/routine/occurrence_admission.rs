@@ -20,20 +20,22 @@ fn persist_routine_work(
 ) -> Result<(), StoreError> {
     let task = occurrence.task.ok_or(StoreError::InvalidRoutine)?;
     let wake = occurrence.wake.ok_or(StoreError::InvalidRoutine)?;
+    let task = task.to_string();
+    let project = project.to_string();
+    let target = definition.target.to_string();
     let work = &definition.work;
     let scope = &definition.scope;
 
     transaction.execute(
         "INSERT INTO tasks(id,project_id,title,owner,mission_id,slice_id,outcome,done_condition,execution_input_revision,execution_input_json)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,1,?9)",
-        params![task.to_string(), project.to_string(), title,
-            definition.target.to_string(), scope.mission().map(|id| id.to_string()),
+        params![task, project, title, target, scope.mission().map(|id| id.to_string()),
             scope.slice().map(|id| id.to_string()), work.outcome, work.done_condition,
             serde_json::to_string(&work.payload)?],
     )?;
     transaction.execute(
         "INSERT INTO wake_intents(id,project_id,task_id,target_seat,state) VALUES(?1,?2,?3,?4,'pending')",
-        params![wake.to_string(), project.to_string(), task.to_string(), definition.target.to_string()],
+        params![wake.to_string(), project, task, target],
     )?;
 
     Ok(())
