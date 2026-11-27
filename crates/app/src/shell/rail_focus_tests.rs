@@ -613,24 +613,30 @@ fn hull_chat_nonseat_rail_focus_does_not_roam_seats(cx: &mut gpui::TestAppContex
     assert_eq!(window.update(|_, cx| shell.read(cx).rail_index), 0);
 }
 
-fn stored_lookalike_seats() -> Vec<hull_core::SeatView> {
-    let root = tempfile::tempdir().unwrap();
-    let host =
-        crate::runtime_data::test_support::start_test_host(root.path().join("data")).unwrap();
+fn stored_rail_project(
+    root: &std::path::Path,
+    project: hull_core::ProjectId,
+    name: &'static str,
+    seat_names: &'static [&'static str],
+) -> (
+    crate::runtime_data::RuntimeHost,
+    crate::runtime_data::RuntimeProjectData,
+    Vec<hull_core::SeatView>,
+) {
+    let host = crate::runtime_data::test_support::start_test_host(root.join("data")).unwrap();
     let data = host.data();
-    let project = hull_core::ProjectId::new();
-    let project_root = root.path().join("project");
+    let project_root = root.join("project");
     std::fs::create_dir_all(&project_root).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
-    executor
+    let seats = executor
         .block_on(data.submit_project_command(move |runtime| async move {
             runtime
-                .create_project(project, "Names".into(), project_root)
+                .create_project(project, name.into(), project_root)
                 .await?;
-            for name in ["A\nB", "A\\nB"] {
+            for &name in seat_names {
                 runtime
                     .create_seat(
                         project,
@@ -642,17 +648,20 @@ fn stored_lookalike_seats() -> Vec<hull_core::SeatView> {
             }
             Ok(runtime.seat_view_snapshot(project, 10).await?.seats)
         }))
-        .unwrap()
+        .unwrap();
+    (host, data.for_project(project, name), seats)
 }
 
 fn mount_lookalike_sidebar(
     shell: &gpui::Entity<AppShell>,
     window: &mut gpui::VisualTestContext,
-    project: hull_core::ProjectId,
+    data: crate::runtime_data::RuntimeProjectData,
     seats: &[hull_core::SeatView],
 ) {
+    let project = data.project();
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
             shell.snapshot.seats = seats.to_vec();
             let project_item = hull_core::ProjectListItem {
                 id: project,
@@ -685,7 +694,14 @@ fn mount_lookalike_sidebar(
 
 #[gpui::test]
 fn lookalike_seat_labels_open_the_selected_seat_id(cx: &mut gpui::TestAppContext) {
-    let seats = stored_lookalike_seats();
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let (_host, data, seats) = stored_rail_project(
+        root.path(),
+        hull_core::ProjectId::new(),
+        "Names",
+        &["A\nB", "A\\nB"],
+    );
     let first = seats.first().unwrap();
     let second = seats.get(1).unwrap();
     assert_eq!(first.display_name, second.display_name);
@@ -697,7 +713,7 @@ fn lookalike_seat_labels_open_the_selected_seat_id(cx: &mut gpui::TestAppContext
     });
     let (shell, window) = cx.add_window_view(fixture);
     window.simulate_resize(size(px(1280.), px(800.)));
-    mount_lookalike_sidebar(&shell, window, project, &seats);
+    mount_lookalike_sidebar(&shell, window, data, &seats);
     for (index, expected) in [(0, first_id), (1, second_id)] {
         window.update(|window, cx| {
             let sidebar = shell.read(cx).sidebar.clone();
@@ -735,18 +751,26 @@ fn lookalike_seat_labels_open_the_selected_seat_id(cx: &mut gpui::TestAppContext
 /// A 1280x600 window whose expanded sidebar lists one project, selected, with 40 more seats.
 fn long_roster_window(
     cx: &mut gpui::TestAppContext,
-) -> (gpui::Entity<AppShell>, &mut gpui::VisualTestContext) {
+) -> (
+    gpui::Entity<AppShell>,
+    &mut gpui::VisualTestContext,
+    tempfile::TempDir,
+    crate::runtime_data::RuntimeHost,
+) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
     let (shell, window) = cx.add_window_view(fixture);
     window.simulate_resize(size(px(1280.), px(600.)));
-    // The expanded list shows a project's seats only for a listed, selected project.
+    let project = window.update(|_, cx| shell.read(cx).snapshot.seats[0].project);
+    let root = tempfile::tempdir().unwrap();
+    let (host, data, _) = stored_rail_project(root.path(), project, "Atlas", &[]);
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
             let item = hull_core::ProjectListItem {
-                id: shell.snapshot.seats[0].project,
+                id: project,
                 name: "Atlas".into(),
                 root: std::env::temp_dir(),
                 created_at: hull_core::Timestamp::now(),
@@ -760,12 +784,12 @@ fn long_roster_window(
         });
     });
     prepare_sidebar(&shell, window, false, 40, None);
-    (shell, window)
+    (shell, window, root, host)
 }
 
 #[gpui::test]
 fn a_long_roster_scrolls_and_keeps_footer_inside_the_window(cx: &mut gpui::TestAppContext) {
-    let (_shell, window) = long_roster_window(cx);
+    let (_shell, window, _root, _host) = long_roster_window(cx);
     let footer = window
         .debug_bounds("sidebar-footer")
         .expect("expanded footer is laid out");
@@ -834,7 +858,7 @@ fn draw(window: &mut gpui::VisualTestContext) {
 fn keyboard_focus_keeps_a_late_seat_visible_and_the_wheel_is_not_undone(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (shell, window) = long_roster_window(cx);
+    let (shell, window, _root, _host) = long_roster_window(cx);
     assert!(
         !seat_visible(window, 30),
         "seat 30 starts below the viewport"
@@ -871,7 +895,7 @@ fn keyboard_focus_keeps_a_late_seat_visible_and_the_wheel_is_not_undone(
 fn a_replaced_roster_with_the_same_focused_index_scrolls_to_its_focused_seat(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (shell, window) = long_roster_window(cx);
+    let (shell, window, _root, _host) = long_roster_window(cx);
     prepare_sidebar(&shell, window, false, 40, Some(30));
     draw(window);
     wheel_to_top(window);
@@ -890,7 +914,7 @@ fn a_replaced_roster_with_the_same_focused_index_scrolls_to_its_focused_seat(
 
 #[gpui::test]
 fn an_inserted_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAppContext) {
-    let (shell, window) = long_roster_window(cx);
+    let (shell, window, _root, _host) = long_roster_window(cx);
     let props = window.update(|_, cx| {
         let app = shell.read(cx);
         let seats = with_extra_seats(app.snapshot.seats.clone(), 40);
@@ -930,7 +954,7 @@ fn an_inserted_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn a_removed_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAppContext) {
-    let (shell, window) = long_roster_window(cx);
+    let (shell, window, _root, _host) = long_roster_window(cx);
     let props = window.update(|_, cx| {
         let app = shell.read(cx);
         let seats = with_extra_seats(app.snapshot.seats.clone(), 40);
@@ -971,7 +995,7 @@ fn a_removed_row_above_the_focused_seat_keeps_it_in_view(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn a_shorter_window_keeps_the_focused_seat_in_view(cx: &mut gpui::TestAppContext) {
-    let (shell, window) = long_roster_window(cx);
+    let (shell, window, _root, _host) = long_roster_window(cx);
     prepare_sidebar(&shell, window, false, 40, Some(30));
     draw(window);
     assert!(
