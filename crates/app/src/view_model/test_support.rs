@@ -7,7 +7,6 @@ use hull_core::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CaptureState {
     NoProject,
-    NoSeats,
     Populated,
 }
 
