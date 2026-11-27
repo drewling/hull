@@ -57,6 +57,14 @@ pub(super) fn project_home_view(
     }
     if let Some(model) = model {
         content = content
+            .when(model.team_file_rejected, |content| {
+                content.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.status_waiting)
+                        .child(".hull/team.toml is invalid. Hull is using the saved team. Fix the file to update it."),
+                )
+            })
             .when(!model.mcp_failures.is_empty(), |content| {
                 content.child(div().flex().flex_col().gap(px(spacing::XXS)).children(
                     model.mcp_failures.iter().map(|failure| {
