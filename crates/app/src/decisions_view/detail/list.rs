@@ -82,13 +82,13 @@ impl DecisionsView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(META_SIZE))
-                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_size(px(LABEL_SIZE))
+                            .text_color(theme.text_muted)
                             .child(format!("{requester} · {project}")),
                     )
                     .child(
                         div()
-                            .text_size(px(META_SIZE))
+                            .text_size(px(LABEL_SIZE))
                             .text_color(theme.text_faint)
                             .child(age),
                     ),
