@@ -1,4 +1,4 @@
-use super::{latest_decision, save_snapshot};
+use super::latest_decision;
 use crate::{PendingMessage, Store, StoreError};
 use hull_core::{
     Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, ContentBlock, DecisionId,
@@ -92,13 +92,20 @@ impl AwayTriageClaim {
             }
         }
         crate::pending_messages::insert_pending_in_transaction(transaction, &self.message)?;
-        snapshot.away_triage = Some(AwayTriage::Claimed {
+        let claimed = AwayTriage::Claimed {
             message: self.message.id,
             message_fingerprint,
             retry,
             retry_payload_hash: retry.map(|_| self.payload_hash()).transpose()?,
-        });
-        save_snapshot(transaction, snapshot)?;
+        };
+        transaction.execute(
+            "UPDATE decisions SET away_triage_json=?2,ambiguous_triage_json=?3 WHERE decision_id=?1",
+            params![
+                self.decision.to_string(),
+                serde_json::to_string(&claimed)?,
+                serde_json::to_string(&snapshot.ambiguous_triage_messages)?,
+            ],
+        )?;
         Ok(self.message.id)
     }
 }
