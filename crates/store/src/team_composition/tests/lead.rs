@@ -383,7 +383,9 @@ fn seat_creation_requires_a_live_project_member_run() {
     invalid_artifact.execution_input.media_type = Some("text/plain".into());
     assert!(matches!(
         store.create_seat_for_run(input.clone(), None, &invalid_artifact),
-        Err(StoreError::InvalidWorkExecutionInput)
+        Err(StoreError::InvalidWorkInput(
+            crate::WorkInputKind::Execution
+        ))
     ));
     assert!(matches!(
         store.seat_role_prompt(Some(project), new_seat),
@@ -393,7 +395,9 @@ fn seat_creation_requires_a_live_project_member_run() {
     wrong_target.work.owner = worker;
     assert!(matches!(
         store.create_seat_for_run(input.clone(), None, &wrong_target),
-        Err(StoreError::InvalidWorkExecutionInput)
+        Err(StoreError::InvalidWorkInput(
+            crate::WorkInputKind::Execution
+        ))
     ));
     assert!(matches!(
         store.seat_role_prompt(Some(project), new_seat),
