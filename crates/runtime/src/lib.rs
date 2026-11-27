@@ -189,20 +189,17 @@ use hull_core::{
     CreateWorkInput, PendingWorkObligations, ProjectActiveWorkPage, WorkCancellationRecord,
 };
 use hull_mcp::{McpError, McpSession};
-use hull_providers::{ProviderRateLimitWindow, calculate_usage_cost};
+use hull_providers::calculate_usage_cost;
 use hull_store::{WakeState, WakeStopReason};
 use project_shell::project_shell_environment;
+use runtime_builder::RuntimeInner;
 use seat_messages::{QueuedSeatMessage, QueuedSeatMessages, SeatKey};
 #[cfg(test)]
 use std::fs;
-use std::{
-    collections::HashMap,
-    path::PathBuf,
-    sync::{Arc, Mutex, RwLock},
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 #[cfg(test)]
 use tokio::sync::Notify;
-use tokio::sync::{Mutex as AsyncMutex, broadcast};
+use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tools::ToolBackend;
 
@@ -325,44 +322,6 @@ pub struct ProviderRegistration {
     pub id: ProviderId,
     pub name: String,
     pub adapter: Arc<dyn Provider>,
-}
-
-struct RuntimeInner {
-    hull_seat: SeatId,
-    store: Arc<Mutex<Option<Store>>>,
-    artifact_root: PathBuf,
-    shell_environment: Option<ShellEnvironment>,
-    hook_config_paths: Option<hooks::HookConfigPaths>,
-    host_project: Mutex<Option<ProjectId>>,
-    route_registry: RwLock<RouteRegistry>,
-    provider_config_writes: Mutex<()>,
-    skill_config_lock: Arc<Mutex<()>>,
-    provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
-    tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
-    project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
-    mcp_failures: RwLock<HashMap<ProjectId, Vec<McpServerFailure>>>,
-    project_context_registration_gates:
-        AsyncMutex<HashMap<ProjectId, std::sync::Weak<tokio::sync::Semaphore>>>,
-    project_mutation_lock: Arc<Mutex<()>>,
-    project_roots: Mutex<HashMap<ProjectId, Option<Arc<project_root::BoundProjectRoot>>>>,
-    project_team_definition_issues: Mutex<HashMap<ProjectId, ProjectTeamDefinitionIssueKind>>,
-    project_file_reads: Mutex<project_edit::ReadLedger>,
-    mcp_sessions: Vec<Arc<McpSession>>,
-    store_workers: tokio_util::task::TaskTracker,
-    active: Mutex<HashMap<RunId, Arc<ActiveRun>>>,
-    queued_seat_messages: Mutex<HashMap<SeatKey, QueuedSeatMessages>>,
-    changes: broadcast::Sender<RuntimeChange>,
-    tool_activity: Arc<tool_activity::ToolActivityRegistry>,
-    /// Wakes `shutdown` when a run registers, so a cancelling shutdown can cancel it too.
-    run_registered: tokio::sync::Notify,
-    routine_scheduler_changed: Arc<tokio::sync::Notify>,
-    routine_scheduler_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// Cancelled once by shutdown; the scheduler and its profile rewrite stop on it.
-    routine_scheduler_stop: CancellationToken,
-    /// Admission closes under this lock; the tracker holds every admitted operation and turn.
-    shutting_down: Mutex<bool>,
-    operations: tokio_util::task::TaskTracker,
-    shell_tasks: Arc<shell::ShellTasks>,
 }
 
 #[derive(Clone, Default)]
