@@ -393,10 +393,12 @@ fn work_command_failure(error: RuntimeError, kind: WorkOutcomeKind) -> ToolOutco
         RuntimeError::Store(RuntimeStoreFailure(error))
             if !matches!(
                 error,
-                crate::StoreError::Sqlite(_)
-                    | crate::StoreError::Io(_)
-                    | crate::StoreError::Serialization(_)
-                    | crate::StoreError::Poisoned
+                crate::StoreError::Persistence(hull_store::PersistenceError::Sqlite(_))
+                    | crate::StoreError::Persistence(hull_store::PersistenceError::Io(_))
+                    | crate::StoreError::Persistence(hull_store::PersistenceError::Serialization(
+                        _
+                    ))
+                    | crate::StoreError::Persistence(hull_store::PersistenceError::Poisoned)
                     | crate::StoreError::Caused { .. }
             ) =>
         {

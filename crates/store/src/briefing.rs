@@ -178,7 +178,9 @@ pub(super) fn decision_activity_item(
     let snapshot = &activity.snapshot;
     let decision = parse_id::<DecisionId>(&activity.reference)?;
     if snapshot.request.scope.project() != activity.project || snapshot.request.id != decision {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     if activity.kind == "decision_cancelled"
         || (activity.kind == "decision_answered" && activity.id <= activity.start)
@@ -193,12 +195,10 @@ pub(super) fn decision_activity_item(
                 .then(|| briefing_text(&snapshot.request.blocked.summary)),
         ),
         "decision_answered" => {
-            let answer: crate::AnswerDecisionInput = serde_json::from_str(
-                activity
-                    .answer
-                    .as_deref()
-                    .ok_or(StoreError::MalformedRecord)?,
-            )?;
+            let answer: crate::AnswerDecisionInput =
+                serde_json::from_str(activity.answer.as_deref().ok_or(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                )?)?;
             let reason = answer
                 .answer
                 .note
@@ -211,7 +211,11 @@ pub(super) fn decision_activity_item(
                 reason,
             )
         }
-        _ => return Err(StoreError::MalformedRecord),
+        _ => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     Ok(Some(BriefingItem {
         id: format!("activity/{}", activity.id),

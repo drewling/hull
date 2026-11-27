@@ -437,7 +437,7 @@ fn seat_creation_requires_a_live_project_member_run() {
     conflicting.work.task = existing_task;
     assert!(matches!(
         store.create_seat_for_run(input.clone(), None, &conflicting),
-        Err(StoreError::Sqlite(_))
+        Err(StoreError::Persistence(crate::PersistenceError::Sqlite(_)))
     ));
     assert!(matches!(
         store.seat_role_prompt(Some(project), new_seat),
@@ -564,7 +564,7 @@ fn lead_mission_creation_persists_after_store_reopen() {
         .unwrap();
     assert!(matches!(
         store.create_mission_for_run_owner(mission_input.clone(), authority.run, lead),
-        Err(StoreError::Sqlite(_))
+        Err(StoreError::Persistence(crate::PersistenceError::Sqlite(_)))
     ));
     drop(store);
     let store = Store::open(&store_path).unwrap();
@@ -612,7 +612,7 @@ fn slice_creation_checks_run_owner_and_persists() {
         .unwrap();
     assert!(matches!(
         store.create_slice_for_run_owner(input.clone(), authority.run, lead),
-        Err(StoreError::Sqlite(_))
+        Err(StoreError::Persistence(crate::PersistenceError::Sqlite(_)))
     ));
     let foreign_slice = lead_slice_input(other_project, other_mission, "Foreign slice");
     store

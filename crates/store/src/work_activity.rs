@@ -24,9 +24,9 @@ pub(super) fn append_work_activity(
                 [task.to_string()],
                 |row| row.get(0),
             )?;
-            let (preview, truncated) = crate::briefing::blocker_preview(
-                reason.as_deref().ok_or(StoreError::MalformedRecord)?,
-            );
+            let (preview, truncated) = crate::briefing::blocker_preview(reason.as_deref().ok_or(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            )?);
             ("work_blocked", Some(preview), truncated)
         }
         WorkActivity::Unblocked => ("work_unblocked", None, false),

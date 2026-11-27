@@ -13,6 +13,61 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Debug)]
+pub enum PersistenceError {
+    Sqlite(rusqlite::Error),
+    Io(std::io::Error),
+    Serialization(serde_json::Error),
+    Poisoned,
+    MalformedRecord,
+}
+
+impl std::fmt::Display for PersistenceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Sqlite(_) | Self::Poisoned => {
+                "Hull could not access its local data. Check that the data folder is available, then try again."
+            }
+            Self::Io(_) => "Hull could not access a local file. Check that it is available, then try again.",
+            Self::Serialization(_) => {
+                "Hull could not read or save local data. Check that the data folder is available, then try again."
+            }
+            Self::MalformedRecord => {
+                "Hull could not read some saved project data. Check that the data folder is available, then try again."
+            }
+        })
+    }
+}
+
+impl std::error::Error for PersistenceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Sqlite(source) => Some(source),
+            Self::Io(source) => Some(source),
+            Self::Serialization(source) => Some(source),
+            Self::Poisoned | Self::MalformedRecord => None,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(source: rusqlite::Error) -> Self {
+        Self::Persistence(PersistenceError::Sqlite(source))
+    }
+}
+
+impl From<std::io::Error> for StoreError {
+    fn from(source: std::io::Error) -> Self {
+        Self::Persistence(PersistenceError::Io(source))
+    }
+}
+
+impl From<serde_json::Error> for StoreError {
+    fn from(source: serde_json::Error) -> Self {
+        Self::Persistence(PersistenceError::Serialization(source))
+    }
+}
+
 impl crate::cursor_signing::CursorKeyFile {
     /// Opens the database directory without following any path-component symlinks.
     pub(crate) fn open_for_database(database_path: &Path) -> std::io::Result<Self> {
@@ -107,7 +162,9 @@ impl Store {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
             let Some(id) = id.filter(|_| count == 1) else {
-                return Err(StoreError::MalformedRecord);
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
             };
             let hull_seat = parse_id(&id)?;
             crate::restart_interrupt::interrupt_unfinished(&transaction)?;

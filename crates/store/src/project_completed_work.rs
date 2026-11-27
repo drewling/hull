@@ -97,7 +97,9 @@ fn parse_completed_work_row(
     let task_revision = u64::try_from(task_revision)
         .ok()
         .filter(|revision| *revision > 0)
-        .ok_or(StoreError::MalformedRecord)?;
+        .ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
     let limit = PROJECT_COMPLETED_WORK_PREVIEW_CHARACTER_LIMIT;
     let (title, title_truncated) = read_preview(transaction, row_id, "title", title_bytes, limit)?;
     let accepted_at = accepted_at
@@ -108,23 +110,34 @@ fn parse_completed_work_row(
             let revision = u64::try_from(revision)
                 .ok()
                 .filter(|revision| *revision > 0)
-                .ok_or(StoreError::MalformedRecord)?;
-            let source_task =
-                parse_id::<TaskId>(source_task.as_deref().ok_or(StoreError::MalformedRecord)?)?;
+                .ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?;
+            let source_task = parse_id::<TaskId>(source_task.as_deref().ok_or(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            )?)?;
             if source_task != task {
-                return Err(StoreError::MalformedRecord);
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
             }
             let (preview, has_more) = read_preview(
                 transaction,
                 row_id,
                 "outcome_result",
-                result_bytes.ok_or(StoreError::MalformedRecord)?,
+                result_bytes.ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?,
                 limit,
             )?;
             (Some(revision), Some(preview), has_more)
         }
         None if source_task.is_none() && result_bytes.is_none() => (None, None, false),
-        None => return Err(StoreError::MalformedRecord),
+        None => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     Ok(ProjectCompletedWorkItem {
         task,
@@ -145,7 +158,8 @@ pub(crate) fn read_preview(
     total_bytes: i64,
     character_limit: usize,
 ) -> Result<(String, bool), StoreError> {
-    let total_bytes = u64::try_from(total_bytes).map_err(|_| StoreError::MalformedRecord)?;
+    let total_bytes = u64::try_from(total_bytes)
+        .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
     // Every UTF-8 character fits in four bytes, even at the preview boundary.
     let length = usize::try_from(total_bytes.min((character_limit * 4) as u64))
         .map_err(|_| StoreError::LimitExceeded)?;

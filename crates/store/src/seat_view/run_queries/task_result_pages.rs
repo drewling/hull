@@ -102,14 +102,18 @@ pub(super) fn task_transcript_row(
         return Ok(None);
     };
     if row_id <= 0 || length < 0 {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     crate::parse_timestamp(&created_at)?;
     Ok(Some(TaskTranscriptRow {
         row_id,
-        sequence: u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord)?,
+        sequence: u64::try_from(sequence)
+            .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?,
         message: parse_id(&message)?,
-        serialized_length: u64::try_from(length).map_err(|_| StoreError::MalformedRecord)?,
+        serialized_length: u64::try_from(length)
+            .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?,
     }))
 }
 
@@ -123,7 +127,10 @@ pub(super) fn task_high_water(
         |row| row.get(0),
     )?;
     value
-        .map(|sequence| u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord))
+        .map(|sequence| {
+            u64::try_from(sequence)
+                .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))
+        })
         .transpose()
 }
 
@@ -182,7 +189,9 @@ pub(super) fn task_result_text_page(
             }
             TaskMessageMetadataProgress::TextFound(stream) => stream,
             TaskMessageMetadataProgress::End | TaskMessageMetadataProgress::Complete(_) => {
-                return Err(StoreError::MalformedRecord);
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
             }
         }
     };
@@ -210,7 +219,9 @@ pub(super) fn task_result_text_page(
     } else if next_offset == source.text_length {
         None
     } else {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     };
     Ok(TaskResultPage::Text {
         run: run.clone(),
@@ -244,7 +255,9 @@ fn find_next_text_page(
     )
     .and_then(|progress| {
         if text_offset >= source.text_length {
-            Err(StoreError::MalformedRecord)
+            Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))
         } else {
             Ok(progress)
         }
@@ -261,7 +274,9 @@ fn text_search_cursor(
             .search_text_offset
             .is_none_or(|offset| offset >= source.text_length)
     {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     Ok(TaskResultScanCursor {
         scope: source.scope,
@@ -339,9 +354,9 @@ fn continue_text_search(
                 stream,
             )
         }
-        TaskMessageMetadataProgress::End | TaskMessageMetadataProgress::Complete(_) => {
-            Err(StoreError::MalformedRecord)
-        }
+        TaskMessageMetadataProgress::End | TaskMessageMetadataProgress::Complete(_) => Err(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+        ),
     }
 }
 
@@ -437,9 +452,9 @@ fn scan_next_row(
                 metadata,
             }))
         }
-        TaskMessageMetadataProgress::TextFound(_) | TaskMessageMetadataProgress::End => {
-            Err(StoreError::MalformedRecord)
-        }
+        TaskMessageMetadataProgress::TextFound(_) | TaskMessageMetadataProgress::End => Err(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+        ),
     }
 }
 
@@ -529,7 +544,9 @@ fn finish_scanned_row(
             .ok_or(StoreError::LimitExceeded)?
     };
     if is_task_result(&metadata) {
-        let stream = metadata.first_text.ok_or(StoreError::MalformedRecord)?;
+        let stream = metadata.first_text.ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
         let source = TaskResultTextSource {
             scope: cursor.scope,
             row,

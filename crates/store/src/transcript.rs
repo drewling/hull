@@ -89,8 +89,12 @@ pub(crate) fn decode_transcripts(
         .map(|(sequence, message, created_at)| {
             Ok(TranscriptRecord {
                 run,
-                sequence: u64::try_from(sequence)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                sequence: u64::try_from(sequence).map_err(|source| {
+                    StoreError::caused(
+                        StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                        source,
+                    )
+                })?,
                 message: serde_json::from_str(&message)?,
                 committed_at: Some(crate::parse_timestamp(&created_at)?),
             })

@@ -340,7 +340,9 @@ fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
     let unblocked = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(
         store.create_decision_for_run(input.clone()),
-        Err(StoreError::Sqlite(_))
+        Err(StoreError::Persistence(
+            hull_store::PersistenceError::Sqlite(_)
+        ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), unblocked);
     assert!(matches!(

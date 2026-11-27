@@ -103,8 +103,12 @@ fn load_header(
     let slice = slice_text
         .map(|value| parse_id::<SliceId>(&value))
         .transpose()?;
-    let scope = Scope::new(project, mission, slice)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let scope = Scope::new(project, mission, slice).map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
 
     Ok(SnapshotHeader {
         title,
@@ -156,8 +160,12 @@ fn load_completion(
         )
         .optional()?;
     row.map(|(revision, result, actor, declared_at, item, evidence)| {
-        let revision = u64::try_from(revision)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        let revision = u64::try_from(revision).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?;
         let current = i64::try_from(revision).ok() == Some(current_revision);
         Ok(hull_core::WorkOutcomeRecord {
             revision,
@@ -188,8 +196,12 @@ pub(super) fn load_cancellation(
         .optional()?;
     row.map(
         |(revision, reason, actor, declared_at, item, run, attempt, evidence)| {
-            let revision = u64::try_from(revision)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let revision = u64::try_from(revision).map_err(|source| {
+                StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source,
+                )
+            })?;
             Ok(WorkCancellationRecord {
                 revision,
                 reason,
@@ -197,8 +209,9 @@ pub(super) fn load_cancellation(
                 declared_at: parse_timestamp(&declared_at)?,
                 source_task: parse_id(&item)?,
                 source_run: parse_id(&run)?,
-                source_attempt: hull_core::AttemptId::from_number(attempt)
-                    .ok_or(StoreError::MalformedRecord)?,
+                source_attempt: hull_core::AttemptId::from_number(attempt).ok_or(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                )?,
                 evidence: serde_json::from_str(&evidence)?,
                 // Evidence attachment advances work revision but does not supersede cancellation.
                 current: true,
@@ -222,8 +235,12 @@ fn load_execution_input(
         .optional()?;
     row.map(|(revision, artifact)| {
         Ok(hull_core::WorkExecutionInputPin {
-            revision: u64::try_from(revision)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            revision: u64::try_from(revision).map_err(|source| {
+                StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source,
+                )
+            })?,
             artifact: serde_json::from_str(&artifact)?,
         })
     })

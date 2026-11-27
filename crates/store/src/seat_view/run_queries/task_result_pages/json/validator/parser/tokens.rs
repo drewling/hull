@@ -49,7 +49,11 @@ impl TaskMessageValidation {
             b'-' => NumberState::Minus,
             b'0' => NumberState::Zero,
             b'1'..=b'9' => NumberState::Integer,
-            _ => return Err(StoreError::MalformedRecord),
+            _ => {
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
+            }
         };
         self.pending = Some(PendingToken::Number { state });
         Ok(())
@@ -60,7 +64,9 @@ impl TaskMessageValidation {
         reader: &mut JsonReader<'_>,
         remaining: &mut usize,
     ) -> Result<bool, StoreError> {
-        match self.pending.take().ok_or(StoreError::MalformedRecord)? {
+        match self.pending.take().ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))? {
             PendingToken::String(progress) => self.advance_string(reader, remaining, progress),
             PendingToken::Literal { kind, index } => {
                 self.advance_literal(reader, remaining, kind, index)
@@ -80,7 +86,9 @@ impl TaskMessageValidation {
             return Ok(false);
         }
         let character_start = reader.position();
-        let first = reader.take_byte()?.ok_or(StoreError::MalformedRecord)?;
+        let first = reader.take_byte()?.ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
         *remaining = remaining.saturating_sub(1);
         if first == b'"' {
             let result = StringResult {
@@ -133,10 +141,14 @@ impl TaskMessageValidation {
     ) -> Result<bool, StoreError> {
         let expected = literal_bytes(kind);
         while usize::from(index) < expected.len() && *remaining > 0 {
-            let byte = reader.take_byte()?.ok_or(StoreError::MalformedRecord)?;
+            let byte = reader.take_byte()?.ok_or(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))?;
             *remaining -= 1;
             if Some(byte) != expected.get(usize::from(index)).copied() {
-                return Err(StoreError::MalformedRecord);
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
             }
             index = index.checked_add(1).ok_or(StoreError::LimitExceeded)?;
         }
@@ -164,10 +176,14 @@ impl TaskMessageValidation {
                 self.complete_generic_value()?;
                 return Ok(true);
             }
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         };
         if let Some(next_state) = number_transition(state, next)? {
-            reader.take_byte()?.ok_or(StoreError::MalformedRecord)?;
+            reader.take_byte()?.ok_or(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))?;
             *remaining -= 1;
             state = next_state;
             self.pending = Some(PendingToken::Number { state });
@@ -176,7 +192,9 @@ impl TaskMessageValidation {
             self.complete_generic_value()?;
             Ok(true)
         } else {
-            Err(StoreError::MalformedRecord)
+            Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))
         }
     }
 
@@ -200,7 +218,9 @@ impl TaskMessageValidation {
         target: StringTarget,
         captured: Option<String>,
     ) -> Result<(), StoreError> {
-        let captured = captured.ok_or(StoreError::MalformedRecord)?;
+        let captured = captured.ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
         match target {
             StringTarget::MessageId => {
                 self.current_object_mut(ObjectContext::Message)?.message =
@@ -213,7 +233,11 @@ impl TaskMessageValidation {
             StringTarget::ContentType => {
                 self.current_object_mut(ObjectContext::ContentBlock)?.kind = Some(captured);
             }
-            _ => return Err(StoreError::MalformedRecord),
+            _ => {
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
+            }
         }
         let context = if target == StringTarget::ContentType {
             ObjectContext::ContentBlock
@@ -254,7 +278,11 @@ fn number_transition(state: NumberState, byte: u8) -> Result<Option<NumberState>
     let next = match (state, byte) {
         (NumberState::Minus, b'0') => NumberState::Zero,
         (NumberState::Minus, b'1'..=b'9') => NumberState::Integer,
-        (NumberState::Zero, b'0'..=b'9') => return Err(StoreError::MalformedRecord),
+        (NumberState::Zero, b'0'..=b'9') => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
         (NumberState::Integer, b'0'..=b'9') => NumberState::Integer,
         (NumberState::Zero | NumberState::Integer, b'.') => NumberState::DecimalPoint,
         (NumberState::Zero | NumberState::Integer | NumberState::Fraction, b'e' | b'E') => {

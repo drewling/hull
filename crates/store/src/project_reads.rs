@@ -100,9 +100,9 @@ impl Store {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
             let total_count = u64::try_from(count)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+                .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?;
             let pending_count = u64::try_from(pending)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+                .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?;
             let mut statement = transaction.prepare(
                 "SELECT id,title,owner,state FROM tasks WHERE project_id=?1 AND id>COALESCE(?2,'') ORDER BY id LIMIT ?3",
             )?;

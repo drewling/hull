@@ -44,7 +44,7 @@ impl Store {
                     Some((id, true))
                 }
                 (PresenceMode::Away, PresenceMode::Present) => {
-                    let id = current.active_interval.ok_or(StoreError::MalformedRecord)?;
+                    let id = current.active_interval.ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
                     if input.interval != Some(id) { return Err(StoreError::Conflict("away policy transition conflicts with the current state")); }
                     Some((id, false))
                 }
@@ -54,8 +54,8 @@ impl Store {
                 transaction.commit()?;
                 return Ok(());
             };
-            let revision = current.revision.next().ok_or(StoreError::MalformedRecord)?;
-            let revision = i64::try_from(revision.get()).map_err(|_| StoreError::MalformedRecord)?;
+            let revision = current.revision.next().ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
+            let revision = i64::try_from(revision.get()).map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
             let at = timestamp_text(Timestamp::now());
             let activity_id: i64 = transaction.query_row("SELECT COALESCE(MAX(id),0) FROM activity", [], |row| row.get(0))?;
             if starting {
@@ -111,9 +111,11 @@ pub(super) fn load_presence(
         [],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    let revision =
-        AwayPolicyRevision::new(u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?)
-            .map_err(|_| StoreError::MalformedRecord)?;
+    let revision = AwayPolicyRevision::new(
+        u64::try_from(revision)
+            .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?,
+    )
+    .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
     let policy = AwayPolicy {
         revision,
         mode: if away {
@@ -135,8 +137,11 @@ pub(super) fn load_presence(
         return Ok((policy, None));
     };
     let revision = |value: i64| {
-        AwayPolicyRevision::new(u64::try_from(value).map_err(|_| StoreError::MalformedRecord)?)
-            .map_err(|_| StoreError::MalformedRecord)
+        AwayPolicyRevision::new(
+            u64::try_from(value)
+                .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?,
+        )
+        .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))
     };
     let ended = match (ended_at, end_revision) {
         (None, None) => None,
@@ -144,7 +149,11 @@ pub(super) fn load_presence(
             returned_at: parse_timestamp(&at)?,
             policy_revision: revision(version)?,
         }),
-        _ => return Err(StoreError::MalformedRecord),
+        _ => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     Ok((
         policy,

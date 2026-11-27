@@ -166,7 +166,9 @@ fn seat_projection_rejects_oversized_run_id_and_foreign_task() {
         .unwrap();
     assert!(matches!(
         fixture.store.active_work_seats(fixture.project),
-        Err(StoreError::MalformedRecord)
+        Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord
+        ))
     ));
     let other_project = ProjectId::new();
     let root = fixture.directory.path().join("other");
@@ -197,7 +199,9 @@ fn seat_projection_rejects_oversized_run_id_and_foreign_task() {
         .unwrap();
     assert!(matches!(
         fixture.store.active_work_seats(fixture.project),
-        Err(StoreError::MalformedRecord)
+        Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord
+        ))
     ));
 }
 
@@ -279,6 +283,8 @@ fn seat_projection_rejects_oversized_seat_id() {
         .unwrap();
     assert!(matches!(
         fixture.store.active_work_seats(fixture.project),
-        Err(StoreError::MalformedRecord)
+        Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord
+        ))
     ));
 }

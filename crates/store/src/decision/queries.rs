@@ -249,10 +249,10 @@ impl Store {
                     "decision_routed" => DecisionActivityKind::Routed,
                     "decision_answered" => DecisionActivityKind::Answered,
                     "decision_cancelled" => DecisionActivityKind::Cancelled,
-                    _ => return Err(StoreError::MalformedRecord),
+                    _ => return Err(StoreError::Persistence(crate::PersistenceError::MalformedRecord)),
                 };
                 items.push(DecisionActivity {
-                    id: u64::try_from(id).map_err(|_| StoreError::MalformedRecord)?,
+                    id: u64::try_from(id).map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?,
                     at: crate::parse_timestamp(&at)?,
                     kind,
                     answer_label: row.get(3)?,

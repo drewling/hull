@@ -94,8 +94,12 @@ fn validate_read_context(
         [&project_ids],
         |row| row.get(0),
     )?;
-    let found = usize::try_from(found)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let found = usize::try_from(found).map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
     if found != projects.len() {
         return Err(StoreError::ProjectNotFound);
     }
@@ -312,9 +316,16 @@ fn decision_scope(row: &Row<'_>) -> Result<DecisionScope, StoreError> {
                 mission.as_deref().map(crate::parse_id).transpose()?,
                 slice.as_deref().map(crate::parse_id).transpose()?,
             )
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            .map_err(|source| {
+                StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source,
+                )
+            })?,
         )),
-        None => Err(StoreError::MalformedRecord),
+        None => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }
 
@@ -327,7 +338,9 @@ fn decision_source(row: &Row<'_>) -> Result<Option<DecisionSource>, StoreError> 
         (None, None, None, None) => Ok(None),
         (Some(run), Some(attempt), message, call) => {
             let run = crate::parse_id(&run)?;
-            let attempt = AttemptId::from_number(attempt).ok_or(StoreError::MalformedRecord)?;
+            let attempt = AttemptId::from_number(attempt).ok_or(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))?;
             match (message, call) {
                 (None, None) => Ok(Some(DecisionSource::Run { run, attempt })),
                 (Some(message), Some(call)) => Ok(Some(DecisionSource::ToolCall {
@@ -336,35 +349,52 @@ fn decision_source(row: &Row<'_>) -> Result<Option<DecisionSource>, StoreError> 
                     assistant_message: crate::parse_id(&message)?,
                     call: crate::parse_id(&call)?,
                 })),
-                _ => Err(StoreError::MalformedRecord),
+                _ => Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                )),
             }
         }
-        _ => Err(StoreError::MalformedRecord),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }
 
 pub(crate) fn read_decision_snapshot(row: &Row<'_>) -> Result<DecisionSnapshot, StoreError> {
     let revision: i64 = row.get("revision")?;
     let revision = hull_core::DecisionRevision::new(
-        u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+        u64::try_from(revision)
+            .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?,
     )
-    .map_err(|_| StoreError::MalformedRecord)?;
+    .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
     let state = match row.get::<_, String>("state")?.as_str() {
         "open" => DecisionState::Open,
         "answered" => DecisionState::Answered,
         "cancelled" => DecisionState::Cancelled,
-        _ => return Err(StoreError::MalformedRecord),
+        _ => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     let urgency = match row.get::<_, String>("urgency")?.as_str() {
         "urgent" => DecisionUrgency::Urgent,
         "normal" => DecisionUrgency::Normal,
-        _ => return Err(StoreError::MalformedRecord),
+        _ => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     let question_kind = match row.get::<_, String>("question_kind")?.as_str() {
         "choose" => hull_core::DecisionQuestionKind::Choose,
         "approve_action" => hull_core::DecisionQuestionKind::ApproveAction,
         "resolve_block" => hull_core::DecisionQuestionKind::ResolveBlock,
-        _ => return Err(StoreError::MalformedRecord),
+        _ => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     let task: Option<String> = row.get("origin_task_id")?;
     let blocker_task: Option<String> = row.get("blocker_task_id")?;
@@ -375,7 +405,11 @@ pub(crate) fn read_decision_snapshot(row: &Row<'_>) -> Result<DecisionSnapshot, 
             task: crate::parse_id(&task)?,
             owner: crate::parse_id(&owner)?,
         }),
-        _ => return Err(StoreError::MalformedRecord),
+        _ => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     let proposal: Option<String> = row.get("proposal_json")?;
     let away: Option<String> = row.get("away_triage_json")?;

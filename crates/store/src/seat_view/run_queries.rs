@@ -58,7 +58,9 @@ impl Store {
             for row in rows {
                 let (run, task, input, state) = row?;
                 if project.is_some() != task.is_some() {
-                    return Err(StoreError::MalformedRecord);
+                    return Err(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ));
                 }
                 sources.push(SeatTranscriptRunSource {
                     run: parse_id::<RunId>(&run)?,
@@ -266,7 +268,9 @@ impl Store {
         };
         super::validate_project_seat(transaction, identity.project, record.context.owner)?;
         if record.context.task() != Some(identity.task) {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         }
         Ok(Some(record))
     }

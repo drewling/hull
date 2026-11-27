@@ -683,9 +683,13 @@ fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
         );
     }
 
-    let direct_filesystem = RuntimeError::from(StoreError::Io(std::io::Error::other("direct")));
+    let direct_filesystem = RuntimeError::from(StoreError::Persistence(
+        hull_store::PersistenceError::Io(std::io::Error::other("direct")),
+    ));
     let wrapped_filesystem = RuntimeError::from(StoreError::caused(
-        StoreError::Io(std::io::Error::other("context")),
+        StoreError::Persistence(hull_store::PersistenceError::Io(std::io::Error::other(
+            "context",
+        ))),
         std::io::Error::other("outer source"),
     ));
     assert_eq!(

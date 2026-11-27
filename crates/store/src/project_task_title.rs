@@ -77,10 +77,14 @@ fn build_title_page(
     let task_revision = revision
         .and_then(|value| u64::try_from(value).ok())
         .filter(|revision| *revision > 0)
-        .ok_or(StoreError::MalformedRecord)?;
+        .ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
     let total_title_bytes = total_bytes
         .and_then(|value| u64::try_from(value).ok())
-        .ok_or(StoreError::MalformedRecord)?;
+        .ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
     validate_title_cursor(cursor, task_revision, offset, total_title_bytes)?;
     let start = usize::try_from(offset).map_err(|_| StoreError::InvalidCursor)?;
     let remaining = total_title_bytes
@@ -92,7 +96,9 @@ fn build_title_page(
     let mut bytes = vec![0; length];
     blob.read_at_exact(&mut bytes, start)?;
     if offset < total_title_bytes && bytes.is_empty() {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     if bytes
         .first()

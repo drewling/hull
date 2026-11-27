@@ -30,7 +30,11 @@ fn read_wake(row: &Row<'_>) -> Result<WakeIntent, StoreError> {
             source_run: parse_id::<RunId>(&run)?,
             seat,
         },
-        _ => return Err(StoreError::MalformedRecord),
+        _ => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     let stop_reason = row
         .get::<_, Option<String>>(9)?
@@ -48,10 +52,18 @@ fn read_wake(row: &Row<'_>) -> Result<WakeIntent, StoreError> {
         } else {
             parse_wake_state(&row.get::<_, String>(4)?)?
         },
-        attempts: u32::try_from(row.get::<_, i64>(5)?)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-        revision: u64::try_from(row.get::<_, i64>(6)?)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        attempts: u32::try_from(row.get::<_, i64>(5)?).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?,
+        revision: u64::try_from(row.get::<_, i64>(6)?).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?,
         next_attempt_at: row
             .get::<_, Option<String>>(7)?
             .map(|value| parse_timestamp(&value))

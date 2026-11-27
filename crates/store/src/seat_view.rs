@@ -151,8 +151,12 @@ fn seat_view_snapshot_in_transaction(
         [project.to_string()],
         |row| row.get(0),
     )?;
-    let seat_count = usize::try_from(count)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let seat_count = usize::try_from(count).map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
     if seat_count > limit {
         return Err(StoreError::LimitExceeded);
     }

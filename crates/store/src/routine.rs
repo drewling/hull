@@ -38,7 +38,9 @@ pub(super) fn occurrence_started(
     };
     let mut occurrence: Occurrence = serde_json::from_str(&json)?;
     if occurrence.task != Some(task) {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     match &occurrence.disposition {
         OccurrenceDisposition::Pending | OccurrenceDisposition::Interrupted => {}
@@ -74,7 +76,9 @@ pub(super) fn occurrence_run_transition(
     };
     let mut occurrence: Occurrence = serde_json::from_str(&json)?;
     if occurrence.run != Some(run) {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     match state {
         RunState::Running => return Err(StoreError::InvalidTransition),
@@ -102,9 +106,12 @@ fn persist_occurrence_transition(
     occurrence_id: &str,
     occurrence: &Occurrence,
 ) -> Result<(), StoreError> {
-    occurrence
-        .validate()
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    occurrence.validate().map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
     let next_label = occurrence_disposition_label(&occurrence.disposition);
     transaction.execute(
         "UPDATE routine_occurrences SET disposition=?2,occurrence_json=?3
@@ -460,14 +467,22 @@ fn latest_terminal_run(
                 OccurrenceDisposition::Cancelled | OccurrenceDisposition::Failed { .. } => {
                     RoutineLastRunState::Failed
                 }
-                _ => return Err(StoreError::MalformedRecord),
+                _ => {
+                    return Err(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ));
+                }
             };
-            let at = occurrence.finished_at.ok_or(StoreError::MalformedRecord)?;
+            let at = occurrence.finished_at.ok_or(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))?;
             Ok(RoutineLastRun {
                 project,
                 routine,
                 occurrence: occurrence.id,
-                task: occurrence.task.ok_or(StoreError::MalformedRecord)?,
+                task: occurrence.task.ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?,
                 state,
                 at,
             })

@@ -167,7 +167,9 @@ pub(super) fn hydrate_candidate(
         "run" => hydrate_run(candidate).map(PageEntry::Item),
         "work" => hydrate_work(transaction, candidate).map(PageEntry::Item),
         "decision" => hydrate_decision(transaction, candidate, start),
-        _ => Err(StoreError::MalformedRecord),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }
 
@@ -176,7 +178,9 @@ fn hydrate_carry(candidate: Candidate) -> Result<BriefingItem, StoreError> {
         candidate
             .payload_json
             .as_deref()
-            .ok_or(StoreError::MalformedRecord)?,
+            .ok_or(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))?,
     )?;
     let evidence_json = serde_json::to_string(&snapshot.evidence)?;
     let (preview, truncated) = super::super::blocker_preview(&snapshot.blocked_reason);
@@ -200,7 +204,11 @@ fn hydrate_run(candidate: Candidate) -> Result<BriefingItem, StoreError> {
     let kind = match candidate.kind.as_deref() {
         Some("run_failed") => BriefingKind::Failure,
         Some("run_interrupted") => BriefingKind::Interrupted,
-        _ => return Err(StoreError::MalformedRecord),
+        _ => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     Ok(BriefingItem {
         id: candidate.item_id,
@@ -209,12 +217,9 @@ fn hydrate_run(candidate: Candidate) -> Result<BriefingItem, StoreError> {
         kind,
         task: candidate.task_id.as_deref().map(parse_id).transpose()?,
         decision: None,
-        run: Some(parse_id::<RunId>(
-            candidate
-                .reference
-                .as_deref()
-                .ok_or(StoreError::MalformedRecord)?,
-        )?),
+        run: Some(parse_id::<RunId>(candidate.reference.as_deref().ok_or(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+        )?)?),
         seat: candidate.seat,
         summary: candidate.title.as_deref().map(briefing_text),
         detail: None,
@@ -232,17 +237,20 @@ fn hydrate_work(
         .as_deref()
         .map(parse_id::<ProjectId>)
         .transpose()?
-        .ok_or(StoreError::MalformedRecord)?;
+        .ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
     let fact = WorkFact {
-        id: candidate.activity_id.ok_or(StoreError::MalformedRecord)?,
+        id: candidate.activity_id.ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?,
         at: candidate.occurred_at,
-        kind: candidate.kind.ok_or(StoreError::MalformedRecord)?,
-        task: parse_id::<TaskId>(
-            candidate
-                .reference
-                .as_deref()
-                .ok_or(StoreError::MalformedRecord)?,
-        )?,
+        kind: candidate.kind.ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?,
+        task: parse_id::<TaskId>(candidate.reference.as_deref().ok_or(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+        )?)?,
         reason: candidate.reason,
         truncated: candidate.truncated.unwrap_or(false),
         seat: candidate.seat,
@@ -260,17 +268,25 @@ fn hydrate_decision(
         .as_deref()
         .map(parse_id::<ProjectId>)
         .transpose()?;
-    let reference = candidate.reference.ok_or(StoreError::MalformedRecord)?;
+    let reference = candidate.reference.ok_or(StoreError::Persistence(
+        crate::PersistenceError::MalformedRecord,
+    ))?;
     let mut statement = transaction
         .prepare("SELECT d.* FROM decisions d WHERE d.project_id IS ?1 AND d.decision_id=?2")?;
     let mut rows = statement.query(params![project.map(|id| id.to_string()), reference])?;
-    let row = rows.next()?.ok_or(StoreError::MalformedRecord)?;
+    let row = rows.next()?.ok_or(StoreError::Persistence(
+        crate::PersistenceError::MalformedRecord,
+    ))?;
     let snapshot = crate::decision::read_decision_snapshot(row)?;
     let answer = row.get("answer_command_json")?;
     Ok(PageEntry::Decision(RawDecisionActivity {
-        id: candidate.activity_id.ok_or(StoreError::MalformedRecord)?,
+        id: candidate.activity_id.ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?,
         at: candidate.occurred_at,
-        kind: candidate.kind.ok_or(StoreError::MalformedRecord)?,
+        kind: candidate.kind.ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?,
         reference,
         snapshot: Box::new(snapshot),
         answer,
