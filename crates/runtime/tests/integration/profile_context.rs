@@ -14,7 +14,7 @@ use hull_store::Store;
 #[tokio::test]
 async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     // Store deduplicates projects by root, so keep the profile fixture distinct.
     let profile_root = root.path().join("profile");
     std::fs::create_dir(&profile_root).unwrap();
@@ -22,6 +22,16 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     // Pausing learning does not disable use of an already clean profile in Away mode.
     let revision = store.user_profile().unwrap().revision;
     store.set_profile_learning(revision, false).unwrap();
+    let project = ProjectId::new();
+    let worker = SeatId::new();
+    store
+        .create_project(project, "Garden", &root.path().canonicalize().unwrap())
+        .unwrap();
+    store
+        .create_seat(project, worker, "Worker", "worker")
+        .unwrap();
+    let answer = super::profile_cadence::create_question(&store, project, worker);
+    drop(store);
     let provider = Arc::new(ScriptedProvider::new(vec![
         text_turn("one"),
         text_turn("two"),
@@ -31,9 +41,8 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     ]));
     let provider_id = ProviderId::from("profile-context-provider");
     let route = RouteId::from("profile-context");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -47,23 +56,15 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
-    let project = ProjectId::new();
-    runtime
-        .create_project(project, "Garden".into(), root.path().to_path_buf())
-        .await
-        .unwrap();
+    runtime.pin_project_roots().await.unwrap();
     runtime.ensure_default_project_lead(project).await.unwrap();
     let lead = runtime
         .project_lead_designation(project)
         .await
         .unwrap()
         .seat
-        .unwrap();
-    let worker = SeatId::new();
-    runtime
-        .create_seat(project, worker, "Worker".into(), "worker".into())
-        .await
         .unwrap();
     let policy = runtime.away_policy().await.unwrap();
     runtime
@@ -155,7 +156,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
         .unwrap();
     let revision = runtime.user_profile().await.unwrap().revision;
     runtime.set_profile_learning(revision, true).await.unwrap();
-    let answer = super::profile_cadence::create_question(&store, project, worker);
     runtime.answer_decision(answer).await.unwrap();
     assert!(runtime.user_profile().await.unwrap().rewrite_required);
     let policy = runtime.away_policy().await.unwrap();
