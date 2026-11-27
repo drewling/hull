@@ -1,6 +1,6 @@
 //! Cross-project listing, messaging and Away-decision tools.
 
-use super::{schema, tool_error};
+use super::{invalid_tool_arguments, schema, tool_error};
 use crate::{NativeSearchContext, PreToolUseSpec, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::{ProjectId, RunId, SeatId, ToolCall, ToolOutcome, ToolSchema};
 use serde::Serialize;
@@ -127,13 +127,7 @@ pub(crate) async fn dispatch(
     ) && call.provider_call_id().is_none())
         || !crate::tool_schema::tool_arguments_match(&schema.schema, call.arguments())
     {
-        return Ok((
-            call,
-            tool_error(
-                "invalid_tool_arguments",
-                "tool arguments are invalid; correct them and try again",
-            ),
-        ));
+        return Ok((call, invalid_tool_arguments()));
     }
     let original = call.clone();
     if let Some(paths) = runtime.hook_paths_for_run(context.run.project()) {
@@ -385,10 +379,7 @@ async fn execute(
                 return tool_error("unknown_tool", "Web tool is unavailable.");
             };
             if !tool.validate(&context.run, call) {
-                return tool_error(
-                    "invalid_tool_arguments",
-                    "tool arguments are invalid; correct them and try again",
-                );
+                return invalid_tool_arguments();
             }
             crate::tool_dispatch::invoke_runtime_tool(
                 tool.as_ref(),

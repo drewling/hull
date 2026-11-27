@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     tool_schema,
-    tools::{RuntimeTool, ToolBackend},
+    tools::{RuntimeTool, ToolBackend, invalid_tool_arguments},
 };
 use hull_core::{McpCall, Timestamp};
 use hull_core::{ProjectId, ToolCall, ToolOutcome};
@@ -346,13 +346,7 @@ impl Runtime {
                     call.arguments(),
                 ))
         {
-            return not_dispatched(
-                &call,
-                ToolOutcome::Error {
-                    code: "invalid_tool_arguments".into(),
-                    message: "tool arguments are invalid; correct them and try again".into(),
-                },
-            );
+            return not_dispatched(&call, invalid_tool_arguments());
         }
         if let Some(paths) = self.hook_paths_for_run(context.project()) {
             let hook_result = self
@@ -371,14 +365,7 @@ impl Runtime {
                     return not_dispatched(&call, ToolOutcome::Cancelled);
                 }
                 Err(RuntimeError::InvalidToolArguments) => {
-                    return not_dispatched(
-                        &call,
-                        ToolOutcome::Error {
-                            code: "invalid_tool_arguments".into(),
-                            message: "tool arguments are invalid; correct them and try again"
-                                .into(),
-                        },
-                    );
+                    return not_dispatched(&call, invalid_tool_arguments());
                 }
                 Err(error) => return Err(error),
             };
@@ -411,13 +398,7 @@ impl Runtime {
             );
         }
         if validate_tool_backend(&registration.backend, context, &call).is_err() {
-            return not_dispatched(
-                &call,
-                ToolOutcome::Error {
-                    code: "invalid_tool_arguments".into(),
-                    message: "tool arguments are invalid; correct them and try again".into(),
-                },
-            );
+            return not_dispatched(&call, invalid_tool_arguments());
         }
         if cancellation.is_cancelled() {
             return not_dispatched(&call, ToolOutcome::Cancelled);
