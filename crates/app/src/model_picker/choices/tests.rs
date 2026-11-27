@@ -640,7 +640,6 @@ fn menu_composer(
     let mut composer = Composer::new(
         ComposerConfig {
             id_prefix: "failed-model-test",
-            input_size: crate::theme::LARGE_BODY_SIZE,
             send_label: "Send",
             empty_send_label: "Write work",
             max_width: 720.,
