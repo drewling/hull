@@ -245,6 +245,9 @@ fn project_root_recovery_details(
         .flex()
         .flex_col()
         .gap(px(spacing::XXS))
+        .when(unavailable, |details| {
+            details.line_height(px(crate::theme::PROJECT_FOLDER_RECOVERY_LINE_HEIGHT))
+        })
         .child(
             div()
                 .text_size(px(BODY_SIZE))
