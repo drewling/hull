@@ -26,9 +26,11 @@ case "$TARGET" in
   *) TARGET="$ROOT/$TARGET" ;;
 esac
 printf 'CARGO_TARGET_DIR=%s\n' "$TARGET"
-BIN="$TARGET/release/hull-app"
-CLI_BIN="$TARGET/release/hull"
-STAMP="$TARGET/release/hull-app.sha"
+# Captures read the signed copies, never Cargo's mutable release output, which other release
+# builds in the same target (Main download) overwrite.
+BIN="$TARGET/signed/hull-app"
+CLI_BIN="$TARGET/signed/hull"
+STAMP="$TARGET/signed/hull-app.sha"
 
 make_scratch() {
   python3 - "$1" <<'PYTHON'
@@ -89,8 +91,15 @@ build)
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
-  "$ROOT/scripts/sign-dev" "$BIN" "$CLI_BIN"
-  git rev-parse --short HEAD >"$STAMP"
+  staging="$TARGET/signed-staging"
+  rm -rf "$staging"
+  mkdir -p "$staging" "$TARGET/signed"
+  cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$staging/"
+  "$ROOT/scripts/sign-dev" "$staging/hull-app" "$staging/hull"
+  git rev-parse --short HEAD >"$staging/hull-app.sha"
+  mv -f "$staging/hull-app" "$BIN"
+  mv -f "$staging/hull" "$CLI_BIN"
+  mv -f "$staging/hull-app.sha" "$STAMP"
   echo "built $(cat "$STAMP") app $(stat -f %Sm "$BIN") CLI $(stat -f %Sm "$CLI_BIN")"
   ;;
 shot|recording)
