@@ -11,28 +11,29 @@ fn pending_wakes(store: &Store, project: ProjectId) -> Vec<hull_core::WakeIntent
 }
 
 struct TranscriptFixture {
-    _directory: TempDir,
+    directory: TempDir,
     database: std::path::PathBuf,
     project: ProjectId,
     run: RunId,
     store: Store,
-    runtime: Runtime,
 }
 
-async fn transcript_fixture(title: &str) -> TranscriptFixture {
+fn transcript_fixture(title: &str) -> TranscriptFixture {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
+    let database = directory.path().join("hull.sqlite");
     let project = ProjectId::new();
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
-    create_project_and_seat(&runtime, project, seat).await;
+    store
+        .create_project(
+            project,
+            "Seat view acceptance",
+            &directory.path().canonicalize().unwrap(),
+        )
+        .unwrap();
+    store
+        .create_seat(project, seat, "Builder", "implementer")
+        .unwrap();
     let task = TaskId::new();
     store.create_task(project, task, title, seat).unwrap();
     let run = RunId::new();
@@ -46,12 +47,11 @@ async fn transcript_fixture(title: &str) -> TranscriptFixture {
         })
         .unwrap();
     TranscriptFixture {
-        _directory: directory,
+        directory,
         database,
         project,
         run,
         store,
-        runtime,
     }
 }
 
@@ -135,15 +135,21 @@ async fn check_fragment_scope_and_append(
 
 #[tokio::test]
 async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_page() {
-    let fixture = transcript_fixture("Large transcript").await;
+    let fixture = transcript_fixture("Large transcript");
     let TranscriptFixture {
-        runtime,
         store,
         project,
         run,
-        _directory,
+        directory,
         ..
     } = fixture;
+    let runtime = Runtime::new(
+        store.clone(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap();
     let expected = mixed_transcript_message();
     store
         .append_transcript(run, AttemptId::FIRST, &expected)
@@ -247,14 +253,13 @@ async fn complete_record_page_includes_framing_in_its_serialized_budget() {
 
 #[tokio::test]
 async fn corrupt_oversized_json_is_only_returned_as_unverified_fragments() {
-    let fixture = transcript_fixture("Corrupt transcript").await;
+    let fixture = transcript_fixture("Corrupt transcript");
     let TranscriptFixture {
-        runtime,
         store,
         project,
         run,
         database,
-        _directory,
+        directory,
     } = fixture;
     store
         .append_transcript(
@@ -280,6 +285,8 @@ async fn corrupt_oversized_json_is_only_returned_as_unverified_fragments() {
         )
         .unwrap();
     drop(connection);
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let mut cursor = None;
     let mut json = String::new();
     loop {
