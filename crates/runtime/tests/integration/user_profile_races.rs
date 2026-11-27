@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 #[tokio::test]
 async fn reset_during_rewrite_cannot_restore_forgotten_text() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     super::profile_cadence::seed_profile(&store, root.path(), "Private preference");
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -21,8 +21,9 @@ async fn reset_during_rewrite_cannot_restore_forgotten_text() {
     );
     let route_id = RouteId::from("profile");
     let provider_id = ProviderId::from("profile-test");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
+    let runtime = Runtime::new(
+        store,
+        root.path().join("artifacts"),
         vec![Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -36,7 +37,6 @@ async fn reset_during_rewrite_cannot_restore_forgotten_text() {
             adapter: provider,
         }],
     )
-    .await
     .unwrap();
     let running = runtime.clone();
     let task = tokio::spawn(async move {

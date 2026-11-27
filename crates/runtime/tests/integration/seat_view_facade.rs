@@ -6,6 +6,16 @@ use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::Store;
 use tempfile::TempDir;
 
+fn make_runtime(directory: &TempDir, database: &std::path::Path) -> Runtime {
+    Runtime::new(
+        Store::open(database).unwrap(),
+        directory.path().join("artifacts"),
+        vec![],
+        vec![],
+    )
+    .unwrap()
+}
+
 async fn create_project_and_seat(runtime: &Runtime, project: ProjectId, seat: SeatId) {
     runtime
         .create_project(project, "Seat view acceptance".into(), std::env::temp_dir())

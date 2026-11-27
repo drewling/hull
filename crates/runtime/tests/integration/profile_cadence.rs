@@ -20,7 +20,7 @@ use tokio::sync::Notify;
 #[tokio::test]
 async fn eight_user_answers_start_one_bounded_background_rewrite() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
@@ -29,8 +29,9 @@ async fn eight_user_answers_start_one_bounded_background_rewrite() {
     );
     let provider_id = ProviderId::from("cadence-provider");
     let route = RouteId::from("cadence-route");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
+    let runtime = Runtime::new(
+        store.clone(),
+        root.path().join("artifacts"),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -44,7 +45,6 @@ async fn eight_user_answers_start_one_bounded_background_rewrite() {
             adapter: provider.clone(),
         }],
     )
-    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -110,7 +110,7 @@ struct SchedulerFixture {
 
 async fn scheduler_fixture() -> SchedulerFixture {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
@@ -122,8 +122,9 @@ async fn scheduler_fixture() -> SchedulerFixture {
     );
     let provider_id = ProviderId::from("profile-publication");
     let route = RouteId::from("profile-publication");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
+    let runtime = Runtime::new(
+        store.clone(),
+        root.path().join("artifacts"),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -137,7 +138,6 @@ async fn scheduler_fixture() -> SchedulerFixture {
             adapter: provider.clone(),
         }],
     )
-    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -208,7 +208,7 @@ async fn scheduled_profile_rewrite_publishes_and_survives_reopen() {
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(fixture.runtime);
     drop(fixture.store);
-    let reopened = Store::open(fixture.root.path().join("hull.sqlite")).unwrap();
+    let reopened = Store::open(fixture.root.path().join("store.sqlite")).unwrap();
     assert_eq!(
         reopened.user_profile().unwrap().text,
         "Favors reversible changes"

@@ -1142,6 +1142,7 @@ async fn project_listing_includes_projects_after_the_first_page() {
             )
             .unwrap();
     }
+    drop(store);
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("projects", "list_projects", serde_json::json!({})),
         text_turn("listed"),

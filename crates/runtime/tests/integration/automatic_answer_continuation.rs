@@ -38,15 +38,16 @@ struct Harness {
     work_input: Message,
 }
 
-async fn build_runtime(
+fn build_runtime(
     root: &Path,
     route: &RouteId,
     provider: &Arc<ScriptedProvider>,
 ) -> (Runtime, Store) {
     let provider_id = ProviderId::from("automatic-answer-continuation-provider");
-    let store = Store::open(root.join("hull.sqlite")).unwrap();
-    let runtime = Runtime::open_with_providers(
-        root,
+    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let runtime = Runtime::new(
+        store.clone(),
+        root.join("artifacts"),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -60,7 +61,6 @@ async fn build_runtime(
             adapter: provider.clone(),
         }],
     )
-    .await
     .unwrap();
     (runtime, store)
 }
@@ -191,8 +191,7 @@ async fn seed_project_work(
 async fn execution_input_replacement_requires_matching_project() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(Vec::new()));
-    let (runtime, store) =
-        build_runtime(root.path(), &RouteId::from("input-test"), &provider).await;
+    let (runtime, store) = build_runtime(root.path(), &RouteId::from("input-test"), &provider);
     let project = ProjectId::new();
     let other = ProjectId::new();
     let seat = SeatId::new();
@@ -419,7 +418,7 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
     let seat = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("automatic-answer-continuation-route");
-    let (runtime, store) = build_runtime(root.path(), &route, &provider).await;
+    let (runtime, store) = build_runtime(root.path(), &route, &provider);
     let work_input = seed_project_work(
         &runtime,
         &root.path().join("artifacts"),
@@ -707,7 +706,7 @@ async fn runtime_scheduler_dispatches_host_continuation_after_answer() {
         )]),
         text_turn("continued after the host answer"),
     ]));
-    let (runtime, _) = build_runtime(root.path(), &route, &provider).await;
+    let (runtime, _) = build_runtime(root.path(), &route, &provider);
     set_default_provider_route(&runtime, &route);
     let lead = runtime.hull_seat_id();
     deliver_host_message(&runtime, &route, "Ask me").await;
@@ -838,7 +837,7 @@ async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
     let root = tempfile::tempdir().unwrap();
     let route = RouteId::from("automatic-answer-continuation-route");
     let setup_provider = Arc::new(ScriptedProvider::new(vec![text_turn("unused")]));
-    let (setup, store) = build_runtime(root.path(), &route, &setup_provider).await;
+    let (setup, store) = build_runtime(root.path(), &route, &setup_provider);
     let project = ProjectId::new();
     let requester = SeatId::new();
     let task = TaskId::new();
@@ -1057,7 +1056,7 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
     let route = RouteId::from("automatic-answer-continuation-route");
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     let setup_provider = Arc::new(ScriptedProvider::new(vec![]));
-    let (setup, store) = build_runtime(root.path(), &route, &setup_provider).await;
+    let (setup, store) = build_runtime(root.path(), &route, &setup_provider);
     seed_project_work(
         &setup,
         &root.path().join("artifacts"),
@@ -1089,8 +1088,9 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
         .with_gate(started.clone(), release.clone()),
     );
     let provider_id = ProviderId::from("drain-away");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
+    let runtime = Runtime::new(
+        store.clone(),
+        root.path().join("artifacts"),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -1104,7 +1104,6 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
             adapter: provider.clone(),
         }],
     )
-    .await
     .unwrap();
     enable_away(&runtime).await;
     let running = runtime.clone();
@@ -1168,7 +1167,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
     let root = tempfile::tempdir().unwrap();
     let route = RouteId::from("automatic-answer-continuation-route");
     let setup_provider = Arc::new(ScriptedProvider::new(vec![text_turn("unused")]));
-    let (setup, store) = build_runtime(root.path(), &route, &setup_provider).await;
+    let (setup, store) = build_runtime(root.path(), &route, &setup_provider);
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -1224,8 +1223,9 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         text_turn("Answered the routine question"),
     ]));
     let worker = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
-    let runtime = Runtime::open_with_providers(
-        root.path(),
+    let runtime = Runtime::new(
+        store.clone(),
+        root.path().join("artifacts"),
         vec![
             Route::new(
                 host_route.clone(),
@@ -1255,7 +1255,6 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
             },
         ],
     )
-    .await
     .unwrap();
     runtime
         .send_to_seat_with_cancellation(
@@ -1462,7 +1461,7 @@ async fn repeated_public_away_transitions_do_not_duplicate_a_claimed_host_questi
         ),
         text_turn("Reviewing one question"),
     ]));
-    let (runtime, _store) = build_runtime(root.path(), &route, &provider).await;
+    let (runtime, _store) = build_runtime(root.path(), &route, &provider);
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(route.clone()),
