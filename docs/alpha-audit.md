@@ -8,19 +8,17 @@ Pinned tree: `4887c8c3a`. Eight areas were audited and each finding was verified
 
 Finish the exit boxes first, then reduce machinery under the kept features in parallel. The lead keeps status on queue rows. Recheck current main before each item; delete completed section 3 entries.
 
-**Rules that keep the work from looping** (adapted from ArtCraft's agent rules)
-1. One item, one cohesive PR.
-2. Claim an item with a comment on its row before writing code; if you stop, say so there.
-3. Premise first: before more than 30 minutes on a bug, reproduce it on the newest main build (check its SHA; old builds, a waiting Keychain prompt and leftover test windows look like hangs). If it doesn't reproduce, close the row.
-4. Loop rule: an item that failed twice or has run about an hour with no merge goes to the product owner (dev-design) as three lines (problem, tried, evidence); it decides within 15 minutes: drop, shrink or redefine. Follow it; never park an item silently.
-5. Deletion first. Keep changes simple and retain tests for the behaviour they protect.
-6. Keep tests that guard retained behaviour; delete tests that pin removed machinery in the same PR. Add none for sign-in.
-7. Every open PR carries its state in its description: what is done, what is left, the next action, draft or ready. That is the handover; sessions can be reset at any time.
-8. When an item is done, delete its entry from section 3 (Complete change list) in the same change, or right after as a docs edit straight to main. The list only holds open work.
+**Working through the list**
+1. Keep PRs cohesive. Record the specific next audit action on the owner's queue before writing code; record the next action before pausing or handing off.
+2. Check current main and the build SHA before diagnosing a bug. Distinguish a reproduced defect from an unverified observation. A failed reproduction alone does not close the item; record what the check covered and what remains unknown.
+3. If work stalls, record the dependency and evidence, ask the lead or Design to resolve it, and take independent work. Use the smallest check that distinguishes causes; do not repeat an unchanged check.
+4. Prefer deletion. Keep tests that protect behaviour or recovery; delete tests that pin removed machinery in the same PR. Add none for sign-in.
+5. Keep the open PR description current: what changed, what remains, and the next action.
+6. Remove a section 3 entry only when verified complete, in the same PR or a follow-up docs PR. Route docs through the lead's shared merge-train lock before a candidate freezes or after that tested candidate is verified on remote main. Do not push docs straight to main.
 
 **First: finish exit boxes** in section 5, including real core-loop and microphone evidence where available.
 
-**Next: machinery reduction, in parallel.** Use families B and C in `~/.openrig/evidence/hull/OVERBUILT-MASTER-LIST.md` as the work list. Runtime owns C1-C5 (admission, run lifecycle, dual tool systems, single-flight and effect/reconciliation machinery); Store owns C6-C9 (CommandId/CAS, cursors, outbox/wake ledger and StoreError); App owns B-side code under seat, decisions, routines and provider views; Cleanup removes tests pinning deleted machinery and lowers ratchets. Check current main first, preserve every kept feature and its FigCraft appearance, remove code rather than adding gates, and report lines removed and ratchet impact in each PR.
+**Next: machinery reduction, in parallel.** Use families B and C in `~/.openrig/evidence/hull/OVERBUILT-MASTER-LIST.md` as the work list. Runtime owns C1-C5 (admission, run lifecycle, dual tool systems, single-flight and effect/reconciliation machinery); Store owns C6-C9 (CommandId/CAS, cursors, outbox/wake ledger and StoreError); App owns B-side code under seat, decisions, routines and provider views; Cleanup removes tests pinning deleted machinery and lowers ratchets. Check current main first, preserve every kept feature and its FigCraft appearance, and remove superseded code and tests in the same PR.
 
 **Then: UI matches FigCraft.** Complete the remaining section 3 visual journeys and shared motion without adding unrequested states or review gates.
 
