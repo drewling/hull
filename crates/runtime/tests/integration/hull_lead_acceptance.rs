@@ -1,6 +1,5 @@
 use hull_core::{
-    CommandId, ContentBlock, ContentHash, Message, MessageId, ProjectId, Role, RunId, SeatId,
-    SeatModelRoute,
+    CommandId, ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId, SeatModelRoute,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
@@ -2726,29 +2725,30 @@ async fn hull_cannot_list_the_seats_of_an_archived_project() {
     let Garden {
         lead,
         runtime,
-        store,
         hull_provider,
         ..
     } = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
     assert!(
-        store
-            .project_seat_page(project, None, 1)
+        runtime
+            .project_roster(project, 10)
+            .await
             .unwrap()
             .seats
             .iter()
             .any(|seat| seat.id == lead)
     );
     runtime.archive_project(project, true).await.unwrap();
+    tell_hull(&runtime, "Who is on the old project").await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert!(
-        store
+        Store::open(root.path().join("hull.sqlite"))
+            .unwrap()
             .project_seat_page(project, None, 1)
             .unwrap()
             .seats
             .iter()
             .any(|seat| seat.id == lead)
     );
-    tell_hull(&runtime, "Who is on the old project").await;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     hull_provider.requests(|requests| {
         let result = format!("{:?}", requests[1].messages);
         assert!(result.contains("project_unavailable"), "{result}");
@@ -2904,15 +2904,15 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
         store.pending_messages(None).unwrap().is_empty(),
         "Present mode leaves the question waiting"
     );
-    let inbox = store
+    let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let inbox = runtime
         .decision_inbox_page(
-            Actor::User,
-            &[project],
-            false,
+            &context,
             hull_core::DecisionInboxFilter::WaitingOnYou,
             None,
             10,
         )
+        .await
         .unwrap();
     assert_eq!(inbox.decisions.len(), 1);
     let decision = inbox.decisions[0].request.id;
@@ -2934,7 +2934,7 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
             }
         }
     }).await.expect("Away commit must emit a change while the transition is in flight");
-    let committed = store.away_policy().unwrap();
+    let committed = runtime.away_policy().await.unwrap();
     assert_eq!(committed.mode, PresenceMode::Away);
     assert_ne!(committed.revision, policy.revision);
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
@@ -2976,195 +2976,6 @@ async fn tell_hull(runtime: &Runtime, text: &str) {
         .wait_for_completion()
         .await
         .unwrap();
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Follow a pinned pending message through a sender rename and delivery."
-)]
-async fn pending_message_delivers_its_original_sender_label_after_rename() {
-    let root = tempfile::tempdir().unwrap();
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    let lead_provider = Arc::new(
-        ScriptedProvider::new(vec![text_turn("handled")])
-            .with_gate(started.clone(), release.clone()),
-    );
-    let hull_provider = Arc::new(ScriptedProvider::new(vec![text_turn("unused")]));
-    let Garden {
-        project,
-        lead,
-        runtime,
-        store,
-        ..
-    } = garden_with_providers(root.path(), hull_provider, lead_provider.clone()).await;
-    let sender = SeatId::new();
-    runtime
-        .create_seat(project, sender, "Sender".into(), "worker".into())
-        .await
-        .unwrap();
-    let task = hull_core::TaskId::new();
-    let pending = hull_store::PendingMessage {
-        id: MessageId::new(),
-        seat: lead,
-        work: Some((project, task)),
-        from_seat: sender,
-        text: "do work".into(),
-        display_text: None,
-        created_at: hull_core::Timestamp::now(),
-    };
-    let framed = Message::new(
-        pending.id,
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Message from Sender (a teammate on this project):\n\ndo work".into(),
-        }],
-    )
-    .with_sender_label("Sender".into());
-    let pin = runtime
-        .write_task_execution_input_artifact(project, task, vec![framed.clone()])
-        .await
-        .unwrap();
-    let work = hull_core::CreateWorkInput {
-        task,
-        scope: hull_core::Scope::of_project(project),
-        title: "do work".into(),
-        outcome: "do work".into(),
-        done_condition: "Done".into(),
-        owner: lead,
-    };
-    store
-        .insert_pending_message(&pending, Some(&work), Some(&pin))
-        .unwrap();
-    store
-        .rename_seat(hull_core::RenameSeatInput {
-            project,
-            seat: sender,
-            name: "Renamed".into(),
-            actor: hull_core::Actor::User,
-        })
-        .unwrap();
-    let mut admitted = hull_runtime::testing::run_starts(&runtime);
-    runtime
-        .open_projects_with_pending_messages(root.path())
-        .await
-        .unwrap();
-    let event = tokio::time::timeout(std::time::Duration::from_secs(5), admitted.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(event.owner, lead);
-    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
-        .await
-        .unwrap();
-    assert!(store.pending_messages(Some(project)).unwrap().is_empty());
-    assert_eq!(
-        store
-            .transcripts_for_run(event.run)
-            .unwrap()
-            .iter()
-            .filter(|entry| entry.message == framed)
-            .count(),
-        1
-    );
-    lead_provider.requests(|requests| {
-        assert_eq!(
-            requests[0]
-                .messages
-                .iter()
-                .filter(|message| *message == &framed)
-                .count(),
-            1
-        )
-    });
-    release.notify_one();
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The test verifies all three artifacts and the durable pin after competing writes."
-)]
-async fn concurrent_work_input_writes_preserve_the_existing_pinned_artifact() {
-    let root = tempfile::tempdir().unwrap();
-    let provider = || Arc::new(ScriptedProvider::new(vec![text_turn("unused")]));
-    let Garden {
-        project,
-        lead,
-        runtime,
-        store,
-        ..
-    } = garden_with_providers(root.path(), provider(), provider()).await;
-    let task = hull_core::TaskId::new();
-    let pending = hull_store::PendingMessage {
-        id: MessageId::new(),
-        seat: lead,
-        work: Some((project, task)),
-        from_seat: runtime.hull_seat_id(),
-        text: "original".into(),
-        display_text: None,
-        created_at: hull_core::Timestamp::now(),
-    };
-    let original = Message::new(
-        pending.id,
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Message from Hull:\n\noriginal".into(),
-        }],
-    );
-    let pin = runtime
-        .write_task_execution_input_artifact(project, task, vec![original.clone()])
-        .await
-        .unwrap();
-    let work = hull_core::CreateWorkInput {
-        task,
-        scope: hull_core::Scope::of_project(project),
-        title: "original".into(),
-        outcome: "original".into(),
-        done_condition: "Done".into(),
-        owner: lead,
-    };
-    store
-        .insert_pending_message(&pending, Some(&work), Some(&pin))
-        .unwrap();
-    let first = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "first".into(),
-        }],
-    );
-    let second = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "second".into(),
-        }],
-    );
-    let (first, second) = tokio::join!(
-        runtime.write_task_execution_input_artifact(project, task, vec![first]),
-        runtime.write_task_execution_input_artifact(project, task, vec![second]),
-    );
-    let (first, second) = (first.unwrap(), second.unwrap());
-    assert_ne!(first.path, second.path);
-    assert_ne!(first.path, pin.path);
-    assert_ne!(second.path, pin.path);
-    for artifact in [&pin, &first, &second] {
-        let bytes =
-            std::fs::read(root.path().join("artifacts").join(artifact.path.as_str())).unwrap();
-        assert_eq!(ContentHash::sha256(&bytes), artifact.content_hash);
-    }
-    assert_eq!(
-        runtime
-            .task_execution_input(project, task)
-            .await
-            .unwrap()
-            .messages,
-        vec![original]
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -3885,14 +3696,17 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             "project.ask_user",
             serde_json::json!({"question":"Use the reversible option?", "options":["Yes", "No"]}),
         )]));
+        let database = root.path().join("hull.sqlite");
+        {
+            let store = Store::open(&database).unwrap();
+            super::profile_cadence::seed_profile(&store, root.path(), "Prefers reversible changes");
+        }
         let Garden {
             project,
             lead,
             runtime,
-            store,
             ..
         } = garden_with_providers(root.path(), host.clone(), lead_provider).await;
-        super::profile_cadence::seed_profile(&store, root.path(), "Prefers reversible changes");
         if away {
             let policy = runtime.away_policy().await.unwrap();
             runtime
@@ -4001,7 +3815,8 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
             0
         );
         runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        let still_waiting = store
+        let still_waiting = Store::open(&database)
+            .unwrap()
             .get_decision(
                 hull_store::DecisionReadScope::new(&[project], false, Some(project)),
                 decision,
@@ -4033,7 +3848,6 @@ async fn away_question_is_sent_to_hull_but_present_question_waits_in_inbox() {
                 text_turn("Answered"),
             ]));
             // Reopening keeps Hull's pinned route; only the provider script changes.
-            drop(store);
             let (route, provider_id) = route("hull-route");
             let responder_runtime = Runtime::open_with_providers(
                 root.path(),

@@ -41,6 +41,7 @@ mod hooks_acceptance;
 mod host_delayed_triage;
 mod host_run_owner;
 mod messaging;
+mod pinned_work_input;
 mod portable_project_generation;
 mod project_file_tools;
 mod routine_cancellation;
