@@ -9,6 +9,9 @@ use hull_core::{ProjectId, Timestamp, WakeFailure, WakeId, WakeIntent};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Default)]
