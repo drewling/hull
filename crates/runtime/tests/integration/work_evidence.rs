@@ -483,8 +483,7 @@ async fn assert_large_work_outcome_round_trips(
         .unwrap()
         .unwrap();
     assert_large_outcome_tool_succeeded(&provider, tool);
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    let revision = collect_large_outcome_pages(&runtime, &context, &expected).await;
+    let revision = collect_large_outcome_pages(&runtime, &expected).await;
     if evidence_count > 500 {
         assert!(matches!(
             runtime.work_snapshot(project, task, 100).await,
@@ -571,18 +570,14 @@ fn assert_large_outcome_tool_succeeded(provider: &ScriptedProvider, tool: &str) 
     });
 }
 
-async fn collect_large_outcome_pages(
-    runtime: &Runtime,
-    context: &DecisionReadContext,
-    expected: &LargeOutcomeExpectation,
-) -> u64 {
+async fn collect_large_outcome_pages(runtime: &Runtime, expected: &LargeOutcomeExpectation) -> u64 {
     let mut cursor: Option<hull_core::WorkOutcomeCursor> = None;
     let mut recorded_text = String::new();
     let mut recorded_evidence = Vec::new();
     let mut revision = None;
     loop {
         let page = runtime
-            .work_outcome_page_for_user(context, expected.project, expected.task, cursor)
+            .work_outcome_page(expected.project, expected.task, cursor)
             .await
             .unwrap()
             .expect("persisted outcome");
@@ -923,9 +918,8 @@ async fn evidence_without_commitment_stays_visible_but_is_unavailable() {
         .await
         .unwrap()
         .unwrap();
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let outcome = runtime
-        .work_outcome_page_for_user(&context, project, task, None)
+        .work_outcome_page(project, task, None)
         .await
         .unwrap()
         .expect("completed outcome");
@@ -935,6 +929,7 @@ async fn evidence_without_commitment_stays_visible_but_is_unavailable() {
         outcome_revision: outcome.outcome_revision,
         evidence_index: 0,
     };
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     assert!(matches!(
         runtime
             .work_evidence_artifact_page_for_user(&context, selection, None)
@@ -1126,7 +1121,7 @@ async fn completed_evidence_fixture_with_media(
         .unwrap();
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let outcome = runtime
-        .work_outcome_page_for_user(&context, project, task, None)
+        .work_outcome_page(project, task, None)
         .await
         .unwrap()
         .expect("completed outcome");
