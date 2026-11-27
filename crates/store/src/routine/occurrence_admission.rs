@@ -206,8 +206,8 @@ impl Store {
                 return Err(StoreError::InvalidRoutine);
             }
 
-            let mut advanced = definition.clone();
-            advanced.next_due.clone_from(&input.following_due);
+            let mut advanced = record.definition;
+            advanced.next_due = input.following_due;
             validate_routine_definition(&advanced)?;
             let project_id = project.to_string();
             let routine_id = routine.to_string();
@@ -242,11 +242,11 @@ impl Store {
             drop(insert_occurrence);
 
             if creates_work {
-                let title = routine_task_title(&definition.work.outcome);
+                let title = routine_task_title(&advanced.work.outcome);
                 persist_routine_work(
                     &transaction,
                     project,
-                    definition,
+                    &advanced,
                     &occurrence,
                     &title,
                 )?;
