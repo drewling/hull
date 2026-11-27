@@ -279,6 +279,50 @@ async fn user_can_answer_host_seat_held_question_but_cannot_retry_it() {
     assert_eq!(host.snapshot.request.state, DecisionState::Answered);
 }
 
+#[test]
+fn answer_rejection_distinguishes_decision_payload_from_state_and_wrapped_failures() {
+    use hull_runtime::AnswerRejection;
+    use hull_store::DecisionErrorKind::{
+        BlockerChanged, InvalidPayload, InvalidState, NotAuthorized, NotFound,
+    };
+
+    for (kind, expected) in [
+        (NotFound, Some(AnswerRejection::QuestionUnavailable)),
+        (NotAuthorized, Some(AnswerRejection::NotAuthorized)),
+        (BlockerChanged, Some(AnswerRejection::BlockerChanged)),
+        (InvalidPayload, Some(AnswerRejection::InvalidAnswer)),
+        (InvalidState, None),
+    ] {
+        assert_eq!(
+            RuntimeError::from(StoreError::Decision(kind)).answer_rejection(),
+            expected
+        );
+        let wrapped = StoreError::caused(
+            StoreError::Decision(kind),
+            std::io::Error::other("wrapped store failure"),
+        );
+        let wrapped_expected = if kind == InvalidPayload {
+            expected
+        } else {
+            None
+        };
+        assert_eq!(
+            RuntimeError::from(wrapped).answer_rejection(),
+            wrapped_expected
+        );
+    }
+    for error in [
+        StoreError::RevisionConflict,
+        StoreError::CommandPayloadConflict,
+        StoreError::Poisoned,
+    ] {
+        let wrapped = StoreError::caused(error, std::io::Error::other("wrapped store failure"));
+        assert_eq!(RuntimeError::from(wrapped).answer_rejection(), None);
+    }
+    assert_eq!(RuntimeError::ShuttingDown.answer_rejection(), None);
+    assert_eq!(RuntimeError::StoreWorkerFailed.answer_rejection(), None);
+}
+
 #[tokio::test]
 async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries() {
     use hull_runtime::AnswerRejection;
@@ -436,7 +480,7 @@ async fn retry_reads_previous_answer_revision_without_rewriting_the_receipt() {
 #[test]
 fn wrapped_invalid_answer_keeps_generic_store_diagnostic() {
     let error = RuntimeError::from(StoreError::caused(
-        StoreError::InvalidDecision,
+        StoreError::Decision(hull_store::DecisionErrorKind::InvalidPayload),
         std::io::Error::other("sensitive-path-sentinel"),
     ));
     assert_eq!(

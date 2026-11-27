@@ -135,7 +135,9 @@ fn resolve_block_rejects_changed_blocker_without_answer_event_or_wake() {
     answer.owner = None;
     assert!(matches!(
         store.answer_decision(answer.clone()),
-        Err(StoreError::DecisionBlockerChanged)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::BlockerChanged
+        ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     assert_eq!(crate::pending_wakes(&store, project).unwrap(), Vec::new());

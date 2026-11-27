@@ -143,7 +143,9 @@ fn validate_linked_work(
 ) -> Result<(), StoreError> {
     let scope = crate::work_scope(transaction, task)?;
     if request.scope != DecisionScope::Project(scope) {
-        return Err(StoreError::InvalidDecision);
+        return Err(StoreError::Decision(
+            crate::DecisionErrorKind::InvalidPayload,
+        ));
     }
     Ok(())
 }
@@ -420,7 +422,9 @@ fn load_decision_record(
         project.map(|id| id.to_string()),
         decision.to_string()
     ])?;
-    let row = rows.next()?.ok_or(StoreError::DecisionNotFound)?;
+    let row = rows
+        .next()?
+        .ok_or(StoreError::Decision(crate::DecisionErrorKind::NotFound))?;
     let answer: Option<String> = row.get("answer_command_json")?;
     let overrides: String = row.get("override_reasons_json")?;
     let continuation_stop: Option<String> = row.get("stop_reason")?;
@@ -450,7 +454,9 @@ pub(crate) fn latest_decision(
 ) -> Result<DecisionSnapshot, StoreError> {
     let mut statement = transaction.prepare("SELECT * FROM decisions WHERE decision_id=?1")?;
     let mut rows = statement.query([decision.to_string()])?;
-    let row = rows.next()?.ok_or(StoreError::DecisionNotFound)?;
+    let row = rows
+        .next()?
+        .ok_or(StoreError::Decision(crate::DecisionErrorKind::NotFound))?;
     read_decision_snapshot(row)
 }
 

@@ -342,7 +342,9 @@ fn project_automatic_answer_binds_recorded_call_to_decision_project() {
     let wrong = append(other);
     assert!(matches!(
         store.answer_project_decision_from_run(input.clone(), wrong, owner),
-        Err(StoreError::DecisionNotAuthorized)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotAuthorized
+        ))
     ));
     let correct = append(project);
     store

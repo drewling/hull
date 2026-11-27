@@ -93,7 +93,9 @@ impl RuntimeStoreFailure {
             StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized) => {
                 RuntimeStoreErrorKind::TodoNotAuthorized
             }
-            StoreError::DecisionNotFound => RuntimeStoreErrorKind::DecisionNotFound,
+            StoreError::Decision(hull_store::DecisionErrorKind::NotFound) => {
+                RuntimeStoreErrorKind::DecisionNotFound
+            }
             StoreError::CommandPayloadConflict => RuntimeStoreErrorKind::CommandPayloadConflict,
             StoreError::Sqlite(_) => RuntimeStoreErrorKind::Database,
             StoreError::Io(_) => RuntimeStoreErrorKind::Filesystem,
@@ -269,14 +271,22 @@ impl RuntimeError {
         let Self::Store(RuntimeStoreFailure(error)) = self else {
             return None;
         };
-        if error.is_kind(&StoreError::InvalidDecision) {
+        if error.is_kind(&StoreError::Decision(
+            hull_store::DecisionErrorKind::InvalidPayload,
+        )) {
             return Some(AnswerRejection::InvalidAnswer);
         }
         match error {
             StoreError::RevisionConflict => Some(AnswerRejection::QuestionChanged),
-            StoreError::DecisionNotFound => Some(AnswerRejection::QuestionUnavailable),
-            StoreError::DecisionNotAuthorized => Some(AnswerRejection::NotAuthorized),
-            StoreError::DecisionBlockerChanged => Some(AnswerRejection::BlockerChanged),
+            StoreError::Decision(hull_store::DecisionErrorKind::NotFound) => {
+                Some(AnswerRejection::QuestionUnavailable)
+            }
+            StoreError::Decision(hull_store::DecisionErrorKind::NotAuthorized) => {
+                Some(AnswerRejection::NotAuthorized)
+            }
+            StoreError::Decision(hull_store::DecisionErrorKind::BlockerChanged) => {
+                Some(AnswerRejection::BlockerChanged)
+            }
             _ => None,
         }
     }

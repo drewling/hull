@@ -29,7 +29,7 @@ impl Store {
             .project
             .map_or(!scope.include_host, |project| !projects.contains(&project))
         {
-            return Err(StoreError::DecisionNotFound);
+            return Err(StoreError::Decision(crate::DecisionErrorKind::NotFound));
         }
         self.with_connection(|connection| {
             let transaction =
@@ -89,7 +89,9 @@ fn correction_evidence(
         .response_options
         .iter()
         .find(|option| option.id == answer.selected_option)
-        .ok_or(StoreError::InvalidDecision)?;
+        .ok_or(StoreError::Decision(
+            crate::DecisionErrorKind::InvalidPayload,
+        ))?;
     let (kind, payload_bytes) = match &answer.payload {
         DecisionResponsePayload::Choose {
             value: DecisionValue::Text(value),
@@ -105,7 +107,9 @@ fn correction_evidence(
         DecisionResponsePayload::Defer { .. } => (DecisionResponseKind::Defer, 0),
     };
     if option.response != kind {
-        return Err(StoreError::InvalidDecision);
+        return Err(StoreError::Decision(
+            crate::DecisionErrorKind::InvalidPayload,
+        ));
     }
     let raw_bytes = [
         request.question.len(),
