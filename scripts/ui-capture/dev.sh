@@ -95,7 +95,8 @@ build)
   ;;
 shot|recording)
   MODE=$1
-  trap '[[ -z ${SEED_DIR:-} ]] || rm -rf -- "$SEED_DIR"; [[ -z ${HOME_DIR:-} ]] || rm -rf -- "$HOME_DIR"' EXIT
+  DISCOVERY_PORT_PID=
+  trap 'if [[ -n ${DISCOVERY_PORT_PID:-} ]]; then kill "$DISCOVERY_PORT_PID" 2>/dev/null || true; wait "$DISCOVERY_PORT_PID" 2>/dev/null || true; fi; [[ -z ${SEED_DIR:-} ]] || rm -rf -- "$SEED_DIR"; [[ -z ${HOME_DIR:-} ]] || rm -rf -- "$HOME_DIR"' EXIT
   OUT=${2:?out dir} SCEN=${3:?scenario file}
   shift 3
   THEME=light SIZE=1280x900
@@ -135,6 +136,7 @@ shot|recording)
     [[ ${HULL_CAPTURE_DELEGATION:-} == 1 ]] && FIXTURES+=(--delegation-fixture)
     [[ ${HULL_CAPTURE_EMPTY_HULL:-} == 1 ]] && FIXTURES+=(--empty-hull-fixture)
     [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} == 1 ]] && FIXTURES+=(--project-home-fixture)
+    [[ ${HULL_CAPTURE_COMPLETED_RESULTS:-} == 1 ]] && FIXTURES+=(--completed-results-fixture)
     [[ ${HULL_CAPTURE_INBOX_HANDLING_FIXTURE:-} == 1 ]] && FIXTURES+=(--inbox-handling-fixture)
     case "${HULL_AWAY_CAPTURE:-}" in
       long) FIXTURES+=(--away-long-fixture) ;;
@@ -147,6 +149,14 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    if [[ ${HULL_CAPTURE_SLASH_SOURCES:-} == 1 ]]; then
+      mkdir -p "$DATA/.agents/commands" "$HOME_DIR/.agents/commands" \
+        "$DATA/.agents/skills/review-project" "$HOME_DIR/.agents/skills/review-notes"
+      printf '%s\n' 'Check the project release checklist.' > "$DATA/.agents/commands/check-release.md"
+      printf '%s\n' 'Summarize this week’s notes.' > "$HOME_DIR/.agents/commands/summarize-week.md"
+      printf '%s\n' '---' 'name: review-project' 'description: Review the project workspace' '---' 'Review the workspace.' > "$DATA/.agents/skills/review-project/SKILL.md"
+      printf '%s\n' '---' 'name: review-notes' 'description: Review notes for the next meeting' '---' 'Review the notes.' > "$HOME_DIR/.agents/skills/review-notes/SKILL.md"
+    fi
     if [[ ${HULL_CAPTURE_WORK_PLAN:-} == working || ${HULL_CAPTURE_WORK_PLAN:-} == error ]]; then
       python3 - "$DATA/hull.sqlite" "$HULL_CAPTURE_WORK_PLAN" <<'PYTHON'
 import json, sqlite3, sys
@@ -164,18 +174,23 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (plan,))
 PYTHON
     fi
-    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 ]]; then
-      python3 - "$DATA" <<'PYTHON'
+    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported ]]; then
+      python3 - "$DATA" "$HULL_CAPTURE_VIEWER" <<'PYTHON'
 import json, sqlite3, sys
 from pathlib import Path
 root = Path(sys.argv[1])
-(root / "viewer-preview.md").write_text("# Project report\n\nThe viewer opens this local Markdown file beside the conversation.\n\n## Next steps\n\nReview the result with the team.\n")
+if sys.argv[2] == "unsupported":
+    filename = "project-archive.zip"
+    (root / filename).write_bytes(bytes.fromhex("504b0506") + bytes(18))
+else:
+    filename = "viewer-preview.md"
+    (root / filename).write_text("# Project report\n\nThe viewer opens this local Markdown file beside the conversation.\n\n## Next steps\n\nReview the result with the team.\n")
 with sqlite3.connect(root / "hull.sqlite") as db:
     rows = db.execute("SELECT t.id, t.message_json FROM transcripts t JOIN runs r ON r.id=t.run_id JOIN seats s ON s.id=r.seat_id WHERE s.name='Builder' ORDER BY t.id").fetchall()
     for row_id, encoded in rows:
         message = json.loads(encoded)
         if message.get("role") == "assistant" and message.get("content", [{}])[0].get("type") == "text":
-            message["content"][0]["value"]["text"] = "[Open project report](viewer-preview.md)"
+            message["content"][0]["value"]["text"] = f"[Open project report]({filename})"
             db.execute("UPDATE transcripts SET message_json=? WHERE id=?", (json.dumps(message), row_id))
             break
     else:
@@ -188,6 +203,24 @@ PYTHON
       printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"anthropic","provider":"chat_completions","preset":"lmstudio","model":"claude-haiku-4-5","effort":"medium"}]}' > "$DATA/provider-routes.json"
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 2 ]]; then
       printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"first","provider":"chat_completions","preset":"lmstudio","model":"claude-haiku-4-5"},{"id":"second","provider_id":"second","provider":"chat_completions","preset":"lmstudio","model":"gpt-5-1"}]}' > "$DATA/provider-routes.json"
+    elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == discovery-error ]]; then
+      # Reserve a valid loopback port without listening, so discovery gets a local connection error.
+      python3 - "$DATA/discovery-port" <<'PYTHON' &
+import signal, socket, sys
+from pathlib import Path
+with socket.socket() as reserved:
+    reserved.bind(("127.0.0.1", 0))
+    Path(sys.argv[1]).write_text(str(reserved.getsockname()[1]))
+    signal.pause()
+PYTHON
+      DISCOVERY_PORT_PID=$!
+      for attempt in {1..40}; do
+        [[ ! -s "$DATA/discovery-port" ]] || break
+        sleep .05
+      done
+      port=$(< "$DATA/discovery-port")
+      [[ $port =~ ^[0-9]+$ ]] || { echo 'capture: missing reserved discovery port' >&2; exit 1; }
+      printf '{"default_route":"capture","routes":[{"id":"capture","provider_id":"capture","provider":"chat_completions","preset":"lmstudio","endpoint":"http://127.0.0.1:%s/v1","model":"claude-haiku-4-5"}]}\n' "$port" > "$DATA/provider-routes.json"
     fi
     : > "$DATA/.hull-capture-scratch"
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
