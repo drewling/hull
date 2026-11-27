@@ -4,8 +4,8 @@ use crate::theme::ActiveHullTheme as _;
 mod tests;
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::switch::Switch;
-use gpui_component::{Disableable, Icon, IconName, Sizable};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{Icon, IconName, Sizable};
 
 use crate::sidebar::{
     SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X, SIDEBAR_STATUS_GAP as STATUS_GAP,
@@ -71,12 +71,10 @@ pub(crate) fn render(
     let tooltip = status.tooltip();
     let (briefing_label, briefing_accessibility_label, briefing_tooltip) = briefing_copy();
     let on_open = std::rc::Rc::new(on_open);
-    let switch = Switch::new("away-mode")
-        .checked(checked)
-        .disabled(disabled)
+    let switch = crate::components::toggle("away-mode", checked, disabled, cx)
         .accessibility_label(label)
-        .tooltip(tooltip)
-        .on_change(on_change);
+        .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+        .on_change(move |checked, _, window, cx| on_change(&checked, window, cx));
 
     div()
         .w_full()
