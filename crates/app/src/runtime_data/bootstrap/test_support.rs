@@ -294,11 +294,9 @@ impl RuntimeHostData {
 
 struct ContinuationConflictFixture {
     _root: tempfile::TempDir,
-    store: Store,
     runtime: Runtime,
     executor: tokio::runtime::Runtime,
     project: hull_core::ProjectId,
-    seat: hull_core::SeatId,
     task: hull_core::TaskId,
 }
 
@@ -308,8 +306,6 @@ impl ContinuationConflictFixture {
 
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-        let runtime =
-            Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
         let executor = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -319,24 +315,29 @@ impl ContinuationConflictFixture {
             hull_core::SeatId::new(),
             hull_core::TaskId::new(),
         );
-        let fixture = Self {
+        Self::create_completed_task(&store, root.path(), project, seat, task);
+        drop(store);
+        let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+        Self {
             _root: root,
-            store,
             runtime,
             executor,
             project,
-            seat,
             task,
-        };
-        fixture.create_completed_task();
-        fixture
+        }
     }
 
     #[expect(
         clippy::too_many_lines,
         reason = "The fixture spells out the related create, run, and completion records for continuation conflict tests."
     )]
-    fn create_completed_task(&self) {
+    fn create_completed_task(
+        store: &Store,
+        root: &std::path::Path,
+        project: hull_core::ProjectId,
+        seat: hull_core::SeatId,
+        task: hull_core::TaskId,
+    ) {
         use hull_core::{
             ArtifactRef, AttemptId, ContentHash, CreateWorkInput, ProjectRelativePath, RunId,
             RunState, RunTarget, Scope, WORK_OUTCOME_EVIDENCE_PAGE_SIZE,
@@ -344,64 +345,55 @@ impl ContinuationConflictFixture {
         use hull_runtime::NewRun;
 
         let run = RunId::new();
-        self.executor
-            .block_on(self.runtime.create_project(
-                self.project,
-                "Continuation conflict test".into(),
-                self._root.path().to_path_buf(),
-            ))
+        store
+            .create_project(
+                project,
+                "Continuation conflict test",
+                &root.canonicalize().unwrap(),
+            )
             .unwrap();
-        self.executor
-            .block_on(self.runtime.create_seat(
-                self.project,
-                self.seat,
-                "Worker".into(),
-                "worker".into(),
-            ))
+        store
+            .create_seat(project, seat, "Worker", "worker")
             .unwrap();
-        self.executor
-            .block_on(self.runtime.create_work(CreateWorkInput {
-                task: self.task,
-                scope: Scope::of_project(self.project),
+        store
+            .create_work(CreateWorkInput {
+                task,
+                scope: Scope::of_project(project),
                 title: "Current title".into(),
                 outcome: "Initial work".into(),
                 done_condition: "Record the result".into(),
-                owner: self.seat,
-            }))
+                owner: seat,
+            })
             .unwrap();
-        self.store
+        store
             .begin_run(&NewRun {
                 id: run,
-                target: RunTarget::Project {
-                    project: self.project,
-                    task: self.task,
-                },
-                seat: self.seat,
+                target: RunTarget::Project { project, task },
+                seat,
                 route_id: "test-route".into(),
                 model: "test-model".into(),
             })
             .unwrap();
         let evidence = (0..=WORK_OUTCOME_EVIDENCE_PAGE_SIZE)
             .map(|index| ArtifactRef {
-                path: ProjectRelativePath::new(format!("{}/evidence-{index}.txt", self.project))
-                    .unwrap(),
+                path: ProjectRelativePath::new(format!("{project}/evidence-{index}.txt")).unwrap(),
                 content_hash: ContentHash::sha256(format!("evidence {index}").as_bytes()),
                 media_type: Some("text/plain".into()),
                 integrity_commitment: None,
             })
             .collect();
-        self.store
+        store
             .declare_work_completed(
-                self.task,
+                task,
                 run,
                 AttemptId::FIRST,
-                self.seat,
+                seat,
                 "Recorded work".into(),
                 evidence,
             )
             .unwrap();
-        self.store
-            .finish_run(run, RunState::Completed, self.seat, None)
+        store
+            .finish_run(run, RunState::Completed, seat, None)
             .unwrap();
     }
 
