@@ -170,8 +170,20 @@ async fn check_pagination(
                 "first Tab from the opened popover must focus Close work plan"
             );
         }
-        if let Some((Some(true), visible, bounds)) = continuation {
-            assert!(visible, "focused Load more is clipped: {bounds:?}");
+        if let Some((Some(true), _, _)) = continuation {
+            window.run_until_parked();
+            window.update(|window, _| {
+                let footer = gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|item| item.label() == Some("Load more saved steps"))
+                    .expect("continuation remains mounted after focus");
+                assert_eq!(footer.focused(), Some(true));
+                assert!(
+                    reachable(&footer),
+                    "focused Load more is clipped after pending tasks settle: {:?}",
+                    footer.bounds()
+                );
+            });
             break;
         }
         assert_ne!(tab, 4, "Tab never focused Load more");
