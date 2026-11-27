@@ -13,7 +13,6 @@ use hull_runtime::{
     McpServerRegistration, ProviderRegistration, Runtime, RuntimeError, ShutdownMode,
     testing::{RecordedRequest, ScriptedProvider, text_turn, tool_turn, with_usage},
 };
-use hull_store::Store;
 use std::{
     ffi::OsString,
     fs,
