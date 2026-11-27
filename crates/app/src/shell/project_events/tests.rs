@@ -3,7 +3,7 @@ use crate::sidebar::PROJECT_PAGE_SIZE;
 use crate::test_wait::RealCondition as _;
 use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
 use hull_core::{CommandId, DecisionId, ProjectId, Scope, SeatId};
-use hull_runtime::{Runtime, ShutdownMode, Store};
+use hull_runtime::{Runtime, ShutdownMode};
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},
@@ -1482,55 +1482,6 @@ async fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui
     });
 }
 
-fn seed_test_project(store: &Store, root: &std::path::Path, name: &str) -> ProjectId {
-    let project = ProjectId::new();
-    let project_root = root.join(project.to_string());
-    std::fs::create_dir(&project_root).unwrap();
-    store
-        .create_project(project, name, &project_root.canonicalize().unwrap())
-        .unwrap();
-    project
-}
-
-fn create_race_result(store: &Store, project: ProjectId) -> hull_core::TaskId {
-    let owner = SeatId::new();
-    store
-        .create_seat(project, owner, "Owner", "worker")
-        .unwrap();
-    let task = hull_core::TaskId::new();
-    store
-        .create_work(hull_core::CreateWorkInput {
-            task,
-            scope: Scope::new(project, None, None).unwrap(),
-            title: "Race result".into(),
-            outcome: "Done".into(),
-            done_condition: "Reviewed".into(),
-            owner,
-        })
-        .unwrap();
-    let run = hull_core::RunId::new();
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "test-route".into(),
-            model: "test-model".into(),
-        })
-        .unwrap();
-    store
-        .declare_work_completed(
-            task,
-            run,
-            hull_core::AttemptId::FIRST,
-            owner,
-            "Done".into(),
-            Vec::new(),
-        )
-        .unwrap();
-    task
-}
-
 #[gpui::test]
 async fn deferred_palette_navigation_is_cancelled_on_destination_change(
     test_cx: &mut gpui::TestAppContext,
@@ -1633,10 +1584,67 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
         .enable_all()
         .build()
         .unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let project = seed_test_project(&store, root.path(), "Request races");
-    let task = create_race_result(&store, project);
-    drop(store);
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
+    use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId, ToolRegistration};
+    let executor = event_executor();
+    let project = ProjectId::new();
+    let project_root = root.path().join(project.as_uuid().to_string());
+    std::fs::create_dir(&project_root).unwrap();
+    let task = hull_core::TaskId::new();
+    let owner = SeatId::new();
+    let scope = Scope::of_project(project);
+    executor.block_on(async {
+        let provider = ScriptedProvider::new(vec![
+            tool_calls_turn(&[(
+                "finish-race-result",
+                "project.complete_work",
+                serde_json::json!({"result": "Done"}),
+            )]),
+            text_turn("Result recorded"),
+        ]);
+        let provider_id = ProviderId::from("race-result-fixture");
+        let runtime = Runtime::open_with_tools(
+            root.path(),
+            vec![Route::new(
+                RouteId::from("completed-result"),
+                provider_id.clone(),
+                "https://example.invalid",
+                "fixture",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Race result fixture".into(),
+                adapter: std::sync::Arc::new(provider),
+            }],
+            vec![ToolRegistration::project_complete_work(project)],
+            None,
+        )
+        .await
+        .unwrap();
+        runtime
+            .create_project(project, "Request races".into(), project_root)
+            .await
+            .unwrap();
+        runtime
+            .create_seat(project, owner, "Owner".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_work(hull_core::CreateWorkInput {
+                task,
+                scope,
+                title: "Race result".into(),
+                outcome: "Done".into(),
+                done_condition: "Reviewed".into(),
+                owner,
+            })
+            .await
+            .unwrap();
+        complete_fixture_work(&runtime, scope, task, owner).await;
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    });
+    drop(executor);
 
     use super::super::startup_tests::{controlled_shell, scratch_launch};
     use crate::test_wait::RealCondition as _;
