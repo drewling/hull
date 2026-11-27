@@ -752,13 +752,20 @@ fn decision_creation_rejects_injected_terminal_state_without_writing() {
         owner,
         request,
     });
-    assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
+    assert!(matches!(
+        result,
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::InvalidState
+        ))
+    ));
     assert!(matches!(
         store.get_decision(
             hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             id,
         ),
-        Err(StoreError::DecisionNotFound)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotFound
+        ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
 }
@@ -788,13 +795,20 @@ fn decision_creation_rejects_unmatched_artifact_review_link_without_writing() {
         owner,
         request,
     });
-    assert!(matches!(result, Err(StoreError::InvalidDecisionState)));
+    assert!(matches!(
+        result,
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::InvalidState
+        ))
+    ));
     assert!(matches!(
         store.get_decision(
             hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             id,
         ),
-        Err(StoreError::DecisionNotFound)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotFound
+        ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
 }
@@ -818,7 +832,9 @@ fn decision_creation_can_start_with_a_lead_as_current_holder() {
             hull_store::DecisionReadScope::new(&[], true, Some(project)),
             request.id,
         ),
-        Err(StoreError::DecisionNotFound)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotFound
+        ))
     ));
 
     let record = store
@@ -898,7 +914,12 @@ fn duplicate_decision_id_cannot_reset_an_answered_decision() {
         request,
     });
 
-    assert!(matches!(duplicate, Err(StoreError::DecisionAlreadyExists)));
+    assert!(matches!(
+        duplicate,
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::AlreadyExists
+        ))
+    ));
     assert_eq!(
         store
             .get_decision(
@@ -941,7 +962,9 @@ fn decision_creation_rejects_foreign_project_route_holder_without_writing() {
             hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             request.id,
         ),
-        Err(StoreError::DecisionNotFound)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotFound
+        ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
 }

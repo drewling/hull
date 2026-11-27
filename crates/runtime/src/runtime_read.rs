@@ -438,7 +438,7 @@ impl Runtime {
                 decision,
             ) {
                 Ok(record) => Ok(Some(record)),
-                Err(StoreError::DecisionNotFound) => Ok(None),
+                Err(StoreError::Decision(hull_store::DecisionErrorKind::NotFound)) => Ok(None),
                 Err(error) => Err(error),
             }
         })

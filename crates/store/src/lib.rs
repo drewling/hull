@@ -226,18 +226,8 @@ pub enum StoreError {
     WakeNotEligible,
     #[error("stored revision does not match the caller's expected revision")]
     RevisionConflict,
-    #[error("decision request is invalid for initial persistence")]
-    InvalidDecisionState,
-    #[error("decision does not exist in the authorized project scope")]
-    DecisionNotFound,
-    #[error("decision ID already exists")]
-    DecisionAlreadyExists,
-    #[error("decision route or answer actor is not authorized")]
-    DecisionNotAuthorized,
-    #[error("decision blocker pin is stale")]
-    DecisionBlockerChanged,
-    #[error("decision payload is invalid")]
-    InvalidDecision,
+    #[error("{}", .0.message())]
+    Decision(DecisionErrorKind),
     #[error("routine definition or occurrence is invalid")]
     InvalidRoutine,
     #[error("{0}")]
@@ -284,6 +274,29 @@ impl std::error::Error for StoreOpenError {
         match self {
             Self::DataReset { source, .. } => Some(source.as_ref()),
             Self::SqliteTooOld { .. } => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DecisionErrorKind {
+    InvalidState,
+    NotFound,
+    AlreadyExists,
+    NotAuthorized,
+    BlockerChanged,
+    InvalidPayload,
+}
+
+impl DecisionErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidState => "decision request is invalid for initial persistence",
+            Self::NotFound => "decision does not exist in the authorized project scope",
+            Self::AlreadyExists => "decision ID already exists",
+            Self::NotAuthorized => "decision route or answer actor is not authorized",
+            Self::BlockerChanged => "decision blocker pin is stale",
+            Self::InvalidPayload => "decision payload is invalid",
         }
     }
 }
@@ -460,6 +473,7 @@ impl StoreError {
             }
             (Self::Pod(actual), Self::Pod(expected)) => actual == expected,
             (Self::Todo(actual), Self::Todo(expected)) => actual == expected,
+            (Self::Decision(actual), Self::Decision(expected)) => actual == expected,
             (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
                 actual == expected
             }

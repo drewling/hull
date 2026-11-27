@@ -261,7 +261,9 @@ fn automatic_claim_is_atomic_and_survives_reopen() {
     let wrong_scope = claim(&store, ProjectId::new(), decision, automatic);
     assert!(matches!(
         store.claim_away_triage(wrong_scope),
-        Err(StoreError::DecisionNotFound)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotFound
+        ))
     ));
     assert_eq!(
         store
