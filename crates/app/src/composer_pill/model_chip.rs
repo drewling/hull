@@ -321,9 +321,18 @@ impl Composer {
             }));
         let open_handler = Self::open_listener(cx);
         let focus = self.focus.model.clone();
+        #[cfg(target_os = "macos")]
+        let glass = self.status.glow == super::ComposerGlow::Hull
+            && self.status.model_chip_state == ModelChipState::Ready
+            && label != crate::model_picker::NO_MODEL_SELECTED
+            && can_open
+            && !open
+            && super::control_glass::enabled(window);
         let trigger = model_trigger(self, id.to_owned(), label, quiet, cx).when(!open, |button| {
             button.focus_visible(|style| style.border_color(theme.focus))
         });
+        #[cfg(target_os = "macos")]
+        let trigger = trigger.when(glass, |button| button.rounded(px(CONTROL_HEIGHT_SM / 2.0)));
         let return_focus = focus.clone();
         let provider_focus = self.focus.provider_settings.clone();
         let focus_state = self.focus.model_chip_state.clone();
@@ -410,14 +419,29 @@ impl Composer {
                 *content_menu.borrow_mut() = Some(menu.clone());
                 menu
             });
-        self.model_menu_keyboard_wrapper(id, can_open, popover, &focus, window, cx)
+        let trigger = popover.into_any_element();
+        #[cfg(target_os = "macos")]
+        let trigger = if glass {
+            div()
+                .relative()
+                .min_w_0()
+                .child(trigger)
+                .child(super::control_glass::backplate(
+                    format!("{id}.glass"),
+                    CONTROL_HEIGHT_SM / 2.0,
+                ))
+                .into_any_element()
+        } else {
+            trigger
+        };
+        self.model_menu_keyboard_wrapper(id, can_open, trigger, &focus, window, cx)
     }
 
     fn model_menu_keyboard_wrapper(
         &self,
         id: &str,
         can_open: bool,
-        popover: Popover,
+        trigger: AnyElement,
         focus: &gpui::FocusHandle,
         window: &Window,
         cx: &mut Context<Self>,
@@ -441,7 +465,7 @@ impl Composer {
                 Self::handle_model_menu_key(event, open, can_open, &keyboard_open, window, cx);
             })
             .child(
-                crate::theme::focus_ring(popover, focus, window, cx)
+                crate::theme::focus_ring(trigger, focus, window, cx)
                     .when(open, |ring| ring.border_color(theme.border.opacity(0.))),
             )
             .when_some(legend, |column, legend| column.child(legend))
