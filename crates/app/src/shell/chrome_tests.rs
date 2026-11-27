@@ -1319,7 +1319,7 @@ fn assert_switcher_failure(window: &mut gpui::VisualTestContext, label: &str) {
 #[gpui::test]
 async fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().unwrap();
-    let (_, window) = mount_normal_narrow_shell(cx, root.path()).await;
+    let (_, window) = mount_normal_narrow_shell(cx, root.path(), px(760.)).await;
     let switchers = project_switcher_bounds(window);
     assert_eq!(
         switchers.len(),
@@ -1333,6 +1333,7 @@ async fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppCon
 async fn mount_normal_narrow_shell<'a>(
     cx: &'a mut gpui::TestAppContext,
     root: &std::path::Path,
+    width: gpui::Pixels,
 ) -> (gpui::Entity<AppShell>, &'a mut gpui::VisualTestContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -1342,7 +1343,7 @@ async fn mount_normal_narrow_shell<'a>(
     let shell_path = super::startup_tests::controlled_shell(root, "exec /bin/sh -c \"$3\"");
     let launch = super::startup_tests::scratch_launch(root, &shell_path);
     let (shell, window) = cx.add_window_view(move |window, cx| AppShell::new(window, cx, launch));
-    window.simulate_resize(size(px(760.), px(800.)));
+    window.simulate_resize(size(width, px(800.)));
     window
         .real_condition(&shell, "normal scratch startup finishes", |shell, _| {
             shell.runtime_host.is_some() && shell.destination_restore_finished
@@ -1354,7 +1355,7 @@ async fn mount_normal_narrow_shell<'a>(
 #[gpui::test]
 async fn narrow_sidebar_toggle_opens_overlay_and_escape_closes_it(cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().unwrap();
-    let (shell, window) = mount_normal_narrow_shell(cx, root.path()).await;
+    let (shell, window) = mount_normal_narrow_shell(cx, root.path(), px(760.)).await;
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
     });
@@ -1394,13 +1395,9 @@ fn drag_sidebar(window: &mut gpui::VisualTestContext, intermediate: f32, target:
 }
 
 #[gpui::test]
-fn hull_chat_escape_closes_narrow_overlay_from_toggle_focus(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(KeymapState::default());
-    });
-    let (shell, window) = cx.add_window_view(fixture);
-    window.simulate_resize(size(px(900.), px(800.)));
+async fn hull_chat_escape_closes_narrow_overlay_from_toggle_focus(cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (shell, window) = mount_normal_narrow_shell(cx, root.path(), px(900.)).await;
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.set_destination(AppDestination::HullConversation, cx);
@@ -1422,13 +1419,11 @@ fn hull_chat_escape_closes_narrow_overlay_from_toggle_focus(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-fn hull_chat_escape_closes_narrow_overlay_from_sidebar_row_focus(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(KeymapState::default());
-    });
-    let (shell, window) = cx.add_window_view(fixture);
-    window.simulate_resize(size(px(900.), px(800.)));
+async fn hull_chat_escape_closes_narrow_overlay_from_sidebar_row_focus(
+    cx: &mut gpui::TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let (shell, window) = mount_normal_narrow_shell(cx, root.path(), px(900.)).await;
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             shell.set_destination(AppDestination::HullConversation, cx);
