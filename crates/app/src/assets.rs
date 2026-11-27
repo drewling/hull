@@ -23,6 +23,7 @@ gpui_kit::assets::icon_assets!(
         CircleX,
         LoaderCircle,
         Settings2,
+        CornerDownLeft,
         Box,
         Server
     ]
