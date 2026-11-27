@@ -40,6 +40,13 @@ pub(super) fn validate_scope_parents(
     scope: &Scope,
 ) -> Result<(), StoreError> {
     validate_project_exists(transaction, scope.project())?;
+    validate_scope_mission_and_slice(transaction, scope)
+}
+
+pub(super) fn validate_scope_mission_and_slice(
+    transaction: &Transaction<'_>,
+    scope: &Scope,
+) -> Result<(), StoreError> {
     let Some(mission) = scope.mission() else {
         return Ok(());
     };
