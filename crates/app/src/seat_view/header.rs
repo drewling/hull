@@ -7,13 +7,12 @@ use gpui_component::{
 };
 
 use crate::theme::ActiveHullTheme as _;
-use crate::theme::{BODY_SIZE, META_SIZE, SEAT_ACTIONS_MENU_WIDTH, spacing};
+use crate::theme::{BODY_SIZE, INLINE_ICON_SIZE, META_SIZE, SEAT_ACTIONS_MENU_WIDTH, spacing};
 
 use super::{RuntimeSeatView, SeatView};
 
 const HEADER_HEIGHT: f32 = 49.0;
 const HEADER_ACTION_SIZE: f32 = 32.0;
-const HEADER_ICON_SIZE: f32 = 14.0;
 const WORK_PLAN_HORIZONTAL_OFFSET: f32 = 43.0;
 const WORK_PLAN_VERTICAL_GAP: f32 = 26.0;
 
@@ -146,7 +145,7 @@ impl SeatView {
             .child(
                 gpui::svg()
                     .path("icons/list-todo.svg")
-                    .size(px(HEADER_ICON_SIZE))
+                    .size(px(INLINE_ICON_SIZE))
                     .text_color(cx.hull_theme().text_muted),
             );
         Some(
@@ -268,7 +267,7 @@ impl SeatView {
                     .child(
                         gpui::svg()
                             .path(path)
-                            .size(px(HEADER_ICON_SIZE))
+                            .size(px(INLINE_ICON_SIZE))
                             .text_color(crate::seat_symbol::seat_tone(&cx.hull_theme(), tone)),
                     )
                     .child(
