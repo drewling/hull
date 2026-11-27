@@ -353,9 +353,8 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
         "Record the result",
     )
     .await;
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let first_page = complete_runtime
-        .work_outcome_page_for_user(&context, project, target_task, None)
+        .work_outcome_page(project, target_task, None)
         .await
         .unwrap()
         .expect("completion outcome exists");
@@ -372,16 +371,22 @@ async fn work_outcome_tool_pages_maximum_text_and_evidence_with_run_owner_scope(
     };
     assert!(matches!(
         complete_runtime
-            .work_outcome_page_for_user(&context, project, target_task, Some(forged.clone()))
+            .work_outcome_page(project, target_task, Some(forged.clone()))
             .await,
         Err(RuntimeError::Store(StoreError::InvalidCursor))
     ));
-    let unrelated = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
+    let other_project = ProjectId::new();
+    let other_root = root.path().join("other-outcomes");
+    std::fs::create_dir(&other_root).unwrap();
+    complete_runtime
+        .create_project(other_project, "Other project".into(), other_root)
+        .await
+        .unwrap();
     assert!(matches!(
         complete_runtime
-            .work_outcome_page_for_user(&unrelated, project, target_task, None)
+            .work_outcome_page(other_project, target_task, None)
             .await,
-        Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
+        Err(RuntimeError::Store(StoreError::ProjectNotFound))
     ));
     complete_runtime
         .shutdown(ShutdownMode::Drain)
