@@ -384,9 +384,7 @@ impl ToolRegistration {
                     },
                     "day_of_month": {
                         "type": "integer",
-                        "minimum": 1,
-                        "maximum": 31,
-                        "description": "Required for monthly. Months without the selected day are skipped."
+                        "description": "Required for monthly: day of month from 1 to 31. Months without the selected day are skipped."
                     }
                 },
                 "required": ["title", "instruction", "target", "schedule_kind"],
