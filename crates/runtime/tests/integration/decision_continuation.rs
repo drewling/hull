@@ -435,7 +435,7 @@ async fn retry_reads_previous_answer_revision_without_rewriting_the_receipt() {
 
 #[test]
 fn wrapped_invalid_answer_keeps_generic_store_diagnostic() {
-    let error = RuntimeError::Store(StoreError::caused(
+    let error = RuntimeError::from(StoreError::caused(
         StoreError::InvalidDecision,
         std::io::Error::other("sensitive-path-sentinel"),
     ));
@@ -557,13 +557,13 @@ async fn inbox_rejects_invalid_page_limits_and_cursors() {
     let filter = hull_core::DecisionInboxFilter::WaitingOnYou;
     assert!(matches!(
         runtime.decision_inbox_page(&context, filter, None, 0).await,
-        Err(RuntimeError::Store(StoreError::LimitExceeded))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::LimitExceeded
     ));
     assert!(matches!(
         runtime
             .decision_inbox_page(&context, filter, Some(DecisionId::new()), 10)
             .await,
-        Err(RuntimeError::Store(StoreError::InvalidCursor))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor
     ));
 }
 
@@ -656,7 +656,7 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
         runtime
             .decision_history_page(&context, other_project, foreign.id, None)
             .await,
-        Err(RuntimeError::Store(StoreError::DecisionNotFound))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::DecisionNotFound
     ));
 }
 
@@ -761,7 +761,7 @@ async fn assert_large_scope_denials(
                 10
             )
             .await,
-        Err(RuntimeError::Store(StoreError::ProjectNotFound))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
     ));
     assert!(matches!(
         DecisionReadContext::for_local_user(Vec::new()),

@@ -332,15 +332,11 @@ async fn runtime_seat_view_facade_reopens_without_waking() {
     assert_eq!(before.seats[0].execution, ExecutionState::Idle);
     assert!(matches!(
         runtime.seat_view_snapshot(project, 0).await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::LimitExceeded
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::LimitExceeded
     ));
     assert!(matches!(
         runtime.seat_view_snapshot(ProjectId::new(), 10).await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::ProjectNotFound
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
     ));
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();

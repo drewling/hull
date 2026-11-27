@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_error::RuntimeStoreFailure;
 
 impl Runtime {
     pub(crate) async fn prepare_project_team_definition(
@@ -433,7 +434,9 @@ impl Runtime {
             .await;
         let outcome = match outcome {
             Ok(outcome) => outcome,
-            Err(RuntimeError::Store(error)) if is_invalid_team_definition(&error) => {
+            Err(RuntimeError::Store(RuntimeStoreFailure(error)))
+                if is_invalid_team_definition(&error) =>
+            {
                 report_store_team_definition_issue(&error);
                 return Ok(None);
             }
@@ -504,7 +507,9 @@ impl Runtime {
             .await
         {
             Ok(_) => Ok(true),
-            Err(RuntimeError::Store(error)) if is_invalid_team_definition(&error) => {
+            Err(RuntimeError::Store(RuntimeStoreFailure(error)))
+                if is_invalid_team_definition(&error) =>
+            {
                 report_store_team_definition_issue(&error);
                 Ok(false)
             }

@@ -1,6 +1,7 @@
 use super::{
     AnswerDecisionInput, ArtifactRef, ProjectId, Runtime, RuntimeError, TaskId, workflows,
 };
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use hull_core::SeatId;
 use std::{fs, path::PathBuf};
@@ -135,12 +136,12 @@ impl Runtime {
     ) -> Result<ProjectId, RuntimeError> {
         match self.project_roster(project, 1).await {
             Ok(_) => Ok(project),
-            Err(RuntimeError::Store(hull_store::StoreError::ProjectNotFound)) => {
-                match self.create_project(project, name.to_owned(), root).await? {
-                    hull_core::ProjectCreationOutcome::Created(project)
-                    | hull_core::ProjectCreationOutcome::AlreadyExists(project) => Ok(project),
-                }
-            }
+            Err(RuntimeError::Store(RuntimeStoreFailure(
+                hull_store::StoreError::ProjectNotFound,
+            ))) => match self.create_project(project, name.to_owned(), root).await? {
+                hull_core::ProjectCreationOutcome::Created(project)
+                | hull_core::ProjectCreationOutcome::AlreadyExists(project) => Ok(project),
+            },
             Err(error) => Err(error),
         }
     }

@@ -1,4 +1,5 @@
 use super::{ToolRegistration, schema};
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ContentBlock, Runtime, RuntimeError, ToolExecutionContext};
 use hull_core::TaskState;
 use hull_core::{ArtifactRef, ProjectId, RunTarget, TaskId, ToolCall, ToolOutcome};
@@ -389,7 +390,7 @@ fn invalid_cancellation_arguments() -> ToolOutcome {
 
 fn work_command_failure(error: RuntimeError, kind: WorkOutcomeKind) -> ToolOutcome {
     match error {
-        RuntimeError::Store(error)
+        RuntimeError::Store(RuntimeStoreFailure(error))
             if !matches!(
                 error,
                 crate::StoreError::Sqlite(_)

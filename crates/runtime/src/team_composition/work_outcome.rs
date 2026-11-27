@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{
     ProjectId, Runtime, RuntimeError, StoreError, TaskId, ToolCall, ToolExecutionContext,
     ToolOutcome,
@@ -83,21 +84,21 @@ fn page_response(page: &WorkOutcomePage) -> ToolOutcome {
 
 fn read_failure(error: &RuntimeError) -> ToolOutcome {
     match error {
-        RuntimeError::Store(StoreError::InvalidCursor) => tool_error(
+        RuntimeError::Store(RuntimeStoreFailure(StoreError::InvalidCursor)) => tool_error(
             "invalid_cursor",
             "The work outcome cursor is invalid or belongs to another outcome revision.",
         ),
-        RuntimeError::Store(StoreError::RevisionConflict) => tool_error(
+        RuntimeError::Store(RuntimeStoreFailure(StoreError::RevisionConflict)) => tool_error(
             "revision_conflict",
             "The work outcome changed. Read its first page again before continuing.",
         ),
-        RuntimeError::Store(
+        RuntimeError::Store(RuntimeStoreFailure(
             StoreError::WorkNotAuthorized
             | StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized)
             | StoreError::WrongOwner
             | StoreError::RunNotFound
             | StoreError::InvalidTransition,
-        ) => tool_error(
+        )) => tool_error(
             "not_authorized",
             "The current run cannot read that work outcome.",
         ),

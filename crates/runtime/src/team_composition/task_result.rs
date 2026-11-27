@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{
     AttemptId, ProjectId, RunId, Runtime, RuntimeError, SeatId, StoreError, TaskId, ToolCall,
     ToolExecutionContext, ToolOutcome,
@@ -136,19 +137,21 @@ async fn read_task_result_page(
         Ok(Some(page)) => page,
         Ok(None) if cursor_supplied => return invalid_cursor(),
         Ok(None) => return unavailable(),
-        Err(RuntimeError::Store(StoreError::CursorSigningUnavailable)) => {
+        Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::CursorSigningUnavailable))) => {
             return ToolOutcome::Error {
                 code: "task_result_unavailable".into(),
                 message: "task-result pagination is unavailable because cursor integrity protection could not be used".into(),
             };
         }
-        Err(RuntimeError::Store(StoreError::InvalidCursor)) => return invalid_cursor(),
-        Err(RuntimeError::Store(
+        Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::InvalidCursor))) => {
+            return invalid_cursor();
+        }
+        Err(RuntimeError::Store(RuntimeStoreFailure(
             StoreError::Todo(hull_store::TodoErrorKind::NotAuthorized)
             | StoreError::WrongOwner
             | StoreError::RunNotFound
             | StoreError::InvalidTransition,
-        )) => {
+        ))) => {
             return ToolOutcome::Error {
                 code: "not_authorized".into(),
                 message: "run is not authorized for this project".into(),

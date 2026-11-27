@@ -629,7 +629,9 @@ pub(crate) async fn dispatch_once(runtime: &Runtime, input: WakeDispatchInput) {
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
             match runtime.dispatch_wake(input.clone()).await {
-                Err(hull_runtime::RuntimeError::Store(hull_runtime::StoreError::OwnerBusy)) => {
+                Err(hull_runtime::RuntimeError::Store(failure))
+                    if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::OwnerBusy =>
+                {
                     tokio::task::yield_now().await
                 }
                 result => break result,

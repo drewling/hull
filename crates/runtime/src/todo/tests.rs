@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{ProviderRegistration, Runtime, SeatTurnLimit};
 use futures_util::stream;
 use hull_core::{
@@ -530,9 +531,9 @@ async fn assert_host_read_is_project_scoped(
         runtime
             .seat_todo_plan_page_for_user(&unrelated, Some(project), seat, None)
             .await,
-        Err(RuntimeError::Store(StoreError::Todo(
+        Err(RuntimeError::Store(RuntimeStoreFailure(StoreError::Todo(
             hull_store::TodoErrorKind::NotAuthorized
-        )))
+        ))))
     ));
 }
 

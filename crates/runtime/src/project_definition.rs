@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
     ContentHash, MissionId, PodId, ProjectId, ProjectRelativePath, SeatId, SliceId, SourceRevision,
 };
@@ -109,9 +110,9 @@ impl ProjectFolderImportError {
     pub fn is_conflict(&self) -> bool {
         matches!(
             self,
-            Self::Runtime(RuntimeError::Store(
+            Self::Runtime(RuntimeError::Store(RuntimeStoreFailure(
                 hull_store::StoreError::ProjectDefinitionConflict
-            ))
+            )))
         )
     }
 }

@@ -674,17 +674,17 @@ fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
         ),
     ] {
         assert_eq!(
-            RuntimeError::Store(direct).store_error_kind(),
+            RuntimeError::from(direct).store_error_kind(),
             Some(expected)
         );
         assert_eq!(
-            RuntimeError::Store(wrapped).store_error_kind(),
+            RuntimeError::from(wrapped).store_error_kind(),
             Some(RuntimeStoreErrorKind::Other)
         );
     }
 
-    let direct_filesystem = RuntimeError::Store(StoreError::Io(std::io::Error::other("direct")));
-    let wrapped_filesystem = RuntimeError::Store(StoreError::caused(
+    let direct_filesystem = RuntimeError::from(StoreError::Io(std::io::Error::other("direct")));
+    let wrapped_filesystem = RuntimeError::from(StoreError::caused(
         StoreError::Io(std::io::Error::other("context")),
         std::io::Error::other("outer source"),
     ));
@@ -696,9 +696,9 @@ fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
         wrapped_filesystem.store_error_kind(),
         Some(RuntimeStoreErrorKind::Filesystem)
     );
-    assert!(RuntimeError::Store(StoreError::ProjectArchived).is_project_archived());
+    assert!(RuntimeError::from(StoreError::ProjectArchived).is_project_archived());
     assert!(
-        !RuntimeError::Store(StoreError::caused(
+        !RuntimeError::from(StoreError::caused(
             StoreError::ProjectArchived,
             std::io::Error::other("wrapped archived project"),
         ))

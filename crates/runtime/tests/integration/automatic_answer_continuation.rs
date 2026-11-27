@@ -224,9 +224,7 @@ async fn execution_input_replacement_requires_matching_project() {
         runtime
             .set_work_execution_input(other, task, 1, foreign_input)
             .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::ProjectNotFound
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
     ));
     assert_eq!(
         store.task_execution_input(project, task).unwrap(),
@@ -685,9 +683,7 @@ async fn wake_dispatch_returns_after_durable_admission_while_provider_is_held() 
                 max_output_tokens: None,
             })
             .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_runtime::StoreError::OwnerBusy
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::OwnerBusy
     ));
     release.notify_one();
     assert!(delivery.completion.await.unwrap().is_ok());
@@ -764,25 +760,19 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
     altered.answer.note = Some("changed after commit".into());
     assert!(matches!(
         h.runtime.answer_decision(altered).await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_runtime::StoreError::CommandPayloadConflict
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::CommandPayloadConflict
     ));
     let mut altered_owner = answer.clone();
     altered_owner.owner = Some(h.seat);
     assert!(matches!(
         h.runtime.answer_decision(altered_owner).await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_runtime::StoreError::CommandPayloadConflict
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::CommandPayloadConflict
     ));
     let mut altered_wake = answer;
     altered_wake.continuation_wake = Some(WakeId::new());
     assert!(matches!(
         h.runtime.answer_decision(altered_wake).await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_runtime::StoreError::CommandPayloadConflict
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::CommandPayloadConflict
     ));
 
     let history = h
