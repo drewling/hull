@@ -124,7 +124,7 @@ impl RuntimeProjectData {
             .map_err(super::map_join_error)?
     }
 
-    /// Reads one authenticated page of a specific completed-work evidence artifact.
+    /// Reads authenticated text for a specific completed-work evidence artifact.
     pub async fn work_evidence_text(
         &self,
         selection: WorkEvidenceArtifactSelection,
@@ -138,10 +138,8 @@ impl RuntimeProjectData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                let context = DecisionReadContext::for_local_user(vec![project])
-                    .map_err(ProjectLoadError::from)?;
                 runtime
-                    .work_evidence_text_for_user(&context, selection)
+                    .work_evidence_text(project, selection)
                     .await
                     .map_err(ProjectLoadError::from)
             })
