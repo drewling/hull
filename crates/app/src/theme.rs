@@ -433,6 +433,9 @@ pub const COMPOSER_GRADIENT_PINK_STOP: f32 = 0.4239;
 pub const COMPOSER_GRADIENT_ANGLE: f32 = 226.95;
 /// Hull chat glow blur radius and opacity (FigCraft Hull chat rest and focused frames): soft at rest, strong
 /// while the composer has focus from typing or a click.
+pub(crate) const COMPOSER_SHADOW_OFFSET: f32 = 2.0;
+pub(crate) const COMPOSER_SHADOW_BLUR: f32 = 8.0;
+pub(crate) const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
 pub const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
 pub const COMPOSER_GLOW_FOCUSED: (f32, f32) = (100.0, 0.30);
 
