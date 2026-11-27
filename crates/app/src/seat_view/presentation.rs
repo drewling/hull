@@ -374,7 +374,8 @@ impl SeatView {
         self.provider_recovery
             .as_ref()
             .filter(|feedback| {
-                self.inline_provider_recovery(feedback) && self.provider_feedback_visible(cx)
+                feedback.actions == [super::provider_recovery::Action::ConnectNoRoute]
+                    && self.provider_feedback_visible(cx)
             })
             .map(|recovery| ComposerRecoveryNotice {
                 message: recovery.message.clone(),
@@ -383,15 +384,7 @@ impl SeatView {
                 } else {
                     recovery.action_label.clone()
                 },
-                actions: recovery
-                    .actions
-                    .iter()
-                    .map(|action| match action {
-                        super::provider_recovery::Action::OpenProviders => "Connect".to_owned(),
-                        super::provider_recovery::Action::Refresh => "Refresh settings".to_owned(),
-                        super::provider_recovery::Action::Recheck => "Try again".to_owned(),
-                    })
-                    .collect(),
+                actions: vec![recovery.action_label.clone()],
                 busy: self.provider_recovery_busy,
                 inline: true,
             })
