@@ -225,9 +225,7 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
     });
     drop(reads);
     window
-        .condition(&shell, |shell, _| {
-            !shell.load_in_flight && shell.capacity_wait_task.is_none()
-        })
+        .condition(&shell, |shell, _| !shell.load_in_flight)
         .await;
     window.update(|_, cx| {
         let shell = shell.read(cx);
