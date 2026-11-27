@@ -390,9 +390,9 @@ async fn malformed_destination_is_preserved_and_reported(test_cx: &mut gpui::Tes
         .condition(&shell, |shell, _| shell.destination_restore_finished)
         .await;
     let notice = window
-        .update(|_, cx| shell.read(cx).new_work_notice.clone())
+        .update(|_, cx| shell.read(cx).preserved_screen_backup.clone())
         .unwrap();
-    assert!(notice.contains("was preserved as"));
+    assert!(notice.starts_with("last-destination.invalid-"));
     let backups = std::fs::read_dir(root.path())
         .unwrap()
         .filter_map(Result::ok)

@@ -110,8 +110,12 @@ impl Render for AppShell {
         {
             notices.push(super::destination_persistence::UNSAVED_DURING_STARTUP.to_owned());
         }
-        if !notices.is_empty() {
-            root = root.child(new_work_started_notice(&notices.join("\n"), cx));
+        if !notices.is_empty() || self.preserved_screen_backup.is_some() {
+            root = root.child(new_work_started_notice(
+                &notices.join("\n"),
+                self.preserved_screen_backup.as_deref(),
+                cx,
+            ));
         }
         if self.rename_project.is_some() {
             root = root.child(super::project_rename::project_rename_overlay(
