@@ -109,20 +109,23 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
         window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     window.simulate_input("Keep this draft");
+    let is_connect = |item: &gpui_kit::base::test_support::ElementSnapshot| {
+        item.label() == Some("Connect a provider")
+            && item.visible()
+            && item.path().last() == Some(&gpui::ElementId::from("seat-chat.recovery-action"))
+    };
     let connect = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
-        |items| {
-            items
-                .iter()
-                .any(|item| item.label() == Some("Connect") && item.visible())
-        },
+        |items| items.iter().any(is_connect),
     )
     .await;
-    let button = connect
-        .iter()
-        .find(|item| item.label() == Some("Connect") && item.visible())
-        .unwrap();
+    assert!(window.update(|_, cx| {
+        let shell = shell.read(cx);
+        shell.destination == crate::shell::AppDestination::Seats
+            && shell.seat_view.as_ref() == Some(&chat)
+    }));
+    let button = connect.iter().find(|item| is_connect(item)).unwrap();
     window.simulate_click(button.bounds().center(), Modifiers::default());
     let providers = crate::notification_test_support::wait_for_rendered_view(
         window,
