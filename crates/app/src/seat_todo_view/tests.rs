@@ -30,39 +30,6 @@ fn waiting_plan_copy_uses_one_plain_reason() {
     );
 }
 
-fn save_hull_step(store: &Store, seat: hull_core::SeatId, revision: u64, title: &str) {
-    let run = RunId::new();
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat,
-            route_id: "fixture".into(),
-            model: "fixture".into(),
-        })
-        .unwrap();
-    store
-        .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
-            seat,
-            run,
-            attempt: hull_core::AttemptId::FIRST,
-            owner: seat,
-            expected_revision: revision,
-            content: hull_core::TodoPlanContent {
-                items: vec![hull_core::TodoItem {
-                    id: hull_core::TodoItemId::new(),
-                    title: title.into(),
-                    status: hull_core::TodoStatus::InProgress,
-                    blocked_reason: None,
-                }],
-            },
-        })
-        .unwrap();
-    store
-        .finish_run(run, RunState::Completed, seat, None)
-        .unwrap();
-}
-
 #[gpui::test]
 async fn large_saved_plan_shows_its_first_page_without_changing_it(
     test_cx: &mut gpui::TestAppContext,
@@ -153,19 +120,68 @@ async fn missing_seat_plan_does_not_claim_the_saved_plan_is_too_large(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One mounted plan checks repeated saves, refresh, and long-title rendering."
+)]
 async fn hull_plan_reads_and_refreshes_saved_steps(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    use hull_core::{ContentBlock, Message, MessageId, Role};
+    use hull_runtime::{
+        DeliverSeatMessageInput, RouteId, SeatMessageExecution, testing::ScriptedProvider,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let long_title = "Implement the approved work plan and validate the result across light and dark appearances";
+    let turns = ["Hull saved step", "Updated Hull step", long_title]
+        .into_iter()
+        .zip(0..)
+        .flat_map(|(title, revision)| plan_turns(revision, [title.to_owned()]))
+        .collect();
+    let runtime = executor.block_on(crate::runtime_data::test_support::scripted_host_runtime(
+        root.path(),
+        std::sync::Arc::new(ScriptedProvider::new(turns)),
+    ));
     let seat = runtime.hull_seat_id();
-    save_hull_step(&store, seat, 0, "Hull saved step");
+    let save_step = || {
+        executor.block_on(async {
+            let delivery = runtime
+                .send_to_seat_with_cancellation(
+                    DeliverSeatMessageInput {
+                        seat,
+                        message: Message::new(
+                            MessageId::new(),
+                            Role::User,
+                            vec![ContentBlock::Text {
+                                text: "Save the Hull plan".into(),
+                            }],
+                        ),
+                        execution: SeatMessageExecution {
+                            run: RunId::new(),
+                            work: None,
+                            route: RouteId::from("host-wake-test"),
+                            max_output_tokens: None,
+                        },
+                    },
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            delivery.wait_for_completion().await.unwrap();
+        })
+    };
+    save_step();
+    let host = crate::runtime_data::test_support::host_without_projects(
+        runtime.clone(),
+        executor.handle().clone(),
+    );
     let target = SeatViewTarget {
         project: None,
         seat,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
+        SeatTodoView::new(host, target, SeatAttention::None, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -173,7 +189,7 @@ async fn hull_plan_reads_and_refreshes_saved_steps(test_cx: &mut gpui::TestAppCo
         if plan.items.first().is_some_and(|item| item.title == "Hull saved step"))
         })
         .await;
-    save_hull_step(&store, seat, 1, "Updated Hull step");
+    save_step();
     window.update(|window, cx| view.update(cx, |view, cx| view.refresh(window, cx)));
     window
         .condition(&view, |view, _| {
@@ -181,8 +197,7 @@ async fn hull_plan_reads_and_refreshes_saved_steps(test_cx: &mut gpui::TestAppCo
                 if plan.items.first().is_some_and(|item| item.title == "Updated Hull step"))
         })
         .await;
-    let long_title = "Implement the approved work plan and validate the result across light and dark appearances";
-    save_hull_step(&store, seat, 2, long_title);
+    save_step();
     window.update(|window, cx| view.update(cx, |view, cx| view.refresh(window, cx)));
     window
         .condition(&view, |view, _| {
