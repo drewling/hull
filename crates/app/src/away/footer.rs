@@ -2,7 +2,6 @@ use crate::theme::ActiveHullTheme as _;
 
 #[cfg(test)]
 mod tests;
-use gpui::StatefulInteractiveElement as _;
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::tooltip::Tooltip;
