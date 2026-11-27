@@ -617,6 +617,7 @@ pub fn effective_appearance(system: WindowAppearance, cx: &gpui::App) -> WindowA
 #[cfg(test)]
 pub(crate) fn init_test_app(cx: &mut gpui::App) {
     gpui_kit::init(cx);
+    crate::toast_stack::ToastLayer::register(cx);
     cx.bind_keys(crate::decisions_view::tab_bindings());
     cx.bind_keys(crate::settings_view::tab_bindings());
     cx.bind_keys(crate::seat_view::command_footer_bindings());
