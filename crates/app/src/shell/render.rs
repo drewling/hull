@@ -682,7 +682,7 @@ impl AppShell {
                     .primary()
                     .bg(theme.accent)
                     .text_color(theme.on_accent)
-                    .w(px(crate::theme::BRIEFING_RETRY_WIDTH))
+                    .w(px(crate::theme::WIDE_RETRY_WIDTH))
                     .h(px(crate::theme::CONTROL_HEIGHT))
                     .mt(px(spacing::SM))
                     .disabled(self.runtime_bootstrap_task.is_some())

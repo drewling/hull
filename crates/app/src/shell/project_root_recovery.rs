@@ -300,7 +300,7 @@ fn project_root_recovery_retry_button(
             crate::components::primary_inline_retry(
                 button,
                 checking,
-                crate::theme::PROJECT_FOLDER_RETRY_WIDTH,
+                crate::theme::WIDE_RETRY_WIDTH,
                 cx,
             )
         })
