@@ -1,7 +1,7 @@
 use super::*;
 use crate::seat_view::SeatViewTarget;
-use hull_core::{RunState, RunTarget, SeatId};
-use hull_runtime::NewRun;
+use hull_core::{ProjectId, Scope, SeatId, TaskId};
+use hull_runtime::{CompactContextInput, RouteId, SeatMessageExecution};
 
 #[gpui::test]
 async fn saved_compaction_is_a_divider_without_summary_controls(
@@ -10,59 +10,127 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
+    use hull_runtime::testing::{ScriptedProvider, text_turn};
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = ScriptedProvider::new(vec![
+        text_turn("Earlier response"),
+        text_turn("Private compacted summary"),
+    ])
+    .with_input_tokens(500);
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let task = TaskId::new();
     let run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
+    let route = RouteId::from("host-wake-test");
+    let scope = Scope::of_project(project);
+    let runtime = executor.block_on(async {
+        let runtime = crate::runtime_data::test_support::scripted_host_runtime(
+            root.path(),
+            std::sync::Arc::new(provider),
+        )
+        .await;
+        runtime
+            .create_project(project, "Compaction".into(), root.path().to_owned())
+            .await
+            .unwrap();
+        runtime
+            .create_seat(project, seat, "Builder".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .create_work(hull_core::CreateWorkInput {
+                task,
+                scope,
+                title: "Review history".into(),
+                outcome: "Keep recent context".into(),
+                done_condition: "Earlier response is recorded".into(),
+                owner: seat,
+            })
+            .await
+            .unwrap();
+        let messages = vec![Message::new(
+            MessageId::new(),
+            Role::User,
+            vec![ContentBlock::Text {
+                text: "Earlier request".into(),
+            }],
+        )];
+        let input = runtime
+            .write_work_execution_input_artifact(project, task, messages.clone())
+            .await
+            .unwrap();
+        runtime
+            .set_work_execution_input(project, task, 0, input)
+            .await
+            .unwrap();
+        runtime
+            .generate(
+                seat,
+                SeatMessageExecution {
+                    run,
+                    work: Some((scope, task)),
+                    route: route.clone(),
+                    max_output_tokens: None,
+                },
+                messages,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(
+            runtime
+                .compact_context(CompactContextInput {
+                    project,
+                    seat,
+                    route,
+                    what_to_keep: None,
+                    effort: None,
+                    max_output_tokens: None,
+                    cancellation: tokio_util::sync::CancellationToken::new(),
+                })
+                .await
+                .unwrap()
+                > 0
+        );
+        runtime
+    });
+    let page = executor
+        .block_on(runtime.transcript_content_page(Some(project), run, None, 16, 4096))
         .unwrap();
-    let original = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Earlier request".into(),
-        }],
-    );
-    let summary = Message::new(
-        MessageId::new(),
-        Role::User,
-        vec![ContentBlock::Text {
-            text: "Private compacted summary".into(),
-        }],
-    )
-    .with_covered_up_to(original.id());
-    store
-        .append_transcript(run, AttemptId::FIRST, &original)
+    let summary = page
+        .blocks
+        .into_iter()
+        .map(|block| block.message)
+        .find(|message| message.covered_up_to().is_some())
         .unwrap();
-    store
-        .append_transcript(run, AttemptId::FIRST, &summary)
-        .unwrap();
-    store
-        .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
-        .unwrap();
-    drop(store);
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let runtime = executor
-        .block_on(hull_runtime::Runtime::open_local(root.path()))
-        .unwrap();
-    let host = crate::runtime_data::test_support::host_without_projects(
+    assert!(message_text(&summary).contains("Private compacted summary"));
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
+        project,
+        "Compaction",
     );
+    let host = data.host_data();
     let target = SeatViewTarget {
-        project: None,
-        seat: SeatId::HULL_LEAD,
+        project: Some(project),
+        seat,
     };
+    let selected_seat = executor
+        .block_on(runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|candidate| candidate.seat == seat)
+        .unwrap();
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+        TranscriptView::new(
+            host,
+            target,
+            "Builder".into(),
+            Some(&selected_seat),
+            window,
+            cx,
+        )
     });
     window
         .condition(&view, |view, _| {
@@ -85,7 +153,7 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
         }));
     });
     let saved = executor
-        .block_on(runtime.transcript_content_page(None, run, None, 16, 4096))
+        .block_on(runtime.transcript_content_page(Some(project), run, None, 16, 4096))
         .unwrap();
     assert!(
         saved.blocks.iter().any(|entry| entry.message == summary),
