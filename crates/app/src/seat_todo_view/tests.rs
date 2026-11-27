@@ -562,16 +562,33 @@ async fn seat_todo_plan_fetches_more_only_after_the_user_requests_it(
         });
         window.draw(cx).clear(cx);
     });
-    let load_more = window.update(|window, _| {
+    let load_more = window.update(|window, cx| {
         let snapshot = gpui_kit::base::test_support::snapshots(window)
             .into_iter()
             .find(|snapshot| {
                 snapshot.label() == Some("Load more saved steps") && snapshot.visible()
             })
             .expect("scrolling the plan brings its continuation into view");
-        snapshot.bounds()
+        let viewport = view.read(cx).plan_scroll.bounds();
+        assert!(
+            viewport.contains(&snapshot.bounds().center()),
+            "continuation center {:?} is outside the scroller {viewport:?}",
+            snapshot.bounds().center()
+        );
+        snapshot.bounds().center()
     });
-    window.simulate_click(load_more.center(), gpui::Modifiers::default());
+    window.simulate_event(gpui::MouseMoveEvent {
+        position: load_more,
+        ..Default::default()
+    });
+    window.simulate_click(load_more, gpui::Modifiers::default());
+    assert!(
+        window.update(|_, cx| {
+            matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan)
+            if plan.loading_more || plan.items.len() == 10)
+        }),
+        "clicking the visible continuation did not start a request"
+    );
     window
         .condition(&view, |view, _| {
             matches!(&view.state, TodoPlanLoadState::Ready(plan)
