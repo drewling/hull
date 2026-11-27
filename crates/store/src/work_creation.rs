@@ -1,6 +1,6 @@
 use super::{
-    Actor, ArtifactRef, CreateWorkInput, ProjectId, RunId, Scope, SeatId, Store, StoreError,
-    TaskId, parse_id, validate_project_exists, validate_scope_parents, validate_seat_membership,
+    Actor, ArtifactRef, CreateWorkInput, ProjectId, RunId, SeatId, Store, StoreError, TaskId,
+    parse_id, validate_project_exists, validate_scope_parents, validate_seat_membership,
 };
 use hull_core::{CreateMissionInput, CreateSliceInput};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -128,7 +128,8 @@ impl Store {
         self.with_connection(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if input.parent.mission().is_none() || input.parent.slice().is_some() {
+            let mission = input.parent.mission().ok_or(StoreError::MissionNotFound)?;
+            if input.parent.slice().is_some() {
                 return Err(StoreError::MissionNotFound);
             }
             if let Some((run, seat)) = run_owner {
@@ -140,7 +141,6 @@ impl Store {
                 )?;
             }
             validate_scope_parents(&transaction, &input.parent)?;
-            let mission = input.parent.mission().ok_or(StoreError::MissionNotFound)?;
             transaction.execute(
                 "INSERT INTO slices(id,project_id,mission_id,name) VALUES(?1,?2,?3,?4)",
                 params![
@@ -224,9 +224,6 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_task_input_artifact(project, &input)?;
             validate_project_exists(&transaction, project)?;
-            let scope = Scope::new(project, None, None)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            validate_scope_parents(&transaction, &scope)?;
             validate_seat_membership(&transaction, project, owner)?;
             transaction.execute(
                 "INSERT INTO tasks(id,project_id,title,accepted_at,owner,execution_input_revision,execution_input_json)
