@@ -218,13 +218,13 @@ impl Runtime {
                 .active
                 .lock()
                 .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-            if runs.contains_key(&run) {
+            let std::collections::hash_map::Entry::Vacant(slot) = runs.entry(run) else {
                 if let Some(receipt) = submission_receipt {
                     drop(receipt.send(Err(RuntimeError::RunNotActive)));
                 }
                 return Err(RuntimeError::RunNotActive);
-            }
-            runs.insert(run, active.clone());
+            };
+            slot.insert(active.clone());
         }
         if let Some(receipt) = submission_receipt {
             drop(receipt.send(Ok(())));
