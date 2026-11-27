@@ -84,7 +84,12 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if read_profile(&transaction)?.revision != expected_revision {
+            let revision: i64 = transaction.query_row(
+                "SELECT revision FROM user_profile WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )?;
+            if u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)? != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
             if transaction.execute(
