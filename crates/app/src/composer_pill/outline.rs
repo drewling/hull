@@ -115,8 +115,8 @@ pub(super) fn keyboard_ring_visible(glow: ComposerGlow, keyboard_focus: bool) ->
 }
 
 /// Layers in paint order. The Hull chat composer gets the glow (largest first) and the 1px gradient
-/// outline; every other composer gets a plain 1px `border` outline. Then the card fill.
-pub(super) fn outline_layers(glow: GlowLevel, border: Rgba, fill: Rgba) -> Vec<Div> {
+/// outline. An unfocused plain composer gets a neutral outline, then the card fill.
+pub(super) fn outline_layers(glow: GlowLevel, plain_border: Option<Rgba>, fill: Rgba) -> Vec<Div> {
     let (blur, alpha) = glow.strength();
     let slices = (0..GLOW_ROWS).flat_map(|row| (0..GLOW_COLUMNS).map(move |column| (row, column)));
     let mut layers: Vec<Div> = slices
@@ -144,7 +144,7 @@ pub(super) fn outline_layers(glow: GlowLevel, border: Rgba, fill: Rgba) -> Vec<D
         })
         .collect();
     if glow == GlowLevel::None {
-        layers.push(edge(border));
+        layers.extend(plain_border.map(edge));
     } else {
         layers.extend(three_stops(|color| color).map(edge));
     }
