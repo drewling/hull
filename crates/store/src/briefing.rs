@@ -74,6 +74,27 @@ pub(super) fn briefing_text(value: &str) -> String {
 }
 
 impl Store {
+    /// Reads the local user's briefing, including Hull chat and every recorded project.
+    ///
+    /// # Errors
+    /// Returns an error when the project scope or briefing cannot be read.
+    pub fn local_user_away_briefing(
+        &self,
+        interval: hull_core::AwayIntervalId,
+    ) -> Result<AwayBriefing, StoreError> {
+        let authorized_projects = self.with_connection(|connection| {
+            let mut statement = connection.prepare("SELECT id FROM projects")?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            rows.map(|id| parse_id::<ProjectId>(&id?))
+                .collect::<Result<Vec<_>, _>>()
+        })?;
+        self.away_briefing(AwayBriefingInput {
+            interval,
+            authorized_projects,
+            include_host: true,
+        })
+    }
+
     /// Reads an activity-derived briefing for the caller-authorized projects.
     ///
     /// Evidence values identify durable references linked to the represented work or decision.

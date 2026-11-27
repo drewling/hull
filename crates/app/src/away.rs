@@ -6,7 +6,6 @@ use hull_core::ProjectListItem;
 use hull_core::{
     AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, DecisionId, PresenceMode, ProjectId,
 };
-use hull_runtime::DecisionReadContext;
 
 use crate::runtime_data::RuntimeHostData;
 use footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
@@ -83,7 +82,7 @@ pub(crate) struct AwayView {
     status_error: Option<String>,
     pub(crate) interval: Option<AwayInterval>,
     pub(crate) returned: Returned,
-    pub(crate) context: Option<DecisionReadContext>,
+    briefing_loaded: bool,
     pub(crate) items: Vec<BriefingItem>,
     briefing_loading: bool,
     pub(crate) briefing_failed: bool,
@@ -128,7 +127,7 @@ impl AwayView {
         let needs_load = self.work == Work::Idle
             && self.returned != Returned::Loading
             && !self.briefing_failed
-            && (self.interval.is_none() || self.context.is_none());
+            && (self.interval.is_none() || !self.briefing_loaded);
         if needs_load {
             self.retry(cx);
         }
@@ -173,7 +172,7 @@ impl AwayView {
 
     fn clear_loaded(&mut self) {
         self.interval = None;
-        self.context = None;
+        self.briefing_loaded = false;
         self.items.clear();
     }
 

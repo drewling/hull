@@ -5,9 +5,9 @@ use hull_core::{
 };
 use hull_runtime::testing::{ScriptedProvider, text_turn, tool_turn};
 use hull_runtime::{
-    ConfiguredRouteSummary, CredentialRef, DecisionReadContext, HostProviderRouteSettings,
-    ProviderId, ProviderRegistration, Route, RouteId, RunChange, Runtime, RuntimeChange,
-    ShutdownMode, Store, ToolRegistration, WakeDispatchInput, WakeDispatchOutcome,
+    ConfiguredRouteSummary, CredentialRef, HostProviderRouteSettings, ProviderId,
+    ProviderRegistration, Route, RouteId, RunChange, Runtime, RuntimeChange, ShutdownMode, Store,
+    ToolRegistration, WakeDispatchInput, WakeDispatchOutcome,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 
@@ -502,8 +502,7 @@ async fn assert_routine_result_and_briefing(
         Some("Two urgent support tickets need attention.")
     );
     set_routine_test_presence(runtime, PresenceMode::Present, interval).await;
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    let briefing = runtime.away_briefing(&context, interval).await.unwrap();
+    let briefing = runtime.away_briefing(interval).await.unwrap();
     assert!(briefing.items.iter().any(|item| item.task == Some(task)
         && item.kind == BriefingKind::WorkCompleted
         && item.detail.as_deref() == Some("Two urgent support tickets need attention.")));
@@ -528,8 +527,7 @@ async fn assert_routine_result_after_reopen(
             .map(|item| item.result.as_str()),
         Some("Two urgent support tickets need attention.")
     );
-    let context = DecisionReadContext::for_local_user(vec![fixture.project]).unwrap();
-    let briefing = reopened.away_briefing(&context, interval).await.unwrap();
+    let briefing = reopened.away_briefing(interval).await.unwrap();
     assert!(briefing.items.iter().any(|item| item.task == Some(task)
         && item.kind == BriefingKind::WorkCompleted
         && item.detail.as_deref() == Some("Two urgent support tickets need attention.")));

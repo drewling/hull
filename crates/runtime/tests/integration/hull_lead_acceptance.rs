@@ -514,9 +514,8 @@ async fn assert_host_briefing_and_project_scope(fixture: &HostQuestionFixture) {
     let snapshot = &fixture.snapshot;
     let root = &fixture.root;
     let interval = fixture.interval;
-    let context = DecisionReadContext::for_local_user_including_host(Vec::new());
     set_host_presence(runtime, interval, PresenceMode::Present).await;
-    let briefing = runtime.away_briefing(&context, interval).await.unwrap();
+    let briefing = runtime.away_briefing(interval).await.unwrap();
     assert!(
         briefing
             .items
