@@ -119,6 +119,29 @@ impl ProjectRuntimeContexts {
         }
     }
 
+    /// Opens the project for agent work before reading its bounded seat snapshot.
+    /// A recovery pause or unavailable lead does not prevent reading the project.
+    ///
+    /// # Errors
+    /// Returns an error if the snapshot itself cannot be read within the seat limit.
+    pub async fn load_project_seats(
+        &self,
+        project: ProjectId,
+        limit: usize,
+    ) -> Result<hull_core::SeatViewSnapshot, crate::RuntimeError> {
+        match self.ensure(project).await {
+            Ok(()) => {
+                if let Err(error) = self.root_runtime.ensure_default_project_lead(project).await {
+                    tracing::warn!(%project, %error, "project lead is unavailable after opening project");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%project, %error, "project agent context is unavailable; project remains readable but agent work is paused");
+            }
+        }
+        self.root_runtime.seat_view_snapshot(project, limit).await
+    }
+
     async fn open_context(&self, project: ProjectId) -> Result<(), ProjectRecoveryIssue> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(ProjectRecoveryIssue::ContextUnavailable);
