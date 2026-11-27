@@ -257,6 +257,7 @@ impl DecisionsView {
                 .gap(px(spacing::XS))
                 .text_size(px(META_SIZE))
                 .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.text_muted)
                 .child(requester_icon(
                     project_id,
                     requester_id,
