@@ -334,9 +334,14 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
         project,
         "Test project",
     );
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| UserModelView::new(data.host_data(), window.window_handle(), cx));
+        *mounted.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().expect("mounted Learned view");
     window
         .condition(&view, |view, _| {
             view.profile
@@ -354,8 +359,10 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
-        assert!(view.read(cx).confirm_focus.is_focused(window));
+        assert!(view.read(cx).cancel_focus.is_focused(window));
     });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| assert!(view.read(cx).confirm_focus.is_focused(window)));
     window.simulate_keystrokes("enter");
     window
         .condition(&view, |view, _| {
@@ -383,9 +390,14 @@ async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext
         crate::runtime_data::test_support::routed_question_runtime_fixture();
     let answer = crate::runtime_data::test_support::ask_routed_question(&data);
     executor.block_on(runtime.answer_decision(answer)).unwrap();
-    let (view, window) = test_cx.add_window_view(|window, cx| {
-        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| UserModelView::new(data.host_data(), window.window_handle(), cx));
+        *mounted.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
     });
+    let view = slot.borrow().clone().expect("mounted Learned view");
     window
         .condition(&view, |view, _| view.profile.is_some())
         .await;
@@ -400,7 +412,6 @@ async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
-    window.simulate_keystrokes("tab");
     window.update(|window, cx| assert!(view.read(cx).cancel_focus.is_focused(window)));
     window.simulate_keystrokes("enter");
     window.update(|window, cx| {
