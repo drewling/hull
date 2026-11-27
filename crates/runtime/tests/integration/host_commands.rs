@@ -63,9 +63,8 @@ async fn rejected_host_dispatch_clears_its_attempted_activity() {
         ),
         text_turn("Done"),
     ]));
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             RouteId::from("route"),
             ProviderId::from("provider"),
@@ -79,6 +78,7 @@ async fn rejected_host_dispatch_clears_its_attempted_activity() {
             adapter: provider,
         }],
     )
+    .await
     .unwrap();
     let run = RunId::new();
     let activity = runtime.prepare_tool_activity(run).unwrap();
