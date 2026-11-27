@@ -93,14 +93,14 @@ async fn project_registration_rejects_server_tools_named_like_mcp_management() {
         serde_json::to_vec(&config).unwrap(),
     )
     .unwrap();
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![],
         vec![],
         vec![],
         Some(shell_environment(root.path()).await),
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Project".into(), root.path().to_path_buf())
