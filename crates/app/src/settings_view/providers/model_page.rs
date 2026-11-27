@@ -21,6 +21,7 @@ use gpui_kit::{TestSupportExt, assets::IconName};
 pub(super) fn render_connection_list(
     profiles: &ProviderProfiles,
     routes: &[hull_runtime::ProviderRouteSummary],
+    glass: bool,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let settings = profiles
@@ -46,7 +47,7 @@ pub(super) fn render_connection_list(
             profiles.model_page.as_ref() == Some(&row.option.route_id),
             cx,
         );
-        render_provider_card(profiles, &row.option.route_id, header, cx)
+        render_provider_card(profiles, &row.option.route_id, header, glass, cx)
     })
     .collect::<Vec<_>>();
     let rows = rows
@@ -74,7 +75,7 @@ pub(super) fn render_connection_list(
                         profiles.model_page.as_ref() == Some(&route.route_id),
                         cx,
                     );
-                    render_provider_card(profiles, &route.route_id, header, cx)
+                    render_provider_card(profiles, &route.route_id, header, glass, cx)
                 }),
         )
         .collect::<Vec<_>>();
@@ -101,6 +102,7 @@ fn render_provider_card(
     profiles: &ProviderProfiles,
     route: &hull_runtime::RouteId,
     header: gpui::AnyElement,
+    glass: bool,
     cx: &mut Context<SettingsView>,
 ) -> gpui::AnyElement {
     let page = profiles.model_drafts.get(route);
@@ -113,6 +115,7 @@ fn render_provider_card(
         .when_some(page.filter(|_| expanded), |card, page| {
             card.child(page.render(
                 profiles.model_drafts.values().any(|page| page.save_error),
+                glass,
                 cx,
             ))
         })
@@ -403,6 +406,7 @@ impl ModelPage {
     pub(super) fn render(
         &self,
         has_save_error: bool,
+        _glass: bool,
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
@@ -581,6 +585,33 @@ impl ModelPage {
                 )
                 .into_any_element();
         }
+        let radius = crate::theme::CONTROL_HEIGHT / 2.;
+        let save = Button::new("save-provider-models")
+            .label("Save")
+            .disabled(self.saving)
+            .small()
+            .primary()
+            .bg(theme.accent)
+            .text_color(theme.on_accent)
+            .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
+            .h(px(crate::theme::CONTROL_HEIGHT))
+            .rounded(px(radius))
+            .on_click(
+                cx.listener(|view, _, window, cx| view.provider_profiles.save_models(window, cx)),
+            );
+        #[cfg(target_os = "macos")]
+        let save = if _glass && !self.saving {
+            div()
+                .relative()
+                .child(save.bg(gpui::transparent_black()).text_color(theme.text))
+                .child(crate::composer_pill::control_glass::backplate(
+                    format!("save-provider-models-glass-{}", self.route.as_str()),
+                    radius,
+                ))
+                .into_any_element()
+        } else {
+            save.into_any_element()
+        };
         page = page
             .child(
                 div()
@@ -603,21 +634,7 @@ impl ModelPage {
                             .text_color(theme.text_muted)
                             .child(format!("{count} models")),
                     )
-                    .child(
-                        Button::new("save-provider-models")
-                            .label("Save")
-                            .disabled(self.saving)
-                            .small()
-                            .primary()
-                            .bg(theme.accent)
-                            .text_color(theme.on_accent)
-                            .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
-                            .h(px(crate::theme::CONTROL_HEIGHT))
-                            .rounded(px(crate::theme::CONTROL_HEIGHT / 2.0))
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.provider_profiles.save_models(window, cx)
-                            })),
-                    )
+                    .child(save)
                     .into_any_element(),
             );
         page.into_any_element()

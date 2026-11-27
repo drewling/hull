@@ -116,8 +116,12 @@ impl RouteManagement {
         self.data.is_some() && self.snapshot.is_some() && !self.is_loading() && !self.is_adding()
     }
 
-    pub(super) fn render_add_dialog(&self, cx: &mut Context<SettingsView>) -> AnyElement {
-        dialog::render_add_dialog(self, cx)
+    pub(super) fn render_add_dialog(
+        &self,
+        glass: bool,
+        cx: &mut Context<SettingsView>,
+    ) -> AnyElement {
+        dialog::render_add_dialog(self, glass, cx)
     }
 
     pub(super) fn render_status(&self, cx: &mut Context<SettingsView>) -> AnyElement {
