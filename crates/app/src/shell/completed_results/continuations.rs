@@ -146,7 +146,7 @@ impl CompletedResults {
     ) -> bool {
         self.selection == selection
             && matches!(&self.items, super::super::ProjectHomeSection::Ready(items)
-                if items.iter().any(|item| item.task == task
+                if items.items.iter().any(|item| item.task == task
                     && item.task_revision == task_revision
                     && item.outcome_revision == outcome_revision))
     }

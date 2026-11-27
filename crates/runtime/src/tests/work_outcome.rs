@@ -598,6 +598,7 @@ async fn accept_completed_task(
         .await
         .unwrap();
     let projected = home_results
+        .items
         .iter()
         .find(|item| item.task == task)
         .expect("completed task with a result appears on Project Home");
@@ -641,6 +642,7 @@ async fn accept_completed_task(
         .unwrap();
     assert_eq!(
         home_results
+            .items
             .iter()
             .find(|item| item.task == task)
             .and_then(|item| item.accepted_at),
@@ -651,9 +653,14 @@ async fn accept_completed_task(
         .project_completed_work_page(project, 0)
         .await
         .unwrap();
-    assert_eq!(after_retry, home_results);
+    assert_eq!(after_retry.items, home_results.items);
+    assert_eq!(after_retry.next_offset, home_results.next_offset);
     assert_eq!(
-        after_retry.iter().filter(|item| item.task == task).count(),
+        after_retry
+            .items
+            .iter()
+            .filter(|item| item.task == task)
+            .count(),
         1
     );
     assert_eq!(
