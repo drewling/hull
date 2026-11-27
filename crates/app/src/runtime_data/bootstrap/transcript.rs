@@ -1,5 +1,5 @@
 //! Runtime-owned transcript reads, using the same bounded executor as other app reads.
-use super::{ProjectLoadError, ReadAdmission, RuntimeHostData, map_join_error};
+use super::{ProjectLoadError, RuntimeHostData, map_join_error};
 use crate::seat_view::SeatViewTarget;
 use hull_core::{Message, MessageId, ProjectId, RunId, Timestamp, TranscriptCursor};
 use hull_runtime::{
@@ -41,15 +41,9 @@ impl RuntimeHostData {
         if after.is_some_and(|cursor| cursor.project() != project || cursor.run() != run) {
             return Err(ProjectLoadError::from(RuntimeError::InvalidProjectCommand));
         }
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err(ProjectLoadError::Busy),
-            ReadAdmission::Closed => return Err(ProjectLoadError::ExecutorStopped),
-        };
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .try_read(&self.executor, async move {
                 runtime
                     .transcript_content_page(
                         project,
@@ -61,7 +55,7 @@ impl RuntimeHostData {
                     .await
             })
             .await
-            .map_err(map_join_error)?
+            .map_err(ProjectLoadError::from)?
             .map_err(ProjectLoadError::from)
     }
 }

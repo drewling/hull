@@ -377,12 +377,7 @@ fn shutdown_cancels_an_admitted_active_seat_message_without_reporting_success() 
         let tracker = fixture.data.host_data().tracker;
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                let registered = !tracker
-                    .reads
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .cancellable
-                    .is_empty();
+                let registered = hull_runtime::testing::has_cancellable_operations(&tracker);
                 if registered {
                     break;
                 }

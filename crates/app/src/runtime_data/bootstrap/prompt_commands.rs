@@ -1,4 +1,4 @@
-use super::{ReadAdmission, RuntimeHostData, RuntimeProjectData};
+use super::{ReadExecutionError, RuntimeHostData, RuntimeProjectData};
 use hull_core::{ContentBlock, Message, MessageId, Role};
 
 pub(super) fn message_blocks(instruction: Option<String>, text: String) -> Vec<ContentBlock> {
@@ -37,18 +37,10 @@ impl RuntimeHostData {
         &self,
         project: Option<hull_core::ProjectId>,
     ) -> Result<hull_runtime::commands::CommandRegistry, String> {
-        let guard = match self.tracker.begin() {
-            ReadAdmission::Acquired(guard) => guard,
-            ReadAdmission::Busy => return Err("Hull is busy. Try searching again.".to_owned()),
-            ReadAdmission::Closed => {
-                return Err("Hull stopped. Reopen the project and try again.".to_owned());
-            }
-        };
         let runtime = self.runtime.clone();
         let user_root = self.user_root.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .try_read(&self.executor, async move {
                 match project {
                     Some(project) => {
                         runtime
@@ -60,7 +52,12 @@ impl RuntimeHostData {
                 .map_err(|_| "Commands could not be loaded. Reopen Hull and try again.".to_owned())
             })
             .await
-            .map_err(|_| "Hull stopped. Reopen the project and try again.".to_owned())?
+            .map_err(|error| match error {
+                ReadExecutionError::Busy => "Hull is busy. Try searching again.".to_owned(),
+                ReadExecutionError::Closed | ReadExecutionError::TaskFailed(_) => {
+                    "Hull stopped. Reopen the project and try again.".to_owned()
+                }
+            })?
     }
 }
 

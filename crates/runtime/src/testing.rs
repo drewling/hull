@@ -1,5 +1,6 @@
 //! Scripted providers and helpers for observing durable run admission in tests.
 
+pub use crate::read_admission::{foreground_read_count, has_cancellable_operations};
 pub use hull_providers::testing::*;
 
 use crate::{RunChange, Runtime, RuntimeChange};
