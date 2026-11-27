@@ -1194,13 +1194,17 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         .enable_all()
         .build()
         .unwrap();
-    use hull_runtime::testing::{ScriptedProvider, tool_calls_turn};
+    use hull_runtime::testing::{ScriptedProvider, text_turn, tool_calls_turn};
     use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId, ToolRegistration};
     let project = ProjectId::new();
     let route = RouteId::from("completed-result");
     let provider_id = ProviderId::from("completed-result-fixture");
     let provider = ScriptedProvider::new(Vec::new()).with_responder(|turn, _| {
-        let result = match turn {
+        // Each completion tool call is followed by a text-only landing turn.
+        if turn % 2 == 1 {
+            return text_turn("Result recorded");
+        }
+        let result = match turn / 2 {
             0 => "The feature is complete",
             1 => "The retry is complete",
             _ => "Done",
