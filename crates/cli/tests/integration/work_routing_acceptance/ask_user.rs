@@ -8,7 +8,6 @@ use super::*;
 async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation() {
     let directory = TempDir::new().unwrap();
     let artifacts = directory.path().join("artifacts");
-    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let provider = ask_user_provider();
     let provider_id = ProviderId::from("ask-user-generate-provider");
     let route_id = RouteId::from("ask-user-generate-route");
@@ -19,9 +18,8 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         "ask-user-generate-model",
         None,
     );
-    let runtime = Runtime::new(
-        store.clone(),
-        &artifacts,
+    let runtime = Runtime::open_with_providers(
+        directory.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -29,6 +27,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     let project = ProjectId::new();
     let owner = SeatId::new();
@@ -98,15 +97,14 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
     generate().await.unwrap();
     assert_eq!(provider.request_count(), 1);
 
-    let inbox = store
+    let inbox = runtime
         .decision_inbox_page(
-            Actor::User,
-            &[project],
-            false,
+            &hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap(),
             DecisionInboxFilter::WaitingOnYou,
             None,
             10,
         )
+        .await
         .unwrap();
     assert_eq!(inbox.decisions.len(), 1);
     let decision = &inbox.decisions[0];
@@ -115,7 +113,7 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         Some(run)
     );
     assert_eq!(decision.request.origin.task, Some(task));
-    let work = store.work_snapshot(project, task, 10).unwrap();
+    let work = runtime.work_snapshot(project, task, 10).await.unwrap();
     assert!(
         work.blocked_reason
             .as_deref()
@@ -142,15 +140,14 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
         })
         .await
         .unwrap();
-    let answered_inbox = store
+    let answered_inbox = runtime
         .decision_inbox_page(
-            Actor::User,
-            &[project],
-            false,
+            &hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap(),
             DecisionInboxFilter::WaitingOnYou,
             None,
             10,
         )
+        .await
         .unwrap();
     assert_eq!(
         answered_inbox.decisions,
@@ -194,7 +191,6 @@ async fn ask_user_generate_records_one_decision_and_dispatches_one_continuation(
 async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
     let directory = TempDir::new().unwrap();
     let artifacts = directory.path().join("artifacts");
-    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let provider = ask_user_provider();
     let project = ProjectId::new();
     let seat = SeatId::new();
@@ -209,9 +205,8 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         "ask-user-queue-less-model",
         None,
     );
-    let runtime = Runtime::new(
-        store.clone(),
-        &artifacts,
+    let runtime = Runtime::open_with_providers(
+        directory.path(),
         vec![route],
         vec![hull_runtime::ProviderRegistration {
             id: provider_id.clone(),
@@ -219,6 +214,7 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     runtime
         .create_project(
@@ -272,15 +268,14 @@ async fn cli_answer_to_queue_less_ask_user_wakes_owner_and_continues() {
         .await
         .unwrap();
 
-    let inbox = store
+    let inbox = runtime
         .decision_inbox_page(
-            Actor::User,
-            &[project],
-            false,
+            &hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap(),
             DecisionInboxFilter::WaitingOnYou,
             None,
             8,
         )
+        .await
         .unwrap();
     assert_eq!(inbox.decisions.len(), 1);
     let decision = &inbox.decisions[0];

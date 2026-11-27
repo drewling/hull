@@ -93,13 +93,7 @@ async fn create_fixture(
     let project = ProjectId::new();
     let seat = SeatId::new();
     fs::write(data.join("project-id"), project.as_uuid().to_string()).unwrap();
-    let runtime = Runtime::new(
-        Store::open(data.join("hull.sqlite")).unwrap(),
-        data.join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(&data).await.unwrap();
     runtime
         .create_project(project, "Missing profile".into(), std::env::temp_dir())
         .await
