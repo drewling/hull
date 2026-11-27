@@ -271,7 +271,7 @@ fn admit_wake(
         return Err(StoreError::WakeNotEligible);
     };
     seat_view::ensure_project_active(transaction, project)?;
-    let source_task = super::runs::execution_source_task_id(transaction, task, owner)?;
+    let source_task = super::runs::execution_source_task_id(transaction, task, owner, None)?;
     let wake_row: Option<(String, String, String)> = transaction
         .query_row(
             "SELECT task_id,target_seat,state FROM wake_intents
