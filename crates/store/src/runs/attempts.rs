@@ -26,7 +26,7 @@ impl Store {
             }
             let context = &record.context;
             if let RunTarget::Project { task, .. } = context.target
-                && execution_source_task_id(&transaction, task, context.owner)?
+                && execution_source_task_id(&transaction, task, context.owner, None)?
                     != record.source_task_id
             {
                 return Err(StoreError::WrongOwner);
