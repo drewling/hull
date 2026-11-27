@@ -292,6 +292,7 @@ impl DecisionsView {
             .child(
                 div()
                     .w_full()
+                    .when(!self.inline, |question| question.mt(px(spacing::XXS)))
                     .text_size(px(if self.inline {
                         TITLE_SIZE
                     } else {
