@@ -11,7 +11,9 @@ mod copy_button;
 mod list_state;
 
 pub(crate) use copy_button::copy_button;
-pub(crate) use list_state::{empty_state, empty_state_note, error_state, loading_state};
+pub(crate) use list_state::{
+    empty_state, empty_state_note, error_state, error_state_with_button, loading_state,
+};
 
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
     div()
