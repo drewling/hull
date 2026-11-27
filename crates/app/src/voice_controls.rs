@@ -209,11 +209,13 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .size(px(CONTROL_HEIGHT))
         .border_1()
         .border_color(props.cx.hull_theme().border)
-        .rounded(px(if spec.suffix == "voice-stop" {
-            CONTROL_HEIGHT / 2.0
-        } else {
-            CONTROL_RADIUS
-        }))
+        .rounded(px(
+            if matches!(spec.suffix, "voice-record" | "voice-stop") {
+                CONTROL_HEIGHT / 2.0
+            } else {
+                CONTROL_RADIUS
+            },
+        ))
         .disabled(props.interactions_disabled)
         .tab_stop(spec.focus.is_none())
         .when_some(active_handler, |button, handler| {
