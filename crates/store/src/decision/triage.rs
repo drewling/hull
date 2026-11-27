@@ -120,7 +120,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let mut snapshot = latest_decision(&transaction, decision)?;
+            let snapshot = latest_decision(&transaction, decision)?;
             if snapshot.request.scope.project() != project {
                 return Err(StoreError::DecisionNotFound);
             }
@@ -167,8 +167,10 @@ impl Store {
             if total != 1 || succeeded != 1 {
                 return Err(StoreError::InvalidDecisionState);
             }
-            snapshot.away_triage = Some(AwayTriage::Ready);
-            save_snapshot(&transaction, &snapshot)?;
+            transaction.execute(
+                "UPDATE decisions SET away_triage_json=?2 WHERE decision_id=?1",
+                params![decision.to_string(), serde_json::to_string(&AwayTriage::Ready)?],
+            )?;
             transaction.commit()?;
             Ok(true)
         })
