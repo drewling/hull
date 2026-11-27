@@ -56,7 +56,6 @@ impl ProjectRecoveryIssue {
 #[derive(Clone)]
 pub(super) struct ProjectRuntimeContext {
     pub project: ProjectId,
-    pub runtime: Runtime,
     pub route_settings: HostProviderRouteSettings,
 }
 
@@ -88,7 +87,6 @@ impl ProjectRuntimeContexts {
                 project,
                 ProjectRuntimeContext {
                     project,
-                    runtime: runtime.clone(),
                     route_settings: route_settings.clone(),
                 },
             );
@@ -110,9 +108,9 @@ impl ProjectRuntimeContexts {
         self.data_dir.as_deref()
     }
 
-    pub async fn ensure(&self, project: ProjectId) -> Result<ProjectRuntimeContext, String> {
+    pub async fn ensure(&self, project: ProjectId) -> Result<(), String> {
         match self.open_context(project).await {
-            Ok(context) => Ok(context),
+            Ok(()) => Ok(()),
             Err(issue) => {
                 self.recovery_issues.write().await.insert(project, issue);
                 Err(issue.safe_message().to_owned())
@@ -120,15 +118,12 @@ impl ProjectRuntimeContexts {
         }
     }
 
-    async fn open_context(
-        &self,
-        project: ProjectId,
-    ) -> Result<ProjectRuntimeContext, ProjectRecoveryIssue> {
+    async fn open_context(&self, project: ProjectId) -> Result<(), ProjectRecoveryIssue> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(ProjectRecoveryIssue::ContextUnavailable);
         }
-        if let Some(context) = self.contexts.read().await.get(&project).cloned() {
-            return Ok(context);
+        if self.contexts.read().await.contains_key(&project) {
+            return Ok(());
         }
         let data_dir = self
             .data_dir
@@ -164,7 +159,6 @@ impl ProjectRuntimeContexts {
 
         let context = ProjectRuntimeContext {
             project,
-            runtime: self.root_runtime.clone(),
             route_settings,
         };
         let mut contexts = self.contexts.write().await;
@@ -172,14 +166,13 @@ impl ProjectRuntimeContexts {
             drop(contexts);
             return Err(ProjectRecoveryIssue::ContextUnavailable);
         }
-        if let Some(existing) = contexts.get(&project).cloned() {
-            drop(contexts);
-            return Ok(existing);
+        if contexts.contains_key(&project) {
+            return Ok(());
         }
-        contexts.insert(project, context.clone());
+        contexts.insert(project, context);
         drop(contexts);
         self.changed.notify_one();
-        Ok(context)
+        Ok(())
     }
 
     pub async fn recovery_issue(&self, project: ProjectId) -> Option<ProjectRecoveryIssue> {
@@ -494,7 +487,6 @@ mod tests {
             paused_project,
             ProjectRuntimeContext {
                 project: paused_project,
-                runtime: runtime.clone(),
                 route_settings: HostProviderRouteSettings::default(),
             },
         );

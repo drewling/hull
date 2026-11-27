@@ -18,7 +18,6 @@ pub(in crate::runtime_data::bootstrap) fn without_data_dir(
             project,
             super::ProjectRuntimeContext {
                 project,
-                runtime: runtime.clone(),
                 route_settings: route_settings.clone(),
             },
         );

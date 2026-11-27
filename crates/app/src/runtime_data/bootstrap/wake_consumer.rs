@@ -1,4 +1,7 @@
-use super::{ProjectRuntimeContext, ProjectRuntimeContexts, Runtime, RuntimeError};
+use super::{
+    Runtime, RuntimeError,
+    project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts},
+};
 use hull_core::{ProjectId, Timestamp, WakeFailure, WakeId, WakeIntent};
 use hull_runtime::{
     MAX_DUE_WAKE_PAGE_SIZE, RuntimeStoreErrorKind, WakeDispatchInput, WakeDispatchOutcome,
@@ -33,11 +36,11 @@ pub(super) async fn run(
 ) {
     let (host_stop, host_receiver) = oneshot::channel();
     let host_task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(run_host_wakes(
-        host_runtime,
+        host_runtime.clone(),
         host_route,
         host_receiver,
     )));
-    run_project_wakes(contexts, &mut stop).await;
+    run_project_wakes(contexts, &host_runtime, &mut stop).await;
     if host_stop.send(()).is_err() {
         tracing::debug!("host wake consumer already stopped");
     }
@@ -64,6 +67,7 @@ async fn run_host_wakes(
 
 async fn run_project_wakes(
     contexts: std::sync::Arc<ProjectRuntimeContexts>,
+    runtime: &Runtime,
     stop: &mut oneshot::Receiver<()>,
 ) {
     loop {
@@ -75,7 +79,7 @@ async fn run_project_wakes(
                 return;
             }
             if !paused_projects.contains(&context.project)
-                && scan_project_wakes(&context, stop).await
+                && scan_project_wakes(runtime, &context, stop).await
             {
                 return;
             }
@@ -90,11 +94,12 @@ async fn run_project_wakes(
 }
 
 async fn scan_project_wakes(
+    runtime: &Runtime,
     context: &ProjectRuntimeContext,
     stop: &mut oneshot::Receiver<()>,
 ) -> bool {
     let project = context.project;
-    let routes = match context.runtime.active_host_provider_route_settings() {
+    let routes = match runtime.active_host_provider_route_settings() {
         Ok(Some(routes)) => routes,
         Ok(None) => context.route_settings.clone(),
         Err(error) => {
@@ -111,15 +116,7 @@ async fn scan_project_wakes(
     // snapshot is only a compatibility fallback, not a prerequisite or a source of request limits
     // for scheduled work.
     let scan_now = Timestamp::now();
-    match scan_due_wakes(
-        &context.runtime,
-        Some(project),
-        routes.default_route,
-        scan_now,
-        stop,
-    )
-    .await
-    {
+    match scan_due_wakes(runtime, Some(project), routes.default_route, scan_now, stop).await {
         Ok((ScanOutcome::Complete, report)) => {
             tracing::debug!(%project, dispatched = report.dispatched, "completed due-wake scan");
             false
