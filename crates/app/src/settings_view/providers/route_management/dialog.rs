@@ -4,7 +4,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, Selectable, Sizable,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     dialog::{Confirm, Dialog, DialogClose, DialogContent, DialogFooter},
     h_flex,
     input::{Input, InputContentType},
@@ -35,18 +35,14 @@ pub(super) fn render_add_dialog(
     let keyboard_display = display;
     let keyboard_content = weak_content;
     let keyboard_close = weak_close;
-    let trigger = Button::new("settings-provider-add")
+    let trigger = crate::components::primary_action("settings-provider-add")
         .label("Add provider")
-        .primary()
-        .small()
         .when(enabled, |button| {
             button
                 .bg(cx.hull_theme().accent)
                 .text_color(cx.hull_theme().on_accent)
         })
         .w(px(crate::theme::PROVIDER_ADD_WIDTH))
-        .h(px(crate::theme::CONTROL_HEIGHT))
-        .rounded(px(radius))
         .disabled(!enabled)
         .on_click(move |event, window, app| {
             if !matches!(event, gpui::ClickEvent::Keyboard(_))
@@ -203,7 +199,7 @@ fn render_submit_action(
     } else {
         display.selected_model_id.is_some()
     };
-    Button::new("provider-add-submit")
+    crate::components::primary_action("provider-add-submit")
         .label(submit_label(display))
         .accessibility_label(if display.models.is_empty() {
             "Check provider models"
