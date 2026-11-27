@@ -225,7 +225,22 @@ pub(super) fn validate_scheduled_occurrence_definition(
     {
         return Err(StoreError::InvalidRoutine);
     }
-    validate_following_due(input, definition)
+    match (anchor_key, &input.following_due) {
+        (NominalScheduledOccurrenceKey::OneOff { .. }, None) => Ok(()),
+        (NominalScheduledOccurrenceKey::Recurring { local, .. }, Some(next)) => {
+            let NominalScheduledOccurrenceKey::Recurring {
+                local: next_local, ..
+            } = &next.nominal
+            else {
+                return Err(StoreError::InvalidRoutine);
+            };
+            if next_local <= local || !scheduled_nominal_matches(&next.nominal, definition) {
+                return Err(StoreError::InvalidRoutine);
+            }
+            Ok(())
+        }
+        _ => Err(StoreError::InvalidRoutine),
+    }
 }
 
 fn scheduled_nominal_matches(
@@ -275,78 +290,5 @@ fn scheduled_nominal_matches(
                 && zone.name() == zone_name
         }
         _ => false,
-    }
-}
-
-fn validate_following_due(
-    input: &AdmitScheduledOccurrenceInput,
-    definition: &RoutineDefinition,
-) -> Result<(), StoreError> {
-    let OccurrenceKey::Scheduled(key) = &input.occurrence.key else {
-        return Err(StoreError::InvalidRoutine);
-    };
-    match (&definition.recurrence, &input.following_due) {
-        (hull_core::Recurrence::OneOff { .. }, None) => Ok(()),
-        (hull_core::Recurrence::Daily { at_local, zone }, Some(next)) => {
-            let NominalScheduledOccurrenceKey::Recurring {
-                routine,
-                revision,
-                local: next_local,
-                zone_name,
-            } = &next.nominal
-            else {
-                return Err(StoreError::InvalidRoutine);
-            };
-            let current_local = match key {
-                NominalScheduledOccurrenceKey::Recurring { local, .. } => local,
-                NominalScheduledOccurrenceKey::OneOff { .. } => {
-                    return Err(StoreError::InvalidRoutine);
-                }
-            };
-            if *routine != definition.id
-                || *revision != definition.revision
-                || next_local <= current_local
-                || next_local.time() != *at_local
-                || zone.name() != zone_name
-            {
-                return Err(StoreError::InvalidRoutine);
-            }
-            Ok(())
-        }
-        (
-            hull_core::Recurrence::Weekly {
-                weekdays,
-                at_local,
-                zone,
-            },
-            Some(next),
-        ) => {
-            let NominalScheduledOccurrenceKey::Recurring {
-                routine,
-                revision,
-                local: next_local,
-                zone_name,
-            } = &next.nominal
-            else {
-                return Err(StoreError::InvalidRoutine);
-            };
-            let current_local = match key {
-                NominalScheduledOccurrenceKey::Recurring { local, .. } => local,
-                NominalScheduledOccurrenceKey::OneOff { .. } => {
-                    return Err(StoreError::InvalidRoutine);
-                }
-            };
-            if *routine != definition.id
-                || *revision != definition.revision
-                || next_local <= current_local
-                || next_local.time() != *at_local
-                || !weekdays.contains(&next_local.date().weekday())
-                || zone.name() != zone_name
-            {
-                return Err(StoreError::InvalidRoutine);
-            }
-            Ok(())
-        }
-        _ => Err(StoreError::InvalidRoutine),
     }
 }
