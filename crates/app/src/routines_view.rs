@@ -281,12 +281,12 @@ fn recurrence_date(recurrence: &Recurrence) -> Date {
 }
 
 fn reconcile_unmodified_schedule(draft: &mut ConflictDraft, recurrence: &Recurrence) {
-    if draft.frequency_change == FrequencyChange::Unchanged {
+    let date_changed = draft.frequency == Frequency::Once
+        && draft.date != recurrence_date(&draft.editing.recurrence);
+    if date_changed {
+        draft.frequency_change = FrequencyChange::UserSelected;
+    } else if draft.frequency_change == FrequencyChange::Unchanged {
         draft.frequency = frequency_for_recurrence(recurrence);
-    }
-    if draft.frequency_change == FrequencyChange::Unchanged
-        && draft.date == recurrence_date(&draft.editing.recurrence)
-    {
         draft.date = recurrence_date(recurrence);
     }
     if draft.time == recurrence_time(&draft.editing.recurrence) {
