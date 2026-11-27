@@ -5,7 +5,7 @@ pub(in crate::shell) use outcome_status::render_outcome_status;
 use super::{
     CompletedResults, ContinuationError, EvidenceArtifactContinuation, OutcomeContentState,
 };
-use crate::toast_stack::ToastWindowExt as _;
+use crate::{theme::ActiveHullTheme as _, toast_stack::ToastWindowExt as _};
 use gpui::{
     AppContext, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, px,
@@ -176,7 +176,7 @@ impl CompletedResults {
         item: &ProjectCompletedWorkItem,
         (index, artifact): (u64, &hull_core::ArtifactRef),
         shell: &gpui::WeakEntity<CompletedResults>,
-        _cx: &mut gpui::Context<Self>,
+        cx: &mut gpui::Context<Self>,
     ) -> gpui::AnyElement {
         let Some(outcome_revision) = item.outcome_revision else {
             return div().into_any_element();
@@ -209,6 +209,7 @@ impl CompletedResults {
             .as_ref()
             .filter(|state| state.selection == Some(selection));
         let selected = state.is_some();
+        let glyph_color = cx.hull_theme().text_muted;
         let task_item = item.clone();
         let weak = shell.clone();
         let row = Button::new(format!("completed-result-evidence-{}-{index}", item.task))
@@ -227,7 +228,11 @@ impl CompletedResults {
                     .flex()
                     .items_center()
                     .gap(px(crate::theme::spacing::XS))
-                    .child(Icon::new(IconName::FileText).size(px(crate::theme::ICON_SIZE)))
+                    .child(
+                        Icon::new(IconName::FileText)
+                            .size(px(crate::theme::ICON_SIZE))
+                            .text_color(glyph_color),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -242,7 +247,8 @@ impl CompletedResults {
                         } else {
                             IconName::ChevronRight
                         })
-                        .size(px(crate::theme::ICON_SIZE)),
+                        .size(px(crate::theme::ICON_SIZE))
+                        .text_color(glyph_color),
                     ),
             )
             .on_click(move |_, window, cx| {
