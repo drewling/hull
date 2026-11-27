@@ -1,6 +1,6 @@
 # Hull first version: remaining work
 
-This is the one list of work left before Hull's first version. `GOAL.md` defines the product, `DECISIONS.md` holds binding calls, and the live FigCraft "Hull · Product design" document (`/Users/light/Documents/Hull-design/Hull · Product design.figcraft`) is the UI spec. Finished items, old measurements and the earlier audit prose live in Git history (last full version: `b49cbe83a:docs/alpha-audit.md`).
+This is the one list of work left before Hull's first version. `GOAL.md` defines the product, `DECISIONS.md` holds binding calls, and the live FigCraft "Hull · Product design" document (`/Users/light/Documents/Hull-design/Hull · Product design.figcraft`) is the UI spec. Finished items, old measurements and the earlier audit prose live in Git history (last full version: `b49cbe83a:docs/alpha-audit.md`). The 24 November machinery list (families B and C) was reconciled on `b49cbe83a`: each entry is done or kept because it protects GOAL behavior or an invariant below; only the remaining Runtime facade cut stays, as P2-15.
 
 ## Rules
 
@@ -29,6 +29,8 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 - **P4-04 · Store:** Monthly routines: add a Monthly recurrence to `crates/core/src/workflows/routine.rs:29` and the Store scheduler (due advancement, catch-up once, DST rules from DECISIONS), matching FigCraft `90194314700`. Done: a monthly routine persists, fires on its day while Hull runs and catches up once on launch.
 - **P4-05 · FigCraft:** Routine editor scheduling follows FigCraft (`90194313324` choices, `90194317765` date picker, `94489280513` short window): replace the Daily/Weekdays toggle in `routines_view/presentation/editor.rs:250–331` with shared frequency and date controls for one-off date, daily, weekdays, weekly and monthly (after P4-04). Done: each choice creates and edits a routine that runs; one-off dates are editable; the date picker stays reachable in a short window; the old toggle is deleted.
+
+- **P4-06 · App:** Startup failure uses the shared durable error toast (`85899347185` / `85899347447`, message `562640732805` + Retry): replace the inline error column and 144 pt Retry in `crates/app/src/shell/render.rs:651–735` with the keyed toast lane, keep the existing retry handler and safe diagnostics (Details), retire the toast on recovery or restart. Done: one keyboard-accessible Retry, no duplicate presentation.
 
 ## Release checks still open
 
