@@ -287,9 +287,8 @@ fn render_result(
         .result_preview
         .as_deref()
         .unwrap_or("No result preview is available.");
-    let result_text = detail
-        .filter(|detail| detail.content == OutcomeContentState::Loaded)
-        .map_or_else(|| preview.to_owned(), |detail| detail.text.clone());
+    let loaded = detail.filter(|detail| detail.content == OutcomeContentState::Loaded);
+    let result_text = loaded.map_or_else(|| preview.to_owned(), |detail| detail.text.clone());
     let accessible = if detail.is_some_and(|detail| detail.next.is_some())
         || (detail.is_none() && item.result_preview_has_more)
     {
@@ -304,6 +303,9 @@ fn render_result(
         .aria_label(accessible)
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
+        .when(loaded.is_some(), |summary| {
+            summary.text_size(px(BODY_SIZE)).text_color(theme.text)
+        })
         .child(result_text)
         .test_support();
     let mut content = div()
