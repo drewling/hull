@@ -106,7 +106,12 @@ impl DecisionsView {
                     } else {
                         theme.text
                     })
-                    .child(request.question.clone()),
+                    .child(
+                        request
+                            .question
+                            .replace("\r\n", " ")
+                            .replace(['\r', '\n'], " "),
+                    ),
             )
             .when(handling, |row| {
                 row.child(
