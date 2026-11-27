@@ -210,6 +210,7 @@ pub(crate) struct ComposerStatus {
     pub attachment_busy: bool,
     pub routine_selected: bool,
     pub model: String,
+    pub model_provider: Option<&'static str>,
     pub model_chip_state: ModelChipState,
     pub model_status_quiet: bool,
     pub model_status: Option<String>,
