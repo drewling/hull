@@ -336,7 +336,8 @@ impl SeatView {
                             .when(
                                 matches!(
                                     viewer.content,
-                                    FileContent::Image(_)
+                                    FileContent::Browse
+                                        | FileContent::Image(_)
                                         | FileContent::Unsupported
                                         | FileContent::Loading
                                         | FileContent::Error
@@ -353,7 +354,13 @@ impl SeatView {
     fn render_file_content(&self, viewer: &FileViewer, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         match &viewer.content {
-            FileContent::Browse => div().into_any_element(),
+            FileContent::Browse => div()
+                .my_auto()
+                .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                .text_center()
+                .text_color(theme.text_muted)
+                .child("Select a file to preview")
+                .into_any_element(),
             FileContent::Loading => div()
                 .debug_selector(|| "file-viewer-loading".into())
                 .my_auto()
