@@ -35,8 +35,8 @@ use hull_runtime::{
     open_project_free_host_runtime,
 };
 pub(crate) use portable_project::PortableProjectFolderOutcome;
+use project_contexts::ProjectRuntimeContexts;
 pub(crate) use project_contexts::{ProjectRecoveryIssue, ProjectRootRecoveryOutcome};
-use project_contexts::{ProjectRuntimeContext, ProjectRuntimeContexts};
 pub(crate) use project_home::ProjectHomeLoadOutcome;
 use read_admission::ReadAdmission;
 pub(super) use read_admission::{ReadGuard, ReadTracker};
@@ -347,8 +347,8 @@ impl RuntimeProjectData {
         attachment: Option<hull_core::ContentBlock>,
     ) -> Result<(SeatId, SeatMessageResult), String> {
         let project = self.project;
-        let context = self.project_runtime_context(project).await?;
-        let runtime = context.runtime.clone();
+        self.project_runtime_context(project).await?;
+        let runtime = self.runtime.clone();
         self.executor
             .spawn(async move { runtime.ensure_default_project_lead(project).await })
             .await
@@ -356,7 +356,7 @@ impl RuntimeProjectData {
             .map_err(|_| {
                 "The project lead could not be prepared. Keep this draft and retry.".to_owned()
             })?;
-        let runtime = context.runtime.clone();
+        let runtime = self.runtime.clone();
         let designation = self
             .executor
             .spawn(async move { runtime.project_lead_designation(project).await })
@@ -373,7 +373,7 @@ impl RuntimeProjectData {
                 "This project has no available lead. Keep this draft and retry later.".into(),
             );
         };
-        let runtime = context.runtime.clone();
+        let runtime = self.runtime.clone();
         let snapshot = self
             .executor
             .spawn(async move {
@@ -409,7 +409,7 @@ impl RuntimeProjectData {
                 "The project lead is not available in this project. Keep this draft and retry."
                     .to_owned()
             })?;
-        let runtime = context.runtime.clone();
+        let runtime = self.runtime.clone();
         let current = self
             .executor
             .spawn(async move { runtime.project_lead_designation(project).await })
@@ -492,10 +492,7 @@ impl RuntimeProjectData {
         .map(SeatMessageResult::Started)
     }
 
-    async fn project_runtime_context(
-        &self,
-        project: ProjectId,
-    ) -> Result<ProjectRuntimeContext, String> {
+    async fn project_runtime_context(&self, project: ProjectId) -> Result<(), String> {
         let contexts = self.project_contexts.clone();
         self.executor
             .spawn(async move { contexts.ensure(project).await })
@@ -513,30 +510,28 @@ impl RuntimeProjectData {
         self.executor
             .spawn(async move {
                 let _guard = guard;
-                contexts.ensure(project).await.map(|_| ())
+                contexts.ensure(project).await
             })
             .await
             .map_err(|_| "Hull stopped before opening the project context.".to_owned())?
     }
 
     pub async fn load_project(&self, selection: ProjectSelection) -> ProjectLoadOutcome {
-        let base_runtime = self.runtime.clone();
+        let runtime = self.runtime.clone();
         let contexts = self.project_contexts.clone();
         let project = selection.project();
         let result = self
             .run_tracked_read(async move {
-                let runtime = match contexts.ensure(project).await {
-                Ok(context) => {
-                    if let Err(error) = context.runtime.ensure_default_project_lead(project).await {
-                        tracing::warn!(%project, %error, "project lead is unavailable after opening project");
+                match contexts.ensure(project).await {
+                    Ok(_) => {
+                        if let Err(error) = runtime.ensure_default_project_lead(project).await {
+                            tracing::warn!(%project, %error, "project lead is unavailable after opening project");
+                        }
                     }
-                    context.runtime
+                    Err(error) => {
+                        tracing::warn!(%project, %error, "project agent context is unavailable; project remains readable but agent work is paused");
+                    }
                 }
-                Err(error) => {
-                    tracing::warn!(%project, %error, "project agent context is unavailable; project remains readable but agent work is paused");
-                    base_runtime
-                }
-                };
                 runtime
                     .seat_view_snapshot(project, PROJECT_SEAT_LIMIT)
                     .await
@@ -601,7 +596,7 @@ impl RuntimeProjectData {
             ));
         }
         let project = self.project;
-        let context = self.project_runtime_context(project).await.map_err(|_| {
+        self.project_runtime_context(project).await.map_err(|_| {
             String::from("The project runtime is unavailable. Reopen the project and try again.")
         })?;
         // Reject an unavailable route before any seat or task is created.
@@ -612,7 +607,7 @@ impl RuntimeProjectData {
         } else {
             self.resolve_start_route()?;
         }
-        let runtime = context.runtime;
+        let runtime = self.runtime.clone();
         let ensure_seat = hull_runtime::EnsureNativeSeatForStart {
             project,
             candidate_seat: plan.create.owner,
