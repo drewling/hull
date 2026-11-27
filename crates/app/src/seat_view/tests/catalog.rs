@@ -93,6 +93,130 @@ async fn discovery_retry_survives_the_real_menu_dismissal(test_cx: &mut gpui::Te
         .unwrap();
 }
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Drives one cached-to-refreshed mounted picker journey."
+)]
+async fn reopened_model_menu_keeps_cached_rows_during_discovery(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    crate::theme::prepare_test_app_context(test_cx);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (started, held) = mpsc::channel();
+    let (release, wait) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        for (index, model) in ["cached-model", "refreshed-model"].into_iter().enumerate() {
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "model discovery never connected");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("model discovery connection failed: {error}"),
+                }
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            socket
+                .set_write_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("GET /v1/models HTTP/1.1"));
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            if index == 1 {
+                started.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            let body = format!(r#"{{"data":[{{"id":"{model}"}}]}}"#);
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let config = serde_json::json!({"default_route":"base","routes":[{"id":"base","provider_id":"local","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"base-model"}]});
+    std::fs::write(root.path().join("provider-routes.json"), config.to_string()).unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let (data, target, seat) = project_seat_fixture(&runtime, root.path(), &executor, "Refresh");
+    let (view, window) = mount_catalog_view(test_cx, data, target, seat);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    let open = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
+        window.simulate_click(chip.center(), Modifiers::default());
+    };
+    let has_choice = |items: &[gpui_kit::base::test_support::ElementSnapshot], model: &str| {
+        let label = crate::model_display::name(model);
+        items.iter().any(|item| {
+            item.visible()
+                && item.disabled() != Some(true)
+                && item.label().is_some_and(|text| text.starts_with(&label))
+        })
+    };
+    open(window);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| has_choice(items, "cached-model"),
+    )
+    .await;
+    window.simulate_keystrokes("escape");
+    window.condition(&picker, |picker, _| !picker.open).await;
+    open(window);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| has_choice(items, "cached-model") && has_choice(items, "base-model"),
+    )
+    .await;
+    held.recv_timeout(Duration::from_secs(5)).unwrap();
+    window.update(|_, cx| {
+        assert!(picker.read(cx).choices().iter().any(|choice| {
+            choice.label == crate::model_display::name("base-model")
+                && choice.selected
+                && !choice.disabled
+        }))
+    });
+    release.send(()).unwrap();
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            has_choice(items, "refreshed-model")
+                && has_choice(items, "base-model")
+                && !has_choice(items, "cached-model")
+        },
+    )
+    .await;
+    server.join().unwrap();
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 fn offered_models_server() -> (String, std::thread::JoinHandle<()>) {
     use std::io::{Read, Write};
     use std::net::TcpListener;
