@@ -148,6 +148,14 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    if [[ ${HULL_CAPTURE_SLASH_SOURCES:-} == 1 ]]; then
+      mkdir -p "$DATA/.agents/commands" "$HOME_DIR/.agents/commands" \
+        "$DATA/.agents/skills/review-project" "$HOME_DIR/.agents/skills/review-notes"
+      printf '%s\n' 'Check the project release checklist.' > "$DATA/.agents/commands/check-release.md"
+      printf '%s\n' 'Summarize this week’s notes.' > "$HOME_DIR/.agents/commands/summarize-week.md"
+      printf '%s\n' '---' 'name: review-project' 'description: Review the project workspace' '---' 'Review the workspace.' > "$DATA/.agents/skills/review-project/SKILL.md"
+      printf '%s\n' '---' 'name: review-notes' 'description: Review notes for the next meeting' '---' 'Review the notes.' > "$HOME_DIR/.agents/skills/review-notes/SKILL.md"
+    fi
     if [[ ${HULL_CAPTURE_WORK_PLAN:-} == working || ${HULL_CAPTURE_WORK_PLAN:-} == error ]]; then
       python3 - "$DATA/hull.sqlite" "$HULL_CAPTURE_WORK_PLAN" <<'PYTHON'
 import json, sqlite3, sys
