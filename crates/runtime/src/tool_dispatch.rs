@@ -36,11 +36,12 @@ pub(super) async fn invoke_runtime_tool(
     }
 }
 
-fn not_dispatched(
-    call: &ToolCall,
+fn finish_tool_call(
+    call: ToolCall,
     outcome: ToolOutcome,
 ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
-    Ok((call.clone(), hull_core::ToolResult::new(call.id(), outcome)))
+    let result = hull_core::ToolResult::new(call.id(), outcome);
+    Ok((call, result))
 }
 
 async fn dispatch_host_tool(
@@ -52,8 +53,7 @@ async fn dispatch_host_tool(
 ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
     let (call, outcome) =
         crate::tools::host::dispatch(runtime, context, call, cancellation, native_search).await?;
-    let result = hull_core::ToolResult::new(call.id(), outcome);
-    Ok((call, result))
+    finish_tool_call(call, outcome)
 }
 
 impl Runtime {
@@ -80,7 +80,6 @@ impl Runtime {
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let context = &execution_context.run;
         let attempt = execution_context.attempt;
-        let call_id = call.id();
         let targetable_tool = matches!(
             call.name(),
             "project.read_file"
@@ -103,8 +102,8 @@ impl Runtime {
             Some(value) => match serde_json::from_value::<ProjectId>(value.clone()) {
                 Ok(project) => Some(project),
                 Err(_) => {
-                    return not_dispatched(
-                        &call,
+                    return finish_tool_call(
+                        call,
                         crate::tools::tool_error(
                             "invalid_tool_arguments",
                             "project_id must identify a project.",
@@ -123,8 +122,8 @@ impl Runtime {
                 .await
                 .is_err()
             {
-                return not_dispatched(
-                    &call,
+                return finish_tool_call(
+                    call,
                     crate::tools::tool_error(
                         "not_authorized",
                         "The run or target project is unavailable.",
@@ -160,8 +159,8 @@ impl Runtime {
         {
             Some(project) => project,
             None if targetable_tool => {
-                return not_dispatched(
-                    &call,
+                return finish_tool_call(
+                    call,
                     crate::tools::tool_error(
                         "project_required",
                         "Select a target project using project_id.",
@@ -181,8 +180,8 @@ impl Runtime {
                     | "project.update_lead_seat_instructions"
             ) =>
             {
-                return not_dispatched(
-                    &call,
+                return finish_tool_call(
+                    call,
                     crate::tools::tool_error(
                         "project_required",
                         "This tool requires an active project seat run.",
@@ -219,7 +218,7 @@ impl Runtime {
             Some(match self.bound_project_root(project).await {
                 Ok(root) => root,
                 Err(RuntimeError::ProjectRootChanged) => {
-                    return not_dispatched(&call, ToolOutcome::Error {
+                    return finish_tool_call(call, ToolOutcome::Error {
                         code: "invalid_project_root".into(),
                         message: "The registered project root has changed or is unavailable; no tool was run.".into(),
                     });
@@ -334,8 +333,8 @@ impl Runtime {
                     *tool_project != Some(project) && name == call.name()
                 })
             {
-                return not_dispatched(
-                    &call,
+                return finish_tool_call(
+                    call,
                     ToolOutcome::Denied {
                         reason: "tool is not authorized for this project".into(),
                     },
@@ -370,7 +369,7 @@ impl Runtime {
                     call.arguments(),
                 ))
         {
-            return not_dispatched(&call, invalid_tool_arguments());
+            return finish_tool_call(call, invalid_tool_arguments());
         }
         if let Some(paths) = self.hook_paths_for_run(context.project()) {
             let hook_result = self
@@ -386,23 +385,23 @@ impl Runtime {
             let hook_result = match hook_result {
                 Ok(result) => result,
                 Err(RuntimeError::Provider(ProviderError::Cancelled)) => {
-                    return not_dispatched(&call, ToolOutcome::Cancelled);
+                    return finish_tool_call(call, ToolOutcome::Cancelled);
                 }
                 Err(RuntimeError::InvalidToolArguments) => {
-                    return not_dispatched(&call, invalid_tool_arguments());
+                    return finish_tool_call(call, invalid_tool_arguments());
                 }
                 Err(error) => return Err(error),
             };
             match hook_result {
                 Ok(transformed) => call = transformed,
-                Err(outcome) => return not_dispatched(&call, outcome),
+                Err(outcome) => return finish_tool_call(call, outcome),
             }
         }
         if let ToolBackend::Mcp { project, .. } = &registration.backend
             && Some(*project) != context.project().or(host_mcp_project)
         {
-            return not_dispatched(
-                &call,
+            return finish_tool_call(
+                call,
                 ToolOutcome::Denied {
                     reason: "MCP server is not authorized for this project".into(),
                 },
@@ -413,8 +412,8 @@ impl Runtime {
                 && !(targetable_tool
                     && matches!(&registration.backend, ToolBackend::Host(tool) if tool.project_scope() == Some(project))))
         {
-            return not_dispatched(
-                &call,
+            return finish_tool_call(
+                call,
                 crate::tools::tool_error(
                     "not_authorized",
                     "The selected project changed during dispatch.",
@@ -422,10 +421,10 @@ impl Runtime {
             );
         }
         if validate_tool_backend(&registration.backend, context, &call).is_err() {
-            return not_dispatched(&call, invalid_tool_arguments());
+            return finish_tool_call(call, invalid_tool_arguments());
         }
         if cancellation.is_cancelled() {
-            return not_dispatched(&call, ToolOutcome::Cancelled);
+            return finish_tool_call(call, ToolOutcome::Cancelled);
         }
 
         let activity_guard = if cancellation.is_cancelled() || is_mcp {
@@ -485,7 +484,7 @@ impl Runtime {
                         })
                     });
                     if !current {
-                        return not_dispatched(&call, ToolOutcome::Denied {
+                        return finish_tool_call(call, ToolOutcome::Denied {
                             reason: "MCP tools changed. Send a new message to use the current catalog.".into(),
                         });
                     }
@@ -519,6 +518,6 @@ impl Runtime {
             outcome = tool_outcome_class(&outcome),
             "tool execution finished"
         );
-        Ok((call, hull_core::ToolResult::new(call_id, outcome)))
+        finish_tool_call(call, outcome)
     }
 }
