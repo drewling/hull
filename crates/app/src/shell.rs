@@ -370,11 +370,6 @@ impl AppShell {
         let window_bounds_subscription = cx.observe_window_bounds(window, |shell, window, cx| {
             shell.close_sidebar_overlay_after_resize(window, cx);
         });
-        #[cfg(test)]
-        if !capture_mode {
-            Self::install_decision_notification_response(window, cx);
-        }
-        #[cfg(not(test))]
         Self::install_decision_notification_response(window, cx);
         let increase_contrast = current_increase_contrast(cx);
         let contrast_task = watch_contrast_preference(cx);
