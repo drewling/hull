@@ -292,7 +292,9 @@ fn project_list_entries_reject_a_lead_from_another_project() {
     let reopened = Store::open(&database).unwrap();
     assert!(matches!(
         reopened.list_project_entries(0, 10),
-        Err(StoreError::InvalidProjectLeadDesignation)
+        Err(StoreError::ProjectLead(
+            hull_store::ProjectLeadErrorKind::InvalidDesignation
+        ))
     ));
 }
 
