@@ -410,6 +410,7 @@ pub(crate) const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
 pub(crate) const COMMAND_MENU_WIDTH: f32 = 360.0;
 pub(crate) const COMMAND_MENU_MAX_HEIGHT: f32 = 398.0;
 pub(crate) const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
+pub(crate) const COMMAND_MENU_CONTENT_INSET: f32 = 10.0;
 pub(crate) const COMMAND_FOOTER_FOCUS_STROKE: f32 = 2.0;
 pub(crate) const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_WIDTH: f32 = 280.0;
