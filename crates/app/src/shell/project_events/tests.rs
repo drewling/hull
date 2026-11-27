@@ -840,8 +840,7 @@ async fn project_home_waiting_link_opens_project_inbox(test_cx: &mut gpui::TestA
         .enable_all()
         .build()
         .unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project = open_test_project(&executor, &runtime, root.path(), "Inbox link");
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox link");
     test_cx.update(crate::theme::init_test_app);
@@ -1489,8 +1488,7 @@ async fn deferred_palette_navigation_is_cancelled_on_destination_change(
         .enable_all()
         .build()
         .unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project = open_test_project(&executor, &runtime, root.path(), "Deferred lead");
     let data = runtime_data(runtime, &executor, project, "Deferred lead");
     test_cx.update(crate::theme::init_test_app);
@@ -1535,8 +1533,7 @@ async fn deferred_palette_navigation_is_cancelled_on_project_change(
         .enable_all()
         .build()
         .unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project = open_test_project(&executor, &runtime, root.path(), "First");
     let other = open_test_project(&executor, &runtime, root.path(), "Second");
     let data = runtime_data(runtime, &executor, project, "First");
@@ -1686,8 +1683,7 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
         .enable_all()
         .build()
         .unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project_a = open_test_project(&executor, &runtime, root.path(), "Project A");
     let project_b = open_test_project(&executor, &runtime, root.path(), "Project B");
     let data = runtime_data(runtime.clone(), &executor, project_a, "Project A");
