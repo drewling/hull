@@ -9,15 +9,9 @@ use hull_runtime::{DecisionReadContext, Runtime, RuntimeError};
 use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, Store, StoreError};
 use tempfile::TempDir;
 
-fn make_runtime(directory: &TempDir, database: &std::path::Path) -> (Runtime, Store) {
-    let store = Store::open(database).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+async fn make_runtime(directory: &TempDir) -> (Runtime, Store) {
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     (runtime, store)
 }
 
@@ -151,8 +145,7 @@ async fn create_and_route_to_user_with_review_links(
 #[tokio::test]
 async fn user_can_answer_current_question_after_it_routes_to_them() {
     let directory = TempDir::new().unwrap();
-    let (runtime, store) =
-        make_runtime(&directory, &directory.path().join("answer-current.sqlite3"));
+    let (runtime, store) = make_runtime(&directory).await;
     let project = ProjectId::new();
     let requester = SeatId::new();
     create_project_and_seat_at_root(
@@ -183,7 +176,7 @@ async fn user_can_answer_current_question_after_it_routes_to_them() {
 #[tokio::test]
 async fn user_cannot_answer_or_retry_project_seat_held_question() {
     let directory = TempDir::new().unwrap();
-    let (runtime, store) = make_runtime(&directory, &directory.path().join("holder-scope.sqlite3"));
+    let (runtime, store) = make_runtime(&directory).await;
     let project = ProjectId::new();
     let requester = SeatId::new();
     create_project_and_seat_at_root(
@@ -238,7 +231,7 @@ async fn user_cannot_answer_or_retry_project_seat_held_question() {
 #[tokio::test]
 async fn user_can_answer_host_seat_held_question_but_cannot_retry_it() {
     let directory = TempDir::new().unwrap();
-    let (runtime, store) = make_runtime(&directory, &directory.path().join("host-holder.sqlite3"));
+    let (runtime, store) = make_runtime(&directory).await;
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
     let hull = runtime.hull_seat_id();
     let mut host_request =
@@ -284,7 +277,7 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
     use hull_runtime::AnswerRejection;
 
     let directory = TempDir::new().unwrap();
-    let (runtime, store) = make_runtime(&directory, &directory.path().join("answers.sqlite3"));
+    let (runtime, store) = make_runtime(&directory).await;
     let project = ProjectId::new();
     let requester = SeatId::new();
     create_project_and_seat_at_root(
@@ -334,10 +327,7 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
 #[tokio::test]
 async fn competing_answers_commit_once_and_the_winner_retries_exactly() {
     let directory = TempDir::new().unwrap();
-    let (runtime, store) = make_runtime(
-        &directory,
-        &directory.path().join("competing-answers.sqlite3"),
-    );
+    let (runtime, store) = make_runtime(&directory).await;
     let project = ProjectId::new();
     let requester = SeatId::new();
     create_project_and_seat_at_root(
@@ -374,10 +364,7 @@ async fn competing_answers_commit_once_and_the_winner_retries_exactly() {
     drop(runtime);
     drop(store);
 
-    let (runtime, store) = make_runtime(
-        &directory,
-        &directory.path().join("competing-answers.sqlite3"),
-    );
+    let (runtime, store) = make_runtime(&directory).await;
     runtime.answer_decision(winner.clone()).await.unwrap();
     assert_eq!(store.user_profile().unwrap(), profile);
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
@@ -396,8 +383,8 @@ async fn competing_answers_commit_once_and_the_winner_retries_exactly() {
 #[tokio::test]
 async fn retry_reads_previous_answer_revision_without_rewriting_the_receipt() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("previous-answer.sqlite3");
-    let (runtime, store) = make_runtime(&directory, &database);
+    let database = directory.path().join("hull.sqlite");
+    let (runtime, store) = make_runtime(&directory).await;
     let project = ProjectId::new();
     let requester = SeatId::new();
     create_project_and_seat_at_root(
@@ -454,7 +441,7 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
     use hull_core::DecisionInboxFilter;
 
     let directory = TempDir::new().unwrap();
-    let (runtime, store) = make_runtime(&directory, &directory.path().join("inbox.sqlite3"));
+    let (runtime, store) = make_runtime(&directory).await;
     let project = ProjectId::new();
     let requester = SeatId::new();
     create_project_and_seat_at_root(
@@ -544,7 +531,7 @@ async fn assert_inbox_filter(
 #[tokio::test]
 async fn inbox_rejects_invalid_page_limits_and_cursors() {
     let directory = TempDir::new().unwrap();
-    let (runtime, _) = make_runtime(&directory, &directory.path().join("inbox-errors.sqlite3"));
+    let (runtime, _) = make_runtime(&directory).await;
     let project = ProjectId::new();
     create_project_and_seat_at_root(
         &runtime,
@@ -570,8 +557,7 @@ async fn inbox_rejects_invalid_page_limits_and_cursors() {
 #[tokio::test]
 async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("w3b.sqlite3");
-    let (runtime, store) = make_runtime(&directory, &database);
+    let (runtime, store) = make_runtime(&directory).await;
     let project = ProjectId::new();
     let other_project = ProjectId::new();
     let requester = SeatId::new();
@@ -690,8 +676,8 @@ fn seed_authorized_projects(directory: &TempDir, database: &std::path::Path) -> 
 #[tokio::test]
 async fn inbox_reads_all_authorized_projects_beyond_former_scope_limit() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("large-scope.sqlite3");
-    let (runtime, store) = make_runtime(&directory, &database);
+    let database = directory.path().join("hull.sqlite");
+    let (runtime, store) = make_runtime(&directory).await;
     let project = ProjectId::new();
     let requester = SeatId::new();
     create_project_and_seat_at_root(
