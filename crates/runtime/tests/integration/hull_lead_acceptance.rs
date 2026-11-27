@@ -2353,9 +2353,8 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
         ),
         text_turn("Worker finished"),
     ]));
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![lead_route, worker_route],
         vec![
             ProviderRegistration {
@@ -2372,6 +2371,7 @@ async fn delegated_worker_receives_reply_guidance_and_reports_once() {
         vec![ToolRegistration::project_send_message(project)],
         None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Garden".into(), root.path().to_path_buf())
