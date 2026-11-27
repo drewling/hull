@@ -29,26 +29,26 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if input.actor != Actor::User {
-                return Err(StoreError::Conflict("presence changes require the user actor"));
+                return Err(StoreError::Command(crate::CommandErrorKind::Conflict("presence changes require the user actor")));
             }
             let (current, requested) = load_presence(&transaction, input.interval)?;
             if current.revision != input.expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             let transition = match (current.mode, input.mode) {
                 (PresenceMode::Present, PresenceMode::Present) if input.interval.is_none() => None,
                 (PresenceMode::Away, PresenceMode::Away) if input.interval == current.active_interval => None,
                 (PresenceMode::Present, PresenceMode::Away) => {
-                    let id = input.interval.ok_or(StoreError::Conflict("away policy transition conflicts with the current state"))?;
-                    if requested.is_some() { return Err(StoreError::Conflict("away policy transition conflicts with the current state")); }
+                    let id = input.interval.ok_or(StoreError::Command(crate::CommandErrorKind::Conflict("away policy transition conflicts with the current state")))?;
+                    if requested.is_some() { return Err(StoreError::Command(crate::CommandErrorKind::Conflict("away policy transition conflicts with the current state"))); }
                     Some((id, true))
                 }
                 (PresenceMode::Away, PresenceMode::Present) => {
                     let id = current.active_interval.ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
-                    if input.interval != Some(id) { return Err(StoreError::Conflict("away policy transition conflicts with the current state")); }
+                    if input.interval != Some(id) { return Err(StoreError::Command(crate::CommandErrorKind::Conflict("away policy transition conflicts with the current state"))); }
                     Some((id, false))
                 }
-                _ => return Err(StoreError::Conflict("away policy transition conflicts with the current state")),
+                _ => return Err(StoreError::Command(crate::CommandErrorKind::Conflict("away policy transition conflicts with the current state"))),
             };
             let Some((interval, starting)) = transition else {
                 transaction.commit()?;

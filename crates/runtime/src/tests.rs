@@ -646,6 +646,24 @@ async fn generate_command(
 }
 
 #[test]
+fn command_failure_rejects_an_answer_only_for_a_direct_revision_conflict() {
+    use hull_store::CommandErrorKind;
+
+    let revision = StoreError::Command(CommandErrorKind::RevisionConflict);
+    assert_eq!(
+        RuntimeError::from(revision).answer_rejection(),
+        Some(crate::AnswerRejection::QuestionChanged)
+    );
+    let wrapped = StoreError::caused(
+        StoreError::Command(CommandErrorKind::RevisionConflict),
+        std::io::Error::other("wrapped store failure"),
+    );
+    assert!(RuntimeError::from(wrapped).answer_rejection().is_none());
+    let payload = StoreError::Command(CommandErrorKind::PayloadConflict);
+    assert!(RuntimeError::from(payload).answer_rejection().is_none());
+}
+
+#[test]
 fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
     for (direct, wrapped, expected) in [
         (

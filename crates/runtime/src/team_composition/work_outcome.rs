@@ -88,7 +88,9 @@ fn read_failure(error: &RuntimeError) -> ToolOutcome {
             "invalid_cursor",
             "The work outcome cursor is invalid or belongs to another outcome revision.",
         ),
-        RuntimeError::Store(RuntimeStoreFailure(StoreError::RevisionConflict)) => tool_error(
+        RuntimeError::Store(RuntimeStoreFailure(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict,
+        ))) => tool_error(
             "revision_conflict",
             "The work outcome changed. Read its first page again before continuing.",
         ),

@@ -89,7 +89,9 @@ fn pod_membership_commands_persist_project_local_assignments() {
     store.create_pod(create_first.clone()).unwrap();
     assert!(matches!(
         store.create_pod(create_first),
-        Err(StoreError::Conflict("pod ID already exists"))
+        Err(StoreError::Command(crate::CommandErrorKind::Conflict(
+            "pod ID already exists"
+        )))
     ));
     assert!(matches!(
         store.create_pod(CreatePodInput {

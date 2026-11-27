@@ -90,7 +90,9 @@ impl RuntimeStoreFailure {
             }
             StoreError::WorkNotFound => RuntimeStoreErrorKind::WorkNotFound,
             StoreError::InvalidCursor => RuntimeStoreErrorKind::InvalidContinuationCursor,
-            StoreError::RevisionConflict => RuntimeStoreErrorKind::RevisionConflict,
+            StoreError::Command(hull_store::CommandErrorKind::RevisionConflict) => {
+                RuntimeStoreErrorKind::RevisionConflict
+            }
             StoreError::ProjectArchived => RuntimeStoreErrorKind::ProjectArchived,
             StoreError::Run(hull_store::RunErrorKind::InvalidTransition) => {
                 RuntimeStoreErrorKind::InvalidTransition
@@ -104,7 +106,9 @@ impl RuntimeStoreFailure {
             StoreError::Decision(hull_store::DecisionErrorKind::NotFound) => {
                 RuntimeStoreErrorKind::DecisionNotFound
             }
-            StoreError::CommandPayloadConflict => RuntimeStoreErrorKind::CommandPayloadConflict,
+            StoreError::Command(hull_store::CommandErrorKind::PayloadConflict) => {
+                RuntimeStoreErrorKind::CommandPayloadConflict
+            }
             StoreError::Persistence(hull_store::PersistenceError::Sqlite(_)) => {
                 RuntimeStoreErrorKind::Database
             }
@@ -297,7 +301,9 @@ impl RuntimeError {
             return Some(AnswerRejection::InvalidAnswer);
         }
         match error {
-            StoreError::RevisionConflict => Some(AnswerRejection::QuestionChanged),
+            StoreError::Command(hull_store::CommandErrorKind::RevisionConflict) => {
+                Some(AnswerRejection::QuestionChanged)
+            }
             StoreError::Decision(hull_store::DecisionErrorKind::NotFound) => {
                 Some(AnswerRejection::QuestionUnavailable)
             }

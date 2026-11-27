@@ -45,7 +45,9 @@ impl Store {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
             if u64::try_from(revision).ok() != Some(correction.profile_revision) {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
             }
             if !enabled {
                 transaction.commit()?;

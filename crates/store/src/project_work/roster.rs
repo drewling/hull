@@ -75,7 +75,9 @@ fn insert_seat(
         |row| row.get(0),
     )?;
     if seat_exists {
-        return Err(StoreError::Conflict("seat already exists"));
+        return Err(StoreError::Command(crate::CommandErrorKind::Conflict(
+            "seat already exists",
+        )));
     }
     transaction.execute(
         "INSERT INTO seats(id,project_id,name,role,created_at,model_route_current_json,icon,role_prompt,pod_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",

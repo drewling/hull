@@ -205,7 +205,9 @@ fn team_model_import_preserves_pending_failure_and_only_changes_on_new_selection
             0,
             SeatModelRoute::new("stale-edit").unwrap(),
         ),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict
+        ))
     ));
 
     store

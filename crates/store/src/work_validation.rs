@@ -106,9 +106,9 @@ pub(super) fn validate_work_not_cancelled(
         |row| row.get(0),
     )?;
     if cancelled {
-        Err(StoreError::Conflict(
+        Err(StoreError::Command(crate::CommandErrorKind::Conflict(
             "work already has a cancellation declaration",
-        ))
+        )))
     } else {
         Ok(())
     }
