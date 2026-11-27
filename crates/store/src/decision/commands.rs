@@ -21,10 +21,6 @@ impl Store {
     /// Returns an error for stale ownership, invalid decision data,
     /// or persistence failure.
     #[expect(
-        clippy::needless_pass_by_value,
-        reason = "The Store command boundary accepts one owned request for atomic validation and persistence."
-    )]
-    #[expect(
         clippy::too_many_lines,
         reason = "Stopping a run and recording its user-routed decision form one immediate transaction."
     )]
@@ -82,7 +78,7 @@ impl Store {
 
             crate::runs::end_run(&transaction, context, RunState::Interrupted, None)?;
             let snapshot = DecisionSnapshot {
-                request: request.clone(),
+                request: input.decision,
                 blocker_pin: None,
                 source: Some(DecisionSource::Run {
                     run: input.run,
