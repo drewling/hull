@@ -101,7 +101,6 @@ fn render_tool_call_card(
     let preview = file_details
         .as_ref()
         .and_then(|details| details.preview.as_deref());
-    let display_name = &name;
     let count = collapsed_success_preview(call.name(), preview);
     let expanded_count = expanded
         && count.is_some()
@@ -110,12 +109,12 @@ fn render_tool_call_card(
             Some(hull_core::ToolOutcome::Success { .. })
         );
     let row = if collapsed_success || message_success || expanded_count {
-        row::render_collapsed_success_tool_row(display_name, count, expanded, cx)
+        row::render_collapsed_success_tool_row(&name, count, expanded, cx)
     } else {
         row::render_tool_call_row(&name, file_details.as_ref(), result, expanded, cx)
     };
     let action = if expanded { "Hide" } else { "Show" };
-    let accessible_title = visible_tool_call_title(display_name, result);
+    let accessible_title = visible_tool_call_title(&name, result);
     let accessibility_label = if failed_or_denied {
         format!("{action} details for {accessible_title}")
     } else {
