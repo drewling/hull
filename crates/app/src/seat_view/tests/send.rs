@@ -1744,6 +1744,67 @@ async fn image_attachment_is_persisted_and_sent_only_after_explicit_send(
 }
 
 #[gpui::test]
+async fn seat_chat_sends_jpeg_with_original_media_type_and_bytes(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::theme::prepare_test_app_context(test_cx);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![text_turn("Received the image")]));
+    let (runtime, data, target, seat, _) =
+        catalog::scripted_model_fixture(root.path(), &executor, provider.clone());
+    let (view, window) = catalog::mount_catalog_view(test_cx, data, target, seat);
+    window
+        .condition(&view, |view, cx| {
+            matches!(view.current_run, Ok(None))
+                && view.model_picker.as_ref().is_some_and(|picker| {
+                    picker.read(cx).first_load_blocker().is_none()
+                        && picker.read(cx).submission_blocker().is_none()
+                })
+        })
+        .await;
+    let bytes = include_bytes!("seat-chat.jpg");
+    let path = root.path().join("attachment.jpg");
+    std::fs::write(&path, bytes).unwrap();
+    select_attachment_path(window, Some(path));
+    window
+        .condition(&view, |view, _| {
+            selected_attachment(view).is_some() && view.attachment_task.is_none()
+        })
+        .await;
+    assert_eq!(provider.request_count(), 0);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let send = window
+        .debug_bounds("seat-chat.send")
+        .expect("JPEG enables Send");
+    window.simulate_click(send.center(), Modifiers::default());
+    window
+        .condition(&view, |_, _| provider.request_count() > 0)
+        .await;
+    let artifact = provider
+        .requests(|requests| {
+            requests
+                .iter()
+                .flat_map(|request| &request.messages)
+                .filter(|message| message.role() == hull_core::Role::User)
+                .flat_map(|message| message.content())
+                .find_map(|block| match block {
+                    hull_core::ContentBlock::Image { artifact } => Some(artifact.clone()),
+                    _ => None,
+                })
+        })
+        .expect("seat provider received a user image reference");
+    assert_eq!(artifact.media_type.as_deref(), Some("image/jpeg"));
+    assert_eq!(
+        std::fs::read(root.path().join("artifacts").join(artifact.path.as_str())).unwrap(),
+        bytes.as_slice()
+    );
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn binary_file_reaches_provider_with_original_name_and_bytes(
     test_cx: &mut gpui::TestAppContext,
 ) {
