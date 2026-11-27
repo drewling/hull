@@ -1312,13 +1312,22 @@ fn assert_switcher_failure(window: &mut gpui::VisualTestContext, label: &str) {
 }
 
 #[gpui::test]
-fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) {
+async fn narrow_project_switcher_stays_in_the_titlebar(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
     });
-    let (_shell, window) = cx.add_window_view(fixture);
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = super::startup_tests::controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = super::startup_tests::scratch_launch(root.path(), &shell_path);
+    let (shell, window) = cx.add_window_view(move |window, cx| AppShell::new(window, cx, launch));
     window.simulate_resize(size(px(760.), px(800.)));
+    window
+        .real_condition(&shell, "normal scratch startup finishes", |shell, _| {
+            shell.runtime_host.is_some() && shell.destination_restore_finished
+        })
+        .await;
     let switchers = project_switcher_bounds(window);
     assert_eq!(
         switchers.len(),

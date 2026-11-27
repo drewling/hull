@@ -138,8 +138,6 @@ pub struct AppShell {
     destination: AppDestination,
     settings_return: Option<SettingsReturnState>,
     snapshot: SeatRoster,
-    #[cfg(test)]
-    capture_mode: bool,
     away: Entity<crate::away::AwayView>,
     sidebar: Entity<Sidebar>,
     sidebar_toggle_focus: FocusHandle,
@@ -336,7 +334,9 @@ impl AppShell {
             cx.set_global(KeymapState::load(launch.data_dir.as_deref()));
         }
         #[cfg(test)]
-        let capture_mode = fixture.is_some();
+        let seeded_destination = fixture.is_some();
+        #[cfg(not(test))]
+        let seeded_destination = false;
         #[cfg(test)]
         let (snapshot, destination) = match fixture {
             Some(snapshot) => (snapshot, AppDestination::Seats),
@@ -417,8 +417,6 @@ impl AppShell {
             destination,
             settings_return: None,
             snapshot,
-            #[cfg(test)]
-            capture_mode,
             away,
             away_return_destination: None,
             away_return_focus: None,
@@ -426,10 +424,7 @@ impl AppShell {
             destination_restore_task: None,
             destination_read: None,
             // Seeded mounts start at an explicit destination without a saved screen.
-            #[cfg(test)]
-            destination_restore_finished: capture_mode,
-            #[cfg(not(test))]
-            destination_restore_finished: false,
+            destination_restore_finished: seeded_destination,
             destination_restore_overridden: false,
             destination_writer: None,
             shell_path: launch.shell_path,
@@ -505,7 +500,9 @@ impl AppShell {
             shell.destination = AppDestination::AwayBriefing;
             shell.away_return_destination = Some(AppDestination::ProjectHome);
         }
-        shell.start_runtime_host(cx);
+        if !seeded_destination {
+            shell.start_runtime_host(cx);
+        }
         cx.observe_in(&cx.entity(), window, |shell, _, window, cx| {
             // Runs after every shell state change and before render, so `render` only reads.
             let title = if shell.destination == AppDestination::Settings {
@@ -560,10 +557,6 @@ impl AppShell {
     }
 
     fn start_runtime_host(&mut self, cx: &mut Context<Self>) {
-        #[cfg(test)]
-        if self.capture_mode {
-            return;
-        }
         if self.runtime_bootstrap_task.is_some() || self.runtime_host.is_some() {
             return;
         }
