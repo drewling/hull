@@ -21,6 +21,8 @@ enum Key {
     Typed(TypeId, Option<ElementId>),
 }
 
+const TOAST_RADIUS: f32 = 24.;
+
 type Builder<T> = Rc<dyn Fn(&mut Window, &mut Context<Notice>) -> T>;
 
 #[derive(Default)]
@@ -33,6 +35,7 @@ pub(crate) struct Notice {
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
     status: Option<ToastTransitionStatus>,
+    front: bool,
 }
 
 impl Notice {
@@ -118,6 +121,9 @@ impl Render for Notice {
             card = card.transition_status(status);
         }
         let closing = self.status == Some(ToastTransitionStatus::Ending);
+        #[cfg(target_os = "macos")]
+        let glass_id = (self.front && crate::composer_pill::control_glass::enabled(window))
+            .then(|| format!("hull-toast-glass-{:?}", cx.entity_id()));
         div().w_full().flex().justify_center().child(
             card.flex()
                 .items_center()
@@ -130,7 +136,7 @@ impl Render for Notice {
                 .pr(px(if action.is_some() { 10. } else { 20. }))
                 .py(px(if action.is_some() { 9. } else { 10. }))
                 .gap(px(12.))
-                .rounded(px(24.))
+                .rounded(px(TOAST_RADIUS))
                 .border_1()
                 .border_color(if self.error {
                     theme.status_error.opacity(0.30)
@@ -173,7 +179,23 @@ impl Render for Notice {
                 .with_animation(
                     ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
                     Animation::new(Duration::from_millis(if closing { 200 } else { 400 })),
-                    move |card, delta| card.opacity(if closing { 1. - delta } else { delta }),
+                    move |card, delta| {
+                        let opacity = if closing { 1. - delta } else { delta };
+                        let card = card.opacity(opacity);
+                        #[cfg(target_os = "macos")]
+                        let card = if let Some(id) = &glass_id {
+                            card.bg(gpui::transparent_black()).child(
+                                crate::composer_pill::control_glass::backplate_with_opacity(
+                                    id.clone(),
+                                    TOAST_RADIUS,
+                                    opacity,
+                                ),
+                            )
+                        } else {
+                            card
+                        };
+                        card
+                    },
                 ),
         )
     }
@@ -195,10 +217,18 @@ impl Lane {
     }
 
     fn sync(&self, cx: &mut App) {
+        // ToastStack paints the newest mounted item in front, including during its exit.
+        let front = self
+            .notices
+            .iter()
+            .next_back()
+            .map(|(_, notice, _)| notice.entity_id());
         for (_, notice, status) in self.notices.iter() {
+            let is_front = front == Some(notice.entity_id());
             notice.update(cx, |notice, cx| {
-                if notice.status != Some(status) {
+                if notice.status != Some(status) || notice.front != is_front {
                     notice.status = Some(status);
+                    notice.front = is_front;
                     cx.notify();
                 }
             });

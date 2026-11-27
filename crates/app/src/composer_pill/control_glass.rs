@@ -16,6 +16,7 @@ unsafe extern "C" {
         width: f32,
         height: f32,
         visible: bool,
+        opacity: f32,
     );
     fn hull_control_glass_destroy(glass: *mut c_void);
 }
@@ -48,6 +49,10 @@ pub(crate) fn enabled(window: &Window) -> bool {
 }
 
 pub(crate) fn backplate(id: String, radius: f32) -> impl IntoElement {
+    backplate_with_opacity(id, radius, 1.)
+}
+
+pub(crate) fn backplate_with_opacity(id: String, radius: f32, opacity: f32) -> impl IntoElement {
     canvas(
         move |bounds, window, cx| {
             let Some(view) = native_view(window) else {
@@ -71,6 +76,7 @@ pub(crate) fn backplate(id: String, radius: f32) -> impl IntoElement {
                         bounds.size.width.into(),
                         bounds.size.height.into(),
                         visible,
+                        opacity,
                     );
                 }
             }
