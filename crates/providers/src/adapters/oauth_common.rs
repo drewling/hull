@@ -77,6 +77,12 @@ impl OAuthError {
     }
 }
 
+pub(super) fn token_expiry(expires_in: u64) -> Result<u64, OAuthError> {
+    super::unix_now()
+        .checked_add(expires_in)
+        .ok_or(OAuthError::Other)
+}
+
 pub(super) fn random_value(bytes: usize) -> Result<String, OAuthError> {
     let mut value = vec![0_u8; bytes];
     getrandom::fill(&mut value).map_err(OAuthError::with_source)?;
