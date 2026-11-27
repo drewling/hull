@@ -26,11 +26,23 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
     ]).collect()));
     let provider_id = ProviderId::from("archive-provider");
     let route = RouteId::from("archive-route");
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
-    let runtime = Runtime::new_with_tools(
-        store,
-        root.path().join("artifacts"),
+    let database = root.path().join("hull.sqlite");
+    let store = Store::open(&database).unwrap();
+    store
+        .create_project(target, "Target", &target_root.canonicalize().unwrap())
+        .unwrap();
+    store
+        .create_mission(hull_core::CreateMissionInput {
+            project: target,
+            mission,
+            name: "Existing".into(),
+            goal: None,
+            done_condition: None,
+        })
+        .unwrap();
+    drop(store);
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -43,26 +55,13 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![],
-        None,
     )
+    .await
     .unwrap();
+    runtime.pin_project_roots().await.unwrap();
     runtime
         .create_project(source, "Source".into(), source_root)
         .await
-        .unwrap();
-    runtime
-        .create_project(target, "Target".into(), target_root)
-        .await
-        .unwrap();
-    observer
-        .create_mission(hull_core::CreateMissionInput {
-            project: target,
-            mission,
-            name: "Existing".into(),
-            goal: None,
-            done_condition: None,
-        })
         .unwrap();
     let worker = SeatId::new();
     runtime
@@ -137,9 +136,12 @@ async fn every_seat_rejects_team_creation_in_an_archived_project() {
     let roster = runtime.project_roster(target, 100).await.unwrap();
     assert!(roster.pods.is_empty());
     assert!(roster.seats.is_empty());
-    let tree = observer.project_mission_snapshot(target).unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    let tree = Store::open(&database)
+        .unwrap()
+        .project_mission_snapshot(target)
+        .unwrap();
     assert_eq!(tree.missions.len(), 1);
     assert_eq!(tree.missions[0].id, mission);
     assert!(tree.missions[0].slices.is_empty());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
