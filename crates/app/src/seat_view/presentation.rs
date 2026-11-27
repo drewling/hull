@@ -147,23 +147,6 @@ impl SeatView {
             .map(|(_, _, message)| message.clone())
     }
 
-    fn composer_send_disabled_reason(
-        &self,
-        model_picker: &crate::model_picker::ModelPicker,
-    ) -> Option<String> {
-        model_picker
-            .submission_blocker()
-            .or_else(|| model_picker.first_load_blocker())
-            .map(str::to_owned)
-            .or_else(|| {
-                self.provider_recovery
-                    .as_ref()
-                    .filter(|_| super::provider_recovery::ready(&self.data, model_picker))
-                    .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
-                    .map(|recovery| recovery.message.clone())
-            })
-    }
-
     pub(super) fn sync_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let attachment = self
             .data
@@ -232,18 +215,10 @@ impl SeatView {
                 }
             }),
             error,
-            send_disabled_reason: if self.transcript.read(cx).is_hull_history_unresolved() {
-                Some("Load Hull chat history before sending".to_owned())
-            } else if let Some(reason) = self.schedule_block_reason() {
-                Some(reason.to_owned())
-            } else if let Some(picker) = picker {
-                self.composer_send_disabled_reason(picker)
-            } else {
-                self.provider_recovery
-                    .as_ref()
-                    .filter(|recovery| recovery.blocks_send || self.provider_recovery_busy)
-                    .map(|recovery| recovery.message.clone())
-            },
+            send_disabled_reason: self.send_blocker(cx).map(|blocker| match blocker {
+                super::send::SendBlocker::ComposerError(reason)
+                | super::send::SendBlocker::Silent(reason) => reason.to_owned(),
+            }),
             editor_disabled: self.composer_sending,
             notice,
             sending: self.composer_sending,
