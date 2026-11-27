@@ -328,6 +328,25 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
         Err(StoreError::InvalidDecisionState)
     ));
 
+    let connection = reject_decision_activity(&directory);
+    assert!(matches!(
+        store.stop_run_with_decision(input.clone()),
+        Err(StoreError::Sqlite(_))
+    ));
+    assert_eq!(
+        store.run_record(Some(project), run).unwrap().unwrap().state,
+        RunState::Running
+    );
+    assert!(matches!(
+        store.get_decision(
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
+            input.decision.id
+        ),
+        Err(StoreError::DecisionNotFound)
+    ));
+    connection
+        .execute_batch("DROP TRIGGER reject_decision_activity")
+        .unwrap();
     store.stop_run_with_decision(input.clone()).unwrap();
 
     let record = store.run_record(Some(project), run).unwrap().unwrap();
@@ -345,7 +364,10 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
         .unwrap();
     assert_eq!(inbox.decisions.len(), 1);
     assert_eq!(inbox.decisions[0].request.id, input.decision.id);
-    assert!(store.stop_run_with_decision(input).is_err());
+    assert!(matches!(
+        store.stop_run_with_decision(input),
+        Err(StoreError::DecisionAlreadyExists)
+    ));
     assert_eq!(
         store
             .run_record(Some(project), run)
@@ -354,6 +376,18 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
             .attempt,
         attempt
     );
+}
+
+fn reject_decision_activity(directory: &TempDir) -> rusqlite::Connection {
+    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER reject_decision_activity BEFORE INSERT ON activity
+         WHEN NEW.kind='decision_opened'
+         BEGIN SELECT RAISE(ABORT, 'injected decision activity failure'); END;",
+        )
+        .unwrap();
+    connection
 }
 
 #[test]
