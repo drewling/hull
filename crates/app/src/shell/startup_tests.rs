@@ -1119,13 +1119,25 @@ fn gated_startup() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf
     (root, gate, shell)
 }
 
-fn open_pending_startup<'a>(
-    test_cx: &'a mut gpui::TestAppContext,
+fn open_pending_startup(
+    test_cx: &mut gpui::TestAppContext,
     root: &Path,
     shell: &Path,
-) -> (gpui::Entity<AppShell>, &'a mut gpui::VisualTestContext) {
+) -> (gpui::Entity<AppShell>, &'static mut gpui::VisualTestContext) {
+    use std::ops::Deref as _;
     let launch = initialized_scratch_launch(test_cx, root, shell);
-    mount_shell_with_toasts(test_cx, launch)
+    let mut view = None;
+    // Keep the FIFO-gated bootstrap pending; add_window_view drains the executor.
+    let handle = test_cx.update(|cx| {
+        cx.open_window(gpui::WindowOptions::default(), |window, cx| {
+            let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+            view = Some(shell.clone());
+            cx.new(|cx| gpui_kit::base::Root::new(shell, window, cx))
+        })
+        .unwrap()
+    });
+    let window = gpui::VisualTestContext::from_window(*handle.deref(), test_cx).into_mut();
+    (view.expect("mounted shell"), window)
 }
 
 fn competing_host() -> (tempfile::TempDir, crate::runtime_data::RuntimeHost) {
