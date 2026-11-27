@@ -179,7 +179,9 @@ fn stale_model_selection_revision_cannot_repeat_a_committed_change() {
         .unwrap();
     assert!(matches!(
         store.request_seat_model_change(project, seat, 0, target),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert_eq!(store.seat_model_selection(project, seat).unwrap(), first);
 }

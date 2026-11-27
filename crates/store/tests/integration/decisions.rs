@@ -114,7 +114,9 @@ fn user_override_records_reason_only_when_learning_is_enabled() {
     );
     assert!(matches!(
         store.advance_decision_route(route),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert_eq!(store.user_profile().unwrap(), profile);
 

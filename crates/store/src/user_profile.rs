@@ -36,7 +36,7 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let current = read_profile(&transaction)?;
             if current.revision != expected_revision || !current.learning_enabled {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             transaction.execute(
                 "UPDATE user_profile SET previous_text=text,text=?1,rewrite_required=0,new_evidence_count=0,forget_rebuild_required=0,revision=revision+1 WHERE singleton=1",
@@ -61,7 +61,9 @@ impl Store {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if read_profile(&transaction)?.revision != expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
             }
             transaction.execute(
                 "UPDATE user_profile SET learning_enabled=?1,revision=revision+1 WHERE singleton=1",
@@ -90,7 +92,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if u64::try_from(revision).map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))? != expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             if transaction.execute(
                 "DELETE FROM user_profile_evidence WHERE id=?1",
@@ -118,7 +120,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if read_profile(&transaction)?.revision != expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             transaction.execute("DELETE FROM user_profile_evidence", [])?;
             transaction.execute("UPDATE user_profile SET text='',previous_text=NULL,rewrite_required=0,new_evidence_count=0,forget_rebuild_required=0,revision=revision+1 WHERE singleton=1", [])?;

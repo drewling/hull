@@ -50,7 +50,9 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut selection = load_selection(&transaction, project, seat)?;
             if selection.revision != expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(
+                    crate::CommandErrorKind::RevisionConflict,
+                ));
             }
             if selection.current.as_ref() == Some(&target) {
                 selection.pending = None;
@@ -192,14 +194,18 @@ pub(super) fn validate_and_apply_admission(
     validate_route(&admission.route)?;
     let selection = load_selection(transaction, project, seat)?;
     if selection.revision != admission.expected_revision {
-        return Err(StoreError::RevisionConflict);
+        return Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict,
+        ));
     }
     if !admission.apply_pending {
         return Ok(());
     }
     if selection.pending_failed && selection.pending.is_some() {
         if selection.current.is_some() {
-            return Err(StoreError::RevisionConflict);
+            return Err(StoreError::Command(
+                crate::CommandErrorKind::RevisionConflict,
+            ));
         }
         let revision = selection
             .revision
@@ -224,7 +230,11 @@ pub(super) fn validate_and_apply_admission(
         (Some(pending), _) if pending == &admission.route => pending,
         (None, None) => &admission.route,
         (None, Some(current)) if current == &admission.route => return Ok(()),
-        _ => return Err(StoreError::RevisionConflict),
+        _ => {
+            return Err(StoreError::Command(
+                crate::CommandErrorKind::RevisionConflict,
+            ));
+        }
     };
     let revision = selection
         .revision

@@ -119,7 +119,7 @@ impl Store {
                 return Err(StoreError::Run(crate::RunErrorKind::InvalidTransition));
             }
             if request.revision != input.expected_revision {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             let current_hop = request.current_hop.ok_or(StoreError::Decision(crate::DecisionErrorKind::InvalidPayload))?;
             let current = usize::try_from(current_hop).map_err(|_| StoreError::Decision(crate::DecisionErrorKind::InvalidPayload))?;
@@ -296,7 +296,7 @@ impl Store {
                 AnswerOrigin::Automatic { .. } => {
                     let (policy, _) = crate::away::load_presence(&transaction, None)?;
                     if policy.mode != hull_core::PresenceMode::Away {
-                        return Err(StoreError::Conflict("automatic decision answers require the user to be away"));
+                        return Err(StoreError::Command(crate::CommandErrorKind::Conflict("automatic decision answers require the user to be away")));
                     }
                 }
                 AnswerOrigin::Manual => {}
@@ -435,14 +435,20 @@ fn acknowledge_answer_retry(
     stored_answer: Option<&str>,
     input: &AnswerDecisionInput,
 ) -> Result<(), StoreError> {
-    let stored_answer = stored_answer.ok_or(StoreError::RevisionConflict)?;
+    let stored_answer = stored_answer.ok_or(StoreError::Command(
+        crate::CommandErrorKind::RevisionConflict,
+    ))?;
     let accepted: AnswerDecisionInput = serde_json::from_str(stored_answer)?;
     if accepted.answer.command != input.answer.command {
-        return Err(StoreError::RevisionConflict);
+        return Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict,
+        ));
     }
     if accepted == *input {
         Ok(())
     } else {
-        Err(StoreError::CommandPayloadConflict)
+        Err(StoreError::Command(
+            crate::CommandErrorKind::PayloadConflict,
+        ))
     }
 }

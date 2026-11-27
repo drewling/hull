@@ -65,7 +65,9 @@ fn seat_todo_plan_survives_reopen() {
     let saved = store.replace_seat_todo_plan(input.clone()).unwrap();
     assert!(matches!(
         store.replace_seat_todo_plan(input),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert_eq!(
         store
@@ -95,7 +97,9 @@ fn seat_todo_plan_survives_reopen() {
     ));
     assert!(matches!(
         replace(0, vec![item(TodoStatus::InProgress)]),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert_eq!(
         store
@@ -237,8 +241,17 @@ fn concurrent_seat_edits_conflict_without_losing_the_winner() {
     let [left, right] = handles.map(|handle| handle.join().unwrap());
     assert_eq!(usize::from(left.is_ok()) + usize::from(right.is_ok()), 1);
     assert!(
-        matches!(left, Err(StoreError::RevisionConflict))
-            || matches!(right, Err(StoreError::RevisionConflict))
+        matches!(
+            left,
+            Err(StoreError::Command(
+                hull_store::CommandErrorKind::RevisionConflict
+            ))
+        ) || matches!(
+            right,
+            Err(StoreError::Command(
+                hull_store::CommandErrorKind::RevisionConflict
+            ))
+        )
     );
     let saved = store
         .get_seat_todo_plan(Actor::Seat(first), &[], Some(project), first)
@@ -511,7 +524,9 @@ fn todo_plan_pages_are_bounded_authorized_and_revision_bound() {
             seat,
             Some(cursor.clone())
         ),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     let mut out_of_range = cursor;
     out_of_range.revision = updated.revision;

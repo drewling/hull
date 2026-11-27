@@ -7,8 +7,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Run(crate::RunErrorKind::WakeNotEligible)`] for a missing/terminal wake,
-    /// [`StoreError::RevisionConflict`] for a stale retry revision, or a database error.
+    /// Returns [`crate::RunErrorKind::WakeNotEligible`] for a missing or terminal wake,
+    /// [`crate::CommandErrorKind::RevisionConflict`] for a stale retry revision, or a database error.
     #[expect(
         clippy::too_many_arguments,
         reason = "Deferral atomically validates wake ownership and revision before recording retry state."
@@ -47,7 +47,7 @@ impl Store {
                 .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?
                 != expected_revision
             {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             let next_revision = expected_revision
                 .checked_add(1)
@@ -70,8 +70,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::RevisionConflict`] for a stale wake revision,
-    /// [`StoreError::Run(crate::RunErrorKind::WakeNotEligible)`] for a missing or non-pending wake, or a database/record error.
+    /// Returns [`crate::CommandErrorKind::RevisionConflict`] for a stale wake revision,
+    /// [`crate::RunErrorKind::WakeNotEligible`] for a missing or non-pending wake, or a database/record error.
     #[expect(
         clippy::too_many_arguments,
         reason = "Stopping atomically validates wake ownership and revision while preserving its history."
@@ -109,7 +109,7 @@ impl Store {
                 .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?
                 != expected_revision
             {
-                return Err(StoreError::RevisionConflict);
+                return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
             }
             if state != "pending" || stop_reason.is_some() {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));

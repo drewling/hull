@@ -63,7 +63,9 @@ impl AwayTriageClaim {
             [self.message.id.to_string()], |row| row.get(0),
         )?;
         if collision {
-            return Err(StoreError::CommandPayloadConflict);
+            return Err(StoreError::Command(
+                crate::CommandErrorKind::PayloadConflict,
+            ));
         }
         let message_fingerprint =
             crate::pending_messages::triage_message_fingerprint(&self.message)?;
@@ -228,7 +230,7 @@ impl Store {
                         && previous.command == retry.command
                     {
                         if previous != retry || retry_payload_hash != Some(input.payload_hash()?) {
-                            return Err(StoreError::CommandPayloadConflict);
+                            return Err(StoreError::Command(crate::CommandErrorKind::PayloadConflict));
                         }
                         Some(message)
                     } else {
@@ -237,7 +239,7 @@ impl Store {
                             || snapshot.request.revision != retry.expected_revision
                             || expectation(snapshot.away_triage) != Some(retry.expected)
                         {
-                            return Err(StoreError::RevisionConflict);
+                            return Err(StoreError::Command(crate::CommandErrorKind::RevisionConflict));
                         }
                         Some(input.persist(&transaction, &mut snapshot, hull)?)
                     }

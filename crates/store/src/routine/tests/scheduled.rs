@@ -58,7 +58,9 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     }
     assert!(matches!(
         fixture.admit_scheduled(stale),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict
+        ))
     ));
 
     let committed = fixture.admit_scheduled(input.clone()).unwrap();
@@ -77,7 +79,9 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
 
     assert!(matches!(
         fixture.admit_scheduled(input.clone()),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict
+        ))
     ));
 
     let mut competing = input.clone();
@@ -86,7 +90,9 @@ fn scheduled_nominal_key_creates_only_one_atomic_run() {
     competing.occurrence.wake = Some(WakeId::new());
     assert!(matches!(
         fixture.admit_scheduled(competing),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            crate::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert_eq!(
         persisted_count(

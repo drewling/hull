@@ -420,7 +420,7 @@ fn store_error(error: &StoreError) -> ToolOutcome {
             "invalid_cursor",
             "The todo cursor is invalid or belongs to another plan.",
         ),
-        StoreError::RevisionConflict => tool_error(
+        StoreError::Command(hull_store::CommandErrorKind::RevisionConflict) => tool_error(
             "revision_conflict",
             "The todo plan changed. Read it again before replacing it.",
         ),

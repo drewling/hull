@@ -133,7 +133,9 @@ impl Store {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
             if pod_exists {
-                return Err(StoreError::Conflict("pod ID already exists"));
+                return Err(StoreError::Command(crate::CommandErrorKind::Conflict(
+                    "pod ID already exists",
+                )));
             }
             if same_name {
                 return Err(StoreError::Team(crate::TeamErrorKind::Pod(

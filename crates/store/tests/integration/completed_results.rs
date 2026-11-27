@@ -335,7 +335,9 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
         .unwrap();
     assert!(matches!(
         store.get_work_evidence_artifact_page_for_user(&[project], selection, Some(cursor)),
-        Err(StoreError::RevisionConflict)
+        Err(StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     let malformed = serde_json::json!([evidence[0], {"unexpected": true}]);
     replace_indexed_outcome_evidence(&connection, task, malformed.as_array().unwrap());
@@ -674,7 +676,9 @@ fn completed_result_and_task_title_are_explicitly_paged() {
     changed_kind.kind = hull_core::WorkOutcomeKind::Cancellation;
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, task, Some(changed_kind)),
-        Err(hull_store::StoreError::RevisionConflict)
+        Err(hull_store::StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     let stale_outcome_cursor = next.clone();
     assert!(matches!(
@@ -785,11 +789,15 @@ fn completed_result_and_task_title_are_explicitly_paged() {
             task,
             Some(stale_title_cursor)
         ),
-        Err(hull_store::StoreError::RevisionConflict)
+        Err(hull_store::StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, task, Some(stale_outcome_cursor)),
-        Err(hull_store::StoreError::RevisionConflict)
+        Err(hull_store::StoreError::Command(
+            hull_store::CommandErrorKind::RevisionConflict
+        ))
     ));
 }
 
