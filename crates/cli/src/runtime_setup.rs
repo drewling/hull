@@ -96,37 +96,13 @@ async fn open_runtime_inner(
         eprintln!("Hull started with fresh data. Old data is kept in the data folder as {backup}.");
     }
     let runtime = opened.runtime;
-    let project = ensure_project_for_root(&runtime, project, "My workspace", launch_root).await?;
+    let project = runtime
+        .ensure_workspace_project(project, "My workspace", launch_root)
+        .await?;
     if let Err(_error) = runtime.ensure_default_project_lead(project).await {
         eprintln!("Lead team management is unavailable. Ordinary project work can continue.");
     }
     Ok((runtime, project))
-}
-
-pub(super) async fn ensure_project_for_root(
-    runtime: &Runtime,
-    project: ProjectId,
-    name: &str,
-    root: PathBuf,
-) -> Result<ProjectId, hull_runtime::RuntimeError> {
-    match runtime.project_roster(project, 1).await {
-        Ok(_) => Ok(project),
-        Err(error)
-            if error.store_error_kind()
-                == Some(hull_runtime::RuntimeStoreErrorKind::ProjectNotFound) =>
-        {
-            Ok(
-                match runtime
-                    .create_project(project, name.to_owned(), root)
-                    .await?
-                {
-                    hull_core::ProjectCreationOutcome::Created(project)
-                    | hull_core::ProjectCreationOutcome::AlreadyExists(project) => project,
-                },
-            )
-        }
-        Err(error) => Err(error),
-    }
 }
 
 pub(super) fn load_or_create_project_id(data_dir: &Path) -> Result<ProjectId, CliError> {
@@ -182,7 +158,13 @@ mod tests {
             hull_core::ProjectCreationOutcome::Created(existing)
         );
 
-        let selected = ensure_project_for_root(&runtime, ProjectId::new(), "Requested", root)
+        let selected = runtime
+            .ensure_workspace_project(ProjectId::new(), "Requested", root)
+            .await
+            .unwrap();
+        assert_eq!(selected, existing);
+        let selected = runtime
+            .ensure_workspace_project(existing, "Ignored", data.path().join("missing"))
             .await
             .unwrap();
         assert_eq!(selected, existing);
