@@ -36,8 +36,8 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P6-01b · Store:** Project lifecycle (`90194326062`): open.
   - **P6-01c · FigCraft:** Away & briefing (`90194326063`): partial and page-failure frames reference-only (7724706da single read).
   - **P6-02 · Design:** Chat & transcript (`68719480651`): Follow latest, terminal and delegation rows source-checked.
-  - **P6-02a · Design:** File viewer (`128849023456`): samples source-checked; gutter and code-block inset are toolkit limits.
-  - **P6-03 · Design:** Seat header & work plan (`77309427660`): loading wired; failure toast frame reference-only (inline Retry kept).
+  - **P6-02a · Review:** File viewer (`128849023456`): samples source-checked; gutter and code-block inset are toolkit limits.
+  - **P6-03 · Review:** Seat header & work plan (`77309427660`): loading wired; failure toast frame reference-only (inline Retry kept).
   - **P6-04 · Design:** Composer (`68719480652`): P5-02, P5-03.
   - **P6-05 · App:** Models & skill commands (`64424514012`): open.
   - **P6-06 · FigCraft:** Settings / Providers (`64424514013`): provider recovery source-checked; journeys are P5-07.
