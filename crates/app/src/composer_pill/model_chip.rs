@@ -326,7 +326,6 @@ impl Composer {
             && self.status.model_chip_state == ModelChipState::Ready
             && label != crate::model_picker::NO_MODEL_SELECTED
             && can_open
-            && !open
             && super::control_glass::enabled(window);
         let trigger = model_trigger(self, id.to_owned(), label, quiet, cx).when(!open, |button| {
             button.focus_visible(|style| style.border_color(theme.focus))
