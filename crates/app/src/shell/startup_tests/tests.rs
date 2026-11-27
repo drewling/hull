@@ -104,7 +104,18 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
     let server = std::thread::spawn(move || serve_question(&listener, &wait));
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
-    let (shell, window) = cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let (root_view, window) = cx.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let shell = window.update(|_, cx| {
+        root_view
+            .read(cx)
+            .view()
+            .clone()
+            .downcast::<AppShell>()
+            .unwrap()
+    });
     window
         .condition(&shell, |shell, _| {
             shell.destination_restore_finished && shell.hull_conversation.is_some()
