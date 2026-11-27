@@ -327,10 +327,6 @@ impl ContinuationConflictFixture {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The fixture spells out the related create, run, and completion records for continuation conflict tests."
-    )]
     fn create_completed_task(
         store: &Store,
         root: &std::path::Path,
