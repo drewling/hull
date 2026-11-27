@@ -3,9 +3,10 @@ use super::occurrence_input::{
     validate_scheduled_occurrence_input,
 };
 use super::{
-    AdmitScheduledOccurrenceInput, Store, StoreError, Timestamp, TransactionBehavior, load_routine,
-    occurrence_disposition_label, routine_project, routine_task_title, timestamp_text,
-    validate_routine_definition, validate_scope_parents, validate_seat_membership,
+    AdmitScheduledOccurrenceInput, Store, StoreError, Timestamp, TransactionBehavior,
+    decode_routine, load_routine, occurrence_disposition_label, routine_project,
+    routine_task_title, timestamp_text, validate_routine_definition, validate_scope_parents,
+    validate_seat_membership,
 };
 use hull_core::{Occurrence, OccurrenceDisposition, RoutineDefinition};
 use rusqlite::{Transaction, params};
@@ -133,11 +134,25 @@ impl Store {
 
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let project = routine_project(&transaction, routine)?;
-            if project != project_scope {
-                return Err(StoreError::ProjectNotFound);
-            }
-            let record = load_routine(&transaction, project, routine)?;
+            let project = project_scope;
+            let record = {
+                let mut statement = transaction.prepare(
+                    "SELECT definition_json,deleted_at,project_id FROM routines WHERE routine_id=?1",
+                )?;
+                let mut rows = statement.query([routine.to_string()])?;
+                let row = rows.next()?.ok_or(StoreError::RoutineNotFound)?;
+                let saved_project: String = row.get(2)?;
+                if crate::parse_id::<super::ProjectId>(&saved_project)? != project {
+                    return Err(StoreError::ProjectNotFound);
+                }
+                // The scoped lookup matched the canonical project ID.
+                if saved_project != project.to_string() {
+                    return Err(StoreError::RoutineNotFound);
+                }
+                let definition: String = row.get(0)?;
+                let deleted_at: Option<String> = row.get(1)?;
+                decode_routine(&transaction, project, routine, &definition, deleted_at.as_deref())?
+            };
             if record.deleted_at.is_some() {
                 return Err(StoreError::RoutineNotFound);
             }
