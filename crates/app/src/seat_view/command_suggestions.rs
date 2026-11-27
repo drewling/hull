@@ -112,12 +112,13 @@ impl SeatView {
             return None;
         }
         let registry = self.command_registry.as_ref()?;
+        // Leave room for the composer in short windows; only the rows scroll.
+        let menu_height =
+            px(crate::theme::COMMAND_MENU_MAX_HEIGHT).min(window.viewport_size().height / 2.0);
         let mut panel = div()
             .id("seat-command-list")
             .w_full()
-            .max_h(px(crate::theme::COMMAND_MENU_MAX_HEIGHT
-                - crate::theme::CONTROL_HEIGHT
-                - spacing::XS))
+            .max_h(menu_height - px(crate::theme::CONTROL_HEIGHT + spacing::XS))
             .overflow_y_scroll()
             .track_scroll(&self.command_scroll)
             .flex()
