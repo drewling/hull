@@ -2,7 +2,9 @@
 
 use super::RuntimeProjectData;
 use hull_core::SeatView as RuntimeSeatView;
-use hull_runtime::{CompactContextInput, RuntimeError, commands::CompactCommand};
+use hull_runtime::{
+    CompactContextInput, ReadExecutionError, RuntimeError, commands::CompactCommand,
+};
 use tokio_util::sync::CancellationToken;
 
 impl RuntimeProjectData {
@@ -15,13 +17,9 @@ impl RuntimeProjectData {
         }
         let project = self.project;
         let seat_id = seat.seat;
-        let guard = self.tracker.begin_operation().ok_or_else(|| {
-            "Hull is shutting down. Reopen the project to clear context.".to_owned()
-        })?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .drain_operation(&self.executor, async move {
                 runtime
                     .clear_transcript_context(project, seat_id)
                     .await
@@ -31,7 +29,12 @@ impl RuntimeProjectData {
                     })
             })
             .await
-            .map_err(|_| "Hull stopped before returning the clear result.".to_owned())?
+            .map_err(|error| match error {
+                ReadExecutionError::Closed => {
+                    "Hull is shutting down. Reopen the project to clear context.".to_owned()
+                }
+                _ => "Hull stopped before returning the clear result.".to_owned(),
+            })?
     }
 
     pub(super) async fn compact_seat_context(
@@ -45,13 +48,9 @@ impl RuntimeProjectData {
         let route = self.resolve_start_route()?;
         let project = self.project;
         let seat_id = seat.seat;
-        let guard = self.tracker.begin_operation().ok_or_else(|| {
-            "Hull is shutting down. Reopen the project to compact context.".to_owned()
-        })?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .drain_operation(&self.executor, async move {
                 let input = CompactContextInput {
                     project,
                     seat: seat_id,
@@ -64,7 +63,12 @@ impl RuntimeProjectData {
                 runtime.compact_context(input).await.map(|_| ())
             })
             .await
-            .map_err(|_| "Hull stopped before returning the compaction result.".to_owned())?
+            .map_err(|error| match error {
+                ReadExecutionError::Closed => {
+                    "Hull is shutting down. Reopen the project to compact context.".to_owned()
+                }
+                _ => "Hull stopped before returning the compaction result.".to_owned(),
+            })?
             .map_err(|error| format!("Compaction failed: {error}"))?;
         Ok(())
     }
