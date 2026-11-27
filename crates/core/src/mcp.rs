@@ -5,8 +5,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct McpCall {
     pub context: RunContext,
-    #[serde(skip)]
-    host_mcp_project: Option<crate::ProjectId>,
     pub call: ToolCall,
     pub catalog_revision: ContentHash,
     pub schema_hash: ContentHash,
@@ -24,23 +22,10 @@ impl McpCall {
     ) -> Self {
         Self {
             context,
-            host_mcp_project: None,
             call,
             catalog_revision,
             schema_hash,
             deadline,
         }
-    }
-
-    /// Carries Runtime's admitted scope without changing the run's ownership target.
-    #[must_use]
-    pub fn with_host_mcp_project(mut self, project: crate::ProjectId) -> Self {
-        self.host_mcp_project = Some(project);
-        self
-    }
-
-    #[must_use]
-    pub fn project(&self) -> Option<crate::ProjectId> {
-        self.context.project().or(self.host_mcp_project)
     }
 }

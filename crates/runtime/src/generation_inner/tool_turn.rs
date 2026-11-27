@@ -9,7 +9,6 @@ pub(super) struct ToolTurnInput<'a> {
     pub(super) turn: ProviderTurn,
     pub(super) attempt: AttemptId,
     pub(super) context: &'a RunContext,
-    pub(super) host_mcp_tools: &'a [crate::ToolRegistration],
     pub(super) provider_adapter: &'a std::sync::Arc<dyn Provider>,
     pub(super) route: &'a Route,
     pub(super) request_tool_names: &'a [String],
@@ -42,7 +41,6 @@ pub(super) async fn run(
         turn,
         attempt,
         context,
-        host_mcp_tools,
         provider_adapter,
         route,
         request_tool_names,
@@ -145,10 +143,6 @@ pub(super) async fn run(
             match runtime
                 .dispatch_tool(
                     crate::ToolExecutionContext {
-                        host_mcp_tool: host_mcp_tools
-                            .iter()
-                            .find(|tool| tool.schema().name == call.name())
-                            .cloned(),
                         runtime: runtime.clone(),
                         project_root: None,
                         tool_round,

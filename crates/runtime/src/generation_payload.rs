@@ -22,7 +22,6 @@ pub(super) struct GenerateInnerInput {
     pub(super) seat_model_admission: Option<SeatModelAdmission>,
     pub(super) persist_user_turn: bool,
     pub(super) pending_message: Option<hull_store::PendingMessage>,
-    pub(super) host_mcp_project: Option<ProjectId>,
     pub(super) admission_receipt: Option<oneshot::Sender<RunAdmitted>>,
     pub(super) submission_receipt: Option<oneshot::Sender<Result<(), RuntimeError>>>,
     pub(super) provisional_events: Option<mpsc::Sender<crate::ProvisionalOutput>>,
