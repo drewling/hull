@@ -662,6 +662,53 @@ fn enter_still_selects_roster_outside_settings(test_cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn closing_project_file_browser_returns_keyboard_focus_to_folder(cx: &mut gpui::TestAppContext) {
+    let (_app_root, shell, mut window) = full_shell_window(cx);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let folder = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.selected_index = Some(0);
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.sync_seat_view(window, cx);
+            shell.project_files_focus.clone()
+        })
+    });
+    let folder_visible = |window: &mut gpui::VisualTestContext| {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Browse project files"))
+        })
+    };
+    for width in [1280., 760.] {
+        window.simulate_resize(size(px(width), px(800.)));
+        assert!(folder_visible(&mut window));
+        window.update(|window, cx| folder.focus(window, cx));
+        press_offscreen_key(&mut window, "enter");
+        assert!(!folder_visible(&mut window));
+        press_offscreen_key(&mut window, "escape");
+        for _ in 0..2 {
+            window.update(|window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        assert!(folder_visible(&mut window));
+        window.update(|window, _| assert!(folder.is_focused(window)));
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 fn sidebar_toggle_exposes_accessible_name_and_shortcut_tooltip(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
         crate::theme::init_test_app(cx);

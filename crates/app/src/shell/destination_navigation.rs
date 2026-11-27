@@ -110,6 +110,7 @@ impl AppShell {
         };
         cx.subscribe(&view, |shell, _, event, cx| match event {
             crate::seat_view::SeatViewEvent::OpenFolder => shell.create_project_from_picker(cx),
+            crate::seat_view::SeatViewEvent::FileBrowserVisibilityChanged => {}
         })
         .detach();
         let active = self.destination == AppDestination::HullConversation;

@@ -5,7 +5,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::{
-    Icon, Sizable,
+    Icon, Selectable as _, Sizable,
     button::{Button, ButtonVariants},
     input::{Editor, EditorState},
     tooltip::Tooltip,
@@ -117,6 +117,9 @@ impl SeatView {
         drop(self.file_viewer_task.take());
         drop(self.file_request_task.take());
         drop(self.file_tree_task.take());
+        if self.file_browser_visible() {
+            cx.emit(super::SeatViewEvent::FileBrowserVisibilityChanged);
+        }
         self.file_tree = None;
         self.file_viewer = None;
         if let Some(focus) = self.file_viewer_focus.take() {
@@ -217,13 +220,24 @@ impl SeatView {
                         |header| {
                             header.child(
                                 Button::new("toggle-project-file-tree")
-                                    .icon(IconName::Folder)
+                                    .icon(
+                                        Icon::new(IconName::PanelLeft)
+                                            .size(px(crate::theme::INLINE_ICON_SIZE)),
+                                    )
                                     .ghost()
                                     .xsmall()
-                                    .tooltip("Browse project files")
+                                    .selected(self.file_browser_visible())
+                                    .tooltip(if self.file_browser_visible() {
+                                        "Hide project files"
+                                    } else {
+                                        "Show project files"
+                                    })
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         if let Some(tree) = &mut this.file_tree {
                                             tree.visible = !tree.visible;
+                                            cx.emit(
+                                                super::SeatViewEvent::FileBrowserVisibilityChanged,
+                                            );
                                             cx.notify();
                                         } else {
                                             this.open_project_files(window, cx);

@@ -97,6 +97,7 @@ struct PendingSentDraft {
 
 pub(crate) enum SeatViewEvent {
     OpenFolder,
+    FileBrowserVisibilityChanged,
 }
 
 impl EventEmitter<SeatViewEvent> for SeatView {}

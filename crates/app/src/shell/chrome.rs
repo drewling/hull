@@ -124,26 +124,48 @@ pub(super) fn render_titlebar(
             shell.destination == AppDestination::Seats
                 && shell
                     .seat_view_target
-                    .is_some_and(|target| target.project.is_some()),
-            |row| {
-                row.child(
-                    Button::new("browse-project-files")
-                        .icon(gpui_kit::assets::IconName::Folder)
-                        .ghost()
-                        .xsmall()
-                        .tooltip("Browse project files")
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            if let Some(view) = &shell.seat_view {
-                                view.update(cx, |view, cx| view.open_project_files(window, cx));
-                            }
-                        })),
-                )
-            },
+                    .is_some_and(|target| target.project.is_some())
+                && shell
+                    .seat_view
+                    .as_ref()
+                    .is_some_and(|view| !view.read(cx).file_browser_visible()),
+            |row| row.child(project_files_button(shell, window, cx)),
         )
         .into_any_element()
 }
 
+fn project_files_button(
+    shell: &AppShell,
+    window: &Window,
+    cx: &mut Context<AppShell>,
+) -> impl IntoElement {
+    let button = Button::new("browse-project-files")
+        .icon(gpui_kit::assets::IconName::Folder)
+        .ghost()
+        .xsmall()
+        .tab_stop(false)
+        .accessibility_label("Browse project files")
+        .tooltip("Browse project files")
+        .on_click(cx.listener(|shell, _, window, cx| shell.open_project_files(window, cx)));
+    crate::theme::focus_ring(button, &shell.project_files_focus, window, cx).on_key_down(
+        cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
+            if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                shell.open_project_files(window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        }),
+    )
+}
+
 impl AppShell {
+    fn open_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = &self.seat_view {
+            self.project_files_focus.focus(window, cx);
+            view.update(cx, |view, cx| view.open_project_files(window, cx));
+        }
+    }
+
     pub(super) fn resize_sidebar(
         &mut self,
         event: &gpui::DragMoveEvent<SidebarResize>,
