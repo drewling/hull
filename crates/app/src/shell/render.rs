@@ -742,7 +742,7 @@ impl AppShell {
 
     fn render_selected_seat_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.selected_index.is_some() {
-            if let Some(view) = &self.seat_view {
+            if let Some(view) = self.active_seat_view(cx) {
                 div()
                     .flex_1()
                     .h_full()
@@ -750,6 +750,7 @@ impl AppShell {
                     .into_any_element()
             } else {
                 empty_state("Seat unavailable", "Select a seat from the sidebar.", cx)
+                    .debug_selector(|| "seat-unavailable".into())
                     .into_any_element()
             }
         } else {

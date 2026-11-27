@@ -191,8 +191,8 @@ impl AppShell {
             }
         }
         let decisions = decision.map(|decision| [decision]);
-        if let Some((target, view)) = self.seat_view_target.zip(self.seat_view.as_ref())
-            && project.is_none_or(|project| target.project == Some(project))
+        if let Some(view) = self.active_seat_view(cx)
+            && project.is_none_or(|project| view.read(cx).target().project == Some(project))
         {
             view.update(cx, |view, cx| {
                 view.refresh_questions(decisions.as_ref().map(|ids| ids.as_slice()), cx)

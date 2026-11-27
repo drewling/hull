@@ -426,6 +426,7 @@ async fn footer_escape_restores_the_draft_and_enter_opens_skills(cx: &mut gpui::
         opened_skills: opened.clone(),
     });
     let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("/hull-team");
     wait_for_matching_suggestions(&view, window, "/hull-team").await;
