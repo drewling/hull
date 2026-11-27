@@ -84,8 +84,10 @@ fn render_notice(
                         .label("Retry")
                         .small()
                         .outline()
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.provider_profiles.route_management.retry_add(cx);
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.provider_profiles
+                                .route_management
+                                .retry_add(window, cx);
                         })),
                 )
             },

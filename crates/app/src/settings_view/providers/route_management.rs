@@ -1,5 +1,8 @@
 use gpui::{AnyElement, AppContext, Context, Entity, Task, Window};
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{
+    WindowExt as _,
+    input::{InputEvent, InputState},
+};
 use hull_runtime::{
     ModelListCompleteness, ProviderConnectionError, ProviderRouteDraftHandle,
     ProviderRouteModelPreview, ProviderRoutePreviewOutcome, ProviderRouteSetupInput,
@@ -10,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     runtime_data::RuntimeHostData,
     settings_view::{SettingsEvent, SettingsView},
+    theme::ActiveHullTheme as _,
 };
 
 mod dialog;
@@ -394,12 +398,12 @@ impl RouteManagement {
             message: "Adding provider…",
             is_error: false,
         });
-        let task = cx.spawn(async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             let result = data.add_provider_route(draft, selected_model_id).await;
-            this.update(cx, |view, cx| {
+            this.update_in(cx, |view, window, cx| {
                 view.provider_profiles
                     .route_management
-                    .apply_add_result(result, cx);
+                    .apply_add_result(result, window, cx);
             })
             .ok();
         });
@@ -408,7 +412,7 @@ impl RouteManagement {
         true
     }
 
-    fn retry_add(&mut self, cx: &mut Context<SettingsView>) {
+    fn retry_add(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
         if self.operation != RouteOperation::Idle {
             return;
         }
@@ -422,12 +426,12 @@ impl RouteManagement {
             message: "Saving provider…",
             is_error: false,
         });
-        let task = cx.spawn(async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             let result = data.add_provider_route(draft, selected_model_id).await;
-            this.update(cx, |view, cx| {
+            this.update_in(cx, |view, window, cx| {
                 view.provider_profiles
                     .route_management
-                    .apply_add_result(result, cx);
+                    .apply_add_result(result, window, cx);
             })
             .ok();
         });
@@ -446,6 +450,7 @@ impl RouteManagement {
     fn apply_add_result(
         &mut self,
         result: Result<ProviderRouteSnapshot, ProviderConnectionError>,
+        window: &mut Window,
         cx: &mut Context<SettingsView>,
     ) {
         self.operation = RouteOperation::Idle;
@@ -453,10 +458,15 @@ impl RouteManagement {
             Ok(snapshot) => {
                 self.snapshot = Some(snapshot);
                 self.retry_add = None;
-                self.notice = Some(RouteNotice {
-                    message: "Provider added. Availability is checked when a request runs.",
-                    is_error: false,
-                });
+                self.notice = None;
+                struct ProviderAdded;
+                window.push_notification(
+                    crate::theme::toast(false)
+                        .id::<ProviderAdded>()
+                        .message("Provider added. Availability is checked when a request runs.")
+                        .bg(cx.hull_theme().bg),
+                    cx,
+                );
                 cx.emit(SettingsEvent::ProviderChanged);
             }
             Err(_) => {
