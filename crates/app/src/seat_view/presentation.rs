@@ -226,7 +226,7 @@ impl SeatView {
             recovery_notice,
             error_action: self.failed_sent_drafts.first().map(|_| {
                 if self.editor.read(cx).value().is_empty() && attachment.is_none() {
-                    "Edit and resend"
+                    "Edit"
                 } else {
                     "Copy message"
                 }
