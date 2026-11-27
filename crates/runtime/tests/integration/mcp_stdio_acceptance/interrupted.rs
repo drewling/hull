@@ -21,15 +21,10 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
         endpoint,
         hull_mcp::HttpHeaders::default(),
     );
-    let store_path = root.path().join("store.sqlite");
-    let artifacts = root.path().join("artifacts");
-    let store = Store::open(&store_path).unwrap();
-    let store_observer = store.clone();
     let provider = mcp_provider("stall");
     let (route, provider_registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::new_with_mcp_servers(
-        store,
-        &artifacts,
+    let runtime = Runtime::open_with_mcp_servers(
+        root.path(),
         vec![route],
         vec![provider_registration],
         vec![],
@@ -81,18 +76,13 @@ async fn runtime_disconnect_after_server_receipt_never_replays_and_allows_fresh_
     assert_eq!(call_log_lines(&call_log), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    drop(store_observer);
 
-    let reopened_store = Store::open(&store_path).unwrap();
     let fresh_provider = idle_mcp_provider();
     let (fresh_route, fresh_registration, _) = route_and_provider(fresh_provider.clone());
-    let reopened = Runtime::new(
-        reopened_store,
-        artifacts,
-        vec![fresh_route],
-        vec![fresh_registration],
-    )
-    .unwrap();
+    let reopened =
+        Runtime::open_with_providers(root.path(), vec![fresh_route], vec![fresh_registration])
+            .await
+            .unwrap();
     let (fresh_task, fresh_owner) = create_task_for_project(&reopened, project).await;
     generate_command(&reopened, project, fresh_task, fresh_owner)
         .await
@@ -131,15 +121,10 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
         endpoint,
         hull_mcp::HttpHeaders::default(),
     );
-    let store_path = root.path().join("store.sqlite");
-    let artifacts = root.path().join("artifacts");
-    let store = Store::open(&store_path).unwrap();
-    let store_observer = store.clone();
     let provider = mcp_provider("stall");
     let (route, provider_registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::new_with_mcp_servers(
-        store,
-        &artifacts,
+    let runtime = Runtime::open_with_mcp_servers(
+        root.path(),
         vec![route],
         vec![provider_registration],
         vec![],
@@ -214,7 +199,6 @@ async fn runtime_cancel_after_mcp_receipt_cancels_the_run_without_replay() {
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    drop(store_observer);
     child.kill().await.unwrap();
     let _test_result = child.wait().await;
 }

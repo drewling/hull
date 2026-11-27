@@ -12,9 +12,8 @@ async fn project_home_reports_scoped_mcp_failure_even_when_roster_is_unavailable
         &root.path().join("exit"),
         None,
     );
-    let runtime = Runtime::new_with_mcp_servers(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_mcp_servers(
+        root.path(),
         Vec::new(),
         Vec::new(),
         Vec::new(),
@@ -58,9 +57,8 @@ async fn direct_registration_rejects_mcp_management_name_collision() {
     let project = ProjectId::new();
     let registration =
         McpServerRegistration::stdio(project, "fixture", auth_hash(b"fixture"), server);
-    let runtime = Runtime::new_with_mcp_servers(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_mcp_servers(
+        root.path(),
         vec![],
         vec![],
         vec![],
@@ -143,9 +141,8 @@ async fn project_registration_reports_collision_with_an_existing_project_tool() 
         &root.path().join("installed-exit"),
         None,
     );
-    let runtime = Runtime::new_with_mcp_servers(
-        Store::open(data.join("hull.sqlite")).unwrap(),
-        data.join("artifacts"),
+    let runtime = Runtime::open_with_mcp_servers(
+        &data,
         Vec::new(),
         Vec::new(),
         Vec::new(),
