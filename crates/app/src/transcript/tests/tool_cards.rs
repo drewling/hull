@@ -164,6 +164,7 @@ async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
     test_cx: &mut gpui::TestAppContext,
 ) {
     const TAIL: &str = "Final safe line: checks complete.";
+    const SYNTHETIC_CREDENTIAL: &str = "sk-fixture-output-token";
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (_root, store, _runtime, _executor, data) =
@@ -193,7 +194,10 @@ async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
                 call,
                 ToolOutcome::Success {
                     content: vec![ContentBlock::Text {
-                        text: format!("{}{TAIL}", "A check passed.\n".repeat(40)),
+                        text: format!(
+                            "{}Fixture credential: {SYNTHETIC_CREDENTIAL}\n{TAIL}",
+                            "A check passed.\n".repeat(40)
+                        ),
                     }],
                 },
             )),
@@ -221,10 +225,14 @@ async fn narrow_tool_result_scrolls_to_its_last_line_and_can_collapse(
     window
         .condition(&view, |view, _| view.rows.len() >= 2)
         .await;
-    assert_narrow_tool_result_round_trip(window, TAIL);
+    assert_narrow_tool_result_round_trip(window, TAIL, SYNTHETIC_CREDENTIAL);
 }
 
-fn assert_narrow_tool_result_round_trip(window: &mut gpui::VisualTestContext, tail: &str) {
+fn assert_narrow_tool_result_round_trip(
+    window: &mut gpui::VisualTestContext,
+    tail: &str,
+    synthetic_credential: &str,
+) {
     use gpui_kit::base::test_support::snapshots;
     let action = |window: &mut gpui::VisualTestContext, label: &str| {
         window.update(|window, cx| {
@@ -253,9 +261,23 @@ fn assert_narrow_tool_result_round_trip(window: &mut gpui::VisualTestContext, ta
     let tail_in_view = |window: &mut gpui::VisualTestContext| {
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            snapshots(window).iter().any(|item| {
+            let items = snapshots(window);
+            let visible_labels = items
+                .iter()
+                .filter(|item| item.visible())
+                .filter_map(|item| item.label());
+            assert!(
+                !visible_labels
+                    .clone()
+                    .any(|label| label.contains(synthetic_credential)),
+                "expanded output must not expose the synthetic credential"
+            );
+            items.iter().any(|item| {
                 item.visible()
-                    && item.label().is_some_and(|label| label.ends_with(tail))
+                    && item.label().is_some_and(|label| {
+                        label.ends_with(tail)
+                            && label.contains("Fixture credential: [credential redacted]")
+                    })
                     && window.bounds().contains(&item.bounds().bottom_center())
             })
         })
