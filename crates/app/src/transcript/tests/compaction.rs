@@ -9,8 +9,8 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     store
         .begin_run(&NewRun {
@@ -45,7 +45,18 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
     store
         .finish_run(run, RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
-    let host = data.host_data();
+    drop(store);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    let host = crate::runtime_data::test_support::host_without_projects(
+        runtime.clone(),
+        executor.handle().clone(),
+    );
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -73,9 +84,11 @@ async fn saved_compaction_is_a_divider_without_summary_controls(
             })
         }));
     });
-    let saved = store.transcripts_for_run(run).unwrap();
+    let saved = executor
+        .block_on(runtime.transcript_content_page(None, run, None, 16, 4096))
+        .unwrap();
     assert!(
-        saved.iter().any(|entry| entry.message == summary),
+        saved.blocks.iter().any(|entry| entry.message == summary),
         "the internal compaction summary remains durable"
     );
 }

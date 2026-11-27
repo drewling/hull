@@ -41,8 +41,8 @@ async fn assert_history(
 async fn transcript_keeps_recorded_hook_warnings_across_runs(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
     let older = RunId::new();
     let newer = RunId::new();
     for (run, texts) in [
@@ -75,12 +75,24 @@ async fn transcript_keeps_recorded_hook_warnings_across_runs(test_cx: &mut gpui:
             .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
             .unwrap();
     }
+    drop(store);
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    let host = crate::runtime_data::test_support::host_without_projects(
+        runtime,
+        executor.handle().clone(),
+    );
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
     });
     assert_history(window, &view, older, newer).await;
 }
