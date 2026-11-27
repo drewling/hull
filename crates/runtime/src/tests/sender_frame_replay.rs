@@ -1,4 +1,4 @@
-use crate::testing::{ScriptedProvider, run_starts, text_turn};
+use crate::testing::{ScriptedProvider, run_starts, text_turn, tool_turn};
 use crate::{
     HostProviderRouteSettings, ProviderRegistration, Runtime, RuntimeError, RuntimeStoreErrorKind,
     ShutdownMode,
@@ -7,8 +7,12 @@ use hull_core::{ContentBlock, Message, MessageId, ProjectId, Role, RunId, SeatId
 use hull_providers::{ProviderId, Route, RouteId};
 use std::{path::Path, sync::Arc};
 
-async fn open_sender_runtime(root: &Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    let runtime = Runtime::open_with_providers(
+async fn open_sender_runtime(
+    root: &Path,
+    provider: Arc<ScriptedProvider>,
+    tools: Vec<crate::ToolRegistration>,
+) -> Runtime {
+    let runtime = Runtime::open_with_tools(
         root,
         vec![Route::new(
             RouteId::from("lead-route"),
@@ -22,6 +26,8 @@ async fn open_sender_runtime(root: &Path, provider: Arc<ScriptedProvider>) -> Ru
             name: "scripted".into(),
             adapter: provider,
         }],
+        tools,
+        None,
     )
     .await
     .unwrap();
@@ -155,8 +161,7 @@ async fn assert_replay_rejected(
     );
 }
 
-async fn create_lead(runtime: &Runtime, root: &Path) -> (ProjectId, SeatId) {
-    let project = ProjectId::new();
+async fn create_lead(runtime: &Runtime, root: &Path, project: ProjectId) -> (ProjectId, SeatId) {
     let project_root = root.join("garden");
     std::fs::create_dir(&project_root).unwrap();
     runtime
@@ -201,8 +206,8 @@ async fn pending_message_delivers_its_original_sender_label_after_rename() {
         ScriptedProvider::new(vec![text_turn("handled")])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = open_sender_runtime(root.path(), lead_provider.clone()).await;
-    let (project, lead) = create_lead(&runtime, root.path()).await;
+    let runtime = open_sender_runtime(root.path(), lead_provider.clone(), vec![]).await;
+    let (project, lead) = create_lead(&runtime, root.path(), ProjectId::new()).await;
     let sender = SeatId::new();
     runtime
         .create_seat(project, sender, "Sender".into(), "worker".into())
@@ -303,8 +308,8 @@ async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
         ScriptedProvider::new(vec![text_turn("handled")])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = open_sender_runtime(root.path(), provider.clone()).await;
-    let (project, lead) = create_lead(&runtime, root.path()).await;
+    let runtime = open_sender_runtime(root.path(), provider.clone(), vec![]).await;
+    let (project, lead) = create_lead(&runtime, root.path(), ProjectId::new()).await;
     let sender = SeatId::new();
     runtime
         .create_seat(
@@ -320,7 +325,7 @@ async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
     let pin_path = root.path().join("artifacts").join(pin.path.as_str());
     let bytes = std::fs::read(&pin_path).unwrap();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let runtime = open_sender_runtime(root.path(), provider.clone()).await;
+    let runtime = open_sender_runtime(root.path(), provider.clone(), vec![]).await;
     start_pinned_delivery(&runtime, root.path(), (project, lead), &started).await;
     assert_replay_rejected(&runtime, pending, frame.clone()).await;
     assert_eq!(provider.request_count(), 1);
@@ -338,4 +343,114 @@ async fn previously_pinned_sender_frame_survives_reopen_and_is_not_replayed() {
     release.notify_one();
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(provider.request_count(), 1);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Follow the public delivery and inspect its pin at admission."
+)]
+async fn escaped_same_project_sender_frame_matches_the_pinned_delivery() {
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let sender = SeatId::new();
+    let provider = Arc::new(ScriptedProvider::new(vec![
+        tool_turn(
+            "report",
+            "send_message",
+            serde_json::json!({"project_id":project,"text":"report-token"}),
+        ),
+        text_turn("Reported"),
+        text_turn("Handled"),
+    ]));
+    let runtime = open_sender_runtime(
+        root.path(),
+        provider,
+        vec![crate::ToolRegistration::project_send_message(project)],
+    )
+    .await;
+    let (_, lead) = create_lead(&runtime, root.path(), project).await;
+    let canonical = "Worker\n\u{7}Name";
+    runtime
+        .create_seat(project, sender, canonical.into(), "worker".into())
+        .await
+        .unwrap();
+    let revision = runtime
+        .seat_model_selection(project, sender)
+        .await
+        .unwrap()
+        .selection
+        .revision;
+    runtime
+        .request_seat_model_change(
+            project,
+            sender,
+            revision,
+            SeatModelRoute::new("lead-route").unwrap(),
+        )
+        .await
+        .unwrap();
+    let task = hull_core::TaskId::new();
+    runtime
+        .create_task(project, task, "Report".into(), sender)
+        .await
+        .unwrap();
+    let mut admitted = run_starts(&runtime);
+    runtime
+        .send_to_seat_with_cancellation(
+            crate::DeliverSeatMessageInput {
+                seat: sender,
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Report to Hull".into(),
+                    }],
+                ),
+                execution: crate::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: Some((hull_core::Scope::of_project(project), task)),
+                    route: RouteId::from("lead-route"),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .wait_for_completion()
+        .await
+        .unwrap();
+    let task = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let event = admitted.recv().await.unwrap();
+            if event.owner == lead {
+                break runtime
+                    .run_record(event.project, event.run)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .context
+                    .task()
+                    .unwrap();
+            }
+        }
+    })
+    .await
+    .expect("the project lead receives the pinned message");
+    let input = runtime.task_execution_input(project, task).await.unwrap();
+    assert_eq!(input.messages.len(), 1);
+    let message = &input.messages[0];
+    assert_eq!(message.sender_label(), Some(canonical));
+    assert!(message.content().iter().any(|block| matches!(block, ContentBlock::Text { text }
+        if text.contains("Message from Worker\\n\\u{7}Name (a teammate on this project)")
+            && text.contains(&project.to_string()) && text.contains(&sender.to_string()) && text.contains("report-token"))));
+    assert!(
+        runtime
+            .store_call(move |store| store.pending_messages(Some(project)))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
