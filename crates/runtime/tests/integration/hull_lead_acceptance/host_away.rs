@@ -278,7 +278,7 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         })
         .await
         .unwrap();
-    let briefing = runtime.away_briefing(&context, interval).await.unwrap();
+    let briefing = runtime.away_briefing(interval).await.unwrap();
     let items = briefing
         .items
         .iter()

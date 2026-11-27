@@ -4,7 +4,7 @@ use hull_store::Store;
 use tempfile::TempDir;
 
 #[tokio::test]
-async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
+async fn runtime_presence_and_briefing_preserve_the_returned_interval() {
     let directory = TempDir::new().unwrap();
     let runtime = Runtime::new(
         Store::open(directory.path().join("hull.sqlite3")).unwrap(),
@@ -36,11 +36,6 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
     assert_eq!(policy.mode, PresenceMode::Away);
     assert_eq!(policy.active_interval, Some(interval));
 
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    let briefing = runtime.away_briefing(&context, interval).await.unwrap();
-    assert_eq!(briefing.interval, interval);
-    assert_eq!(briefing.items, Vec::new());
-
     runtime
         .set_presence(SetPresenceInput {
             actor: Actor::User,
@@ -54,6 +49,9 @@ async fn runtime_presence_and_briefing_facade_uses_local_user_scope() {
     assert_eq!(returned.mode, PresenceMode::Present);
     assert_eq!(returned.active_interval, None);
     assert_eq!(returned.revision, policy.revision.next().unwrap());
+    let briefing = runtime.away_briefing(interval).await.unwrap();
+    assert_eq!(briefing.interval, interval);
+    assert!(briefing.items.is_empty());
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
