@@ -4183,6 +4183,8 @@ async fn automatic_claim_queued_while_away_admits_once_after_return_without_answ
     first.await.unwrap().unwrap();
     check_present_triage(&host, &started, &release, decision).await;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(store);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     assert_eq!(host.request_count(), 3);
     let projects = [project];
     let scope = hull_store::DecisionReadScope::new(&projects, false, Some(project));
@@ -4289,6 +4291,8 @@ async fn delayed_away_triage_in_present_has_no_profile_and_cannot_answer() {
     .await
     .unwrap()
     .unwrap();
+    drop(store);
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let decision = store
         .get_decision(
             hull_store::DecisionReadScope::new(&[project], false, Some(project)),
