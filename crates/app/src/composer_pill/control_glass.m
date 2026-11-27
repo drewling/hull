@@ -1,15 +1,15 @@
 #import <AppKit/AppKit.h>
 
 #if __has_include(<AppKit/NSGlassEffectView.h>)
-@interface HullSendGlass : NSView
+@interface HullControlGlass : NSView
 @end
 
-@implementation HullSendGlass
+@implementation HullControlGlass
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 @end
 #endif
 
-bool hull_send_glass_available(void *native_view) {
+bool hull_control_glass_available(void *native_view) {
 #if __has_include(<AppKit/NSGlassEffectView.h>)
     if (@available(macOS 26.0, *)) {
         NSView *view = (__bridge NSView *)native_view;
@@ -20,14 +20,14 @@ bool hull_send_glass_available(void *native_view) {
     return false;
 }
 
-void *hull_send_glass_create(void *native_view) {
+void *hull_control_glass_create(void *native_view, float radius) {
 #if __has_include(<AppKit/NSGlassEffectView.h>)
     if (@available(macOS 26.0, *)) {
         NSView *view = (__bridge NSView *)native_view;
-        HullSendGlass *overlay = [[HullSendGlass alloc] initWithFrame:NSZeroRect];
+        HullControlGlass *overlay = [[HullControlGlass alloc] initWithFrame:NSZeroRect];
         NSGlassEffectView *glass = [[NSGlassEffectView alloc] initWithFrame:NSZeroRect];
         glass.style = NSGlassEffectViewStyleRegular;
-        glass.cornerRadius = 14;
+        glass.cornerRadius = radius;
         [glass setAccessibilityElement:NO];
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
         if (@available(macOS 27.0, *)) glass.effectIsInteractive = NO;
@@ -42,7 +42,7 @@ void *hull_send_glass_create(void *native_view) {
     return NULL;
 }
 
-void hull_send_glass_frame(void *handle, void *native_view, float x, float y, float width, float height, bool visible) {
+void hull_control_glass_frame(void *handle, void *native_view, float x, float y, float width, float height, bool visible) {
     NSView *glass = (__bridge NSView *)handle;
     NSView *view = (__bridge NSView *)native_view;
     if (glass.superview == nil || glass.superview != view.superview) return;
@@ -56,7 +56,7 @@ void hull_send_glass_frame(void *handle, void *native_view, float x, float y, fl
     if (!NSEqualRects(glass.frame, frame)) glass.frame = frame;
 }
 
-void hull_send_glass_destroy(void *handle) {
+void hull_control_glass_destroy(void *handle) {
     NSView *glass = (__bridge_transfer NSView *)handle;
     [glass removeFromSuperview];
 }
