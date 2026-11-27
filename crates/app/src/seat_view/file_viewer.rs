@@ -555,7 +555,7 @@ impl SeatView {
                     .px(px(spacing::SM))
                     .pb(px(spacing::XS + spacing::XXXS))
                     .text_size(px(META_SIZE))
-                    .line_height(px(crate::theme::FILE_VIEWER_CODE_LINE_HEIGHT))
+                    .line_height(px(crate::theme::RELAXED_LINE_HEIGHT))
                     .rounded(px(crate::theme::SURFACE_RADIUS))
                     .style()
                     .clone();

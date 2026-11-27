@@ -13,7 +13,6 @@ pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::but
 pub(crate) const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 pub(crate) const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const WIDE_RETRY_WIDTH: f32 = 144.0;
-pub(crate) const PROJECT_FOLDER_RECOVERY_LINE_HEIGHT: f32 = 18.0;
 
 use crate::view_model::AppSeatStatus;
 
@@ -360,7 +359,6 @@ pub(crate) mod tools_settings {
     pub const CONTENT_SHIFT_Y: f32 = -9.0;
 }
 
-pub(crate) const BRIEFING_TITLE_LINE_HEIGHT: f32 = 18.0;
 pub(crate) const BRIEFING_ROW_GAP: f32 = 5.0;
 pub const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
 pub const ROUTINE_INSTRUCTION_ERROR_HEIGHT: f32 = 56.0;
@@ -372,6 +370,7 @@ pub const LABEL_SIZE: f32 = 11.0;
 pub(crate) const LARGE_BODY_SIZE: f32 = 14.0;
 pub(crate) const LABEL_LINE_HEIGHT: f32 = 13.0;
 pub(crate) const BODY_LINE_HEIGHT: f32 = 16.0;
+pub(crate) const RELAXED_LINE_HEIGHT: f32 = 18.0;
 pub const TITLE_SIZE: f32 = 15.0;
 pub(crate) const INBOX_QUESTION_SIZE: f32 = 20.0;
 pub(crate) const INBOX_ROW_MIN_HEIGHT: f32 = 64.0;
@@ -442,7 +441,6 @@ pub const FILE_DIVIDER_LINE_WIDTH: f32 = 1.0;
 pub const FILE_VIEWER_NARROW_WINDOW: f32 = 840.0;
 pub const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
 pub const FILE_VIEWER_HEADER_ICON_RADIUS: f32 = 7.0;
-pub const FILE_VIEWER_CODE_LINE_HEIGHT: f32 = 18.0;
 pub const FILE_VIEWER_RETRY_GAP: f32 = 11.0;
 pub const FILE_VIEWER_RETRY_WIDTH: f32 = 64.0;
 pub const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
