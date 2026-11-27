@@ -106,6 +106,13 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
             shell.seat_view.clone().unwrap()
         })
     });
+    let host = window.update(|_, cx| shell.read(cx).host_runtime_data().unwrap());
+    let latest_run = || {
+        host.executor()
+            .block_on(host.runtime.latest_run_for_seat(Some(project), seat))
+            .unwrap()
+    };
+    assert!(latest_run().is_none(), "the fixture starts without a run");
     let (_subscription, sends) =
         window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
@@ -158,13 +165,7 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
             && shell.seat_view.as_ref() == Some(&chat)
     }));
     assert_eq!(sends.load(Ordering::SeqCst), 0);
-    assert!(
-        hull_runtime::Store::open(root.path().join("hull.sqlite"))
-            .unwrap()
-            .latest_run_for_seat(Some(project), seat)
-            .unwrap()
-            .is_none()
-    );
+    assert!(latest_run().is_none(), "the round trip starts no run");
 }
 
 #[gpui::test]
