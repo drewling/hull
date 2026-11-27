@@ -21,7 +21,7 @@ impl AppShell {
                     use crate::toast_stack::ToastWindowExt as _;
                     let retry = this.clone();
                     window.push_toast(
-                        crate::toast_stack::Notice::default()
+                        crate::toast_stack::Notice::error()
                             .message("Couldn’t open folder.")
                             .action(move |_, cx| {
                                 let retry = retry.clone();

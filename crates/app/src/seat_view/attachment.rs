@@ -193,7 +193,7 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         let weak = cx.weak_entity();
-        let note = crate::toast_stack::Notice::default()
+        let note = crate::toast_stack::Notice::error()
             .id1::<Self>("attachment")
             .top()
             .persistent()

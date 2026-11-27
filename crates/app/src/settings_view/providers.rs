@@ -395,7 +395,7 @@ impl ProviderProfiles {
         let weak = cx.weak_entity();
         use crate::toast_stack::ToastWindowExt as _;
         window.push_toast(
-            crate::toast_stack::Notice::default()
+            crate::toast_stack::Notice::error()
                 .id::<DefaultModelToast>()
                 .content(|| {
                     use gpui_kit::TestSupportExt as _;

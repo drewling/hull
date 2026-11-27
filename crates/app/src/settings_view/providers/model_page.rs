@@ -300,7 +300,7 @@ impl ProviderProfiles {
         };
         let weak = cx.weak_entity();
         window.push_toast(
-            crate::toast_stack::Notice::default()
+            crate::toast_stack::Notice::error()
                 .id::<ProviderProfiles>()
                 .content(move || {
                     div()

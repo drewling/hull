@@ -304,7 +304,7 @@ fn update_discovered_models(
         this.discovery_error = true;
         let weak = cx.weak_entity();
         window.push_toast(
-            crate::toast_stack::Notice::default()
+            crate::toast_stack::Notice::error()
                 .id::<DiscoveryToast>()
                 .top()
                 .persistent()
