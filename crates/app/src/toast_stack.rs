@@ -100,6 +100,9 @@ impl Render for Notice {
         let action = self.action.as_ref().map(|build| build(window, cx));
         let content = self.content.as_ref().map(|build| build(window, cx));
         let mut card = Toast::new("hull-toast");
+        if let Some(message) = &self.message {
+            card = card.aria_label(message.clone());
+        }
         if let Some(status) = self.status {
             card = card.transition_status(status);
         }
