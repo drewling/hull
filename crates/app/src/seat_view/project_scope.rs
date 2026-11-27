@@ -1,5 +1,6 @@
 use super::SeatView;
 use gpui::Context;
+use std::collections::HashSet;
 
 const PROJECT_PAGE_SIZE: usize = 100;
 
@@ -18,19 +19,19 @@ impl SeatView {
                 let Ok(page) = data.load_projects(offset, PROJECT_PAGE_SIZE).await else {
                     return;
                 };
-                projects.extend(
-                    page.projects
-                        .into_iter()
-                        .filter(|project| project.archived_at.is_none()),
-                );
+                projects.extend(page.projects);
                 let Some(next) = page.next_offset else {
                     break;
                 };
                 offset = next;
             }
+            projects.retain(|project| project.archived_at.is_none());
+            // Reserve literal names before assigning any generated labels.
+            let mut labels = HashSet::new();
+            labels.extend(projects.iter().map(|project| project.name.clone()));
             let choices = projects
                 .iter()
-                .map(|project| {
+                .filter_map(|project| {
                     let mut duplicates = projects
                         .iter()
                         .filter(|other| other.id != project.id && other.name == project.name)
@@ -39,18 +40,24 @@ impl SeatView {
                         project.name.clone()
                     } else {
                         // Start at the folder name, adding parents only to distinguish a collision.
-                        let qualifier = project
+                        let qualified = project
                             .root
                             .ancestors()
                             .skip(1)
                             .filter_map(|parent| project.root.strip_prefix(parent).ok())
-                            .find(|suffix| {
+                            .filter(|suffix| {
                                 !duplicates.clone().any(|other| other.root.ends_with(suffix))
                             })
-                            .unwrap_or(&project.root);
-                        format!("{} · {}", qualifier.display(), project.name)
+                            .chain(std::iter::once(project.root.as_path()))
+                            .map(|suffix| format!("{} · {}", suffix.display(), project.name));
+                        let numbered = (2_u64..).map(|number| {
+                            format!("{} ({number}) · {}", project.root.display(), project.name)
+                        });
+                        qualified
+                            .chain(numbered)
+                            .find(|label| labels.insert(label.clone()))?
                     };
-                    (project.id, label)
+                    Some((project.id, label))
                 })
                 .collect();
             view.update(cx, |view, cx| {
