@@ -9,7 +9,6 @@ use hull_runtime::{
     host_tool_registrations,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_store::Store;
 
 struct CustomWebTool(hull_core::ToolSchema);
 
@@ -38,9 +37,8 @@ async fn custom_host_tool_with_builtin_web_schema_still_conflicts_with_project_r
         .unwrap()
         .schema()
         .clone();
-    let runtime = Runtime::new_with_tools(
-        Store::open(scratch.path().join("hull.sqlite")).unwrap(),
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         vec![],
         vec![],
         vec![hull_runtime::ToolRegistration::new(Arc::new(
@@ -48,6 +46,7 @@ async fn custom_host_tool_with_builtin_web_schema_still_conflicts_with_project_r
         ))],
         None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Garden".into(), scratch.path().into())
@@ -135,9 +134,8 @@ async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
     let host_route = RouteId::from("web-host-route");
     let project_route = RouteId::from("web-project-route");
     let provider_id = ProviderId::from("web-parity-provider");
-    let runtime = Runtime::new_with_tools(
-        Store::open(scratch.path().join("hull.sqlite")).unwrap(),
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         [host_route.clone(), project_route.clone()]
             .into_iter()
             .map(|route| {
@@ -161,6 +159,7 @@ async fn hull_and_project_seat_receive_and_invoke_the_same_web_tools() {
             .collect(),
         None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Garden".into(), scratch.path().into())
