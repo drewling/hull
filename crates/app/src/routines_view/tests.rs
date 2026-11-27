@@ -303,6 +303,145 @@ async fn failed_routine_save_allows_editing_but_does_not_survive_a_project_switc
     crate::runtime_data::test_support::shutdown_test_host(&mut other_host);
 }
 
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Mounts two projects and observes one submitted save across a switch."
+)]
+async fn submitted_routine_create_stays_in_its_original_project(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use hull_core::{
+        CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition,
+        RoutineId, RoutineRevision, Scope, SeatId, ValidatedZone,
+    };
+    use hull_runtime::{Runtime, RuntimeChange};
+    use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let project = ProjectId::new();
+    let other = ProjectId::new();
+    let seat = SeatId::new();
+    let routine = RoutineId::new();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let payload = executor.block_on(async {
+        for (id, name) in [(project, "Original"), (other, "Other")] {
+            let folder = root.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            runtime
+                .create_project(id, name.into(), folder)
+                .await
+                .unwrap();
+        }
+        runtime
+            .create_seat(project, seat, "Worker".into(), "worker".into())
+            .await
+            .unwrap();
+        runtime
+            .author_routine_input(project, "Review the work".into())
+            .await
+            .unwrap()
+    });
+    let original = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Original",
+    );
+    let other_data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        other,
+        "Other",
+    );
+    let seats = HashMap::from([(seat, ("Worker".into(), None))]);
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (data, seat_names) = (original.clone(), seats.clone());
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| super::RoutinesView::new(data, seat_names, window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    wait_for_routine_view_idle(window, &view).await;
+    let mut changes = runtime.subscribe_changes();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(None, window, cx);
+            view.submit_command(
+                super::PendingCommand::Create(CreateRoutineInput {
+                    scheduled_at: Timestamp::now(),
+                    definition: RoutineDefinition {
+                        id: routine,
+                        revision: RoutineRevision::FIRST,
+                        scope: Scope::of_project(project),
+                        target: seat,
+                        work: PinnedRoutineWork {
+                            outcome: "Daily review".into(),
+                            done_condition: "Done".into(),
+                            payload,
+                        },
+                        recurrence: Recurrence::Daily {
+                            at_local: jiff::civil::time(9, 0, 0, 0),
+                            zone: ValidatedZone::parse("Etc/UTC").unwrap(),
+                        },
+                        enabled: true,
+                        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                        paused_ranges: Vec::new(),
+                        next_due: None,
+                    },
+                }),
+                cx,
+            );
+            assert!(view.mutation_busy && view.editor_open);
+            // Switch before yielding to the submitted command's detached task.
+            view.set_target(other_data, HashMap::new(), window, cx);
+            assert!(!view.editor_open);
+        });
+    });
+    executor.spawn(async move {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if matches!(changes.recv().await.unwrap(), RuntimeChange::Data { project: Some(id), .. } if id == project)
+                    && runtime.routine(project, routine).await.unwrap().is_some()
+                {
+                    break;
+                }
+            }
+        }).await.expect("submitted routine committed in the original project");
+        assert!(runtime.list_routines(other, 0, 10).await.unwrap().routines.is_empty());
+    }).await.unwrap();
+    wait_for_routine_view_idle(window, &view).await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.state.rows.is_empty());
+            assert!(!view.editor_open);
+            view.set_target(original, seats, window, cx);
+        });
+    });
+    wait_for_routine_rows(window, &view, 1, Duration::from_secs(5)).await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.state.rows[0].id, routine);
+        assert!(!view.editor_open);
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| items.iter().all(|item| item.label() != Some("Retry")),
+    )
+    .await;
+}
+
 #[test]
 fn accepted_run_stays_queued_until_its_occurrence_is_projected() {
     use hull_core::{CommandId, OccurrenceId, ProjectId, RoutineId, TaskId, Timestamp};
@@ -373,7 +512,7 @@ fn run_now_is_blocked_while_a_command_or_accepted_run_is_pending() {
     clippy::too_many_lines,
     reason = "Covers the real Runtime-backed routine list pagination path."
 )]
-async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::TestAppContext) {
+async fn refreshing_routines_discards_a_late_page_two(test_cx: &mut gpui::TestAppContext) {
     use std::collections::HashMap;
 
     use hull_core::CreateRoutineInput;
@@ -462,7 +601,58 @@ async fn later_routine_page_loads_after_the_initial_page(test_cx: &mut gpui::Tes
         std::time::Duration::from_secs(90),
     )
     .await;
-    window.update(|_, cx| view.update(cx, super::RoutinesView::load_more_routines));
+    let old_page = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
+    let new_page = std::sync::Arc::new((tokio::sync::Notify::new(), tokio::sync::Notify::new()));
+    for (refresh_first, gate) in [(false, &old_page), (true, &new_page)] {
+        if refresh_first {
+            window.update(|_, cx| view.update(cx, super::RoutinesView::reload));
+            wait_for_routine_rows(
+                window,
+                &view,
+                crate::runtime_data::routines::ROUTINE_PAGE_SIZE,
+                std::time::Duration::from_secs(30),
+            )
+            .await;
+        }
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.routine_load_gate = Some(gate.clone());
+                view.load_more_routines(cx);
+            });
+        });
+        assert!(
+            matches!(
+                futures_util::future::select(
+                    Box::pin(gate.0.notified()),
+                    Box::pin(window.executor().timer(std::time::Duration::from_secs(30))),
+                )
+                .await,
+                futures_util::future::Either::Left(_)
+            ),
+            "page two did not reach the response gate"
+        );
+    }
+    old_page.1.notify_one();
+    assert!(
+        matches!(
+            futures_util::future::select(
+                Box::pin(old_page.0.notified()),
+                Box::pin(window.executor().timer(std::time::Duration::from_secs(5))),
+            )
+            .await,
+            futures_util::future::Either::Left(_)
+        ),
+        "old page two did not finish its update"
+    );
+    window.update(|_, cx| {
+        let state = &view.read(cx).state;
+        assert_eq!(
+            state.rows.len(),
+            crate::runtime_data::routines::ROUTINE_PAGE_SIZE
+        );
+        assert_eq!(state.paging_state, RoutinePagingState::Loading);
+    });
+    new_page.1.notify_one();
     wait_for_routine_rows(
         window,
         &view,

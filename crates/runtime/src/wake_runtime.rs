@@ -411,14 +411,6 @@ impl Runtime {
             .await;
         let (scope, pin, expected_source_task) = match work_snapshot {
             Ok(snapshot) => {
-                if snapshot.task != task || snapshot.scope.project() != project {
-                    return Ok(WakeDispatchExecution::Finished(
-                        WakeDispatchOutcome::Unavailable {
-                            wake: wake_id,
-                            reason: WakeUnavailableReason::ExecutorUnavailable,
-                        },
-                    ));
-                }
                 if snapshot.owner != seat || snapshot.state != TaskState::Pending {
                     return Ok(WakeDispatchExecution::Finished(
                         WakeDispatchOutcome::Unavailable {
@@ -537,7 +529,7 @@ impl Runtime {
         }
 
         let (admission_sender, admitted) = tokio::sync::oneshot::channel();
-        let (completion_sender, completion) = tokio::sync::oneshot::channel();
+        let (completion_sender, mut completion) = tokio::sync::oneshot::channel();
         request.admission_receipt = Some(admission_sender);
         let runtime = self.clone();
         drop(tokio::spawn(async move {
@@ -545,16 +537,13 @@ impl Runtime {
             let result = runtime.generate_operation(request).await;
             drop(completion_sender.send(result));
         }));
-        let admitted = match admitted.await {
-            Ok(admitted) => admitted,
-            Err(_) => {
-                let result = completion
-                    .await
-                    .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                result?;
-                return Err(RuntimeError::StoreWorkerFailed);
-            }
-        };
+        let admitted = crate::confirm_run_admission(admitted, &mut completion)
+            .await
+            .map_err(|failure| match failure {
+                crate::RunAdmissionFailure::Rejected(error) => error,
+                crate::RunAdmissionFailure::Unconfirmed
+                | crate::RunAdmissionFailure::WorkerStopped => RuntimeError::StoreWorkerFailed,
+            })?;
         Ok(WakeDispatchExecution::Admitted(WakeDispatchDelivery {
             wake,
             admitted,

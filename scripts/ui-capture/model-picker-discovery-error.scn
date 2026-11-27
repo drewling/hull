@@ -1,0 +1,11 @@
+# Use 760x480 with HULL_CAPTURE_CONFIGURED_MODEL=discovery-error.
+sleep:1200
+click:181,447
+sleep:300
+click:181,395
+sleep:6000
+shot discovery-t06
+sleep:3000
+shot discovery-t09
+sleep:3000
+shot discovery-t12

@@ -1012,7 +1012,7 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("chronology.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let hull_seat = store.hull_seat_id();
     let mut ids = Vec::new();
     for (index, text) in ["older message", "middle message", "newer message"]
@@ -1057,12 +1057,11 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
         ids.push(run);
     }
     drop(store);
-    let store = Store::open(root.path().join("chronology.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project = ProjectId::new();
     executor
         .block_on(runtime.create_project(project, "Test".into(), root.path().to_owned()))

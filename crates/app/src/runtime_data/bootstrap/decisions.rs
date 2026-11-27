@@ -87,11 +87,7 @@ impl RuntimeHostData {
         }
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move {
-            let context = if include_host {
-                DecisionReadContext::for_local_user_including_host(projects)
-            } else {
-                DecisionReadContext::for_local_user(projects)?
-            };
+            let context = DecisionReadContext::for_local_user_scope(projects, include_host)?;
             runtime
                 .decision_inbox_summary(&context, filter, retain_limit)
                 .await
@@ -122,11 +118,7 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         let result = self
             .run_tracked_read(async move {
-                let context = if include_host {
-                    DecisionReadContext::for_local_user_including_host(projects)
-                } else {
-                    DecisionReadContext::for_local_user(projects)?
-                };
+                let context = DecisionReadContext::for_local_user_scope(projects, include_host)?;
                 runtime
                     .decision_inbox_page(&context, filter, after_id, 100)
                     .await
@@ -144,11 +136,7 @@ impl RuntimeHostData {
         let project = project.into();
         let runtime = self.runtime.clone();
         self.run_on_executor(async move {
-            let context = if project.is_none() {
-                DecisionReadContext::for_local_user_including_host(projects)
-            } else {
-                DecisionReadContext::for_local_user(projects)?
-            };
+            let context = DecisionReadContext::for_local_user_scope(projects, project.is_none())?;
             runtime
                 .get_decision(&context, project, decision)
                 .await
@@ -167,11 +155,7 @@ impl RuntimeHostData {
         let project = project.into();
         let runtime = self.runtime.clone();
         self.run_tracked_read(async move {
-            let context = if project.is_none() {
-                DecisionReadContext::for_local_user_including_host(projects)
-            } else {
-                DecisionReadContext::for_local_user(projects)?
-            };
+            let context = DecisionReadContext::for_local_user_scope(projects, project.is_none())?;
             runtime
                 .decision_history_page(&context, project, decision, before_id, 100)
                 .await

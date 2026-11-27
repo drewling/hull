@@ -245,11 +245,13 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     test_cx.update(crate::theme::init_test_app);
     let (root, _store, runtime, executor, project_data) =
         crate::runtime_data::test_support::decision_runtime_fixture();
-    let (endpoint, server) =
-        model_list_server(1, r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#);
+    let (endpoint, server) = model_list_server(&[
+        r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"}]}"#,
+    ]);
     let config = serde_json::json!({"default_route":"a","routes":[
-        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"},
-        {"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-b"}
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-haiku-5-5"},
+        {"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-b"},
+        {"id":"older","provider_id":"local-older","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-haiku-4-5"}
     ]});
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),
@@ -278,8 +280,26 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
             .is_some_and(|page| !page.loading)
     })
     .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let older = snapshots
+            .iter()
+            .find(|row| row.label() == Some("Model Haiku 4.5") && row.checked().is_some())
+            .expect("Settings retains the older model checkbox alongside the latest model");
+        assert!(older.visible(), "the older model checkbox is visible");
+        assert_eq!(older.checked(), Some(true), "the older model stays checked");
+        assert_ne!(
+            older.disabled(),
+            Some(true),
+            "the older model is not locked"
+        );
+        assert!(snapshots.iter().any(|row| {
+            row.visible() && row.label() == Some("Model Haiku 5.5") && row.checked() == Some(true)
+        }));
+    });
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model Haiku 5.5");
     click_label(&mut window, "Model B");
     wait_for_route_management_state(&mut window, &settings, "new default saves", |view| {
         !view.provider_profiles.default_saving
@@ -293,7 +313,7 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     })
     .await;
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model Haiku 5.5");
     click_label(&mut window, "Save");
     wait_for_route_management_state(
         &mut window,
@@ -313,7 +333,7 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
         },
     )
     .await;
-    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model Haiku 5.5");
     click_label(&mut window, "Save");
     wait_for_route_management_state(&mut window, &settings, "old default is reenabled", |view| {
         view.provider_profiles
@@ -330,7 +350,7 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     .await;
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Model B");
-    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model Haiku 5.5");
     wait_for_route_management_state(&mut window, &settings, "original default saves", |view| {
         !view.provider_profiles.default_saving
             && view
@@ -363,19 +383,26 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     )
     .unwrap();
     let routes = saved["routes"].as_array().unwrap();
-    assert_eq!(routes.len(), 2);
-    assert_eq!(routes[1]["id"], "b");
-    assert_eq!(routes[1]["enabled"], false);
+    assert_eq!(routes.len(), 3);
+    let unrelated = routes.iter().find(|route| route["id"] == "b").unwrap();
+    assert_eq!(unrelated["enabled"], false);
+    let older = routes.iter().find(|route| route["id"] == "older").unwrap();
+    assert_eq!(older["model"], "model-haiku-4-5");
+    assert_eq!(older["enabled"], true);
+    assert_eq!(saved["default_route"], "a");
     server.join().unwrap();
 }
 
 #[gpui::test]
-async fn failed_model_discovery_retries_from_the_toast(test_cx: &mut TestAppContext) {
+async fn failed_model_discovery_shows_new_models_after_retry(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, _store, runtime, executor, project_data) =
         crate::runtime_data::test_support::decision_runtime_fixture();
-    let (endpoint, server) = model_list_server(2, "invalid model response");
+    let (endpoint, server) = model_list_server(&[
+        "invalid model response",
+        r#"{"data":[{"id":"model-a"},{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"}]}"#,
+    ]);
     let config = serde_json::json!({"default_route":"a","routes":[
         {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
     ]});
@@ -422,10 +449,23 @@ async fn failed_model_discovery_retries_from_the_toast(test_cx: &mut TestAppCont
         },
     )
     .await;
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(3),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|row| row.label() == Some("Model Haiku 5.5"))
+                && !snapshots
+                    .iter()
+                    .any(|row| row.label() == Some("Couldn’t load OpenAI-compatible 1 models."))
+        },
+    )
+    .await;
     assert!(
-        rendered_labels(&mut window)
+        !snapshots
             .iter()
-            .any(|label| label == "Couldn’t load OpenAI-compatible 1 models.")
+            .any(|row| row.label() == Some("Model Haiku 4.5"))
     );
     server.join().unwrap();
 }
@@ -440,8 +480,7 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
         crate::runtime_data::test_support::decision_runtime_fixture();
     let route_path = hull_runtime::host_provider_routes_path(root.path());
     let (endpoint, server) = model_list_server(
-        2,
-        r#"{"data":[{"id":"model-a"},{"id":"model-a2"},{"id":"model-b"},{"id":"model-b2"}]}"#,
+        &[r#"{"data":[{"id":"model-a"},{"id":"model-a2"},{"id":"model-b"},{"id":"model-b2"}]}"#; 2],
     );
     let config = serde_json::to_vec(&serde_json::json!({"default_route":"a","routes":[
         {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"},
@@ -852,7 +891,7 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     );
     let data = host.data();
     let (endpoint, server) =
-        model_list_server(1, r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#);
+        model_list_server(&[r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#]);
     let (settings, mut window) = open_provider_settings(test_cx, data);
     assert!(
         route_path.exists(),
@@ -1126,14 +1165,14 @@ fn append_openrouter_route(data_dir: &std::path::Path) {
     .expect("write test route");
 }
 
-fn model_list_server(requests: usize, body: &'static str) -> (String, std::thread::JoinHandle<()>) {
+fn model_list_server(bodies: &'static [&'static str]) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind local model endpoint");
     let endpoint = format!(
         "http://{}/v1",
         listener.local_addr().expect("endpoint address")
     );
     let server = std::thread::spawn(move || {
-        for _ in 0..requests {
+        for body in bodies {
             let (mut socket, _) = listener.accept().expect("preview request reaches server");
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
