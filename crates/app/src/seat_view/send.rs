@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::toast_stack::ToastWindowExt as _;
-use gpui::{Context, Styled as _, Window, div, prelude::*};
+use gpui::{Context, Window, div, prelude::*};
 use gpui_kit::TestSupportExt as _;
 use hull_core::RunId;
 
