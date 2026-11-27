@@ -417,14 +417,15 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
     use crate::runtime_data::StartedRun;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let older = RunId::new();
     let newer = RunId::new();
     for (run, text) in [(older, "older message"), (newer, "newer message")] {
         append_finished_host_run(&store, run, text);
     }
-    let host = data.host_data();
+    drop(store);
+    let (_executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -486,8 +487,8 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
     use crate::runtime_data::StartedRun;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let old = RunId::new();
     store
         .begin_run(&NewRun {
@@ -516,7 +517,8 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
     store
         .finish_run(old, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
         .unwrap();
-    let host = data.host_data();
+    drop(store);
+    let (_executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -891,8 +893,8 @@ async fn held_descriptor_read_reloads_new_run(
 async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
     store
         .begin_run(&NewRun {
@@ -919,6 +921,9 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
     store
         .finish_run(run, hull_core::RunState::Failed, SeatId::HULL_LEAD, None)
         .unwrap();
+    drop(store);
+    let (executor, data) = open_fragmented_history_project(root.path());
+    let runtime = &data.runtime;
     let project = data.project();
     let seat_id = SeatId::new();
     let seat = executor.block_on(async {
