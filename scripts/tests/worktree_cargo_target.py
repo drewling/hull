@@ -116,16 +116,9 @@ with tempfile.TemporaryDirectory() as temporary:
     assert result.returncode == 73, result.stderr
     assert "intentional cargo stub stop" in result.stderr
     selected_target = target_record.read_text().strip()
-    expected_target = subprocess.run(
-        [str(helper)],
-        cwd=repository,
-        env=outside_environment,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    expected_target = f"{home}/.hull-target-dev"
     assert selected_target == expected_target, (
-        "absolute dev.sh build must derive its target from the script worktree"
+        "dev.sh build uses the shared signed picture target, not the check target"
     )
 
     relative_target_root = root / "relative-shot-target"
@@ -158,7 +151,7 @@ with tempfile.TemporaryDirectory() as temporary:
     fake_stat.chmod(0o755)
     shot_environment = {
         **outside_environment,
-        "CARGO_TARGET_DIR": relative_target,
+        "HULL_DEV_TARGET": relative_target,
         "CODESIGN_TARGET_RECORD": str(codesign_record),
         "STAT_TARGET_RECORD": str(stat_record),
         "TMPDIR": str(scratch),
@@ -195,14 +188,8 @@ ratchet = (repository / "scripts/lint-ratchet").read_text()
 capture = (repository / "scripts/ui-capture/dev.sh").read_text()
 assert "scripts/worktree-cargo-target" in check
 assert "scripts/worktree-cargo-target" in ratchet
-assert '"$ROOT/scripts/worktree-cargo-target"' in capture
-assert 'if [[ -n ${HULL_DEV_TARGET:-} ]]' in capture
-assert 'elif [[ -n ${CARGO_TARGET_DIR:-} ]]' in capture
-assert 'elif [[ ${1:-} == build ]]' in capture
-assert capture.index('if [[ -n ${HULL_DEV_TARGET:-} ]]') < capture.index(
-    'elif [[ -n ${CARGO_TARGET_DIR:-} ]]'
-) < capture.index('elif [[ ${1:-} == build ]]')
-assert 'TARGET=$HOME/.hull-target-dev' in capture
+assert "worktree-cargo-target" not in capture
+assert "TARGET=${HULL_DEV_TARGET:-$HOME/.hull-target-dev}" in capture
 assert "CARGO_TARGET_DIR" in check and "CARGO_TARGET_DIR" in ratchet
 assert 'HULL_DEV_TARGET="$HOME/.hull-target-dev"' in (
     repository / ".github/workflows/dev-build.yml"
