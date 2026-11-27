@@ -613,6 +613,7 @@ impl ModelPage {
                             .text_color(theme.on_accent)
                             .w(px(crate::theme::PROVIDER_MODEL_SAVE_WIDTH))
                             .h(px(crate::theme::CONTROL_HEIGHT))
+                            .rounded(px(crate::theme::CONTROL_HEIGHT / 2.0))
                             .on_click(cx.listener(|view, _, window, cx| {
                                 view.provider_profiles.save_models(window, cx)
                             })),
