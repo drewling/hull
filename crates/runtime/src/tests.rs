@@ -43,6 +43,7 @@ mod portable_project_generation;
 mod project_file_tools;
 mod routine_cancellation;
 mod tool_effects;
+mod transcript_paging;
 mod work_outcome;
 
 #[expect(
