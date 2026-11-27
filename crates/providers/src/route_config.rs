@@ -279,6 +279,14 @@ pub enum ProviderKind {
     ChatCompletions,
 }
 
+impl ProviderKind {
+    /// Whether this adapter sends a provider effort parameter.
+    #[must_use]
+    pub const fn supports_effort(self) -> bool {
+        matches!(self, Self::Openai | Self::Anthropic)
+    }
+}
+
 fn valid_token(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128

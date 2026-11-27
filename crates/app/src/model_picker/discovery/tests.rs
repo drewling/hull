@@ -181,6 +181,7 @@ async fn refreshing_keeps_cached_models_visible(test_cx: &mut TestAppContext) {
                 model: "gpt-5".to_owned(),
                 provider_name: "OpenAI",
                 oauth_provider: None,
+                supports_effort: true,
                 allows_keyless: true,
                 has_credential_metadata: true,
             }],

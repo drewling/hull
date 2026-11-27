@@ -61,6 +61,7 @@ impl ComposerStartFixture {
                 model: "fixture-model".into(),
                 provider_name: "OpenAI",
                 oauth_provider: None,
+                supports_effort: true,
                 allows_keyless: false,
                 has_credential_metadata: true,
             }],

@@ -139,6 +139,58 @@ impl Runtime {
         Ok(())
     }
 
+    /// Saves a single route's effort default and refreshes the active settings.
+    ///
+    /// # Errors
+    /// Returns an error if the route cannot be edited or the settings cannot be saved or refreshed.
+    pub fn set_provider_route_effort(
+        &self,
+        data_dir: &Path,
+        route: &crate::RouteId,
+        effort: Option<crate::ProviderEffort>,
+    ) -> Result<crate::HostProviderRouteSettings, HostProviderConfigError> {
+        let _operation = self
+            .begin_public_operation()
+            .map_err(HostProviderConfigError::Runtime)?;
+        let _writes = self
+            .inner
+            .provider_config_writes
+            .lock()
+            .map_err(|_| HostProviderConfigError::Runtime(RuntimeError::StoreWorkerFailed))?;
+        let (file, mut config) =
+            read_host_provider_route_document(data_dir)?.ok_or(HostProviderConfigError::Invalid)?;
+        if !file
+            .routes
+            .iter()
+            .any(|entry| entry.id == route.as_str() && entry.provider.supports_effort())
+        {
+            return Err(HostProviderConfigError::Invalid);
+        }
+        let entry = config
+            .get_mut("routes")
+            .and_then(serde_json::Value::as_array_mut)
+            .and_then(|routes| {
+                routes.iter_mut().find(|entry| {
+                    entry.get("id").and_then(serde_json::Value::as_str) == Some(route.as_str())
+                })
+            })
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or(HostProviderConfigError::Invalid)?;
+        if let Some(effort) = effort {
+            entry.insert("effort".into(), effort.as_str().into());
+        } else {
+            entry.remove("effort");
+        }
+        let bytes =
+            serde_json::to_vec_pretty(&config).map_err(HostProviderConfigError::InvalidJson)?;
+        crate::host_config::write_route_config_atomically(
+            &crate::host_provider_routes_path(data_dir),
+            &bytes,
+        )
+        .map_err(HostProviderConfigError::Read)?;
+        self.refresh_host_provider_routes_admitted(data_dir)
+    }
+
     /// Saves enabled models for a provider without removing routes used by seats.
     ///
     /// # Errors
