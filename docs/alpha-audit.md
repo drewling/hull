@@ -231,6 +231,8 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 - [x] Voice dictation works with the `voice` feature on. On signed build 9c275c96, acoustic loopback (not a human voice) produced editable text: “Hull voice test one two three” was transcribed as “Hall of voice test one two three”. Existing model and microphone permission were available; installer and permission prompts were not exercised. Missing-model and existing-model-no-network tests passed.
 - [x] The manual pre-release `smoke.sh --real-model` passed on `12b72e96b` using OpenAI `gpt-6-luna`, low effort, with a signed CLI and scratch data. Evidence: `/Users/light/.openrig/evidence/hull/qitem-20261125085303-f22a7d27dc8a22ec/smoke.log` (P4-03).
 
+- [ ] Configured-provider journeys with an authorized account: Settings catalog save/reopen for OpenAI, Anthropic and an OpenAI-compatible route (older selected models stay visible), and image sends (independent Hull JPEG, seat-chat PNG/JPEG). Source and mounted coverage landed under P3-28 and P3-31; these runs are not yet observed.
+
 **Docs and repo hygiene**
 - [x] About 9 maintained docs, link check green, no `missions/` and no ADRs (P0-17 to P0-19).
 - [x] README screenshots are recaptured from release source SHA da138e034 (dev-000354), using a seeded offscreen development build, not the downloadable binary (P3-13).
