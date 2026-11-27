@@ -63,9 +63,11 @@ pub(super) fn validate_scope_mission_and_slice(
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(StoreError::MissionNotFound)?;
+        .ok_or(StoreError::WorkParentNotFound(
+            crate::WorkParentKind::Mission,
+        ))?;
     if !slice_matches {
-        return Err(StoreError::SliceNotFound);
+        return Err(StoreError::WorkParentNotFound(crate::WorkParentKind::Slice));
     }
     Ok(())
 }
