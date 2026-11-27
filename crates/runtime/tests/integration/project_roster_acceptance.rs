@@ -1342,9 +1342,8 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
     ]));
     let provider_id = ProviderId::from("seat-provider");
     let route = RouteId::from("seat-route");
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -1357,9 +1356,8 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![],
-        None,
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -1446,7 +1444,7 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
-    let selection = Store::open(root.path().join("store.sqlite"))
+    let selection = Store::open(root.path().join("hull.sqlite"))
         .unwrap()
         .seat_model_selection(project, helper_id)
         .unwrap();
