@@ -295,7 +295,9 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
         .retain(|authorized| *authorized != other_project);
     assert!(matches!(
         store.away_briefing_page(page_input(changed_scope, Some(cursor.clone()))),
-        Err(StoreError::AwayBriefingScopeChanged)
+        Err(StoreError::AwayBriefing(
+            hull_store::AwayBriefingErrorKind::ScopeChanged
+        ))
     ));
     let mut changed_interval = briefing.clone();
     changed_interval.interval = AwayIntervalId::new();
@@ -307,7 +309,9 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
     changed_host_scope.include_host = true;
     assert!(matches!(
         store.away_briefing_page(page_input(changed_host_scope, Some(cursor.clone()))),
-        Err(StoreError::AwayBriefingScopeChanged)
+        Err(StoreError::AwayBriefing(
+            hull_store::AwayBriefingErrorKind::ScopeChanged
+        ))
     ));
 
     store

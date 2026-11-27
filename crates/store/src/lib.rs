@@ -175,8 +175,8 @@ pub enum StoreError {
     WorkNotAuthorized,
     #[error("cursor is invalid for the requested read")]
     InvalidCursor,
-    #[error("Away briefing authorization scope changed; restart from the first page")]
-    AwayBriefingScopeChanged,
+    #[error("{}", .0.message())]
+    AwayBriefing(AwayBriefingErrorKind),
     #[error("{}", .0.message())]
     InvalidWorkInput(WorkInputKind),
     #[error("work obligation is blocked")]
@@ -237,8 +237,6 @@ pub enum StoreError {
     Conflict(&'static str),
     #[error("routine does not exist in the requested project")]
     RoutineNotFound,
-    #[error("away interval does not exist")]
-    AwayIntervalNotFound,
     #[error("{}", .0.message())]
     Todo(TodoErrorKind),
 }
@@ -246,6 +244,23 @@ pub enum StoreError {
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct PoisonedStoreMutex(String);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AwayBriefingErrorKind {
+    IntervalNotFound,
+    ScopeChanged,
+}
+
+impl AwayBriefingErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::IntervalNotFound => "away interval does not exist",
+            Self::ScopeChanged => {
+                "Away briefing authorization scope changed; restart from the first page"
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectLeadErrorKind {
@@ -395,6 +410,7 @@ impl StoreError {
         }
 
         match (base(self), base(expected)) {
+            (Self::AwayBriefing(actual), Self::AwayBriefing(expected)) => actual == expected,
             (Self::ProjectLead(actual), Self::ProjectLead(expected)) => actual == expected,
             (Self::WorkParentNotFound(actual), Self::WorkParentNotFound(expected)) => {
                 actual == expected
