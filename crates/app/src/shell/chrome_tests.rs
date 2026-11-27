@@ -300,14 +300,17 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
         .unwrap();
     let (runtime, data, seat) = seat_fixture(root.path(), &executor);
     let project = seat.project;
+    let shell_root = tempfile::tempdir().unwrap();
+    let launch = roster_launch(shell_root.path());
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let mounted = slot.clone();
     let (_, window) = test_cx.add_window_view(move |window, cx| {
-        let shell = cx.new(|cx| fixture(window, cx));
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
         *mounted.borrow_mut() = Some(shell.clone());
         gpui_kit::base::Root::new(shell, window, cx)
     });
     let shell = slot.borrow().clone().expect("mounted shell");
+    restore_and_set_roster(&shell, window).await;
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             mount_seat_project(shell, data, seat, window, cx);
