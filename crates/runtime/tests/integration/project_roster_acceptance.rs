@@ -1638,10 +1638,8 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
     ]));
     let reply_provider_id = ProviderId::from("reply-provider");
     let reply_route = RouteId::from("reply-route");
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let runtime = Runtime::new_with_tools(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![
             Route::new(
                 route.clone(),
@@ -1676,6 +1674,7 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
         ],
         None,
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
@@ -1795,8 +1794,10 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
     assert!(reply_input.messages.iter().flat_map(Message::content).any(|block| matches!(block,
         ContentBlock::Text { text } if text.contains("Recipient on Target") && text.contains("reply received")
     )));
-    assert!(store.pending_messages(Some(source)).unwrap().is_empty());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    assert!(store.pending_messages(Some(source)).unwrap().is_empty());
 }
 
 async fn run_team_request(runtime: &Runtime, project: ProjectId, seat: SeatId, route: &RouteId) {
