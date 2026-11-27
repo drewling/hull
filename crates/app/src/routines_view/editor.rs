@@ -82,15 +82,14 @@ impl RoutinesView {
                             use gpui_component::WindowExt as _;
                             let retry = cx.weak_entity();
                             window.push_notification(
-                                gpui_component::notification::Notification::new()
+                                crate::theme::toast(true)
                                     .id1::<Self>("routine-instruction")
                                     .message("Couldn’t load routine instruction.")
                                     .action(move |_, _, cx| {
                                         let retry = retry.clone();
                                         let routine = routine.clone();
                                         let notification = cx.weak_entity();
-                                        Button::new("retry-routine-instruction")
-                                            .label("Retry")
+                                        crate::theme::toast_retry("retry-routine-instruction")
                                             .on_click(move |_, window, cx| {
                                                 notification
                                                     .update(cx, |notice, cx| {

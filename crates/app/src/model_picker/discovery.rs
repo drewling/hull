@@ -8,7 +8,7 @@ use gpui::{
     AnyWindowHandle, AppContext, AsyncApp, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
-use gpui_component::{WindowExt as _, button::Button};
+use gpui_component::WindowExt as _;
 use gpui_kit::TestSupportExt as _;
 use hull_core::SeatId;
 use hull_runtime::{
@@ -304,11 +304,9 @@ fn update_discovered_models(
         this.discovery_error = true;
         let weak = cx.weak_entity();
         window.push_notification(
-            gpui_component::notification::Notification::new()
+            crate::theme::toast(true)
                 .id::<DiscoveryToast>()
-                .placement(gpui::Anchor::TopRight)
-                .w(px(crate::theme::ERROR_TOAST_WIDTH))
-                .h(px(crate::theme::ERROR_TOAST_HEIGHT))
+                .placement(gpui::Anchor::TopCenter)
                 .bg(cx.hull_theme().bg)
                 .autohide(false)
                 .content(|_, _, _| {
@@ -323,10 +321,7 @@ fn update_discovered_models(
                 })
                 .action(move |_, _, cx| {
                     let weak = weak.clone();
-                    Button::new("model-picker-discovery-retry")
-                        .label("Retry")
-                        .w(px(crate::theme::ERROR_TOAST_RETRY_WIDTH))
-                        .h(px(crate::theme::CONTROL_HEIGHT_SM))
+                    crate::theme::toast_retry("model-picker-discovery-retry")
                         .outline()
                         .bg(cx.hull_theme().bg)
                         .on_click(move |_, window, cx| {

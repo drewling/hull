@@ -138,12 +138,8 @@ impl CompletedResults {
     ) {
         let weak = cx.weak_entity();
         window.push_notification(
-            gpui_component::notification::Notification::new()
+            crate::theme::toast(true)
                 .id::<EvidenceErrorToast>()
-                .placement(gpui::Anchor::BottomRight)
-                .w(px(crate::theme::ERROR_TOAST_WIDTH))
-                .h(px(crate::theme::ERROR_TOAST_HEIGHT))
-                .px(px(crate::theme::spacing::XS))
                 .bg(cx.hull_theme().bg)
                 .content(|_, _, _| {
                     div()
@@ -154,10 +150,7 @@ impl CompletedResults {
                 .action(move |_, _, _| {
                     let weak = weak.clone();
                     let item = item.clone();
-                    Button::new("evidence-retry")
-                        .label("Retry")
-                        .w(px(crate::theme::ERROR_TOAST_RETRY_WIDTH))
-                        .h(px(crate::theme::CONTROL_HEIGHT_SM))
+                    crate::theme::toast_retry("evidence-retry")
                         .outline()
                         .on_click(move |_, window, cx| {
                             weak.update(cx, |view, cx| {
