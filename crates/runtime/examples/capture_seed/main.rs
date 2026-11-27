@@ -276,25 +276,23 @@ async fn seed(
     fs::create_dir_all(root)?;
     let requested_project = ProjectId::new();
     let store = Store::open(root.join("hull.sqlite"))?;
-    let artifacts = root.join("artifacts");
-    let runtime = Runtime::new(store.clone(), artifacts.clone(), vec![], vec![])?;
     if fixture == CaptureFixture::EmptyHull {
-        runtime.shutdown(ShutdownMode::Drain).await?;
         return Ok(format!("seeded empty Hull data in {}", root.display()));
     }
-    let project = runtime
-        .create_project(
-            requested_project,
-            if fixture == CaptureFixture::ProjectHome {
-                "Capture project".into()
-            } else if fixture == CaptureFixture::AwayLong {
-                "Hull workspace for provider integration, shared agent conversations, scheduled routines, decisions, and release readiness".into()
-            } else {
-                "Hull".into()
-            },
-            root.to_path_buf(),
-        )
-        .await?;
+    let project = store.create_project(
+        requested_project,
+        if fixture == CaptureFixture::ProjectHome {
+            "Capture project"
+        } else if fixture == CaptureFixture::AwayLong {
+            "Hull workspace for provider integration, shared agent conversations, scheduled routines, decisions, and release readiness"
+        } else {
+            "Hull"
+        },
+        &root.canonicalize()?,
+    )?;
+    drop(store);
+    let runtime = Runtime::open_local(root).await?;
+    runtime.pin_project_roots().await?;
     let project = match project {
         hull_core::ProjectCreationOutcome::Created(project)
         | hull_core::ProjectCreationOutcome::AlreadyExists(project) => project,
@@ -302,8 +300,7 @@ async fn seed(
     fs::write(root.join("project-id"), project.as_uuid().to_string())?;
 
     if fixture == CaptureFixture::CompletedResults {
-        seed_completed_result(&runtime, &store, root, project).await?;
-        runtime.shutdown(ShutdownMode::Drain).await?;
+        seed_completed_result(&runtime, root, project).await?;
         return Ok(format!(
             "seeded completed-result evidence in {}",
             root.display()
@@ -319,7 +316,33 @@ async fn seed(
         ));
     }
 
-    let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
+    let seat_ids = create_capture_seats(&runtime, project).await?;
+    if sidebar_fixture {
+        author_sidebar_pods(root)?;
+        runtime.project_roster(project, seat_ids.len()).await?;
+    }
+    let lead = if fixture == CaptureFixture::Delegation {
+        Some(
+            runtime
+                .ensure_default_project_lead(project)
+                .await?
+                .designation
+                .seat
+                .ok_or("project lead was not provisioned")?,
+        )
+    } else {
+        None
+    };
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    let store = Store::open(root.join("hull.sqlite"))?;
+    let mut transcript_seat = None;
+    for ((_, _, task_title), (_, seat)) in SEATS.iter().zip(&seat_ids) {
+        if let Some(title) = task_title {
+            let task = TaskId::new();
+            store.create_task(project, task, title, *seat)?;
+            transcript_seat.get_or_insert((*seat, task));
+        }
+    }
     let away_interval = if matches!(fixture, CaptureFixture::Away | CaptureFixture::AwayLong) {
         Some(set_presence(&store, PresenceMode::Away, None)?)
     } else {
@@ -327,21 +350,13 @@ async fn seed(
     };
 
     let project_home_scope = if sidebar_fixture {
-        author_sidebar_pods(root)?;
-        runtime.project_roster(project, seat_ids.len()).await?;
         Some(seed_sidebar_fixture(&store, project)?)
     } else {
         None
     };
     let (seat, task) = transcript_seat.ok_or("no seat with a task")?;
     seed_transcript(&store, project, seat, task, fixture)?;
-    if fixture == CaptureFixture::Delegation {
-        let lead = runtime
-            .ensure_default_project_lead(project)
-            .await?
-            .designation
-            .seat
-            .ok_or("project lead was not provisioned")?;
+    if let Some(lead) = lead {
         let lead_task = TaskId::new();
         store.create_task(project, lead_task, "Review release notes", lead)?;
         seed_transcript(&store, project, lead, lead_task, fixture)?;
@@ -394,7 +409,6 @@ async fn seed(
     if let Some(interval) = away_interval {
         set_presence(&store, PresenceMode::Present, Some(interval))?;
     }
-    runtime.shutdown(ShutdownMode::Drain).await?;
     let summary = format_seed_summary(root, project, fixture, questions.len());
     Ok(summary)
 }
@@ -462,7 +476,6 @@ async fn seed_routine_instruction_error(
 
 async fn seed_completed_result(
     runtime: &Runtime,
-    store: &Store,
     root: &std::path::Path,
     project: ProjectId,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -482,13 +495,6 @@ async fn seed_completed_result(
         })
         .await?;
     let run = RunId::new();
-    store.begin_run(&hull_store::NewRun {
-        id: run,
-        target: hull_core::RunTarget::Project { project, task },
-        seat,
-        route_id: "capture".into(),
-        model: "capture".into(),
-    })?;
     let text = format!(
         "Release review notes. {}\n\nEnd of the release review.",
         "The reviewer confirmed the saved result and recorded the checks. ".repeat(32)
@@ -513,6 +519,15 @@ async fn seed_completed_result(
         media_type: Some("application/zip".into()),
         integrity_commitment: None,
     };
+    runtime.shutdown(ShutdownMode::Drain).await?;
+    let store = Store::open(root.join("hull.sqlite"))?;
+    store.begin_run(&hull_store::NewRun {
+        id: run,
+        target: hull_core::RunTarget::Project { project, task },
+        seat,
+        route_id: "capture".into(),
+        model: "capture".into(),
+    })?;
     store.declare_work_completed(
         task,
         run,
@@ -594,24 +609,17 @@ fn format_seed_summary(
 
 async fn create_capture_seats(
     runtime: &Runtime,
-    store: &Store,
     project: ProjectId,
-) -> Result<(Vec<(&'static str, SeatId)>, Option<(SeatId, TaskId)>), Box<dyn std::error::Error>> {
-    let mut transcript_seat = None;
+) -> Result<Vec<(&'static str, SeatId)>, Box<dyn std::error::Error>> {
     let mut seat_ids = Vec::new();
-    for (name, role, task_title) in SEATS {
+    for (name, role, _) in SEATS {
         let seat = SeatId::new();
         seat_ids.push((*name, seat));
         runtime
             .create_seat(project, seat, (*name).into(), (*role).into())
             .await?;
-        if let Some(title) = task_title {
-            let task = TaskId::new();
-            store.create_task(project, task, title, seat)?;
-            transcript_seat.get_or_insert((seat, task));
-        }
     }
-    Ok((seat_ids, transcript_seat))
+    Ok(seat_ids)
 }
 
 fn author_sidebar_pods(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
