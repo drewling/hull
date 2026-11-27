@@ -14,18 +14,19 @@ pub(super) use merkle::{MerkleAccumulator, create_integrity_index};
 const MAX_EVIDENCE_TEXT_BYTES: u64 = 16 * 1024 * 1024;
 
 impl Runtime {
-    /// Reads authenticated message or text-file evidence, returning its optional sender and text.
+    /// Reads authenticated message or text-file evidence in the trusted local host's open project.
+    /// The selection does not grant access to its project.
     ///
     /// # Errors
     /// Returns an error if access is denied, the evidence is unavailable or invalid, or the
     /// evidence exceeds 16 MiB or is not a supported text format.
-    pub async fn work_evidence_text_for_user(
+    pub async fn work_evidence_text(
         &self,
-        context: &DecisionReadContext,
+        project: hull_core::ProjectId,
         selection: WorkEvidenceArtifactSelection,
     ) -> Result<(Option<String>, String), RuntimeError> {
         let WorkEvidenceArtifactPageAuthorization::Page { artifact, .. } = self
-            .authorize_evidence_page(context, selection, None)
+            .authorize_evidence_page(vec![project], selection, None)
             .await?
         else {
             return Err(RuntimeError::WorkEvidenceArtifactRead);
@@ -100,7 +101,7 @@ impl Runtime {
         cursor: Option<WorkEvidenceArtifactCursor>,
     ) -> Result<(WorkEvidenceArtifactRead, Option<hull_core::ArtifactRef>), RuntimeError> {
         match self
-            .authorize_evidence_page(context, selection, cursor)
+            .authorize_evidence_page(context.authorized_projects.clone(), selection, cursor)
             .await?
         {
             WorkEvidenceArtifactPageAuthorization::Unavailable(reason) => {
@@ -151,11 +152,10 @@ impl Runtime {
 
     async fn authorize_evidence_page(
         &self,
-        context: &DecisionReadContext,
+        authorized_projects: Vec<hull_core::ProjectId>,
         selection: WorkEvidenceArtifactSelection,
         cursor: Option<WorkEvidenceArtifactCursor>,
     ) -> Result<WorkEvidenceArtifactPageAuthorization, RuntimeError> {
-        let authorized_projects = context.authorized_projects.clone();
         let authorization = self
             .store_call(move |store| {
                 store.get_work_evidence_artifact_page_for_user(
