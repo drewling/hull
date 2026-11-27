@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_forgotten_evidence()
 {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("store.sqlite");
+    let path = root.path().join("hull.sqlite");
     let store = Store::open(&path).unwrap();
     let runtime =
         Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
@@ -214,9 +214,8 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
     )]));
     let provider_id = ProviderId::from("correction-provider");
     let route = RouteId::from("correction-route");
-    let reopened = Runtime::new(
-        Store::open(&path).unwrap(),
-        root.path().join("artifacts"),
+    let reopened = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -230,6 +229,7 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     assert_eq!(reopened.user_profile().await.unwrap(), recorded);
     reopened
