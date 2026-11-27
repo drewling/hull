@@ -228,30 +228,55 @@ async fn a_committed_task_prompt_is_shown_once(test_cx: &mut gpui::TestAppContex
     });
 }
 
-fn append_finished_host_run(store: &Store, run: RunId, text: &str) {
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
-    store
-        .append_transcript(
-            run,
-            AttemptId::FIRST,
-            &Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text { text: text.into() }],
-            ),
+fn send_host_history(
+    root: &std::path::Path,
+    turns: &[(RunId, &str)],
+) -> (
+    tokio::runtime::Runtime,
+    crate::runtime_data::RuntimeHostData,
+) {
+    use hull_runtime::testing::{ScriptedProvider, text_turn};
+    use hull_runtime::{DeliverSeatMessageInput, RouteId, SeatMessageExecution};
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = ScriptedProvider::new(turns.iter().map(|_| text_turn("Acknowledged")).collect());
+    let runtime = executor.block_on(async {
+        let runtime = crate::runtime_data::test_support::scripted_host_runtime(
+            root,
+            std::sync::Arc::new(provider),
         )
-        .unwrap();
-    store
-        .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
-        .unwrap();
+        .await;
+        for &(run, prompt) in turns {
+            let handle = runtime
+                .send_to_seat_with_cancellation(
+                    DeliverSeatMessageInput {
+                        seat: runtime.hull_seat_id(),
+                        message: Message::new(
+                            MessageId::new(),
+                            Role::User,
+                            vec![ContentBlock::Text {
+                                text: prompt.into(),
+                            }],
+                        ),
+                        execution: SeatMessageExecution {
+                            run,
+                            work: None,
+                            route: RouteId::from("host-wake-test"),
+                            max_output_tokens: None,
+                        },
+                    },
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            handle.completion.await.unwrap().unwrap();
+        }
+        runtime
+    });
+    let host = crate::runtime_data::test_support::host_without_projects(
+        runtime,
+        executor.handle().clone(),
+    );
+    (executor, host)
 }
 
 #[gpui::test]
@@ -259,11 +284,8 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
-    append_finished_host_run(&store, run, "Keep this sent message");
-    drop(store);
-    let (_executor, host) = open_seeded_host_history(root.path());
+    let (_executor, host) = send_host_history(root.path(), &[(run, "Keep this sent message")]);
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -317,12 +339,13 @@ async fn failed_first_page_keeps_retry_visible_when_older_history_was_requested(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    for text in ["older message", "newer message"] {
-        append_finished_host_run(&store, RunId::new(), text);
-    }
-    drop(store);
-    let (_executor, host) = open_seeded_host_history(root.path());
+    let (_executor, host) = send_host_history(
+        root.path(),
+        &[
+            (RunId::new(), "older message"),
+            (RunId::new(), "newer message"),
+        ],
+    );
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -368,14 +391,12 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let older = RunId::new();
     let newer = RunId::new();
-    for (run, text) in [(older, "older message"), (newer, "newer message")] {
-        append_finished_host_run(&store, run, text);
-    }
-    drop(store);
-    let (executor, host) = open_seeded_host_history(root.path());
+    let (executor, host) = send_host_history(
+        root.path(),
+        &[(older, "older message"), (newer, "newer message")],
+    );
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -418,14 +439,12 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let older = RunId::new();
     let newer = RunId::new();
-    for (run, text) in [(older, "older message"), (newer, "newer message")] {
-        append_finished_host_run(&store, run, text);
-    }
-    drop(store);
-    let (_executor, host) = open_seeded_host_history(root.path());
+    let (_executor, host) = send_host_history(
+        root.path(),
+        &[(older, "older message"), (newer, "newer message")],
+    );
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
@@ -894,34 +913,13 @@ async fn rapid_seat_switch_keeps_the_final_transcript(test_cx: &mut gpui::TestAp
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
+    let (executor, host) = send_host_history(root.path(), &[(run, "Hull's conversation")]);
+    executor
+        .block_on(host.runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
-    store
-        .append_transcript(
-            run,
-            AttemptId::FIRST,
-            &Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Hull's conversation".into(),
-                }],
-            ),
-        )
-        .unwrap();
-    store
-        .finish_run(run, hull_core::RunState::Failed, SeatId::HULL_LEAD, None)
-        .unwrap();
-    drop(store);
+    drop(host);
+    drop(executor);
     let (executor, data) = open_fragmented_history_project(root.path());
     let runtime = &data.runtime;
     let project = data.project();
@@ -1174,46 +1172,16 @@ async fn scrolling_up_loads_older_runs_after_reopening(test_cx: &mut gpui::TestA
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let hull_seat = store.hull_seat_id();
-    let mut ids = Vec::new();
-    for index in 0..3 {
-        let run = RunId::new();
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Host,
-                seat: hull_seat,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
-        let text = if index == 2 {
-            "newer line\n".repeat(200)
-        } else {
-            format!("older {index}")
-        };
-        store
-            .append_transcript(
-                run,
-                AttemptId::FIRST,
-                &Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text { text }],
-                ),
-            )
-            .unwrap();
-        store
-            .finish_run(run, hull_core::RunState::Failed, hull_seat, None)
-            .unwrap();
-        ids.push(run);
-    }
-    drop(store);
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
+    let ids: [RunId; 3] = std::array::from_fn(|_| RunId::new());
+    let recent = "newer line\n".repeat(200);
+    let (executor, host) = send_host_history(
+        root.path(),
+        &[(ids[0], "older 0"), (ids[1], "older 1"), (ids[2], &recent)],
+    );
+    executor
+        .block_on(host.runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();
+    drop(host);
     let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let project = ProjectId::new();
     executor
