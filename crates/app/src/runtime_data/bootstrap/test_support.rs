@@ -295,7 +295,6 @@ struct ContinuationConflictFixture {
     store: Store,
     runtime: Runtime,
     executor: tokio::runtime::Runtime,
-    context: hull_runtime::DecisionReadContext,
     project: hull_core::ProjectId,
     seat: hull_core::SeatId,
     task: hull_core::TaskId,
@@ -304,7 +303,6 @@ struct ContinuationConflictFixture {
 impl ContinuationConflictFixture {
     fn new() -> Self {
         use hull_core::ProjectId;
-        use hull_runtime::DecisionReadContext;
 
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path().join("hull.sqlite")).unwrap();
@@ -324,7 +322,6 @@ impl ContinuationConflictFixture {
             store,
             runtime,
             executor,
-            context: DecisionReadContext::for_local_user(vec![project]).unwrap(),
             project,
             seat,
             task,
@@ -435,26 +432,21 @@ impl ContinuationConflictFixture {
     fn stale_outcome_error(&self) -> super::ProjectLoadError {
         let page = self
             .executor
-            .block_on(self.runtime.work_outcome_page_for_user(
-                &self.context,
-                self.project,
-                self.task,
-                None,
-            ))
+            .block_on(
+                self.runtime
+                    .work_outcome_page(self.project, self.task, None),
+            )
             .unwrap()
             .expect("the fixture has a canonical completion");
         let mut cursor = page
             .next_cursor
             .expect("the fixture outcome has another page");
         cursor.outcome_revision = cursor.outcome_revision.saturating_add(1);
-        match self
-            .executor
-            .block_on(self.runtime.work_outcome_page_for_user(
-                &self.context,
-                self.project,
-                self.task,
-                Some(cursor),
-            )) {
+        match self.executor.block_on(self.runtime.work_outcome_page(
+            self.project,
+            self.task,
+            Some(cursor),
+        )) {
             Err(error) => super::ProjectLoadError::from(error),
             Ok(_) => panic!("stale outcome continuation must conflict"),
         }
