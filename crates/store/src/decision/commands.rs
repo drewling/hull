@@ -275,19 +275,15 @@ impl Store {
                 let stored_answer: Option<String> = row.get("answer_command_json")?;
                 (snapshot, stored_answer)
             };
-            let host_automatic = snapshot.request.scope == DecisionScope::Host
-                && matches!(answer.origin, AnswerOrigin::Automatic { .. });
-            let project_automatic = matches!(snapshot.request.scope, DecisionScope::Project(_))
-                && matches!(answer.origin, AnswerOrigin::Automatic { .. });
-            if let Some((source, owner, target)) = source_run {
-                match (target, host_automatic, project_automatic) {
-                    (AutomaticAnswerTarget::Host, true, false)
-                    | (AutomaticAnswerTarget::Project, false, true) => {}
-                    _ => return Err(StoreError::DecisionNotAuthorized),
+            match (answer.origin, snapshot.request.scope, source_run) {
+                (AnswerOrigin::Automatic { .. }, DecisionScope::Host, Some((source, owner, AutomaticAnswerTarget::Host)))
+                | (AnswerOrigin::Automatic { .. }, DecisionScope::Project(_), Some((source, owner, AutomaticAnswerTarget::Project))) => {
+                    super::answer_authority::validate_automatic_answer(&transaction, &snapshot, &input, (source, owner))?;
                 }
-                super::answer_authority::validate_automatic_answer(&transaction, &snapshot, &input, (source, owner))?;
-            } else if host_automatic {
-                return Err(StoreError::DecisionNotAuthorized);
+                (_, _, Some(_)) | (AnswerOrigin::Automatic { .. }, DecisionScope::Host, None) => {
+                    return Err(StoreError::DecisionNotAuthorized);
+                }
+                (_, _, None) => {}
             }
             let verified_run = source_run.is_some();
             if snapshot.request.state != DecisionState::Open {
