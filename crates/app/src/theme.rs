@@ -408,6 +408,7 @@ pub const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
 pub(crate) const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
 pub(crate) const COMMAND_MENU_WIDTH: f32 = 360.0;
+pub(crate) const COMMAND_MENU_RADIUS: f32 = 14.0;
 pub(crate) const COMMAND_MENU_MAX_HEIGHT: f32 = 398.0;
 pub(crate) const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
 pub(crate) const COMMAND_MENU_CONTENT_INSET: f32 = 10.0;
