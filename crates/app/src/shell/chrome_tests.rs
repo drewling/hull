@@ -1014,14 +1014,29 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
         .enable_all()
         .build()
         .unwrap();
-    let (runtime, data, seat) = switcher_projects_fixture(root.path(), &executor);
-    let host = data.host_data();
-    let (shell, window) = cx.add_window_view(fixture);
+    let seed_runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    let project = seed_switcher_projects(root.path(), &executor, &seed_runtime);
+    executor
+        .block_on(seed_runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+    drop(seed_runtime);
+    let shell_path = super::startup_tests::controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = super::startup_tests::scratch_launch(root.path(), &shell_path);
+    let (shell, window) = cx.add_window_view(move |window, cx| AppShell::new(window, cx, launch));
     window.simulate_resize(size(px(1280.), px(800.)));
+    window
+        .real_condition(&shell, "normal scratch startup finishes", |shell, _| {
+            shell.runtime_host.is_some() && shell.destination_restore_finished
+        })
+        .await;
+    let host = window.update(|_, cx| shell.read(cx).runtime_host.as_ref().unwrap().data());
+    let runtime = &host.runtime;
     let failures = std::rc::Rc::new(std::cell::Cell::new(0));
     let sidebar = window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            mount_seat_project(shell, data, seat, window, cx);
+            shell.switch_project(project, "Project".into(), false, cx);
             let count = failures.clone();
             cx.subscribe_in(&shell.sidebar, window, move |_, _, event, _, _| {
                 if matches!(event, crate::sidebar::SidebarEvent::ProjectListFailed) {
@@ -1030,13 +1045,20 @@ async fn project_switcher_retries_failed_page_and_refresh_without_losing_rows(
             })
             .detach();
         });
-        let sidebar = shell.read(cx).sidebar.clone();
-        sidebar.update(cx, |sidebar, cx| sidebar.reload(host.clone(), cx));
-        sidebar
+        shell.read(cx).sidebar.clone()
     });
     window
         .real_condition(&sidebar, "project switcher initial page", |sidebar, _| {
             sidebar.projects().len() == PROJECT_PAGE_SIZE
+        })
+        .await;
+    window
+        .real_condition(&shell, "project switcher selection loads", |shell, _| {
+            shell
+                .runtime_data
+                .as_ref()
+                .is_some_and(|data| data.project() == project)
+                && shell.project_load_task.is_none()
         })
         .await;
     let switcher = project_switcher_bounds(window)[0];
@@ -1086,8 +1108,34 @@ fn switcher_projects_fixture(
     let runtime = executor
         .block_on(hull_runtime::Runtime::open_local(root))
         .unwrap();
-    let project = hull_core::ProjectId::new();
+    let project = seed_switcher_projects(root, executor, &runtime);
     let seat = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_seat(project, seat, "Lead".into(), "lead".into()))
+        .unwrap();
+    let view = executor
+        .block_on(runtime.seat_view_snapshot(project, 20))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|view| view.seat == seat)
+        .unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Project",
+        root.canonicalize().unwrap(),
+    );
+    (runtime, data, view)
+}
+
+fn seed_switcher_projects(
+    root: &std::path::Path,
+    executor: &tokio::runtime::Runtime,
+    runtime: &hull_runtime::Runtime,
+) -> hull_core::ProjectId {
+    let project = hull_core::ProjectId::new();
     let root = root.canonicalize().unwrap();
     executor
         .block_on(runtime.create_project(project, "Project".into(), root.clone()))
@@ -1103,25 +1151,7 @@ fn switcher_projects_fixture(
             .block_on(runtime.create_project(hull_core::ProjectId::new(), name, directory))
             .unwrap();
     }
-    executor
-        .block_on(runtime.create_seat(project, seat, "Lead".into(), "lead".into()))
-        .unwrap();
-    let snapshot = executor
-        .block_on(runtime.seat_view_snapshot(project, 20))
-        .unwrap();
-    let view = snapshot
-        .seats
-        .into_iter()
-        .find(|view| view.seat == seat)
-        .unwrap();
-    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
-        runtime.clone(),
-        executor.handle().clone(),
-        project,
-        "Project",
-        root.to_path_buf(),
-    );
-    (runtime, data, view)
+    project
 }
 
 async fn retry_failed_switcher(
@@ -1169,7 +1199,7 @@ fn click_switcher_item(window: &mut gpui::VisualTestContext, label: &str) {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
             .find(|item| item.label() == Some(label) && item.role() == Some(gpui::Role::MenuItem))
-            .expect("switcher action")
+            .unwrap_or_else(|| panic!("missing switcher action {label}"))
             .bounds()
     });
     window.simulate_click(bounds.center(), Modifiers::default());
