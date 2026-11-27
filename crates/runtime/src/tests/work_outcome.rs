@@ -110,6 +110,7 @@ async fn completion_fixture(
     propose_tool_on_landing: bool,
     propose_second_tool_on_completion: bool,
     track_post_tool_hook: bool,
+    evidence_bytes: &[u8],
 ) -> CompletionFixture {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
@@ -117,11 +118,11 @@ async fn completion_fixture(
     let task = TaskId::new();
     let run = RunId::new();
     let count_calls = Arc::new(AtomicUsize::new(0));
-    let content_hash = ContentHash::sha256(b"completed output");
+    let content_hash = ContentHash::sha256(evidence_bytes);
     let commitment = crate::work_evidence_pages::create_integrity_index(
         &root.path().join("artifacts"),
         &content_hash,
-        b"completed output",
+        evidence_bytes,
     )
     .unwrap();
     let evidence = ArtifactRef {
@@ -132,7 +133,7 @@ async fn completion_fixture(
     };
     let evidence_path = root.path().join("artifacts").join(evidence.path.as_str());
     std::fs::create_dir_all(evidence_path.parent().unwrap()).unwrap();
-    std::fs::write(evidence_path, b"completed output").unwrap();
+    std::fs::write(evidence_path, evidence_bytes).unwrap();
     let scripted = landing_script(
         propose_tool_on_landing,
         propose_second_tool_on_completion,
@@ -198,7 +199,8 @@ async fn completion_fixture(
 
 #[tokio::test]
 async fn named_utf8_evidence_is_read_as_text() {
-    let fixture = completion_fixture(false, false, false).await;
+    let text = "é".repeat(hull_core::WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES as usize) + " tail";
+    let fixture = completion_fixture(false, false, false, text.as_bytes()).await;
     generate_command(
         &fixture.runtime,
         fixture.command_id,
@@ -231,7 +233,7 @@ async fn named_utf8_evidence_is_read_as_text() {
             .work_evidence_text_for_user(&context, selection)
             .await
             .unwrap(),
-        (None, "completed output".to_owned())
+        (None, text)
     );
 }
 
@@ -337,7 +339,7 @@ async fn completion_tool_settles_effect_and_finishes_run_before_restart() {
         count_calls,
         command_id: generation_command_id,
         message_id: user_message_id,
-    } = completion_fixture(false, false, false).await;
+    } = completion_fixture(false, false, false, b"completed output").await;
     assert_eq!(
         runtime
             .work_snapshot(project, task, 16)
@@ -501,7 +503,7 @@ async fn user_accepts_lead_delegated_task_separately_from_seat_completion() {
 
 #[tokio::test]
 async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
-    let fixture = completion_fixture(true, false, false).await;
+    let fixture = completion_fixture(true, false, false, b"completed output").await;
     let result = generate_command(
         &fixture.runtime,
         fixture.command_id,
@@ -549,7 +551,7 @@ async fn completed_work_landing_rejects_proposed_tools_without_dispatch() {
 
 #[tokio::test]
 async fn same_turn_completion_records_later_proposal_as_not_dispatched() {
-    let fixture = completion_fixture(false, true, true).await;
+    let fixture = completion_fixture(false, true, true, b"completed output").await;
     generate_command(
         &fixture.runtime,
         fixture.command_id,
