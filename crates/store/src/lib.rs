@@ -117,6 +117,21 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectSourceFileErrorKind {
+    InvalidPath,
+    RevisionChanged,
+}
+
+impl ProjectSourceFileErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidPath => "project file path or root is invalid",
+            Self::RevisionChanged => "portable source reference changed since it was read",
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error("Hull moved old data to {backup} before opening failed: {source}")]
@@ -153,8 +168,8 @@ pub enum StoreError {
     InvalidProjectInput(ProjectInputKind),
     #[error("portable project definition conflicts with the local project or existing IDs")]
     ProjectDefinitionConflict,
-    #[error("portable source reference changed since it was read")]
-    SourceRevisionChanged,
+    #[error("{}", .0.message())]
+    ProjectSourceFile(ProjectSourceFileErrorKind),
     #[error("project is archived")]
     ProjectArchived,
     #[error("{}", .0.message())]
@@ -213,8 +228,6 @@ pub enum StoreError {
     RunNotFound,
     #[error("run or attempt is not in a state that permits this operation")]
     InvalidTransition,
-    #[error("project file path or root is invalid")]
-    InvalidProjectFilePath,
     #[error("wake intent does not exist or is not eligible")]
     WakeNotEligible,
     #[error("stored revision does not match the caller's expected revision")]
@@ -408,6 +421,9 @@ impl StoreError {
                 actual == expected
             }
             (Self::InvalidSeatInput(actual), Self::InvalidSeatInput(expected)) => {
+                actual == expected
+            }
+            (Self::ProjectSourceFile(actual), Self::ProjectSourceFile(expected)) => {
                 actual == expected
             }
             (actual, expected) => {
