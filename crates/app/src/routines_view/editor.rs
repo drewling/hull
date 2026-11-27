@@ -48,13 +48,20 @@ impl RoutinesView {
         cx.notify();
     }
 
-    fn load_instruction(
+    pub(super) fn load_instruction(
         &mut self,
         routine: RoutineDefinition,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.instruction_load_task = None;
+        if !self.editor_open
+            || self.instruction_loaded
+            || self.instruction_load_task.is_some()
+            || self.editing.as_ref().map(|item| (item.id, item.revision))
+                != Some((routine.id, routine.revision))
+        {
+            return;
+        }
         let data = self.data.clone();
         let selection = self.selection;
         let window_handle = window.window_handle();
@@ -70,50 +77,14 @@ impl RoutinesView {
                         return;
                     }
                     this.instruction_load_task = None;
-                    match result {
-                        Ok((revision, instruction)) if revision == routine.revision => {
-                            this.instruction_loaded = true;
-                            this.instruction_editable = instruction.is_some();
-                            this.instruction_input.update(cx, |input, cx| {
-                                input.set_value(instruction.unwrap_or_default(), window, cx);
-                            });
-                        }
-                        _ => {
-                            use gpui_component::WindowExt as _;
-                            let retry = cx.weak_entity();
-                            window.push_notification(
-                                crate::theme::toast(true)
-                                    .id1::<Self>("routine-instruction")
-                                    .message("Couldn’t load routine instruction.")
-                                    .action(move |_, _, cx| {
-                                        let retry = retry.clone();
-                                        let routine = routine.clone();
-                                        let notification = cx.weak_entity();
-                                        crate::theme::toast_retry("retry-routine-instruction")
-                                            .on_click(move |_, window, cx| {
-                                                notification
-                                                    .update(cx, |notice, cx| {
-                                                        notice.dismiss(window, cx)
-                                                    })
-                                                    .ok();
-                                                retry
-                                                    .update(cx, |view, cx| {
-                                                        if view.selection == selection
-                                                            && view.editor_open
-                                                        {
-                                                            view.load_instruction(
-                                                                routine.clone(),
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        }
-                                                    })
-                                                    .ok();
-                                            })
-                                    }),
-                                cx,
-                            );
-                        }
+                    if let Ok((revision, instruction)) = result
+                        && revision == routine.revision
+                    {
+                        this.instruction_loaded = true;
+                        this.instruction_editable = instruction.is_some();
+                        this.instruction_input.update(cx, |input, cx| {
+                            input.set_value(instruction.unwrap_or_default(), window, cx);
+                        });
                     }
                     cx.notify();
                 })
@@ -121,6 +92,7 @@ impl RoutinesView {
             })
             .ok();
         }));
+        cx.notify();
     }
 
     pub(super) fn discard_failed_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -140,8 +112,6 @@ impl RoutinesView {
 
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.instruction_load_task = None;
-        use gpui_component::WindowExt as _;
-        window.remove_notification1::<Self>("routine-instruction", cx);
         self.discard_failed_save(window, cx);
         if let Some(draft) = self.conflict_draft.as_mut()
             && self

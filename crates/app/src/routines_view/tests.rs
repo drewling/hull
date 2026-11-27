@@ -800,7 +800,7 @@ async fn changing_instruction_during_create_can_be_saved_to_the_same_routine(
 async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on_load_failure(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::AppContext as _;
+    use gpui::{AppContext as _, Focusable as _};
     use hull_core::{
         CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, Recurrence,
         RoutineDefinition, RoutineId, RoutineRevision, Scope, SeatId, ValidatedZone,
@@ -935,6 +935,9 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
             view.instruction_input.update(cx, |input, cx| {
                 input.set_value("Must not overwrite", window, cx)
             });
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Unsaved name", window, cx));
+            assert!(view.editor_save_blocked());
             view.begin_save(window, cx);
         })
     });
@@ -951,22 +954,49 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
     assert_eq!(after.work.payload, saved.work.payload);
     std::fs::write(&input_path, original).expect("restore input");
     window.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(900.0)));
-    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+    crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
         |items| {
-            items.iter().any(|item| {
-                item.label() == Some("Retry") && item.bounds().center().y < gpui::px(900.0)
-            })
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t load routine instruction."))
         },
     )
     .await;
-    let retry = snapshots
-        .iter()
-        .find(|item| item.label() == Some("Retry"))
-        .expect("retry")
-        .bounds();
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.read(cx)
+            .outcome_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| {
+        assert!(
+            !view
+                .read(cx)
+                .instruction_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            "the unloaded Work instruction must not receive focus"
+        );
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true)),
+            "Retry must be focused after one Tab"
+        );
+    });
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
     crate::notification_test_support::wait_for_view(
         window,
         &view,
@@ -974,6 +1004,12 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
         |view, cx| {
             view.instruction_loaded
                 && view.instruction_input.read(cx).value() == "Updated instruction"
+                && view.outcome_input.read(cx).value() == "Unsaved name"
+                && view
+                    .editing
+                    .as_ref()
+                    .is_some_and(|routine| routine.revision == saved.revision)
+                && !view.editor_save_blocked()
         },
     )
     .await;
