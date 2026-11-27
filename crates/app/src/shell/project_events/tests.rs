@@ -1579,26 +1579,21 @@ fn sidebar_opens_seat_by_identity_after_roster_reorders(test_cx: &mut gpui::Test
     });
 }
 
-fn create_race_result(
-    executor: &tokio::runtime::Runtime,
-    runtime: &Runtime,
-    store: &Store,
-    project: ProjectId,
-) -> hull_core::TaskId {
+fn create_race_result(store: &Store, project: ProjectId) -> hull_core::TaskId {
     let owner = SeatId::new();
-    executor
-        .block_on(runtime.create_seat(project, owner, "Owner".into(), "worker".into()))
+    store
+        .create_seat(project, owner, "Owner", "worker")
         .unwrap();
     let task = hull_core::TaskId::new();
-    executor
-        .block_on(runtime.create_work(hull_core::CreateWorkInput {
+    store
+        .create_work(hull_core::CreateWorkInput {
             task,
             scope: Scope::new(project, None, None).unwrap(),
             title: "Race result".into(),
             outcome: "Done".into(),
             done_condition: "Reviewed".into(),
             owner,
-        }))
+        })
         .unwrap();
     let run = hull_core::RunId::new();
     store
@@ -1724,14 +1719,17 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
         .build()
         .unwrap();
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let project = open_test_project(&executor, &runtime, root.path(), "Request races");
-    let task = create_race_result(&executor, &runtime, &store, project);
-    executor
-        .block_on(runtime.shutdown(ShutdownMode::Drain))
+    let project = ProjectId::new();
+    let project_root = root.path().join(project.to_string());
+    std::fs::create_dir(&project_root).unwrap();
+    store
+        .create_project(
+            project,
+            "Request races",
+            &project_root.canonicalize().unwrap(),
+        )
         .unwrap();
-    drop(runtime);
+    let task = create_race_result(&store, project);
     drop(store);
 
     use super::super::startup_tests::{controlled_shell, scratch_launch};
