@@ -110,10 +110,10 @@ pub(super) async fn prepare(
 
     add_portable_instructions(runtime, &mut input).await?;
 
-    if input.use_seat_model_selection && input.seat_model_admission.is_none() {
-        prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
-    }
-    if input.use_seat_model_selection && input.seat_model_admission.is_some() {
+    if input.use_seat_model_selection {
+        if input.seat_model_admission.is_none() {
+            prepare_seat_model_selection(runtime, &mut input, &mut route_registry).await?;
+        }
         apply_selected_route_request_defaults(&mut input, &route_registry);
     }
 
