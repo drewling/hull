@@ -362,7 +362,6 @@ pub(crate) mod tools_settings {
     pub const CONTENT_SHIFT_Y: f32 = -9.0;
 }
 
-pub(crate) const BRIEFING_META_LINE_HEIGHT: f32 = 14.0;
 pub(crate) const BRIEFING_TITLE_LINE_HEIGHT: f32 = 18.0;
 pub(crate) const BRIEFING_ROW_GAP: f32 = 5.0;
 pub const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
@@ -370,6 +369,7 @@ pub const ROUTINE_INSTRUCTION_ERROR_HEIGHT: f32 = 56.0;
 pub const INLINE_RETRY_WIDTH: f32 = 96.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
+pub(crate) const META_LINE_HEIGHT: f32 = 14.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub(crate) const LARGE_BODY_SIZE: f32 = 14.0;
 pub(crate) const LABEL_LINE_HEIGHT: f32 = 13.0;
@@ -381,7 +381,6 @@ pub(crate) const INBOX_ROW_QUESTION_LINE_HEIGHT: f32 = 15.0;
 pub(crate) const INBOX_DETAIL_WIDTH: f32 = 647.0;
 pub(crate) const INBOX_DETAIL_RADIUS: f32 = 10.0;
 pub(crate) const INBOX_CHOICE_HEIGHT: f32 = 52.0;
-pub(crate) const INBOX_HISTORY_LINE_HEIGHT: f32 = 14.0;
 pub(crate) const INBOX_COUNT_SIZE: f32 = 20.0;
 pub(crate) const INBOX_SELECTED_BORDER_OPACITY: f32 = 0.4;
 pub const PAGE_TITLE_SIZE: f32 = 22.0;
@@ -417,7 +416,6 @@ pub(crate) const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_WIDTH: f32 = 280.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_HEIGHT: f32 = 314.0;
 pub(crate) const PROVIDER_ADD_WIDTH: f32 = 120.0;
-pub(crate) const PROVIDER_MODEL_HEADING_SIZE: f32 = 14.0;
 pub(crate) const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
 pub(crate) const PROVIDER_MODEL_LIST_HEIGHT: f32 = 144.0;
 pub(crate) const PROVIDER_MODEL_SAVE_WIDTH: f32 = 144.0;
@@ -440,8 +438,6 @@ pub(crate) const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
 pub const COMPOSER_GLOW: (f32, f32) = (40.0, 0.12);
 pub const COMPOSER_GLOW_FOCUSED: (f32, f32) = (100.0, 0.30);
 
-/// Text typed into the composer. One step above `BODY_SIZE` so drafts read as input.
-pub const COMPOSER_INPUT_SIZE: f32 = 14.0;
 /// The single-file chip shown in a composer draft.
 pub const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 pub(crate) const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;

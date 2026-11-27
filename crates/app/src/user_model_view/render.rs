@@ -5,8 +5,8 @@ use hull_core::UserProfileSnapshot;
 
 use super::{ProfileChange, UserModelView};
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, COMPOSER_INPUT_SIZE, META_SIZE, SURFACE_RADIUS,
-    learned_layout, spacing,
+    ActiveHullTheme as _, BODY_SIZE, LARGE_BODY_SIZE, META_SIZE, SURFACE_RADIUS, learned_layout,
+    spacing,
 };
 
 mod empty;
@@ -328,7 +328,7 @@ impl UserModelView {
                     .p(px(spacing::LG))
                     .rounded(px(SURFACE_RADIUS))
                     .bg(theme.surface)
-                    .text_size(px(COMPOSER_INPUT_SIZE))
+                    .text_size(px(LARGE_BODY_SIZE))
                     .child(if profile.text.is_empty() {
                         "No profile yet.".to_owned()
                     } else {
