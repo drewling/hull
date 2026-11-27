@@ -196,6 +196,7 @@ fn message_and_code_copy_keep_the_latest_feedback(test_cx: &mut gpui::TestAppCon
             "tool copy should redact URLs and preserve surrounding text"
         );
         assert!(!copy.contains("output.example") && !copy.contains("fixture-query"));
+        assert!(copy.contains("[credential redacted]"));
         assert!(!copy.contains("fixture-value-123"));
     });
 }
