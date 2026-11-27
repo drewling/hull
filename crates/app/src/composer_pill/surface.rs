@@ -33,7 +33,7 @@ impl Composer {
             .border_color(theme.border)
             .bg(theme.bg)
             .text_color(theme.text)
-            .text_size(px(crate::theme::WELCOME_LABEL_SIZE))
+            .text_size(px(crate::theme::BODY_SIZE))
             .hover(|style| style.bg(theme.hover))
             .active(|style| style.bg(theme.selected))
             .focus_visible(|style| style.border_2().border_color(theme.focus))
@@ -106,7 +106,7 @@ impl Composer {
         let disclosure = div()
             .id(format!("{}.attachment-disclosure", self.config.id_prefix))
             .text_size(px(LABEL_SIZE))
-            .line_height(px(crate::theme::COMPOSER_DISCLOSURE_LINE_HEIGHT))
+            .line_height(px(crate::theme::LABEL_LINE_HEIGHT))
             .text_color(theme.text_muted)
             .child(self.status.attachment_disclosure.unwrap_or(
                 "This file is sent to your provider and saved in this chat when you send.",
