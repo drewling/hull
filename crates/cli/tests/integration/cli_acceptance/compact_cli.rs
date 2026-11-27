@@ -7,11 +7,10 @@ use hull_runtime::{
 };
 use tokio::sync::Notify;
 
-fn compact_runtime(root: &Path, provider: &Arc<ScriptedProvider>) -> Runtime {
+async fn compact_runtime(root: &Path, provider: &Arc<ScriptedProvider>) -> Runtime {
     write_compact_route_config(root);
-    let runtime = Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root,
         vec![route()],
         vec![ProviderRegistration {
             id: ProviderId::from("cli-test-provider"),
@@ -19,6 +18,7 @@ fn compact_runtime(root: &Path, provider: &Arc<ScriptedProvider>) -> Runtime {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -71,7 +71,7 @@ async fn cli_compact_runs_the_normal_compaction_command() {
     );
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let runtime = compact_runtime(&data_dir, &provider);
+    let runtime = compact_runtime(&data_dir, &provider).await;
     runtime
         .create_project(
             project,
@@ -112,7 +112,7 @@ async fn cli_compact_runs_the_normal_compaction_command() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-fn two_route_compact_runtime(
+async fn two_route_compact_runtime(
     root: &Path,
     default_provider: &Arc<ScriptedProvider>,
     selected_provider: &Arc<ScriptedProvider>,
@@ -137,9 +137,8 @@ fn two_route_compact_runtime(
         "seat-model",
         None,
     );
-    let runtime = Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root,
         vec![default_route, selected_route],
         vec![
             ProviderRegistration {
@@ -154,6 +153,7 @@ fn two_route_compact_runtime(
             },
         ],
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -187,7 +187,7 @@ async fn compact_uses_the_saved_route_and_does_not_fall_back_if_it_disappears() 
         ScriptedProvider::new(vec![text_turn("Keep the selected route's summary.")])
             .with_input_tokens(1),
     );
-    let runtime = two_route_compact_runtime(&data_dir, &default_provider, &selected_provider);
+    let runtime = two_route_compact_runtime(&data_dir, &default_provider, &selected_provider).await;
     let project = ProjectId::new();
     let seat = SeatId::new();
     runtime

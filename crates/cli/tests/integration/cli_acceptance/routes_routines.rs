@@ -140,14 +140,8 @@ fn cli_command(data: &Path, home: &Path, args: &[&str]) -> std::process::Output 
 
 // In-process setup/readback avoids the test runner shell; spawned CLI commands still exercise
 // shell capture.
-fn open_test_runtime(data: &Path) -> Runtime {
-    Runtime::new(
-        Store::open(data.join("hull.sqlite")).unwrap(),
-        data.join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap()
+async fn open_test_runtime(data: &Path) -> Runtime {
+    Runtime::open_local(data).await.unwrap()
 }
 
 fn pin_route_b_then_change_default(
@@ -174,7 +168,7 @@ async fn seed_workspace(data: &Path, home: &Path, root: &Path) -> (ProjectId, Se
     let project = ProjectId::new();
     let seat = SeatId::new();
     fs::write(data.join("project-id"), project.as_uuid().to_string()).unwrap();
-    let runtime = open_test_runtime(data);
+    let runtime = open_test_runtime(data).await;
     runtime
         .create_project(project, "CLI acceptance".into(), root.to_path_buf())
         .await
@@ -444,7 +438,7 @@ async fn create_due_routine(
     seat: SeatId,
     instruction: &str,
 ) -> hull_core::RoutineId {
-    let runtime = open_test_runtime(data);
+    let runtime = open_test_runtime(data).await;
     let authored = runtime
         .author_routine_input(project, instruction.into())
         .await
@@ -499,7 +493,7 @@ async fn run_due_routine(
         .await
         .unwrap();
     assert!(status.success(), "hull run exited with {status}");
-    let runtime = open_test_runtime(data);
+    let runtime = open_test_runtime(data).await;
     assert_eq!(
         runtime
             .routine(project, routine)
@@ -554,7 +548,7 @@ async fn killed_routine_wake_reopens_interrupted() {
     child.wait().await.unwrap();
     drop(socket);
 
-    let runtime = open_test_runtime(&data);
+    let runtime = open_test_runtime(&data).await;
     let run = hull_core::RunId::from_uuid(uuid::Uuid::parse_str(&run).unwrap());
     let record = runtime
         .run_record(Some(project), run)
@@ -684,9 +678,8 @@ async fn killed_chat_wake_reopens_interrupted_without_replay(project_chat: bool)
         ),
         text_turn("Waiting for the answer."),
     ]));
-    let runtime = Runtime::new(
-        Store::open(data.join("hull.sqlite")).unwrap(),
-        data.join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        &data,
         vec![Route::new(
             RouteId::from("route-b"),
             ProviderId::from("cli-test-provider"),
@@ -700,6 +693,7 @@ async fn killed_chat_wake_reopens_interrupted_without_replay(project_chat: bool)
             adapter: provider,
         }],
     )
+    .await
     .unwrap();
     let policy = runtime.away_policy().await.unwrap();
     runtime
@@ -869,7 +863,7 @@ async fn killed_chat_wake_reopens_interrupted_without_replay(project_chat: bool)
     child.kill().await.unwrap();
     child.wait().await.unwrap();
     drop(socket);
-    let runtime = open_test_runtime(&data);
+    let runtime = open_test_runtime(&data).await;
     let run = RunId::from_uuid(uuid::Uuid::parse_str(&run).unwrap());
     assert_eq!(
         runtime
