@@ -254,7 +254,7 @@ impl Render for SeatTodoView {
                 h_flex()
                     .w_full()
                     .items_center()
-                    .gap(px(spacing::SM))
+                    .gap(px(spacing::XS))
                     .px(px(spacing::MD))
                     .py(px(spacing::SM))
                     .child(crate::hull_spinner::hull_spinner(
@@ -262,7 +262,7 @@ impl Render for SeatTodoView {
                         true,
                         cx,
                     ))
-                    .text_size(px(META_SIZE))
+                    .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
                     .child("Loading work plan…"),
             ),
