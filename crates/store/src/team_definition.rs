@@ -221,19 +221,22 @@ fn upsert_pods(
     transaction: &Transaction<'_>,
     definition: &ProjectTeamDefinition,
 ) -> Result<(), StoreError> {
+    if definition.pods.is_empty() {
+        return Ok(());
+    }
     let project = definition.project.to_string();
+    let mut write_pod = transaction.prepare(
+        "INSERT INTO pods(id,project_id,name,created_at)
+         SELECT ?1,?2,?3,?4 WHERE NOT EXISTS(SELECT 1 FROM pods WHERE id=?1 AND project_id<>?2)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name",
+    )?;
     for pod in &definition.pods {
-        let changed = transaction.execute(
-            "INSERT INTO pods(id,project_id,name,created_at)
-             SELECT ?1,?2,?3,?4 WHERE NOT EXISTS(SELECT 1 FROM pods WHERE id=?1 AND project_id<>?2)
-             ON CONFLICT(id) DO UPDATE SET name=excluded.name",
-            params![
-                pod.id.to_string(),
-                project,
-                pod.name,
-                timestamp_text(Timestamp::now())
-            ],
-        )?;
+        let changed = write_pod.execute(params![
+            pod.id.to_string(),
+            project,
+            pod.name,
+            timestamp_text(Timestamp::now())
+        ])?;
         if changed == 0 {
             return Err(StoreError::ProjectDefinitionConflict);
         }
