@@ -652,51 +652,11 @@ fn stored_rail_project(
     (host, data.for_project(project, name), seats)
 }
 
-fn mount_lookalike_sidebar(
-    shell: &gpui::Entity<AppShell>,
-    window: &mut gpui::VisualTestContext,
-    data: crate::runtime_data::RuntimeProjectData,
-    seats: &[hull_core::SeatView],
-) {
-    let project = data.project();
-    window.update(|window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.runtime_data = Some(data);
-            shell.snapshot.seats = seats.to_vec();
-            let project_item = hull_core::ProjectListItem {
-                id: project,
-                name: "Names".into(),
-                root: std::env::temp_dir(),
-                created_at: hull_core::Timestamp::now(),
-                order: 0,
-                archived_at: None,
-            };
-            let sidebar = cx.new(|_| Sidebar::new(vec![project_item]));
-            cx.subscribe_in(&sidebar, window, AppShell::on_sidebar_event)
-                .detach();
-            sidebar.update(cx, |sidebar, _| {
-                sidebar.set_props(sidebar_props(
-                    shell.overlay_focus_handle.clone(),
-                    seats.to_vec(),
-                    Some(project),
-                    false,
-                    None,
-                ))
-            });
-            shell.sidebar = sidebar;
-            shell.ui.roster.wide_sidebar_visibility = WideSidebarVisibility::Visible;
-        });
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-}
-
 #[gpui::test]
-fn lookalike_seat_labels_open_the_selected_seat_id(cx: &mut gpui::TestAppContext) {
+async fn lookalike_seat_labels_open_the_selected_seat_id(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
-    let (_host, data, seats) = stored_rail_project(
+    let (host, _, seats) = stored_rail_project(
         root.path(),
         hull_core::ProjectId::new(),
         "Names",
@@ -710,27 +670,40 @@ fn lookalike_seat_labels_open_the_selected_seat_id(cx: &mut gpui::TestAppContext
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_global(KeymapState::default());
+        cx.set_global(RuntimeHostGlobal(std::sync::Arc::new(host)));
     });
-    let (shell, window) = cx.add_window_view(fixture);
+    let shell_path = super::startup_tests::controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = super::startup_tests::scratch_launch(&root.path().join("data"), &shell_path);
+    let (shell, window) = cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
     window.simulate_resize(size(px(1280.), px(800.)));
-    mount_lookalike_sidebar(&shell, window, data, &seats);
-    for (index, expected) in [(0, first_id), (1, second_id)] {
-        window.update(|window, cx| {
-            let sidebar = shell.read(cx).sidebar.clone();
-            let focus = shell.read(cx).overlay_focus_handle.clone();
-            sidebar.update(cx, |sidebar, cx| {
-                sidebar.set_props(sidebar_props(
-                    focus,
-                    seats.clone(),
-                    Some(project),
-                    false,
-                    None,
-                ));
-                cx.notify();
-            });
+    window
+        .condition(&shell, |shell, _| {
+            shell.runtime_host.is_some() && shell.destination_restore_finished
+        })
+        .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.ui.roster.wide_sidebar_visibility = WideSidebarVisibility::Visible;
+            shell.switch_project(project, "Names".into(), false, cx);
+        })
+    });
+    window
+        .condition(&shell, |shell, _| {
+            let seats = &shell.snapshot.seats;
+            seats.iter().any(|seat| seat.seat == first_id)
+                && seats.iter().any(|seat| seat.seat == second_id)
+        })
+        .await;
+    for expected in [first_id, second_id] {
+        let index = window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
+            shell
+                .read(cx)
+                .snapshot
+                .seats
+                .iter()
+                .position(|seat| seat.seat == expected)
+                .unwrap()
         });
         let selector: &'static str = Box::leak(format!("sidebar-seat-{index}").into_boxed_str());
         let row = window
