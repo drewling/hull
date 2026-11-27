@@ -30,6 +30,21 @@ fn initialized_scratch_launch(
     scratch_launch(root, shell)
 }
 
+fn mount_shell_with_toasts(
+    test_cx: &mut gpui::TestAppContext,
+    launch: crate::launch::AppLaunch,
+) -> (gpui::Entity<AppShell>, &mut gpui::VisualTestContext) {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+        *mounted.borrow_mut() = Some(shell.clone());
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let shell = slot.borrow().clone().expect("mounted shell");
+    (shell, window)
+}
+
 fn failed_login_launch(
     test_cx: &mut gpui::TestAppContext,
     root: &Path,
@@ -1104,23 +1119,13 @@ fn gated_startup() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf
     (root, gate, shell)
 }
 
-fn open_pending_startup(
-    test_cx: &mut gpui::TestAppContext,
+fn open_pending_startup<'a>(
+    test_cx: &'a mut gpui::TestAppContext,
     root: &Path,
     shell: &Path,
-) -> (gpui::Entity<AppShell>, &'static mut gpui::VisualTestContext) {
-    use std::ops::Deref as _;
+) -> (gpui::Entity<AppShell>, &'a mut gpui::VisualTestContext) {
     let launch = initialized_scratch_launch(test_cx, root, shell);
-    let handle = test_cx.update(|cx| {
-        use gpui::AppContext as _;
-        cx.open_window(gpui::WindowOptions::default(), |window, cx| {
-            cx.new(|cx| AppShell::new(window, cx, launch))
-        })
-        .unwrap()
-    });
-    let view = handle.root(test_cx).unwrap();
-    let window = gpui::VisualTestContext::from_window(*handle.deref(), test_cx).into_mut();
-    (view, window)
+    mount_shell_with_toasts(test_cx, launch)
 }
 
 fn competing_host() -> (tempfile::TempDir, crate::runtime_data::RuntimeHost) {
@@ -1159,20 +1164,24 @@ async fn competing_host_startup_error_replaces_pending_view(test_cx: &mut gpui::
         })
         .await;
     release.join().unwrap().unwrap();
-    window.run_until_parked();
-    window.update(|window, _| {
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            snapshots
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
                 .iter()
-                .any(|item| item.label() == Some("Hull couldn’t start its agents."))
-        );
+                .any(|item| item.label() == Some("Couldn’t start agents."))
+        },
+    )
+    .await;
+    {
+        assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
         assert!(
             !snapshots
                 .iter()
                 .any(|item| item.label() == Some("Starting Hull"))
         );
-    });
+    }
 }
 
 #[gpui::test]
@@ -1226,16 +1235,24 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         "printf x >> \"$HOME/attempts\"; printf private-shell-output >&2; exit 7",
     );
     let launch = failed_login_launch(test_cx, root.path(), &shell);
-    let (view, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let (view, window) = mount_shell_with_toasts(test_cx, launch);
     window
         .condition(&view, |view, _| {
             view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
         })
         .await;
-    let details_bounds = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        for expected in ["Hull couldn’t start its agents.", "Retry", "Details"] {
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t start agents."))
+        },
+    )
+    .await;
+    let details_bounds = {
+        for expected in ["Couldn’t start agents.", "Retry", "Details"] {
             assert!(
                 snapshots.iter().any(|item| item.label() == Some(expected)),
                 "the collapsed page shows: {expected}"
@@ -1251,7 +1268,7 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
             .find(|item| item.label().is_some_and(|label| label == "Details"))
             .expect("collapsed details action")
             .bounds()
-    });
+    };
     assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
     window.simulate_click(details_bounds.center(), Modifiers::default());
     window.update(|window, cx| {
@@ -1282,7 +1299,7 @@ async fn failed_login_retry_runs_again_and_collapses_details(test_cx: &mut gpui:
         "printf x >> \"$HOME/attempts\"; printf private-shell-output >&2; exit 7",
     );
     let launch = failed_login_launch(test_cx, root.path(), &shell);
-    let (view, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let (view, window) = mount_shell_with_toasts(test_cx, launch);
     window
         .condition(&view, |view, _| {
             view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
@@ -1297,15 +1314,17 @@ async fn failed_login_retry_runs_again_and_collapses_details(test_cx: &mut gpui:
             .bounds()
     });
     window.simulate_click(details_bounds.center(), Modifiers::default());
-    let retry_bounds = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        snapshots
-            .iter()
-            .find(|item| item.label().is_some_and(|label| label == "Retry"))
-            .expect("visible retry action")
-            .bounds()
-    });
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Retry")),
+    )
+    .await;
+    let retry_bounds = snapshots
+        .iter()
+        .find(|item| item.label() == Some("Retry"))
+        .expect("visible retry action")
+        .bounds();
     window.simulate_click(retry_bounds.center(), Modifiers::default());
     window
         .condition(&view, |view, _| view.runtime_bootstrap_task.is_none())
