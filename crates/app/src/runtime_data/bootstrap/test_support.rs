@@ -6,15 +6,14 @@ use hull_runtime::{AnswerDecisionInput, HostProviderRouteSettings, Runtime, Stor
 use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Handle;
 
-pub(crate) fn scripted_host_runtime(
+pub(crate) async fn scripted_host_runtime(
     root: &std::path::Path,
     provider: Arc<hull_runtime::testing::ScriptedProvider>,
 ) -> Runtime {
     use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId};
     let id = ProviderId::from("host-wake-test");
-    Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
+    Runtime::open_with_providers(
+        root,
         vec![Route::new(
             RouteId::from("host-wake-test"),
             id.clone(),
@@ -28,6 +27,7 @@ pub(crate) fn scripted_host_runtime(
             adapter: provider,
         }],
     )
+    .await
     .unwrap()
 }
 

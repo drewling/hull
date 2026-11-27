@@ -44,8 +44,10 @@ impl ScriptedHost {
         let provider = std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![
             hull_runtime::testing::text_turn("Hull replied"),
         ]));
-        let runtime =
-            crate::runtime_data::test_support::scripted_host_runtime(root.path(), provider);
+        let runtime = executor.block_on(crate::runtime_data::test_support::scripted_host_runtime(
+            root.path(),
+            provider,
+        ));
         let route_settings = HostProviderRouteSettings {
             default_route: Some(route_id.clone()),
             configured_routes: vec![route_id.clone()],
