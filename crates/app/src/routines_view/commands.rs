@@ -37,10 +37,10 @@ impl RoutinesView {
     fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
         self.outcome_input.read(cx).value().trim() == author.title
             && self.instruction_input.read(cx).value() == author.instruction
-            && parse_clock(&self.time_input.read(cx).value())
-                == parse_clock(&recurrence_time(&author.recurrence))
             && self.selected_target == Some(author.target)
-            && self.weekly == frequency_for_recurrence(&author.recurrence)
+            && parse_clock(&self.time_input.read(cx).value()).is_some_and(|(hour, minute)| {
+                self.build_editor_recurrence(hour, minute, cx).as_ref() == Ok(&author.recurrence)
+            })
     }
 
     fn matches_edit_draft(&self, input: &EditRoutineInput, cx: &Context<Self>) -> bool {
@@ -50,9 +50,10 @@ impl RoutinesView {
                 .as_ref()
                 .is_none_or(|author| self.matches_author_draft(author, cx))
             && self.selected_target == Some(input.definition.target)
-            && parse_clock(&self.time_input.read(cx).value())
-                == parse_clock(&recurrence_time(&input.definition.recurrence))
-            && self.weekly == frequency_for_recurrence(&input.definition.recurrence)
+            && parse_clock(&self.time_input.read(cx).value()).is_some_and(|(hour, minute)| {
+                self.build_editor_recurrence(hour, minute, cx).as_ref()
+                    == Ok(&input.definition.recurrence)
+            })
     }
 
     pub(super) fn pause_or_resume(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {

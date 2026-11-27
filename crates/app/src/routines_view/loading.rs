@@ -35,13 +35,16 @@ impl RoutinesView {
             self.instruction_editable = draft.instruction_editable;
             self.instruction_loaded = true;
             self.selected_target = draft.selected_target;
-            self.weekly = draft.weekly;
+            self.frequency = draft.frequency;
             self.frequency_change = draft.frequency_change;
             self.outcome_input.update(cx, |input, cx| {
                 input.set_value(draft.title, window, cx);
             });
             self.time_input.update(cx, |input, cx| {
                 input.set_value(draft.time, window, cx);
+            });
+            self.date_picker.update(cx, |picker, cx| {
+                picker.set_date(draft.date, window, cx);
             });
             self.instruction_input.update(cx, |input, cx| {
                 input.set_value(draft.instruction, window, cx)
@@ -70,10 +73,11 @@ impl RoutinesView {
         self.editing.clone().map(|editing| ConflictDraft {
             editing,
             selected_target: self.selected_target,
-            weekly: self.weekly,
+            frequency: self.frequency,
             frequency_change: self.frequency_change,
             title: self.outcome_input.read(cx).value().to_string(),
             time: self.time_input.read(cx).value().to_string(),
+            date: self.date_picker.read(cx).date(),
             instruction: self.instruction_input.read(cx).value().to_string(),
             instruction_editable: self.instruction_editable,
         })
@@ -152,11 +156,7 @@ impl RoutinesView {
                             .find(|row| row.id == draft.editing.id)
                             .cloned()
                         {
-                            reconcile_unmodified_frequency(
-                                draft.frequency_change,
-                                &mut draft.weekly,
-                                &current.recurrence,
-                            );
+                            reconcile_unmodified_schedule(draft, &current.recurrence);
                             draft.editing = current;
                             true
                         } else {

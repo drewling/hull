@@ -6,11 +6,9 @@ mod labels;
 mod rows;
 use crate::components::page_title;
 pub(super) use editor::{
-    EditorKeyAction, edited_recurring_recurrence, editor_key_action, make_recurrence, parse_clock,
-    recurrence_time, unchanged_one_off,
+    EditorKeyAction, editor_key_action, one_off_schedule, parse_clock, recurrence_time,
+    recurring_schedule,
 };
-#[cfg(test)]
-pub(super) use editor::{editor_frequency_label, recurrence_zone_name};
 use labels::{next_run_label, next_run_tooltip, recurrence_label, render_last_run};
 use rows::{RoutineRowContent, render_schedule, render_seat, routine_row_content};
 
