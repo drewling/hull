@@ -5,7 +5,7 @@ use crate::{
     generation_setup::{self, PreparedGenerationRoutes},
 };
 use hull_core::ProjectLeadState;
-use hull_core::{AttemptId, Scope};
+use hull_core::{AttemptId, ProjectId, Scope};
 use hull_core::{ContentBlock, Message, MessageId, Role};
 
 const OPERATOR_INSTRUCTIONS: &str = "You are Hull's project operator and staffing agent, represented by the project's designated Lead seat. Use project.list_seats and project.list_active_work to inspect the current roster and active work before deciding whether another seat is useful. The active-work view reports work state, not worker output or proof of completion; do not infer a result from an item disappearing. Delegate work to a seat with send_message; the seat replies with a message, and you report only what it actually reported or what you observed. Each successful send_message is a new message: do not send the same request again while waiting for a reply. When you need the user's input to proceed, use project.ask_user with at least two distinct options instead of only asking in plain text; its success ends this turn and an answer can resume the work. If Hull delegated the work, send the actual result back to hull before calling project.complete_work. If an answer was needed, continue the work first. A successful completion ends tool use, so you cannot send the result afterward. When useful, create and instruct a seat with a clear role and bounded outcome first. Repair actionable project problems with the existing tools, stay within the current project's boundaries, and report evidence honestly. Do not claim or attempt second-process Store access or app-restart support; those capabilities are not available in this single-host setup.";
@@ -134,7 +134,7 @@ pub(super) async fn prepare(
         None => runtime.load_host_chat_history().await?,
     };
 
-    let (admission, transcript_history, prior_transcript_sequence) =
+    let (admission, host_mcp_project, transcript_history, prior_transcript_sequence) =
         prepare_first_admission(runtime, &input, &routes, wake_admission).await?;
 
     let GenerateInnerInput {
@@ -187,6 +187,7 @@ pub(super) async fn prepare(
         provider,
         fallbacks,
         context,
+        host_mcp_project,
         transcript_history,
         prior_chat_history,
         prior_transcript_sequence,
@@ -265,7 +266,7 @@ async fn prepare_first_admission(
     input: &GenerateInnerInput,
     routes: &PreparedGenerationRoutes,
     wake_admission: Option<hull_store::WakeGenerateAdmission>,
-) -> Result<(hull_core::RunContext, Vec<Message>, u64), RuntimeError> {
+) -> Result<(hull_core::RunContext, Option<ProjectId>, Vec<Message>, u64), RuntimeError> {
     let initial_user_turn_message = if input.persist_user_turn {
         input
             .messages
@@ -287,9 +288,13 @@ async fn prepare_first_admission(
     let selection = input.seat_model_admission.clone();
     let pending_message = input.pending_message.clone();
     let changes = runtime.inner.changes.clone();
-    let decision = runtime
+    let host_mcp_project = input.host_mcp_project;
+    if let Some(project) = host_mcp_project {
+        runtime.bound_project_root(project).await?;
+    }
+    let (decision, host_mcp_project) = runtime
         .store_call(move |store| {
-            let admitted = store.admit_generate(
+            let (admitted, host_mcp_project) = store.admit_generate_with_host_mcp_scope(
                 &run,
                 hull_store::GenerateAdmissionOptions {
                     selection: selection.as_ref(),
@@ -297,6 +302,7 @@ async fn prepare_first_admission(
                     initial_user_turn: initial_user_turn.as_ref(),
                     pending_message: pending_message.as_ref(),
                 },
+                host_mcp_project,
             )?;
             // Admission is durable even if its asynchronous waiter is dropped.
             drop(changes.send(crate::RuntimeChange::Run(crate::RunChange {
@@ -305,12 +311,13 @@ async fn prepare_first_admission(
                 run: admitted.run,
                 state: Some(hull_core::RunState::Running),
             })));
-            Ok(admitted)
+            Ok((admitted, host_mcp_project))
         })
         .await?;
 
     Ok((
         decision,
+        host_mcp_project,
         initial_user_turn_message.into_iter().collect(),
         prior_transcript_sequence,
     ))
