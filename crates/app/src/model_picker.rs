@@ -229,7 +229,7 @@ impl ModelPicker {
                 self.retry_choice = Some(retry_choice.clone());
                 let weak = cx.weak_entity();
                 window.push_toast(
-                    crate::toast_stack::Notice::default()
+                    crate::toast_stack::Notice::error()
                         .id::<Self>()
                         .top()
                         .content(|| {

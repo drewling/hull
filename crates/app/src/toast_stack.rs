@@ -28,6 +28,7 @@ pub(crate) struct Notice {
     key: Option<Key>,
     top: bool,
     persistent: bool,
+    error: bool,
     message: Option<SharedString>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
@@ -35,6 +36,13 @@ pub(crate) struct Notice {
 }
 
 impl Notice {
+    pub(crate) fn error() -> Self {
+        Self {
+            error: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn id<T: 'static>(mut self) -> Self {
         self.key = Some(Key::Typed(TypeId::of::<T>(), None));
         self
@@ -124,7 +132,11 @@ impl Render for Notice {
                 .gap(px(12.))
                 .rounded(px(24.))
                 .border_1()
-                .border_color(theme.border)
+                .border_color(if self.error {
+                    theme.status_error.opacity(0.30)
+                } else {
+                    theme.border
+                })
                 .bg(theme.bg)
                 .text_color(theme.text)
                 .text_size(px(BODY_SIZE))

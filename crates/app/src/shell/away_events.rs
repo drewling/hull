@@ -17,7 +17,7 @@ impl AppShell {
                 use crate::toast_stack::ToastWindowExt as _;
                 let away = self.away.downgrade();
                 window.push_toast(
-                    crate::toast_stack::Notice::default()
+                    crate::toast_stack::Notice::error()
                         .id::<crate::away::AwayView>()
                         .message("Couldn’t load the briefing.")
                         .action(move |_, cx| {
