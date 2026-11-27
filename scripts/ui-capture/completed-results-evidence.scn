@@ -1,0 +1,16 @@
+# Use 1280x1000 with HULL_CAPTURE_COMPLETED_RESULTS=1.
+sleep:2200
+click:730,362
+sleep:700
+shot collapsed
+click:500,359
+sleep:700
+shot conversation-preview
+click:431,804
+sleep:500
+shot conversation-expanded
+click:500,359
+sleep:500
+click:500,408
+sleep:500
+shot unsupported-archive
