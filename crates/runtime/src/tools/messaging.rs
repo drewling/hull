@@ -1,4 +1,5 @@
 use super::{ToolRegistration, schema, tool_error};
+use crate::runtime_error::RuntimeStoreFailure;
 use crate::{
     ContentBlock, DeliverSeatMessageInput, Runtime, RuntimeError, SeatMessageExecution,
     ToolExecutionContext,
@@ -109,10 +110,10 @@ pub(crate) async fn send_message(
                     };
                     (Some((project, seat)), None)
                 }
-                Err(RuntimeError::Store(
+                Err(RuntimeError::Store(RuntimeStoreFailure(
                     StoreError::ProjectLead(hull_store::ProjectLeadErrorKind::Unavailable)
                     | StoreError::ProjectNotFound,
-                )) => {
+                ))) => {
                     return tool_error("unknown_recipient", "The project's lead is unavailable.");
                 }
                 Err(_) => return tool_error("send_failed", "The message was not saved."),
@@ -365,9 +366,9 @@ impl Runtime {
                     _ => return Err(RuntimeError::InvalidWorkExecutionInput),
                 },
                 // Previously saved pending messages may not have a pin; preserve their delivery.
-                Err(RuntimeError::Store(hull_store::StoreError::WorkExecutionInputNotFound)) => {
-                    None
-                }
+                Err(RuntimeError::Store(RuntimeStoreFailure(
+                    hull_store::StoreError::WorkExecutionInputNotFound,
+                ))) => None,
                 Err(error) => return Err(error),
             }
         } else {

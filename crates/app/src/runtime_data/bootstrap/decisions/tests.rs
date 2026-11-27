@@ -25,7 +25,7 @@ fn answer_errors_only_release_command_on_definitive_store_rejection() {
         ),
         (StoreError::InvalidDecision, AnswerRejection::InvalidAnswer),
     ] {
-        match AnswerSubmissionError::from(RuntimeError::Store(error)) {
+        match AnswerSubmissionError::from(RuntimeError::from(error)) {
             AnswerSubmissionError::Rejected(actual) => assert_eq!(actual, expected),
             other @ AnswerSubmissionError::RetrySameCommand(_) => {
                 panic!("expected definitive rejection, got {other:?}");
@@ -35,8 +35,8 @@ fn answer_errors_only_release_command_on_definitive_store_rejection() {
     for error in [
         RuntimeError::ShuttingDown,
         RuntimeError::StoreWorkerFailed,
-        RuntimeError::Store(StoreError::CommandPayloadConflict),
-        RuntimeError::Store(StoreError::Poisoned),
+        RuntimeError::from(StoreError::CommandPayloadConflict),
+        RuntimeError::from(StoreError::Poisoned),
     ] {
         assert!(matches!(
             AnswerSubmissionError::from(error),
@@ -54,7 +54,7 @@ fn wrapped_answer_errors_keep_direct_only_retries_and_invalid_decision_rejection
         StoreError::DecisionNotAuthorized,
         StoreError::DecisionBlockerChanged,
     ] {
-        let error = RuntimeError::Store(StoreError::caused(
+        let error = RuntimeError::from(StoreError::caused(
             wrapped,
             std::io::Error::other("wrapped store failure"),
         ));
@@ -63,7 +63,7 @@ fn wrapped_answer_errors_keep_direct_only_retries_and_invalid_decision_rejection
             AnswerSubmissionError::RetrySameCommand(ProjectLoadError::Runtime(_))
         ));
     }
-    let wrapped_invalid = RuntimeError::Store(StoreError::caused(
+    let wrapped_invalid = RuntimeError::from(StoreError::caused(
         StoreError::InvalidDecision,
         std::io::Error::other("wrapped invalid decision"),
     ));

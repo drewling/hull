@@ -5,8 +5,8 @@ use hull_core::{
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
     DecisionReadContext, ProviderRegistration, Runtime, RuntimeError, SeatMessageExecution,
-    ShutdownMode, StoreError, ToolRegistration, WorkEvidenceArtifactRead,
-    WorkEvidenceArtifactSelection, WorkEvidenceArtifactUnavailableReason,
+    ShutdownMode, ToolRegistration, WorkEvidenceArtifactRead, WorkEvidenceArtifactSelection,
+    WorkEvidenceArtifactUnavailableReason,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
 use hull_store::Store;
@@ -487,9 +487,7 @@ async fn assert_large_work_outcome_round_trips(
     if evidence_count > 500 {
         assert!(matches!(
             runtime.work_snapshot(project, task, 100).await,
-            Err(hull_runtime::RuntimeError::Store(
-                hull_store::StoreError::LimitExceeded
-            ))
+            Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::LimitExceeded
         ));
     } else {
         let snapshot = runtime.work_snapshot(project, task, 100).await.unwrap();
@@ -683,7 +681,7 @@ async fn evidence_text_authenticates_all_pages_and_hides_serialization() {
             .runtime
             .work_evidence_text(other_open_project, fixture.selection)
             .await,
-        Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::WorkNotAuthorized
     ));
     let path = fixture
         .root
@@ -756,7 +754,7 @@ async fn artifact_pages_reject_forged_and_unauthorized_reads() {
                 Some(forged),
             )
             .await,
-        Err(RuntimeError::Store(StoreError::InvalidCursor))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor
     ));
     let unauthorized = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
     assert!(matches!(
@@ -764,7 +762,7 @@ async fn artifact_pages_reject_forged_and_unauthorized_reads() {
             .runtime
             .work_evidence_artifact_page_for_user(&unauthorized, fixture.selection, None,)
             .await,
-        Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::WorkNotAuthorized
     ));
     let other_project = ProjectId::new();
     let other_root = fixture.root.path().join("other-project");
@@ -788,7 +786,7 @@ async fn artifact_pages_reject_forged_and_unauthorized_reads() {
                 None,
             )
             .await,
-        Err(RuntimeError::Store(StoreError::ProjectNotFound))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
     ));
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
@@ -814,7 +812,7 @@ async fn artifact_pages_reject_missing_references_and_stale_revisions() {
             .runtime
             .work_evidence_artifact_page_for_user(&fixture.context, missing, None)
             .await,
-        Err(RuntimeError::Store(StoreError::WorkEvidenceMismatch))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::WorkEvidenceMismatch
     ));
     let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
     connection
@@ -833,7 +831,7 @@ async fn artifact_pages_reject_missing_references_and_stale_revisions() {
                 Some(cursor),
             )
             .await,
-        Err(RuntimeError::Store(StoreError::RevisionConflict))
+        Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::RevisionConflict
     ));
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

@@ -110,9 +110,7 @@ async fn check_fragment_scope_and_append(
                 65_536
             )
             .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::InvalidCursor
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::InvalidContinuationCursor
     ));
     assert!(
         runtime
@@ -154,9 +152,7 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
         runtime
             .transcript_page(Some(project), run, None, 1, 1047)
             .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::LimitExceeded
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::LimitExceeded
     ));
     let tiny = runtime
         .transcript_page(Some(project), run, None, 1, 1048)
@@ -428,9 +424,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
         runtime
             .transcript_page(Some(ProjectId::new()), run, None, 1, 4096)
             .await,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::ProjectNotFound
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
     ));
     store
         .finish_run(run, hull_core::RunState::Completed, seat, None)

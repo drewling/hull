@@ -24,9 +24,7 @@ async fn creating_a_task_requires_a_project_member_and_keeps_existing_work() {
         .await;
     assert!(matches!(
         result,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::SeatNotFound
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::SeatNotFound
     ));
     assert_eq!(
         runtime.project_work_page(project, None, 10).await.unwrap(),
@@ -50,9 +48,7 @@ async fn creating_a_task_reports_a_missing_project_before_missing_membership() {
         .await;
     assert!(matches!(
         result,
-        Err(hull_runtime::RuntimeError::Store(
-            hull_store::StoreError::ProjectNotFound
-        ))
+        Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
     ));
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

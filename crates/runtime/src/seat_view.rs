@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
     Message, ProjectId, Role, RunId, RunState, SeatId, SeatTurnLimit, SeatViewSnapshot, TaskId,
     Timestamp, TranscriptCursor, TranscriptJsonFragment, TranscriptPage,
@@ -114,7 +115,7 @@ impl Runtime {
         })
         .await
         .map_err(|error| match error {
-            RuntimeError::Store(hull_store::StoreError::InvalidTransition) => {
+            RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::InvalidTransition)) => {
                 RuntimeError::ContextClearWhileRunActive
             }
             error => error,

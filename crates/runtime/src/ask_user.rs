@@ -1,3 +1,4 @@
+use crate::runtime_error::RuntimeStoreFailure;
 use hull_core::{
     Actor, ArtifactRef, BlockedWorkContext, ContentHash, DecisionHopState, DecisionId,
     DecisionOption, DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest,
@@ -242,7 +243,7 @@ impl RuntimeTool for AskUserTool {
                 let source_task = if project.is_some() {
                     store
                         .run_source_task(run, attempt, input.owner)
-                        .map_err(RuntimeError::Store)?
+                        .map_err(RuntimeError::from)?
                 } else {
                     None
                 };
@@ -250,7 +251,7 @@ impl RuntimeTool for AskUserTool {
                 input.request.origin.task = source_task;
                 store
                     .create_decision_for_run(input)
-                    .map_err(RuntimeError::Store)?;
+                    .map_err(RuntimeError::from)?;
                 drop(changes.send(crate::RuntimeChange::Data {
                     project,
                     decision: Some(decision_id),
@@ -270,7 +271,7 @@ impl RuntimeTool for AskUserTool {
                     .map_err(|_| ToolFailure)?;
                     Ok(crate::tools::tool_success(text))
                 }
-                Err(RuntimeError::Store(error)) => Ok(store_error(&error)),
+                Err(RuntimeError::Store(RuntimeStoreFailure(error))) => Ok(store_error(&error)),
                 Err(RuntimeError::ShuttingDown) => Ok(tool_error(
                     "runtime_unavailable",
                     "The Inbox service is no longer available.",
@@ -294,7 +295,7 @@ async fn load_referenced_run_artifacts(
         return Some(Vec::new());
     }
     let records = crate::store_workers::call(&store_workers, store, move |store| {
-        store.transcripts_for_run(run).map_err(RuntimeError::Store)
+        store.transcripts_for_run(run).map_err(RuntimeError::from)
     })
     .await
     .ok()?;

@@ -147,7 +147,9 @@ pub use provider_route_management::{
     ProviderRouteSnapshot, ProviderRouteSummary,
 };
 pub use provider_usage::{ProviderUsageSnapshot, ProviderUsageWindow};
-pub use runtime_error::{AnswerRejection, ContextSourceCause, RuntimeError, RuntimeStoreErrorKind};
+pub use runtime_error::{
+    AnswerRejection, ContextSourceCause, RuntimeError, RuntimeStoreErrorKind, RuntimeStoreFailure,
+};
 pub use runtime_lifecycle::ShutdownMode;
 pub use seat_model::{
     CatalogModelRequest, RouteModelDiscovery, SeatModelRouteStatus, SeatModelSelectionView,
@@ -423,7 +425,7 @@ impl Runtime {
         store_workers::call(
             &self.inner.store_workers,
             self.inner.store.clone(),
-            move |store| operation(store).map_err(RuntimeError::Store),
+            move |store| operation(store).map_err(RuntimeError::from),
         )
         .await
     }
