@@ -21,9 +21,9 @@ async fn persisted_running_without_a_runtime_execution_is_not_observed_active() 
             model: "fixture".into(),
         })
         .unwrap();
-    drop(store);
-    // Opening local data does not start or register the persisted run.
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
+    // Reopening Store interrupts unfinished runs. Keep the existing coordinator to exercise
+    // a recorded Running row with no matching Runtime execution.
+    let runtime = Runtime::new(store, directory.path().join("artifacts"), vec![], vec![]).unwrap();
     let snapshot = runtime.project_active_work_snapshot(project).await.unwrap();
     let item = snapshot
         .items
