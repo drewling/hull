@@ -557,7 +557,7 @@ async fn decision_notifications_baseline_deduplicate_and_rebaseline(
                 .is_some_and(|ids| ids.len() == 1)
         })
         .await;
-    create_inbox_count_fixture_decision(&store, project, owner, "New question");
+    let decision = create_inbox_count_fixture_decision(&store, project, owner, "New question");
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
             shell.refresh_decision_notifications(data.clone(), false, cx)
@@ -595,11 +595,32 @@ async fn decision_notifications_baseline_deduplicate_and_rebaseline(
                 .is_some_and(|ids| ids.len() == 3)
         })
         .await;
-    assert_eq!(
-        test_cx.shown_system_notifications().len(),
-        1,
-        "one newly actionable question, no duplicate or rebaseline replay"
-    );
+    let notifications = window.shown_system_notifications();
+    let [notification] = notifications.as_slice() else {
+        panic!("expected one newly actionable question, no duplicate or rebaseline replay");
+    };
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.runtime_data = Some(data.for_project(project, "Notifications"));
+        });
+    });
+    window.simulate_system_notification_response(gpui::SystemNotificationResponse {
+        tag: notification.tag.clone(),
+        action_id: None,
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination == super::super::AppDestination::ProjectInbox(project)
+                && shell.inbox.is_some()
+        })
+        .await;
+    let inbox = window.update(|_, cx| shell.read(cx).inbox.clone().unwrap());
+    window
+        .condition(&inbox, |inbox, _| {
+            crate::decisions_view::tests::has_row(inbox, decision)
+                && crate::decisions_view::tests::selected_is(inbox, decision)
+        })
+        .await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
