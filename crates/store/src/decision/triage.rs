@@ -129,16 +129,16 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let snapshot = latest_decision(&transaction, decision)?;
             if snapshot.request.scope.project() != project {
-                return Err(StoreError::DecisionNotFound);
+                return Err(StoreError::Decision(crate::DecisionErrorKind::NotFound));
             }
             let DecisionSource::ToolCall {
                 run, attempt, call, ..
             } = source
             else {
-                return Err(StoreError::InvalidDecisionState);
+                return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
             };
             if snapshot.source != Some(source) {
-                return Err(StoreError::InvalidDecisionState);
+                return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
             }
             if snapshot.request.state != DecisionState::Open || snapshot.away_triage.is_some() {
                 transaction.commit()?;
@@ -147,7 +147,7 @@ impl Store {
             let record = crate::load_run(&transaction, run)?;
             crate::runs::validate_live_run(&transaction, &record, snapshot.request.origin.requester)?;
             if record.attempt != attempt {
-                return Err(StoreError::InvalidDecisionState);
+                return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
             }
             let (total, succeeded) = {
                 let mut statement = transaction.prepare(
@@ -172,7 +172,7 @@ impl Store {
                 (total, succeeded)
             };
             if total != 1 || succeeded != 1 {
-                return Err(StoreError::InvalidDecisionState);
+                return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
             }
             transaction.execute(
                 "UPDATE decisions SET away_triage_json=?2 WHERE decision_id=?1",
@@ -199,7 +199,7 @@ impl Store {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let mut snapshot = latest_decision(&transaction, input.decision)?;
             if snapshot.request.scope.project() != input.project {
-                return Err(StoreError::DecisionNotFound);
+                return Err(StoreError::Decision(crate::DecisionErrorKind::NotFound));
             }
             let claimed = match input.mode {
                 AwayTriageClaimMode::Automatic { expected_revision } => {
@@ -223,7 +223,7 @@ impl Store {
                     }
                 }
                 AwayTriageClaimMode::Retry { actor, retry } => {
-                    if actor != Actor::User { return Err(StoreError::DecisionNotAuthorized); }
+                    if actor != Actor::User { return Err(StoreError::Decision(crate::DecisionErrorKind::NotAuthorized)); }
                     if let Some(AwayTriage::Claimed { message, retry: Some(previous), retry_payload_hash, .. }) = snapshot.away_triage
                         && previous.command == retry.command
                     {

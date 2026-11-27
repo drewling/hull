@@ -316,7 +316,9 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
         .push(extra_route.decision.route[0]);
     assert!(matches!(
         store.stop_run_with_decision(extra_route),
-        Err(StoreError::InvalidDecisionState)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::InvalidState
+        ))
     ));
 
     let mut mismatched_scope = input.clone();
@@ -325,7 +327,9 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     );
     assert!(matches!(
         store.stop_run_with_decision(mismatched_scope),
-        Err(StoreError::InvalidDecisionState)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::InvalidState
+        ))
     ));
 
     let connection = reject_decision_activity(&directory);
@@ -342,7 +346,9 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
             hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             input.decision.id
         ),
-        Err(StoreError::DecisionNotFound)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotFound
+        ))
     ));
     connection
         .execute_batch("DROP TRIGGER reject_decision_activity")
@@ -366,7 +372,9 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     assert_eq!(inbox.decisions[0].request.id, input.decision.id);
     assert!(matches!(
         store.stop_run_with_decision(input),
-        Err(StoreError::DecisionAlreadyExists)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::AlreadyExists
+        ))
     ));
     assert_eq!(
         store

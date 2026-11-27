@@ -17,10 +17,14 @@ pub(super) fn validate_automatic_answer(
         call,
     } = source
     else {
-        return Err(StoreError::DecisionNotAuthorized);
+        return Err(StoreError::Decision(
+            crate::DecisionErrorKind::NotAuthorized,
+        ));
     };
     if call.as_uuid() != answer.command.as_uuid() {
-        return Err(StoreError::DecisionNotAuthorized);
+        return Err(StoreError::Decision(
+            crate::DecisionErrorKind::NotAuthorized,
+        ));
     }
     let record = crate::load_run(transaction, run)?;
     crate::runs::validate_live_run(transaction, &record, owner)?;
@@ -28,13 +32,17 @@ pub(super) fn validate_automatic_answer(
         || (snapshot.request.scope == DecisionScope::Host
             && snapshot.source.is_some_and(|source| source.run() == run))
     {
-        return Err(StoreError::DecisionNotAuthorized);
+        return Err(StoreError::Decision(
+            crate::DecisionErrorKind::NotAuthorized,
+        ));
     }
     if snapshot.request.scope == DecisionScope::Host {
         let project = record.context.project();
         // A verified source run, not the role of the current holder, authorizes this tool call.
         if project.is_some() && (input.owner.is_some() || answer.actor != Actor::System) {
-            return Err(StoreError::DecisionNotAuthorized);
+            return Err(StoreError::Decision(
+                crate::DecisionErrorKind::NotAuthorized,
+            ));
         }
         crate::seat_view::validate_seat_scope(transaction, project, owner)?;
     } else {
@@ -51,8 +59,9 @@ pub(super) fn validate_automatic_answer(
             |row| row.get(0),
         )
         .optional()?;
-    let message: hull_core::Message =
-        serde_json::from_str(&message.ok_or(StoreError::DecisionNotAuthorized)?)?;
+    let message: hull_core::Message = serde_json::from_str(&message.ok_or(
+        StoreError::Decision(crate::DecisionErrorKind::NotAuthorized),
+    )?)?;
     if message.id() == assistant_message && message.role() == hull_core::Role::Assistant
         && message.content().iter().any(|block| {
             matches!(block, hull_core::ContentBlock::ToolCall(proposal) if proposal.id() == call && proposal.name() == "answer_decision" && answer_matches_call(proposal.arguments(), answer, snapshot))
@@ -60,7 +69,7 @@ pub(super) fn validate_automatic_answer(
     {
         Ok(())
     } else {
-        Err(StoreError::DecisionNotAuthorized)
+        Err(StoreError::Decision(crate::DecisionErrorKind::NotAuthorized))
     }
 }
 
