@@ -128,10 +128,8 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
     )
     .await;
     assert!(window.update(|_, cx| {
-        shell
-            .read(cx)
-            .seat_view_target
-            .is_some_and(|target| target.seat == seat)
+        let shell = shell.read(cx);
+        shell.destination == AppDestination::Seats && shell.seat_view.as_ref() == Some(&chat)
     }));
     assert_eq!(sends.load(Ordering::SeqCst), 0);
 }
