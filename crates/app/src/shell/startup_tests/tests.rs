@@ -73,7 +73,7 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
     use hull_runtime::{DecisionInboxFilter, ShutdownMode};
 
     cx.executor().allow_parking();
-    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
+    let (root, runtime, executor, data) = test_support::local_project_fixture();
     let project = data.project();
     let other_project = hull_core::ProjectId::new();
     let other_root = root.path().join("other-project");
@@ -90,7 +90,6 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
         .unwrap();
     drop(data);
     drop(runtime);
-    drop(store);
     drop(executor);
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
