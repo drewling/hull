@@ -3234,9 +3234,8 @@ async fn hull_lead_reads_global_instructions_on_each_turn() {
         text_turn("two"),
     ]));
     let (route, provider_id) = route("host");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("hull.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -3244,6 +3243,7 @@ async fn hull_lead_reads_global_instructions_on_each_turn() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -3586,9 +3586,8 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
             .with_gate(started.clone(), release),
     );
     let (route, provider_id) = route("host");
-    let runtime = Runtime::new(
-        Store::open(root.path().join("hull.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -3596,6 +3595,7 @@ async fn cancelling_a_queued_seat_message_never_admits_or_calls_its_provider() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     let input = |run| DeliverSeatMessageInput {
         seat: runtime.hull_seat_id(),
