@@ -129,14 +129,10 @@ impl RuntimeModelData {
     ) -> Result<SeatModelSelectionView, String> {
         // The picker loads this once and shows what it gets, so a full read queue is waited out
         // here rather than reported as an error nobody retries.
-        let Some(guard) = self.tracker.begin_when_available().await else {
-            return Err("Hull stopped. Reopen the project and try again.".to_owned());
-        };
         let runtime = self.runtime.clone();
         let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .wait_and_drain(&self.executor, async move {
                 runtime
                     .seat_model_selection(project, seat)
                     .await

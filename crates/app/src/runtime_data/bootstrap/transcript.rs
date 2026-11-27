@@ -1,5 +1,5 @@
 //! Runtime-owned transcript reads, using the same bounded executor as other app reads.
-use super::{ProjectLoadError, RuntimeHostData, map_join_error};
+use super::{ProjectLoadError, RuntimeHostData};
 use crate::seat_view::SeatViewTarget;
 use hull_core::{Message, MessageId, ProjectId, RunId, Timestamp, TranscriptCursor};
 use hull_runtime::{
@@ -15,18 +15,14 @@ impl RuntimeHostData {
         &self,
         target: SeatViewTarget,
     ) -> Result<Vec<SeatTranscriptRun>, ProjectLoadError> {
-        let Some(guard) = self.tracker.begin_when_available().await else {
-            return Err(ProjectLoadError::ExecutorStopped);
-        };
         let runtime = self.runtime.clone();
         let project = target.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .wait_and_drain(&self.executor, async move {
                 runtime.seat_transcript_runs(project, target.seat).await
             })
             .await
-            .map_err(map_join_error)?
+            .map_err(ProjectLoadError::from)?
             .map_err(ProjectLoadError::from)
     }
 

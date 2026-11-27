@@ -2,7 +2,11 @@ use std::{
     future::Future,
     sync::{Arc, Mutex},
 };
-use tokio::{runtime::Handle, sync::Notify, task::JoinError};
+use tokio::{
+    runtime::Handle,
+    sync::Notify,
+    task::{JoinError, JoinHandle},
+};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 pub const MAX_ACTIVE_READS: usize = 4;
@@ -149,6 +153,28 @@ impl ReadTracker {
         run_cancellable(executor, guard, future).await
     }
 
+    /// Waits for a foreground slot. Once admitted, work drains even if the caller drops.
+    ///
+    /// # Errors
+    /// Returns Closed before spawning, or TaskFailed if the executor task fails.
+    pub async fn wait_and_drain<F>(
+        self: &Arc<Self>,
+        executor: &Handle,
+        future: F,
+    ) -> Result<F::Output, ReadExecutionError>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let guard = self
+            .begin_when_available()
+            .await
+            .ok_or(ReadExecutionError::Closed)?;
+        spawn_tracked(executor, guard, future)
+            .await
+            .map_err(ReadExecutionError::TaskFailed)
+    }
+
     /// Runs tracked work without occupying a foreground slot; dropping the caller aborts it.
     ///
     /// # Errors
@@ -184,11 +210,7 @@ impl ReadTracker {
             ReadAdmission::Busy => return Err(ReadExecutionError::Busy),
             ReadAdmission::Closed => return Err(ReadExecutionError::Closed),
         };
-        executor
-            .spawn(async move {
-                let _guard = guard;
-                future.await
-            })
+        spawn_tracked(executor, guard, future)
             .await
             .map_err(ReadExecutionError::TaskFailed)
     }
@@ -234,12 +256,20 @@ where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
-    AbortOnDropHandle::new(executor.spawn(async move {
+    AbortOnDropHandle::new(spawn_tracked(executor, guard, future))
+        .await
+        .map_err(ReadExecutionError::TaskFailed)
+}
+
+fn spawn_tracked<F>(executor: &Handle, guard: ReadGuard, future: F) -> JoinHandle<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    executor.spawn(async move {
         let _guard = guard;
         future.await
-    }))
-    .await
-    .map_err(ReadExecutionError::TaskFailed)
+    })
 }
 
 #[cfg(feature = "test-support")]
