@@ -718,35 +718,32 @@ async fn prepare_start_work_run(
     ),
     String,
 > {
-    let delivery = runtime
+    use hull_runtime::RunAdmissionFailure;
+
+    let not_started =
+        "The work was saved, but the provider run did not start. Retry the same work.";
+    let hull_runtime::PreparedWorkDelivery {
+        admitted,
+        mut completion,
+        handle,
+    } = runtime
         .generate_prepared_work_with_stream(
             plan.run,
             (plan.create.scope, plan.create.task),
             plan.create.owner,
             vec![plan.authored_message],
         )
-        .map_err(|_| {
-            String::from(
-                "The work was saved, but the provider run did not start. Retry the same work.",
-            )
+        .map_err(|_| not_started.to_owned())?;
+    let admitted = hull_runtime::confirm_run_admission(admitted, &mut completion)
+        .await
+        .map_err(|failure| match failure {
+            RunAdmissionFailure::Rejected(_) => not_started,
+            RunAdmissionFailure::Unconfirmed => {
+                "The run could not be confirmed for this work. Reload the seat and check its transcript."
+            }
+            RunAdmissionFailure::WorkerStopped => "Hull stopped before the run could be confirmed.",
         })?;
-    let hull_runtime::PreparedWorkDelivery {
-        admitted,
-        completion,
-        handle,
-    } = delivery;
-    match admitted.await {
-        Ok(admitted) => Ok((admitted, completion, handle)),
-        Err(_) => Err(match completion.await {
-            Ok(Err(_)) => String::from(
-                "The work was saved, but the provider run did not start. Retry the same work.",
-            ),
-            Ok(Ok(())) => String::from(
-                "The run could not be confirmed for this work. Reload the seat and check its transcript.",
-            ),
-            Err(_) => String::from("Hull stopped before the run could be confirmed."),
-        }),
-    }
+    Ok((admitted, completion, handle))
 }
 
 async fn execute_work_start_operation<T, F>(
