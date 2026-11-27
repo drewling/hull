@@ -308,20 +308,26 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
         .unwrap();
     drop(data);
     drop(runtime);
-    let store = hull_runtime::Store::open(root.path().join("hull.sqlite")).unwrap();
-    for text in ["Previous profile", "Current profile"] {
-        let profile = store.user_profile().unwrap();
-        store
-            .commit_profile_rewrite(profile.revision, text)
+    use hull_runtime::testing::{ScriptedProvider, text_turn};
+    let provider = std::sync::Arc::new(ScriptedProvider::new(vec![
+        text_turn("Previous profile"),
+        text_turn("Current profile"),
+    ]));
+    let runtime = executor.block_on(crate::runtime_data::test_support::scripted_host_runtime(
+        root.path(),
+        provider,
+    ));
+    for _ in 0..2 {
+        executor
+            .block_on(runtime.rewrite_user_profile(
+                hull_runtime::RouteId::from("host-wake-test"),
+                tokio_util::sync::CancellationToken::new(),
+            ))
             .unwrap();
     }
-    let seeded = store.user_profile().unwrap();
+    let seeded = executor.block_on(runtime.user_profile()).unwrap();
     assert_eq!(seeded.text, "Current profile");
     assert_eq!(seeded.previous_text.as_deref(), Some("Previous profile"));
-    drop(store);
-    let runtime = executor
-        .block_on(hull_runtime::Runtime::open_local(root.path()))
-        .unwrap();
     let data = crate::runtime_data::RuntimeProjectData::for_test(
         runtime.clone(),
         executor.handle().clone(),
