@@ -195,19 +195,12 @@ pub(crate) fn routed_question_runtime_fixture() -> (
     tokio::runtime::Runtime,
     RuntimeProjectData,
 ) {
-    use hull_runtime::testing::{ScriptedProvider, tool_calls_turn};
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .unwrap();
-    let provider = Arc::new(ScriptedProvider::new(Vec::new()).with_responder(|turn, _| {
-        tool_calls_turn(&[(
-            &format!("fixture-question-{turn}"),
-            "project.ask_user",
-            serde_json::json!({"question": "Choose a route", "options": ["Keep", "Change"]}),
-        )])
-    }));
+    let provider = routed_question_provider();
     let runtime = executor.block_on(scripted_host_runtime(root.path(), provider));
     let project = ProjectId::new();
     executor
@@ -220,6 +213,17 @@ pub(crate) fn routed_question_runtime_fixture() -> (
         "Test project",
     );
     (root, runtime, executor, data)
+}
+
+pub(super) fn routed_question_provider() -> Arc<hull_runtime::testing::ScriptedProvider> {
+    use hull_runtime::testing::{ScriptedProvider, tool_calls_turn};
+    Arc::new(ScriptedProvider::new(Vec::new()).with_responder(|turn, _| {
+        tool_calls_turn(&[(
+            &format!("fixture-question-{turn}"),
+            "project.ask_user",
+            serde_json::json!({"question": "Choose a route", "options": ["Keep", "Change"]}),
+        )])
+    }))
 }
 
 #[expect(
