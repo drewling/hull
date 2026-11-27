@@ -5,12 +5,12 @@ use super::{
     ProjectLoadError, ProjectRecoveryIssue, ProjectRootRecoveryOutcome, RuntimeProjectData,
 };
 use hull_core::{
-    ProjectCompletedWorkItem, ProjectId, ProjectTaskTitleCursor, ProjectTaskTitlePage,
-    SeatViewSnapshot, WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomePage,
+    ProjectId, ProjectTaskTitleCursor, ProjectTaskTitlePage, SeatViewSnapshot,
+    WorkEvidenceArtifactSelection, WorkOutcomeCursor, WorkOutcomePage,
 };
 use hull_core::{ProjectLeadDesignation, ProjectMissionSnapshot, ProjectRoster};
 use hull_runtime::ProjectActiveWorkSnapshot;
-use hull_runtime::{DecisionReadContext, ProjectHomeSnapshot, Runtime};
+use hull_runtime::{DecisionReadContext, ProjectCompletedWorkPage, ProjectHomeSnapshot, Runtime};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -20,7 +20,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub seat_view: Result<SeatViewSnapshot, ProjectLoadError>,
     pub mission_tree: Result<ProjectMissionSnapshot, ProjectLoadError>,
     pub active_work: Result<ProjectActiveWorkSnapshot, ProjectLoadError>,
-    pub completed_work: Result<Vec<ProjectCompletedWorkItem>, ProjectLoadError>,
+    pub completed_work: Result<ProjectCompletedWorkPage, ProjectLoadError>,
     pub lead_designation: Result<ProjectLeadDesignation, ProjectLoadError>,
     pub needs_you: Result<usize, ProjectLoadError>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
@@ -55,7 +55,7 @@ impl RuntimeProjectData {
     pub async fn completed_work_page(
         &self,
         offset: usize,
-    ) -> Result<Vec<ProjectCompletedWorkItem>, ProjectLoadError> {
+    ) -> Result<ProjectCompletedWorkPage, ProjectLoadError> {
         let guard = self
             .tracker
             .begin_operation()
@@ -66,11 +66,7 @@ impl RuntimeProjectData {
             .spawn(async move {
                 let _guard = guard;
                 runtime
-                    .project_completed_work(
-                        project,
-                        hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE + 1,
-                        offset,
-                    )
+                    .project_completed_work_page(project, offset)
                     .await
                     .map_err(ProjectLoadError::from)
             })
