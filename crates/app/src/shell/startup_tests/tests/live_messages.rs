@@ -1,5 +1,5 @@
 use super::*;
-use crate::{runtime_data::test_support, seat_view::SeatViewTarget};
+use crate::{runtime_data::test_support, seat_view::SeatViewTarget, shell::AppDestination};
 use futures_util::FutureExt as _;
 use hull_core::{LastActivity, SeatId};
 use hull_runtime::ShutdownMode;
@@ -282,6 +282,11 @@ async fn hull_chat_updates_after_completion_while_test_window_is_inactive(
         },
     )
     .await;
+    window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_destination(AppDestination::Inbox, cx)
+        });
+    });
     window.deactivate_window();
     assert!(!window.update(|window, _| window.is_window_active()));
     release.send(()).unwrap();
@@ -325,6 +330,17 @@ async fn hull_chat_updates_after_completion_while_test_window_is_inactive(
             .any(|item| item.label() == Some("Stop response")),
         "completed run must clear Stop"
     );
+    assert!(window.debug_bounds("hull-unread-dot").is_some());
+    let entry = window
+        .debug_bounds("sidebar-hull-conversation")
+        .or_else(|| window.debug_bounds("rail-hull-conversation"))
+        .expect("Hull entry is visible");
+    window.simulate_click(entry.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(shell.read(cx).destination, AppDestination::HullConversation);
+    });
+    assert!(window.debug_bounds("hull-unread-dot").is_none());
 }
 
 #[gpui::test]
