@@ -7,7 +7,30 @@ use crate::runtime_data::{AttachmentContent, PendingAttachment};
 
 use super::{MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget};
 
+pub(super) enum SendBlocker<'a> {
+    ComposerError(&'static str),
+    Silent(&'a str),
+}
+
 impl SeatView {
+    pub(super) fn send_blocker<'a>(&'a self, cx: &Context<Self>) -> Option<SendBlocker<'a>> {
+        if self.transcript.read(cx).is_hull_history_unresolved() {
+            return Some(SendBlocker::Silent("Load Hull chat history before sending"));
+        }
+        if let Some(reason) = self.schedule_block_reason().or_else(|| {
+            let picker = self.model_picker.as_ref()?.read(cx);
+            picker
+                .submission_blocker()
+                .or_else(|| picker.first_load_blocker())
+        }) {
+            return Some(SendBlocker::ComposerError(reason));
+        }
+        self.provider_recovery
+            .as_ref()
+            .filter(|_| self.provider_recovery_blocks_send_now(cx))
+            .map(|recovery| SendBlocker::Silent(recovery.message.as_str()))
+    }
+
     pub(super) fn send_message(&mut self, cx: &mut Context<Self>) {
         let submitted_draft = self.editor.read(cx).value().to_string();
         let attachment = self
@@ -19,27 +42,14 @@ impl SeatView {
             || self.attachment_task.is_some()
             || self.composer_sending
             || self.dictation_active(cx)
-            || self.transcript.read(cx).is_hull_history_unresolved()
         {
             return;
         }
-        if let Some(reason) = self.schedule_block_reason() {
-            self.composer_error = Some(reason.to_owned());
-            cx.notify();
-            return;
-        }
-        if let Some(picker) = &self.model_picker {
-            let picker = picker.read(cx);
-            if let Some(reason) = picker
-                .submission_blocker()
-                .or_else(|| picker.first_load_blocker())
-            {
+        if let Some(blocker) = self.send_blocker(cx) {
+            if let SendBlocker::ComposerError(reason) = blocker {
                 self.composer_error = Some(reason.to_owned());
                 cx.notify();
-                return;
             }
-        }
-        if self.provider_recovery_blocks_send_now(cx) {
             return;
         }
         let run = RunId::new();
