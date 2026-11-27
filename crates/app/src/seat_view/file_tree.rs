@@ -100,6 +100,17 @@ impl SeatView {
         self.file_tree.as_ref().is_some_and(|tree| tree.visible)
     }
 
+    pub(super) fn focus_file_preview(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let tree_has_keyboard_focus = window.last_input_was_keyboard()
+            && self.file_tree.as_ref().is_some_and(|tree| {
+                tree.visible && tree.row_focus.values().any(|row| row.is_focused(window))
+            });
+        // Opening another file must not break an arrow-key pass through the tree.
+        if !tree_has_keyboard_focus {
+            window.focus(&self.file_panel_focus, cx);
+        }
+    }
+
     pub(crate) fn open_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.target.project else {
             return;
