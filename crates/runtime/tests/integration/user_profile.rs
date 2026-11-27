@@ -9,8 +9,9 @@ use tokio_util::sync::CancellationToken;
 #[tokio::test]
 async fn reset_before_rewrite_is_a_noop_without_provider_call() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     super::profile_cadence::seed_profile(&store, root.path(), "Original preference");
+    drop(store);
     let provider = Arc::new(ScriptedProvider::new(vec![vec![
         Ok(ProviderEvent::TextDelta(
             "Unexpected generic profile".into(),
@@ -19,9 +20,8 @@ async fn reset_before_rewrite_is_a_noop_without_provider_call() {
     ]]));
     let route_id = RouteId::from("profile");
     let provider_id = ProviderId::from("profile-test");
-    let runtime = Runtime::new(
-        store,
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -35,6 +35,7 @@ async fn reset_before_rewrite_is_a_noop_without_provider_call() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     let revision = runtime.user_profile().await.unwrap().revision;
     runtime.reset_user_profile(revision).await.unwrap();
@@ -50,17 +51,17 @@ async fn reset_before_rewrite_is_a_noop_without_provider_call() {
 #[tokio::test]
 async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     super::profile_cadence::seed_profile(&store, root.path(), "Prefer careful releases");
+    drop(store);
     let provider = Arc::new(ScriptedProvider::new(vec![vec![
         Ok(ProviderEvent::TextDelta("Prefers careful releases.".into())),
         Ok(ProviderEvent::Completed),
     ]]));
     let route_id = RouteId::from("profile");
     let provider_id = ProviderId::from("profile-test");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -74,6 +75,7 @@ async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     runtime
         .rewrite_user_profile(route_id, CancellationToken::new())
@@ -88,7 +90,7 @@ async fn profile_rewrite_uses_one_tool_free_call_without_a_chat_run() {
         assert_eq!(requests[0].max_output_tokens, Some(2048));
     });
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     let runs: i64 = connection
         .query_row("SELECT COUNT(*) FROM runs", [], |row| row.get(0))
         .unwrap();
