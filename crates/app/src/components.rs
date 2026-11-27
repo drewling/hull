@@ -4,6 +4,7 @@ use gpui_component::{
     Colorize, FocusableExt as _, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
+    input::Input,
 };
 
 /// Shared maximum width for chat-aligned surfaces.
@@ -20,6 +21,23 @@ pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
     empty_state, empty_state_note, error_state, error_state_with_button, loading_state,
 };
+
+pub(crate) fn text_input_state(
+    input: Input,
+    disabled: bool,
+    invalid: bool,
+    cx: &gpui::App,
+) -> Input {
+    let theme = cx.hull_theme();
+    input
+        .disabled(disabled)
+        .when(disabled, |input| {
+            input.bg(theme.disabled_surface.opacity(0.6))
+        })
+        .when(invalid && !disabled, |input| {
+            input.border_color(theme.status_error)
+        })
+}
 
 pub(crate) fn pill_button(button: Button) -> Button {
     use crate::theme::{CONTROL_HEIGHT, spacing};
