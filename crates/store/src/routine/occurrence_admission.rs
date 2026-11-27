@@ -122,10 +122,6 @@ impl Store {
         clippy::too_many_lines,
         reason = "Due CAS, linked work, and history share one immediate transaction."
     )]
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "Occurrence admission is a one-shot owned Store command committed atomically."
-    )]
     pub fn admit_scheduled_occurrence(
         &self,
         input: AdmitScheduledOccurrenceInput,
@@ -156,7 +152,7 @@ impl Store {
             validate_scope_parents(&transaction, &definition.scope)?;
             validate_seat_membership(&transaction, project, definition.target)?;
 
-            let mut occurrence = input.occurrence.clone();
+            let mut occurrence = input.occurrence;
             if occurrence.disposition == OccurrenceDisposition::Pending
                 && transaction.query_row(
                     "SELECT EXISTS(SELECT 1 FROM routine_occurrences
@@ -200,7 +196,7 @@ impl Store {
             validate_routine_definition(&advanced)?;
             let project_id = project.to_string();
             let routine_id = routine.to_string();
-            let created_at = timestamp_text(input.occurrence.created_at);
+            let created_at = timestamp_text(occurrence.created_at);
             transaction.execute(
                 "UPDATE routines SET definition_json=?2,updated_at=?3 WHERE routine_id=?1",
                 params![
