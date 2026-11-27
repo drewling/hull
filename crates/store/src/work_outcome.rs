@@ -21,7 +21,7 @@ struct WorkOutcomeDeclaration {
 
 fn validate_result(result: &str, evidence: &[ArtifactRef]) -> Result<(), StoreError> {
     if result.trim().is_empty() || result.contains('\0') {
-        return Err(StoreError::InvalidWorkOutcomeInput);
+        return Err(StoreError::InvalidWorkInput(crate::WorkInputKind::Outcome));
     }
     if evidence
         .iter()

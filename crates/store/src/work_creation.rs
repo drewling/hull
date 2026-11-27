@@ -317,7 +317,9 @@ pub(super) fn validate_task_input_artifact(
             .as_deref()
             .is_some_and(|media_type| media_type != "application/json")
     {
-        return Err(StoreError::InvalidWorkExecutionInput);
+        return Err(StoreError::InvalidWorkInput(
+            crate::WorkInputKind::Execution,
+        ));
     }
     Ok(())
 }
