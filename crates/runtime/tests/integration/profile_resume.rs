@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 #[tokio::test]
 async fn paused_threshold_rewrite_starts_when_learning_resumes() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
@@ -19,9 +19,8 @@ async fn paused_threshold_rewrite_starts_when_learning_resumes() {
     );
     let provider_id = ProviderId::from("resume-profile-provider");
     let route = RouteId::from("resume-profile-route");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -35,6 +34,7 @@ async fn paused_threshold_rewrite_starts_when_learning_resumes() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
