@@ -389,7 +389,6 @@ pub const WELCOME_TITLE_COMPOSER_GAP: f32 = 55.0;
 pub const WELCOME_CARD_HEIGHT: f32 = 59.0;
 pub const WELCOME_CARD_WIDTH: f32 = 354.0;
 pub const WELCOME_CARD_PADDING: f32 = 14.0;
-pub const WELCOME_CARD_ICON_GAP: f32 = 10.0;
 /// The "Settings" heading above the Settings page list.
 pub const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
@@ -404,7 +403,6 @@ pub(crate) const COMMAND_MENU_WIDTH: f32 = 360.0;
 pub(crate) const MENU_RADIUS: f32 = 14.0;
 pub(crate) const COMMAND_MENU_MAX_HEIGHT: f32 = 398.0;
 pub(crate) const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
-pub(crate) const COMMAND_MENU_CONTENT_INSET: f32 = 10.0;
 pub(crate) const COMMAND_FOOTER_FOCUS_STROKE: f32 = 2.0;
 pub(crate) const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
 pub(crate) const SETTINGS_DEFAULT_MENU_WIDTH: f32 = 280.0;
@@ -445,7 +443,6 @@ pub const FILE_VIEWER_NARROW_WINDOW: f32 = 840.0;
 pub const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
 pub const FILE_VIEWER_HEADER_ICON_RADIUS: f32 = 7.0;
 pub const FILE_VIEWER_CODE_LINE_HEIGHT: f32 = 18.0;
-pub const FILE_VIEWER_HEADER_ICON_GAP: f32 = 10.0;
 pub const FILE_VIEWER_RETRY_GAP: f32 = 11.0;
 pub const FILE_VIEWER_RETRY_WIDTH: f32 = 64.0;
 pub const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
@@ -475,7 +472,6 @@ pub(crate) const TOOL_ROW_NARROW_BREAKPOINT: f32 = 960.0;
 /// Minimum height of an expanded tool-result panel in the live component frames.
 pub(crate) const RESULT_EVIDENCE_WIDTH: f32 = 320.0;
 pub(crate) const RESULT_EVIDENCE_HEIGHT: f32 = 36.0;
-pub(crate) const RESULT_EVIDENCE_ROW_INSET: f32 = 10.0;
 pub(crate) const RESULT_EVIDENCE_MORE_WIDTH: f32 = 132.0;
 /// Approved Follow latest shadow, shared by its light and dark variants.
 /// The cleaned picker's drop shadow: black at 7.84%, 2px down, 6px blur.
@@ -517,6 +513,7 @@ pub mod spacing {
     /// Between an icon and its label, and the inner padding of compact chips.
     pub const ICON_GAP: f32 = 6.0;
     pub const XS: f32 = 8.0;
+    pub const COMPACT: f32 = 10.0;
     pub const SM: f32 = 12.0;
     pub const MD: f32 = 16.0;
     pub const LG: f32 = 24.0;

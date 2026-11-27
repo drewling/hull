@@ -219,7 +219,7 @@ impl CompletedResults {
             .w(px(crate::theme::RESULT_EVIDENCE_WIDTH))
             .max_w_full()
             .h(px(crate::theme::RESULT_EVIDENCE_HEIGHT))
-            .px(px(crate::theme::RESULT_EVIDENCE_ROW_INSET))
+            .px(px(crate::theme::spacing::COMPACT))
             .rounded(px(crate::theme::CONTROL_RADIUS))
             .disabled(state.is_some_and(|state| state.loading))
             .child(
