@@ -341,6 +341,13 @@ fn foreign_pod_id_conflict_rolls_back_team_import_even_when_name_also_exists() {
     second.name = "Must roll back".into();
     second.pods[0].id = first.pods[0].id;
     second.seats[1].pod = Some(first.pods[0].id);
+    second.pods.insert(
+        0,
+        ProjectTeamPod {
+            id: PodId::new(),
+            name: "Must not be imported".into(),
+        },
+    );
     assert!(matches!(
         store.sync_project_team_definition(second_root.path(), &second),
         Err(StoreError::ProjectDefinitionConflict)
