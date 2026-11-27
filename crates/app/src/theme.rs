@@ -40,10 +40,11 @@ pub(crate) fn round_focus_ring(
     focus: &FocusHandle,
     window: &Window,
     cx: &gpui::App,
-    size: f32,
+    (control_size, ring_size): (f32, f32),
 ) -> gpui::Div {
+    let inset = px((control_size - ring_size) / 2.0);
     focus_ring(child, focus, window, cx)
-        .size(px(size))
+        .size(px(control_size))
         .rounded_full()
         .border_0()
         .relative()
@@ -53,7 +54,10 @@ pub(crate) fn round_focus_ring(
                 ring.child(
                     div()
                         .absolute()
-                        .inset_0()
+                        .top(inset)
+                        .bottom(inset)
+                        .left(inset)
+                        .right(inset)
                         .rounded_full()
                         .border_2()
                         .border_color(cx.hull_theme().focus),
