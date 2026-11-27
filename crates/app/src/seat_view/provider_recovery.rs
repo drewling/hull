@@ -9,6 +9,9 @@ use hull_runtime::{
 };
 
 use crate::runtime_data::RuntimeHostData;
+use crate::toast_stack::{Notice, ToastWindowExt as _};
+
+struct ProviderCheckToast;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {
@@ -18,6 +21,64 @@ pub(super) enum Action {
 }
 
 impl super::SeatView {
+    fn show_provider_check_toast(&self, cx: &Context<Self>) -> bool {
+        self.active
+            && !self.provider_recovery_busy
+            && self
+                .provider_recovery
+                .as_ref()
+                .is_some_and(|feedback| feedback.actions == [Action::Recheck])
+            && self.provider_recovery_blocks_send_now(cx)
+    }
+
+    pub(super) fn sync_provider_check_toast(&self, window: &Window, cx: &mut Context<Self>) {
+        let key = ("provider-check", cx.entity_id());
+        if self.show_provider_check_toast(cx) == window.has_toast1::<ProviderCheckToast>(key, cx) {
+            return;
+        }
+        cx.defer_in(window, move |view, window, cx| {
+            let visible = window.has_toast1::<ProviderCheckToast>(key, cx);
+            match (view.show_provider_check_toast(cx), visible) {
+                (false, true) => window.remove_toast1::<ProviderCheckToast>(key, cx),
+                (true, false) => {
+                    let weak = cx.weak_entity();
+                    window.push_toast(
+                        Notice::error()
+                            .id1::<ProviderCheckToast>(key)
+                            .top()
+                            .message("Couldn’t check providers.")
+                            .action(move |_, _| {
+                                let weak = weak.clone();
+                                crate::theme::toast_retry("retry-provider-check")
+                                    .label("Try again")
+                                    .on_click(move |_, window, cx| {
+                                        window.remove_toast1::<ProviderCheckToast>(key, cx);
+                                        // A retained toast can outlive its seat.
+                                        drop(weak.update(cx, |view, cx| {
+                                            if view.show_provider_check_toast(cx) {
+                                                view.run_provider_settings_refresh(true, cx);
+                                            }
+                                        }));
+                                    })
+                            }),
+                        cx,
+                    );
+                }
+                _ => {}
+            }
+        });
+    }
+
+    pub(super) fn dismiss_provider_check_toast(&self, cx: &mut Context<Self>) {
+        let window = self.window_handle;
+        let key = ("provider-check", cx.entity_id());
+        cx.defer(move |cx| {
+            // The window may have closed before the seat was deactivated.
+            drop(window.update(cx, |_, window, cx| {
+                window.remove_toast1::<ProviderCheckToast>(key, cx);
+            }));
+        });
+    }
     pub(super) fn run_recovery_action(
         &mut self,
         index: usize,

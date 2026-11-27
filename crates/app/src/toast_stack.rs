@@ -1,7 +1,7 @@
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId,
     Entity, EntityId, FocusHandle, InteractiveElement as _, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::button::Button;
 use gpui_kit::base::{
@@ -100,6 +100,9 @@ impl Render for Notice {
         let action = self.action.as_ref().map(|build| build(window, cx));
         let content = self.content.as_ref().map(|build| build(window, cx));
         let mut card = Toast::new("hull-toast");
+        if let Some(message) = &self.message {
+            card = card.aria_label(message.clone());
+        }
         if let Some(status) = self.status {
             card = card.transition_status(status);
         }
@@ -322,6 +325,7 @@ impl Render for ToastLayer {
 
 pub(crate) trait ToastWindowExt {
     fn push_toast(&self, notice: Notice, cx: &mut App);
+    fn has_toast1<T: 'static>(&self, key: impl Into<ElementId>, cx: &App) -> bool;
     fn remove_toast<T: 'static>(&self, cx: &mut App);
     fn remove_toast1<T: 'static>(&self, key: impl Into<ElementId>, cx: &mut App);
     #[cfg(test)]
@@ -347,6 +351,20 @@ impl ToastWindowExt for Window {
             layer.start_timer(self, cx);
             cx.notify();
         });
+    }
+
+    fn has_toast1<T: 'static>(&self, key: impl Into<ElementId>, cx: &App) -> bool {
+        let Some(layer) = ToastLayer::get(self, cx) else {
+            return false;
+        };
+        let key = Key::Typed(TypeId::of::<T>(), Some(key.into()));
+        let layer = layer.read(cx);
+        layer
+            .top
+            .notices
+            .iter()
+            .chain(layer.bottom.notices.iter())
+            .any(|(id, _, status)| id == &key && status != ToastTransitionStatus::Ending)
     }
 
     fn remove_toast<T: 'static>(&self, cx: &mut App) {

@@ -735,6 +735,7 @@ impl SeatView {
         if active {
             self.unread = false;
         } else {
+            self.dismiss_provider_check_toast(cx);
             self.transcript
                 .update(cx, |transcript, cx| transcript.hide_question_answers(cx));
         }
