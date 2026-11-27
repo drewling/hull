@@ -39,6 +39,7 @@ mod context_usage;
 mod generation_routes;
 mod hooks_acceptance;
 mod host_delayed_triage;
+mod host_run_owner;
 mod messaging;
 mod portable_project_generation;
 mod project_file_tools;
