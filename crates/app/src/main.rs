@@ -42,6 +42,7 @@ mod startup_trace;
 #[cfg(test)]
 mod test_wait;
 mod theme;
+mod toast_stack;
 mod transcript;
 mod user_model_view;
 mod view_model;
@@ -177,6 +178,7 @@ fn main() {
         .run(move |cx: &mut App| {
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
+            toast_stack::ToastLayer::register(cx);
             #[cfg(target_os = "macos")]
             cx.set_reduce_motion(
                 objc2_app_kit::NSWorkspace::sharedWorkspace()

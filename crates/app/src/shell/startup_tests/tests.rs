@@ -297,7 +297,6 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
         })
         .await;
     window.update(|window, cx| {
-        use gpui_component::WindowExt as _;
-        assert_eq!(window.notifications(cx).len(), 1);
+        assert_eq!(crate::toast_stack::ToastLayer::count(window, cx), 1);
     });
 }

@@ -297,8 +297,7 @@ async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui
     });
     window.simulate_keystrokes("cmd-n");
     window.update(|window, cx| {
-        use gpui_component::WindowExt as _;
-        assert_eq!(window.notifications(cx).len(), 1);
+        assert_eq!(crate::toast_stack::ToastLayer::count(window, cx), 1);
     });
     window
         .condition(&shell, |shell, _| {
