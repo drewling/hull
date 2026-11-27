@@ -1051,7 +1051,7 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
 #[gpui::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "this mounts and pages two durable runs"
+    reason = "this mounts and pages three durable runs with distinct terminal states"
 )]
 async fn reopened_short_history_loads_three_runs_in_chronological_order(
     test_cx: &mut gpui::TestAppContext,
@@ -1062,10 +1062,12 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
     let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let hull_seat = store.hull_seat_id();
     let mut ids = Vec::new();
-    for (index, text) in ["older message", "middle message", "newer message"]
-        .into_iter()
-        .enumerate()
-    {
+    use hull_core::RunState;
+    for (text, state) in [
+        ("older message", RunState::Failed),
+        ("middle message", RunState::Interrupted),
+        ("partial reply", RunState::Cancelled),
+    ] {
         let run = RunId::new();
         store
             .begin_run(&NewRun {
@@ -1082,25 +1084,14 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
                 AttemptId::FIRST,
                 &Message::new(
                     MessageId::new(),
-                    Role::User,
+                    Role::Assistant,
                     vec![ContentBlock::Text {
                         text: text.to_owned(),
                     }],
                 ),
             )
             .unwrap();
-        store
-            .finish_run(
-                run,
-                if index == 1 {
-                    hull_core::RunState::Interrupted
-                } else {
-                    hull_core::RunState::Failed
-                },
-                hull_seat,
-                None,
-            )
-            .unwrap();
+        store.finish_run(run, state, hull_seat, None).unwrap();
         ids.push(run);
     }
     drop(store);
@@ -1146,7 +1137,7 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
             .collect();
         assert_eq!(
             messages,
-            ["older message", "middle message", "newer message"]
+            ["older message", "middle message", "partial reply"]
         );
         window.draw(cx).clear(cx);
         let failures = gpui_kit::base::test_support::snapshots(window)
@@ -1156,7 +1147,13 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
                     .is_some_and(|label| label == "Response failed.")
             })
             .count();
-        assert_eq!(failures, 2, "failed runs remain visible");
+        assert_eq!(failures, 1, "only the failed run is marked failed");
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Stopped")),
+            "the persisted partial reply is marked stopped after reopening"
+        );
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
