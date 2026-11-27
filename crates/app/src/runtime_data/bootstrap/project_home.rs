@@ -35,21 +35,14 @@ impl RuntimeProjectData {
         &self,
         task: hull_core::TaskId,
     ) -> Result<(), ProjectLoadError> {
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                runtime
-                    .accept_task(task, hull_core::Actor::User)
-                    .await
-                    .map_err(ProjectLoadError::from)
+        self.tracker
+            .drain_operation(&self.executor, async move {
+                runtime.accept_task(task, hull_core::Actor::User).await
             })
             .await
-            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)
     }
 
     pub async fn completed_work_page(
@@ -167,14 +160,10 @@ impl RuntimeProjectData {
     }
 
     pub async fn retry_project_root_recovery(&self) -> ProjectRootRecoveryOutcome {
-        let Some(guard) = self.tracker.begin_operation() else {
-            return ProjectRootRecoveryOutcome::CouldNotCheck;
-        };
         let project_contexts = self.project_contexts.clone();
         let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .drain_operation(&self.executor, async move {
                 project_contexts.retry_project_root_recovery(project).await
             })
             .await
