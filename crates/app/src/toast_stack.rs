@@ -1,7 +1,7 @@
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId,
     Entity, EntityId, FocusHandle, InteractiveElement as _, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::button::Button;
 use gpui_kit::base::{
