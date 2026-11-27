@@ -92,6 +92,7 @@ impl Render for EffortMenu {
         let theme = cx.hull_theme();
         crate::components::composer_menu_shell("effort-menu", window.viewport_size().height, cx)
             .w(px(EFFORT_MENU_WIDTH))
+            .gap(px(spacing::XXS))
             .role(gpui::Role::Menu)
             .aria_label("Reasoning effort")
             .track_focus(&self.focus)
