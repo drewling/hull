@@ -34,6 +34,7 @@ SIGNED="$TARGET/signed"
 BIN="$SIGNED/hull-app"
 CLI_BIN="$SIGNED/hull"
 STAMP="$SIGNED/hull-app.sha"
+SEED="$SIGNED/capture_seed"
 
 make_scratch() {
   python3 - "$1" <<'PYTHON'
@@ -79,7 +80,7 @@ for line in sys.stdin.read().splitlines():
   requirement="=certificate leaf = H\"$identity\""
   codesign --verify --strict -R "$requirement" "$BIN"
   SEED_DIR=$(make_scratch hull-seed.)
-  cp "$TARGET/debug/examples/capture_seed" "$SEED_DIR/capture_seed"
+  cp "$SEED" "$SEED_DIR/capture_seed"
   HULL_DEV_SIGN_IDENTITY="$identity" "$ROOT/scripts/sign-dev" "$SEED_DIR/capture_seed"
   codesign --verify --strict -R "$requirement" "$SEED_DIR/capture_seed"
   shasum -a 256 "$SEED_DIR/capture_seed"
@@ -95,7 +96,7 @@ build)
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
   generation=$(mktemp -d "$TARGET/signed-$(git rev-parse --short HEAD).XXXXXX")
-  cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$generation/"
+  cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$TARGET/debug/examples/capture_seed" "$generation/"
   "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull"
   git rev-parse --short HEAD >"$generation/hull-app.sha"
   python3 - "$generation" "$TARGET/signed" <<'PYTHON'
