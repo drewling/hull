@@ -10,7 +10,13 @@ use gpui_component::{
     input::{Editor, EditorState},
     tooltip::Tooltip,
 };
-use gpui_kit::assets::IconName;
+use gpui_kit::{
+    assets::IconName,
+    base::{
+        Theme as PreviewTheme,
+        text::{TextView, TextViewStyle},
+    },
+};
 
 use super::{SeatView, file_resize::FileDivider};
 
@@ -531,7 +537,17 @@ impl SeatView {
             FileContent::Markdown(text) => {
                 let weak = self.transcript.downgrade();
                 let base = viewer.path.parent().map(std::path::Path::to_path_buf);
-                gpui_kit::base::text::TextView::markdown("file-viewer-markdown", text.clone())
+                let code_block = div()
+                    .text_size(px(META_SIZE))
+                    .line_height(px(crate::theme::FILE_VIEWER_CODE_LINE_HEIGHT))
+                    .rounded(px(crate::theme::SURFACE_RADIUS))
+                    .style()
+                    .clone();
+                TextView::markdown("file-viewer-markdown", text.clone())
+                    .style(
+                        TextViewStyle::from_theme(&PreviewTheme::global(cx))
+                            .with_code_block(code_block),
+                    )
                     .image_source(crate::transcript::links::suppress_image)
                     .on_link_click(move |url, _, window, cx| {
                         crate::transcript::links::confirm_link(
