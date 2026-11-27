@@ -421,7 +421,7 @@ fn load_decision_record(
     let answer: Option<String> = row.get("answer_command_json")?;
     let overrides: String = row.get("override_reasons_json")?;
     let continuation_stop: Option<String> = row.get("stop_reason")?;
-    Ok(DecisionRecord {
+    let record = DecisionRecord {
         snapshot: read_decision_snapshot(row)?,
         answer: answer
             .map(|json| {
@@ -433,7 +433,12 @@ fn load_decision_record(
             .as_deref()
             .map(crate::parse_wake_stop_reason)
             .transpose()?,
-    })
+    };
+    // The caller already verified the authorized project set in this transaction.
+    if let DecisionScope::Project(scope) = record.snapshot.request.scope {
+        crate::work_validation::validate_scope_mission_and_slice(transaction, &scope)?;
+    }
+    Ok(record)
 }
 
 pub(crate) fn latest_decision(

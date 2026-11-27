@@ -1,7 +1,7 @@
 use super::{
     DecisionHistoryPage, DecisionInboxFilter, DecisionInboxPage, DecisionReadScope, DecisionRecord,
     canonical_projects, load_decision_record, read_decision_snapshot, validate_page_limit,
-    validate_read_context, validate_snapshot_scope,
+    validate_read_context,
 };
 use crate::{Store, StoreError};
 use hull_core::{Actor, DecisionActivity, DecisionActivityKind, DecisionId, ProjectId};
@@ -158,7 +158,6 @@ impl Store {
             let transaction = connection.unchecked_transaction()?;
             validate_read_context(&transaction, &projects)?;
             let record = load_decision_record(&transaction, scope.project, decision)?;
-            validate_snapshot_scope(&transaction, &record.snapshot)?;
             transaction.commit()?;
             Ok(record)
         })
