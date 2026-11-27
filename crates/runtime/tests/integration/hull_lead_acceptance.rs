@@ -3799,14 +3799,37 @@ async fn ready_project_question(
         "project.ask_user",
         serde_json::json!({"question":"Proceed?", "options":["Yes","No"]}),
     )]));
-    let Garden {
-        project,
-        lead,
-        runtime,
-        store,
-        ..
-    } = garden_with_providers(root, Arc::new(ScriptedProvider::new(vec![])), lead_provider).await;
+    let database = root.join("hull.sqlite");
+    let store = Store::open(&database).unwrap();
     super::profile_cadence::seed_profile(&store, root, "Private profile preference");
+    drop(store);
+
+    let (lead_route, provider_id) = route("lead-route");
+    let runtime = Runtime::open_with_providers(
+        root,
+        vec![lead_route],
+        vec![ProviderRegistration {
+            id: provider_id,
+            name: "scripted".into(),
+            adapter: lead_provider,
+        }],
+    )
+    .await
+    .unwrap();
+    let project = ProjectId::new();
+    let project_root = root.join("garden");
+    std::fs::create_dir(&project_root).unwrap();
+    runtime
+        .create_project(project, "Garden".into(), project_root)
+        .await
+        .unwrap();
+    let lead = runtime
+        .ensure_default_project_lead(project)
+        .await
+        .unwrap()
+        .designation
+        .seat
+        .unwrap();
     ask_for_triage(&runtime, project, lead).await;
     let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
     let page = runtime
@@ -3824,7 +3847,7 @@ async fn ready_project_question(
     let decision = question.request.id;
     let option = question.request.response_options[0].id;
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    (store, project, decision, option)
+    (Store::open(&database).unwrap(), project, decision, option)
 }
 
 #[expect(
