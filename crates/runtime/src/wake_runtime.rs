@@ -411,14 +411,6 @@ impl Runtime {
             .await;
         let (scope, pin, expected_source_task) = match work_snapshot {
             Ok(snapshot) => {
-                if snapshot.task != task || snapshot.scope.project() != project {
-                    return Ok(WakeDispatchExecution::Finished(
-                        WakeDispatchOutcome::Unavailable {
-                            wake: wake_id,
-                            reason: WakeUnavailableReason::ExecutorUnavailable,
-                        },
-                    ));
-                }
                 if snapshot.owner != seat || snapshot.state != TaskState::Pending {
                     return Ok(WakeDispatchExecution::Finished(
                         WakeDispatchOutcome::Unavailable {
