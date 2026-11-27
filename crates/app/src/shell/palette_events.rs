@@ -266,7 +266,7 @@ impl AppShell {
         }
         cx.notify();
         cx.on_next_frame(window, |shell, window, cx| {
-            if let Some(view) = shell.seat_view.as_ref() {
+            if let Some(view) = shell.active_seat_view(cx) {
                 view.update(cx, |view, cx| view.focus_composer(window, cx));
             }
         });

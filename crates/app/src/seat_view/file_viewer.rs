@@ -17,10 +17,10 @@ use super::SeatView;
 #[cfg(test)]
 mod tests;
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, FILE_VIEWER_HEADER_HEIGHT,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, FILE_VIEWER_HEADER_HEIGHT,
     FILE_VIEWER_HEADER_ICON_GAP, FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_RETRY_GAP,
     FILE_VIEWER_RETRY_WIDTH, FILE_VIEWER_STATUS_ICON_SIZE, FILE_VIEWER_STATUS_TEXT_SIZE,
-    FILE_VIEWER_WIDTH, ICON_SIZE, META_SIZE, spacing,
+    FILE_VIEWER_WIDTH, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing,
 };
 
 pub(super) enum FileContent {
@@ -182,7 +182,8 @@ impl SeatView {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .px(px(spacing::MD))
+                    .pl(px(spacing::MD))
+                    .pr(px(spacing::SM))
                     .gap(px(spacing::XS))
                     .border_b_1()
                     .border_color(theme.border)
@@ -235,12 +236,13 @@ impl SeatView {
                         |header| {
                             header.child(
                                 Button::new("toggle-project-file-tree")
-                                    .icon(
-                                        Icon::new(IconName::PanelLeft)
-                                            .size(px(crate::theme::INLINE_ICON_SIZE)),
-                                    )
+                                    .icon(Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)))
                                     .ghost()
                                     .xsmall()
+                                    .w(px(CONTROL_HEIGHT_SM))
+                                    .h(px(CONTROL_HEIGHT_SM))
+                                    .flex_shrink_0()
+                                    .rounded(px(CONTROL_HEIGHT_SM / 2.0))
                                     .selected(self.file_browser_visible())
                                     .tooltip(if self.file_browser_visible() {
                                         "Hide project files"
@@ -263,9 +265,13 @@ impl SeatView {
                     )
                     .child(
                         Button::new("close-file-viewer")
-                            .icon(IconName::Close)
+                            .icon(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
                             .ghost()
                             .xsmall()
+                            .w(px(CONTROL_HEIGHT_SM))
+                            .h(px(CONTROL_HEIGHT_SM))
+                            .flex_shrink_0()
+                            .rounded(px(CONTROL_HEIGHT_SM / 2.0))
                             .tooltip("Close file")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_file_viewer(window, cx)

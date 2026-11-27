@@ -1,7 +1,7 @@
 use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::Sizable;
+use gpui_component::{Colorize, Sizable, button::ButtonCustomVariant};
 use std::path::Path;
 
 impl AppShell {
@@ -300,8 +300,18 @@ fn project_root_recovery_retry_button(
         })
         .small()
         .when(unavailable, |button| {
+            let theme = cx.hull_theme();
+            let accent: gpui::Hsla = theme.accent.into();
             button
-                .primary()
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(accent)
+                        .foreground(theme.on_accent.into())
+                        .hover(accent.mix_oklab(theme.text.into(), 0.08))
+                        .active(accent.mix_oklab(theme.text.into(), 0.16)),
+                )
+                // The custom variant's resting fill is blended with transparency.
+                .when(!checking, |button| button.bg(theme.accent))
                 .w(px(crate::theme::PROJECT_FOLDER_RETRY_WIDTH))
                 .h(px(CONTROL_HEIGHT))
                 .rounded(px(CONTROL_HEIGHT / 2.0))
