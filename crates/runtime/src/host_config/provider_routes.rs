@@ -178,8 +178,13 @@ pub enum OpenHostRuntimeError {
 
 impl OpenHostRuntimeError {
     pub(super) fn data_open(error: hull_store::StoreError) -> Self {
-        let direct = matches!(error, hull_store::StoreError::CoordinatorAlreadyRunning);
-        if error.is_kind(&hull_store::StoreError::CoordinatorAlreadyRunning) {
+        let direct = matches!(
+            error,
+            hull_store::StoreError::Open(hull_store::StoreOpenError::CoordinatorAlreadyRunning)
+        );
+        if error.is_kind(&hull_store::StoreError::Open(
+            hull_store::StoreOpenError::CoordinatorAlreadyRunning,
+        )) {
             Self::CoordinatorBusy {
                 direct,
                 source: Box::new(error),

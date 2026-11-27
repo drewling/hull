@@ -85,7 +85,9 @@ impl RuntimeStoreFailure {
             StoreError::Work(hull_store::WorkErrorKind::Blocked) => {
                 RuntimeStoreErrorKind::WorkBlocked
             }
-            StoreError::CoordinatorAlreadyRunning => RuntimeStoreErrorKind::CoordinatorBusy,
+            StoreError::Open(hull_store::StoreOpenError::CoordinatorAlreadyRunning) => {
+                RuntimeStoreErrorKind::CoordinatorBusy
+            }
             StoreError::Project(hull_store::ProjectErrorKind::NotFound) => {
                 RuntimeStoreErrorKind::ProjectNotFound
             }
