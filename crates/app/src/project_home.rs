@@ -180,6 +180,11 @@ pub(crate) fn scope_is_in_mission_snapshot(
 }
 
 impl ProjectHomeModel {
+    pub(crate) fn shows_unavailable_folder_recovery(&self) -> bool {
+        self.root_recovery_issue == Some(ProjectRecoveryIssue::RootUnavailable)
+            && self.root_recovery_path.is_some()
+    }
+
     pub(crate) fn new(selection: ProjectSelection, project_name: impl Into<String>) -> Self {
         Self {
             selection,
