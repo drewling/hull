@@ -133,6 +133,9 @@ impl Composer {
                 None => {}
             }
         }
+        if status.effort.is_some() && !status.effort_saving && !status.sending {
+            order.push(handles.effort.clone());
+        }
         if config.show_routine {
             order.push(handles.routine.clone());
         }
