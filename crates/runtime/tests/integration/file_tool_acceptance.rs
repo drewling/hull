@@ -1144,12 +1144,9 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
         tool_calls_turn(&calls),
         text_turn("done"),
     ]));
-    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
     let tools = hull_runtime::host_tool_registrations(project, &project_root, scratch.path());
-    let runtime = Runtime::new_with_tools(
-        store,
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         vec![file_route(&route, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -1159,6 +1156,7 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
         tools,
         None,
     )
+    .await
     .unwrap();
     create_file_project_and_task(&runtime, project, task, owner, project_root).await;
     runtime
@@ -1182,6 +1180,9 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
         .await
         .unwrap();
 
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let observer = Store::open(scratch.path().join("hull.sqlite")).unwrap();
     let transcript = observer.transcripts_for_run(run).unwrap();
     let outcomes = transcript
         .iter()
@@ -1200,7 +1201,6 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
             matches!(block, ContentBlock::Text { text } if text.contains("needle"))
         }));
     }
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
