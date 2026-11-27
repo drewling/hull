@@ -139,7 +139,6 @@ impl AppShell {
         }
         self.set_destination(AppDestination::HullConversation, cx);
         self.selected_index = None;
-        self.seat_view_target = None;
         cx.notify();
     }
 
@@ -253,7 +252,6 @@ impl AppShell {
             self.settings_return = Some(super::SettingsReturnState {
                 destination: self.destination,
                 selected_index: self.selected_index,
-                seat_view_target: self.seat_view_target,
                 focus: window.focused(cx).map(|focus| focus.downgrade()),
             });
         }
@@ -274,7 +272,6 @@ impl AppShell {
         }
         self.set_destination(AppDestination::Settings, cx);
         self.selected_index = None;
-        self.seat_view_target = None;
         if let Some(view) = &self.settings_view {
             let selected_project = self.runtime_data.as_ref().map(|data| data.project());
             view.update(cx, |view, cx| {
@@ -334,7 +331,6 @@ impl AppShell {
         };
         self.set_destination(return_state.destination, cx);
         self.selected_index = return_state.selected_index;
-        self.seat_view_target = return_state.seat_view_target;
         self.sync_seat_view(window, cx);
         if let Some(focus) = return_state.focus.and_then(|focus| focus.upgrade()) {
             focus.focus(window, cx);
@@ -375,7 +371,6 @@ impl AppShell {
         }
         self.set_destination(AppDestination::Routines, cx);
         self.selected_index = None;
-        self.seat_view_target = None;
         cx.notify();
     }
 

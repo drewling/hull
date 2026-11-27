@@ -130,10 +130,10 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         keystroke: palette_enter,
     });
     window
-        .condition(&shell, |shell, _| {
+        .condition(&shell, |shell, cx| {
             shell
-                .seat_view_target
-                .is_some_and(|target| target.seat == seat)
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).target().seat == seat)
         })
         .await;
     let chat = window.update(|_, cx| shell.read(cx).seat_view.clone().unwrap());

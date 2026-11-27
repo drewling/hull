@@ -254,7 +254,11 @@ async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::T
     });
     window.simulate_keystrokes("cmd-n");
     window
-        .condition(&shell, |shell, _| shell.seat_view_target == Some(target))
+        .condition(&shell, |shell, cx| {
+            shell
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).target() == target)
+        })
         .await;
 }
 
@@ -451,6 +455,80 @@ fn mount_seat_project(
 }
 
 #[gpui::test]
+fn failed_seat_mount_does_not_relabel_the_previous_view(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let (shell, window) = test_cx.add_window_view(fixture);
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat.clone(), window, cx);
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.selected_index = Some(0);
+            shell.sync_seat_view(window, cx);
+            let previous = shell.active_seat_view(cx).unwrap().clone();
+            let original_target = previous.read(cx).target();
+            let mut invalid = seat;
+            invalid.project = hull_core::ProjectId::new();
+            shell.snapshot.seats.push(invalid);
+            shell.selected_index = Some(1);
+            shell.sync_seat_view(window, cx);
+            assert_eq!(
+                shell.new_work_notice.as_deref(),
+                Some("Invalid seat view target")
+            );
+            assert_eq!(shell.seat_view.as_ref(), Some(&previous));
+            assert_eq!(previous.read(cx).target(), original_target);
+            assert!(shell.active_seat_view(cx).is_none());
+        });
+    });
+}
+
+#[gpui::test]
+fn settings_return_keeps_the_mounted_seat_draft_and_focus(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(KeymapState::default()));
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let (shell, window) = test_cx.add_window_view(fixture);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    let (view, target, focus) = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.selected_index = Some(0);
+            shell.sync_seat_view(window, cx);
+        });
+        let view = shell.read(cx).active_seat_view(cx).unwrap().clone();
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+        window.draw(cx).clear(cx);
+        let target = view.read(cx).target();
+        (view, target, window.focused(cx).unwrap())
+    });
+    window.simulate_input("Keep the unsent draft");
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        window.draw(cx).clear(cx);
+        assert!(shell.read(cx).active_seat_view(cx).is_none());
+        assert!(shell.update(cx, |shell, cx| shell.return_from_settings(window, cx)));
+        window.draw(cx).clear(cx);
+        assert_eq!(shell.read(cx).active_seat_view(cx), Some(&view));
+        assert_eq!(view.read(cx).target(), target);
+        assert_eq!(window.focused(cx), Some(focus));
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.value() == Some("Keep the unsent draft"))
+        );
+    });
+}
+
+#[gpui::test]
 fn lead_chat_shortcut_works_with_project_row_focused(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
@@ -493,7 +571,15 @@ fn lead_chat_shortcut_works_with_project_row_focused(cx: &mut gpui::TestAppConte
     }
     assert!(found, "project row owns keyboard focus");
     window.simulate_keystrokes("cmd-n");
-    window.update(|_, cx| assert_eq!(shell.read(cx).seat_view_target, Some(target)));
+    window.update(|_, cx| {
+        assert_eq!(
+            shell
+                .read(cx)
+                .active_seat_view(cx)
+                .map(|view| view.read(cx).target()),
+            Some(target)
+        );
+    });
 }
 
 fn focus_sidebar_descendant(window: &mut gpui::VisualTestContext, shell: &gpui::Entity<AppShell>) {

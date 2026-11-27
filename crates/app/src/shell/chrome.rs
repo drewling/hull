@@ -121,14 +121,9 @@ pub(super) fn render_titlebar(
             )
         })
         .when(
-            shell.destination == AppDestination::Seats
-                && shell
-                    .seat_view_target
-                    .is_some_and(|target| target.project.is_some())
-                && shell
-                    .seat_view
-                    .as_ref()
-                    .is_some_and(|view| !view.read(cx).file_browser_visible()),
+            shell
+                .active_seat_view(cx)
+                .is_some_and(|view| !view.read(cx).file_browser_visible()),
             |row| row.child(project_files_button(shell, window, cx)),
         )
         .into_any_element()
