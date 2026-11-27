@@ -91,7 +91,14 @@ async fn first_hull_history_page_must_load_before_send_even_after_descriptors_su
     executor.block_on(async {
         let crate::runtime_data::SeatMessageResult::Started(started) = data
             .host_data()
-            .send_seat_message(target, None, "Prior question".into(), RunId::new(), None)
+            .send_seat_message(
+                target,
+                None,
+                "Prior question".into(),
+                RunId::new(),
+                None,
+                None,
+            )
             .await
             .unwrap()
         else {

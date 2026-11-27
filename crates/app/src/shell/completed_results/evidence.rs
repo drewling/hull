@@ -5,13 +5,13 @@ pub(in crate::shell) use outcome_status::render_outcome_status;
 use super::{
     CompletedResults, ContinuationError, EvidenceArtifactContinuation, OutcomeContentState,
 };
-use crate::theme::ActiveHullTheme as _;
+use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
     AppContext, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable, Icon, IconName, Sizable, WindowExt};
+use gpui_component::{Disableable, Icon, IconName, Sizable};
 use gpui_kit::TestSupportExt;
 use hull_core::{ProjectCompletedWorkItem, WorkEvidenceArtifactSelection};
 
@@ -65,7 +65,7 @@ impl CompletedResults {
             .as_ref()
             .is_some_and(|state| state.error.is_some())
         {
-            window.remove_notification::<EvidenceErrorToast>(cx);
+            window.remove_toast::<EvidenceErrorToast>(cx);
         }
         let retry_item = item.clone();
         self.evidence_artifact = Some(EvidenceArtifactContinuation {
@@ -137,17 +137,16 @@ impl CompletedResults {
         cx: &mut gpui::Context<Self>,
     ) {
         let weak = cx.weak_entity();
-        window.push_notification(
-            crate::theme::toast(true)
+        window.push_toast(
+            crate::toast_stack::Notice::error()
                 .id::<EvidenceErrorToast>()
-                .bg(cx.hull_theme().bg)
-                .content(|_, _, _| {
+                .content(|| {
                     div()
                         .text_size(px(crate::theme::BODY_SIZE))
                         .child("Couldn’t load evidence.")
                         .into_any_element()
                 })
-                .action(move |_, _, _| {
+                .action(move |_, _| {
                     let weak = weak.clone();
                     let item = item.clone();
                     crate::theme::toast_retry("evidence-retry")
@@ -157,9 +156,9 @@ impl CompletedResults {
                                 if !view.evidence_artifact.as_ref().is_some_and(|state| {
                                     state.selection == Some(selection) && state.error == Some(error)
                                 }) {
-                                    window.remove_notification::<EvidenceErrorToast>(cx);
+                                    window.remove_toast::<EvidenceErrorToast>(cx);
                                 } else if error == ContinuationError::Changed {
-                                    window.remove_notification::<EvidenceErrorToast>(cx);
+                                    window.remove_toast::<EvidenceErrorToast>(cx);
                                     view.refresh(cx);
                                 } else {
                                     view.load_evidence(&item, selection.evidence_index, window, cx);
@@ -217,7 +216,10 @@ impl CompletedResults {
             .accessibility_label(name.clone())
             .outline()
             .w(px(crate::theme::RESULT_EVIDENCE_WIDTH))
+            .max_w_full()
             .h(px(crate::theme::RESULT_EVIDENCE_HEIGHT))
+            .px(px(crate::theme::RESULT_EVIDENCE_ROW_INSET))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
             .disabled(state.is_some_and(|state| state.loading))
             .child(
                 div()
@@ -229,6 +231,8 @@ impl CompletedResults {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(crate::theme::BODY_SIZE))
                             .child(name),
                     )
@@ -250,7 +254,7 @@ impl CompletedResults {
                         .as_ref()
                         .is_some_and(|state| state.error.is_some())
                     {
-                        window.remove_notification::<EvidenceErrorToast>(cx);
+                        window.remove_toast::<EvidenceErrorToast>(cx);
                     }
                     if selected {
                         results.evidence_artifact = None;
@@ -293,11 +297,17 @@ impl CompletedResults {
             );
             if text.chars().count() > state.visible_chars {
                 let weak = shell.clone();
-                content = content.child(
+                content = content.pb(px(crate::theme::spacing::XS)).child(
                     Button::new(format!("evidence-more-{}-{index}", item.task))
-                        .label("Show more text")
+                        .accessibility_label("Show more text")
+                        .child(
+                            div()
+                                .text_size(px(crate::theme::BODY_SIZE))
+                                .child("Show more text"),
+                        )
                         .w(px(crate::theme::RESULT_EVIDENCE_MORE_WIDTH))
                         .h(px(crate::theme::CONTROL_HEIGHT))
+                        .rounded(px(crate::theme::CONTROL_HEIGHT / 2.0))
                         .small()
                         .outline()
                         .on_click(move |_, _, cx| {

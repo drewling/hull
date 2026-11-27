@@ -103,10 +103,10 @@ impl RoutinesView {
             matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
         });
         if pending_save || self.pending_author.is_some() {
-            use gpui_component::WindowExt as _;
+            use crate::toast_stack::ToastWindowExt as _;
             self.pending_command = None;
             self.pending_author = None;
-            window.remove_notification::<Self>(cx);
+            window.remove_toast::<Self>(cx);
         }
     }
 

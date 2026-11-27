@@ -4,11 +4,11 @@ use std::{
 };
 
 use crate::theme::ActiveHullTheme as _;
+use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
     AnyWindowHandle, AppContext, AsyncApp, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
-use gpui_component::WindowExt as _;
 use gpui_kit::TestSupportExt as _;
 use hull_core::SeatId;
 use hull_runtime::{
@@ -303,13 +303,12 @@ fn update_discovered_models(
     if let Some(window) = error_window {
         this.discovery_error = true;
         let weak = cx.weak_entity();
-        window.push_notification(
-            crate::theme::toast(true)
+        window.push_toast(
+            crate::toast_stack::Notice::error()
                 .id::<DiscoveryToast>()
-                .placement(gpui::Anchor::TopCenter)
-                .bg(cx.hull_theme().bg)
-                .autohide(false)
-                .content(|_, _, _| {
+                .top()
+                .persistent()
+                .content(|| {
                     div()
                         .id("model-picker-discovery-error")
                         .role(gpui::Role::Status)
@@ -319,13 +318,13 @@ fn update_discovered_models(
                         .test_support()
                         .into_any_element()
                 })
-                .action(move |_, _, cx| {
+                .action(move |_, cx| {
                     let weak = weak.clone();
                     crate::theme::toast_retry("model-picker-discovery-retry")
                         .outline()
                         .bg(cx.hull_theme().bg)
                         .on_click(move |_, window, cx| {
-                            window.remove_notification::<DiscoveryToast>(cx);
+                            window.remove_toast::<DiscoveryToast>(cx);
                             weak.update(cx, |picker, cx| {
                                 picker.discovery_error = false;
                                 picker.set_open(false, window, cx);

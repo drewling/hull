@@ -42,6 +42,7 @@ mod startup_trace;
 #[cfg(test)]
 mod test_wait;
 mod theme;
+mod toast_stack;
 mod transcript;
 mod user_model_view;
 mod view_model;
@@ -177,6 +178,7 @@ fn main() {
         .run(move |cx: &mut App| {
             cx.set_app_identity("com.hull.desktop.app", "Hull");
             gpui_kit::init(cx);
+            toast_stack::ToastLayer::register(cx);
             #[cfg(target_os = "macos")]
             cx.set_reduce_motion(
                 objc2_app_kit::NSWorkspace::sharedWorkspace()
@@ -324,6 +326,7 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.set_global(keymap::KeymapState::load(data_dir));
     cx.bind_keys(seat_view::command_footer_bindings());
     cx.bind_keys(seat_view::file_divider_bindings());
+    cx.bind_keys(seat_view::file_tree_bindings());
     cx.bind_keys(routines_view::editor_tab_bindings());
     cx.bind_keys(transcript::navigator_bindings());
     cx.bind_keys(transcript::code_scroll_bindings());

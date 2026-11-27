@@ -22,7 +22,7 @@ pub(in crate::shell) fn render_outcome_status(
         }
         None => None,
     };
-    let mut status = div().flex().flex_col().gap(px(spacing::XXXS));
+    let mut status = div().flex().flex_col().gap(px(spacing::XS));
     if let Some(message) = message {
         status = status.child(
             div()
@@ -42,7 +42,6 @@ pub(in crate::shell) fn render_outcome_status(
                 .role(Role::Heading)
                 .aria_label("Evidence")
                 .mt(px(spacing::MD - spacing::XXXS))
-                .mb(px(spacing::XS - spacing::XXXS))
                 .text_size(px(BODY_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text)

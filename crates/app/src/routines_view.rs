@@ -375,8 +375,8 @@ impl RoutinesView {
         self.data = data;
         self.seat_names = seat_names;
         if changed {
-            use gpui_component::WindowExt as _;
-            window.remove_notification::<Self>(cx);
+            use crate::toast_stack::ToastWindowExt as _;
+            window.remove_toast::<Self>(cx);
             self.editor_open = false;
             self.editing = None;
             self.instruction_load_task = None;

@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
-use gpui::{Context, Styled as _, Window, div, prelude::*};
-use gpui_component::WindowExt as _;
+use crate::toast_stack::ToastWindowExt as _;
+use gpui::{Context, Window, div, prelude::*};
 use gpui_kit::TestSupportExt as _;
 use hull_core::RunId;
 
 use crate::runtime_data::{AttachmentContent, PendingAttachment};
-use crate::theme::ActiveHullTheme as _;
 
 use super::{MAX_FAILED_DRAFTS, PendingSentDraft, SeatView, SeatViewTarget};
 
@@ -17,6 +16,16 @@ pub(super) enum SendBlocker<'a> {
 
 impl SeatView {
     pub(super) fn send_blocker<'a>(&'a self, cx: &Context<Self>) -> Option<SendBlocker<'a>> {
+        if self.host_mcp_project.is_some_and(|project| {
+            !self
+                .host_project_choices
+                .iter()
+                .any(|(id, _)| *id == project)
+        }) {
+            return Some(SendBlocker::ComposerError(
+                "Choose an available project or select No project.",
+            ));
+        }
         if self.transcript.read(cx).is_hull_history_unresolved() {
             return Some(SendBlocker::Silent("Load Hull chat history before sending"));
         }
@@ -63,6 +72,7 @@ impl SeatView {
         let data = self.data.clone();
         let attachment_drafts = data.composer_attachments().clone();
         let project_seat = self.project_seat.clone();
+        let host_mcp_project = self.host_mcp_project;
         let target = self.target;
         let schedule = self.project_lead == Some(true) && self.schedule_selected;
         let submitted_run = run;
@@ -106,8 +116,15 @@ impl SeatView {
                     "The project lead is unavailable. Keep this draft and try again.".to_owned(),
                 ),
                 (Ok(block), false, project_seat) => {
-                    data.send_seat_message(target, project_seat, message, submitted_run, block)
-                        .await
+                    data.send_seat_message(
+                        target,
+                        project_seat,
+                        message,
+                        submitted_run,
+                        block,
+                        host_mcp_project,
+                    )
+                    .await
                 }
             };
             if result.is_ok()
@@ -146,6 +163,7 @@ impl SeatView {
             text,
             attachment,
             schedule: self.project_lead == Some(true) && self.schedule_selected,
+            host_mcp_project: self.host_mcp_project,
             previous_failures: self
                 .failed_sent_drafts
                 .iter()
@@ -200,6 +218,9 @@ impl SeatView {
                     .find(|pending| pending.run == run)
                 {
                     let pending = pending.clone();
+                    if self.host_mcp_project == pending.host_mcp_project {
+                        self.host_mcp_project = None;
+                    }
                     self.clear_submitted_draft(&pending, cx);
                     self.clear_submitted_attachment(&pending);
                 }
@@ -212,12 +233,11 @@ impl SeatView {
             Ok(crate::runtime_data::SeatMessageResult::Cleared) => {
                 self.complete_pending_sent_draft(run, cx);
                 let message = "Context cleared. Transcript history and work are unchanged.";
-                window.push_notification(
-                    crate::theme::toast(false)
+                window.push_toast(
+                    crate::toast_stack::Notice::default()
                         .id1::<Self>("context-cleared")
-                        .placement(gpui::Anchor::TopCenter)
-                        .bg(cx.hull_theme().bg)
-                        .content(move |_, _, _| {
+                        .top()
+                        .content(move || {
                             div()
                                 .id("context-cleared-message")
                                 .role(gpui::Role::Status)
@@ -233,6 +253,9 @@ impl SeatView {
                 self.pending_sent_drafts
                     .retain(|pending| pending.run != run);
                 self.composer_error = Some(error);
+                if self.host_mcp_project.is_some() {
+                    self.refresh_host_project_choices(cx);
+                }
             }
         }
         cx.notify();

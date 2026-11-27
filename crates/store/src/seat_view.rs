@@ -166,7 +166,7 @@ fn seat_view_snapshot_in_transaction(
             row.get::<_, Option<String>>(2)?,
         ))
     })?;
-    let usage = crate::usage::usage_totals_in(transaction, project, UsageBy::Seat)?;
+    let usage = crate::usage::usage_totals_in(transaction, project, UsageBy::Seat, None)?;
     let mut seats = Vec::with_capacity(seat_count);
     for row in rows {
         let (seat_text, name, icon) = row?;
@@ -232,7 +232,7 @@ fn create_native_assistant(
     let model = initial_model
         .map(|route| {
             hull_core::SeatModelRoute::new(route.route_id)
-                .map_err(|_| StoreError::InvalidSeatModelRoute)
+                .map_err(|_| StoreError::InvalidSeatInput(crate::SeatInputKind::ModelRoute))
                 .and_then(|target| serde_json::to_string(&target).map_err(StoreError::from))
         })
         .transpose()?;

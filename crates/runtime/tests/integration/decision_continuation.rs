@@ -654,7 +654,7 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
 
     assert!(matches!(
         runtime
-            .decision_history_page(&context, other_project, foreign.id, None, 10)
+            .decision_history_page(&context, other_project, foreign.id, None)
             .await,
         Err(RuntimeError::Store(StoreError::DecisionNotFound))
     ));
@@ -722,7 +722,7 @@ async fn inbox_reads_all_authorized_projects_beyond_former_scope_limit() {
     );
     assert!(
         runtime
-            .decision_history_page(&context, project, decision.id, None, 10)
+            .decision_history_page(&context, project, decision.id, None)
             .await
             .is_ok()
     );

@@ -1,6 +1,6 @@
 use hull_core::{
     AttemptId, ContentBlock, Message, MessageId, MissionId, ProjectId, ResponseUsage, Role, RunId,
-    SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy, UsageSubject, ViewError,
+    SeatId, TaskId, TokenUsage, TranscriptCursor, UsageBy, UsageSubject, UsageTotals, ViewError,
 };
 use hull_store::{Store, StoreError};
 use tempfile::TempDir;
@@ -217,6 +217,16 @@ fn usage_totals_sum_by_seat_and_mission_and_keep_unpriced_responses_visible() {
     };
     assert_eq!(mission_totals(first_mission).responses, 2);
     assert_eq!(mission_totals(second_mission).output_tokens, 4);
+    assert_eq!(
+        store.mission_usage_totals(project, second_mission).unwrap(),
+        mission_totals(second_mission)
+    );
+    assert_eq!(
+        store
+            .mission_usage_totals(ProjectId::new(), second_mission)
+            .unwrap(),
+        UsageTotals::empty(UsageSubject::Mission(second_mission))
+    );
 
     let snapshot = store.seat_view_snapshot(project, 10).unwrap();
     let view = snapshot

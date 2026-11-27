@@ -16,6 +16,40 @@ impl Runtime {
         Ok(())
     }
 
+    /// Observes the selected project's canonical root before opening a host context.
+    ///
+    /// # Errors
+    /// Returns the observed root failure, or Unknown if the project cannot be read.
+    pub async fn observe_project_context_root(
+        &self,
+        project: ProjectId,
+    ) -> Result<std::path::PathBuf, crate::RootHealth> {
+        let roster = self
+            .project_roster(project, 1)
+            .await
+            .map_err(|_| crate::RootHealth::Unknown)?;
+        if roster.project.id != project {
+            return Err(crate::RootHealth::Unknown);
+        }
+        crate::canonical_project_root(roster.project.root).await
+    }
+
+    /// Installs the context and rechecks the observed root before the host caches it.
+    /// A false result means the root changed or could no longer be checked after registration.
+    ///
+    /// # Errors
+    /// Returns the original registration error if the context cannot be installed.
+    pub async fn register_observed_project_context(
+        &self,
+        data_dir: &Path,
+        project: ProjectId,
+        observed_root: &Path,
+    ) -> Result<bool, OpenHostRuntimeError> {
+        self.register_host_project_context(data_dir, project)
+            .await?;
+        Ok(self.observe_project_context_root(project).await.as_deref() == Ok(observed_root))
+    }
+
     /// Installs project-bound host tools and hooks after verifying the project's canonical Store
     /// root. Re-registering the same project and root is harmless; a changed root is rejected.
     ///

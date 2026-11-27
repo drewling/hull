@@ -108,6 +108,19 @@ impl Runtime {
         self.store_call(move |store| store.usage_totals(project, by))
             .await
     }
+    /// Reads recorded usage for just the selected project and mission.
+    ///
+    /// # Errors
+    /// Returns an error if the Store cannot read usage.
+    pub async fn mission_usage_totals(
+        &self,
+        project: ProjectId,
+        mission: hull_core::MissionId,
+    ) -> Result<hull_core::UsageTotals, RuntimeError> {
+        self.store_call(move |store| store.mission_usage_totals(project, mission))
+            .await
+    }
+
     /// Reads one run by its exact ID without loading project history.
     ///
     /// # Errors
@@ -329,6 +342,20 @@ impl Runtime {
         .await
     }
 
+    /// Reads the next 100-entry inbox page for the authorized scope.
+    ///
+    /// # Errors
+    /// Returns an error on an invalid cursor, a missing project, or failed read admission.
+    pub async fn decision_inbox_feed_page(
+        &self,
+        context: &DecisionReadContext,
+        filter: DecisionInboxFilter,
+        after_id: Option<DecisionId>,
+    ) -> Result<DecisionInboxPage, RuntimeError> {
+        self.decision_inbox_page(context, filter, after_id, 100)
+            .await
+    }
+
     /// Counts decisions waiting on the user in the authorized scope.
     /// # Errors
     /// Returns an error if any inbox page cannot be read.
@@ -373,7 +400,7 @@ impl Runtime {
         };
         loop {
             let page = self
-                .decision_inbox_page(context, filter, after_id, 100)
+                .decision_inbox_feed_page(context, filter, after_id)
                 .await?;
             count = count.saturating_add(page.decisions.len());
             after_id = page.next_after_id;
@@ -418,7 +445,7 @@ impl Runtime {
         .await
     }
 
-    /// Reads one bounded, project-scoped decision activity history page.
+    /// Reads up to 100 entries of decision history in the authorized scope.
     ///
     /// # Errors
     ///
@@ -430,20 +457,12 @@ impl Runtime {
         project: impl Into<Option<ProjectId>>,
         decision: DecisionId,
         before_id: Option<u64>,
-        limit: usize,
     ) -> Result<DecisionHistoryPage, RuntimeError> {
         let projects = context.authorized_projects.clone();
         let include_host = context.include_host;
         let project = project.into();
         self.store_call(move |store| {
-            store.decision_history_page(
-                &projects,
-                include_host,
-                project,
-                decision,
-                before_id,
-                limit,
-            )
+            store.decision_history_page(&projects, include_host, project, decision, before_id, 100)
         })
         .await
     }

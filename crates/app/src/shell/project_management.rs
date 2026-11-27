@@ -1,5 +1,4 @@
 use super::*;
-use crate::theme::ActiveHullTheme as _;
 
 impl AppShell {
     pub(super) fn create_project_from_picker(&mut self, cx: &mut Context<Self>) {
@@ -19,13 +18,12 @@ impl AppShell {
             // The picker can outlive the window or a navigation away from Hull.
             cx.update_window(window_handle, |_, window, cx| {
                 if !matches!(&response, Ok(Ok(_))) {
-                    use gpui_component::WindowExt as _;
+                    use crate::toast_stack::ToastWindowExt as _;
                     let retry = this.clone();
-                    window.push_notification(
-                        crate::theme::toast(true)
+                    window.push_toast(
+                        crate::toast_stack::Notice::error()
                             .message("Couldn’t open folder.")
-                            .bg(cx.hull_theme().bg)
-                            .action(move |_, _, cx| {
+                            .action(move |_, cx| {
                                 let retry = retry.clone();
                                 let notification = cx.weak_entity();
                                 crate::theme::toast_retry("retry-folder-picker").on_click(

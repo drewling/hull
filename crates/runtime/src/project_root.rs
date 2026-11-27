@@ -14,6 +14,35 @@ use std::{
     sync::Arc,
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RootHealth {
+    Missing,
+    Unavailable,
+    Unknown,
+}
+
+/// Observes whether the registered path can be opened as a directory.
+///
+/// # Errors
+/// Distinguishes missing paths, unavailable directories and failed observations.
+pub async fn canonical_project_root(root: PathBuf) -> Result<PathBuf, RootHealth> {
+    tokio::task::spawn_blocking(move || {
+        let canonical = match std::fs::canonicalize(root) {
+            Ok(root) => root,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(RootHealth::Missing);
+            }
+            Err(_) => return Err(RootHealth::Unavailable),
+        };
+        if !canonical.is_dir() || std::fs::read_dir(&canonical).is_err() {
+            return Err(RootHealth::Unavailable);
+        }
+        Ok(canonical)
+    })
+    .await
+    .map_err(|_| RootHealth::Unknown)?
+}
+
 pub(crate) struct BoundProjectRoot {
     path: PathBuf,
     directory: File,

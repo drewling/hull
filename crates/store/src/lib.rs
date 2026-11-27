@@ -161,10 +161,8 @@ pub enum StoreError {
     InvalidSeatInput(SeatInputKind),
     #[error("seat does not belong to the requested project")]
     SeatNotFound,
-    #[error("project lead designation is malformed or points outside its project")]
-    InvalidProjectLeadDesignation,
-    #[error("project has no active lead designation")]
-    ProjectLeadUnavailable,
+    #[error("{}", .0.message())]
+    ProjectLead(ProjectLeadErrorKind),
     #[error("pod does not belong to the requested project")]
     PodNotFound,
     #[error("pod name already exists in the project")]
@@ -173,10 +171,6 @@ pub enum StoreError {
         "pod name must be non-empty, contain no control characters, and be at most 128 characters"
     )]
     InvalidPodName,
-    #[error("seat turn limit must be greater than zero")]
-    InvalidSeatTurnLimit,
-    #[error("seat model route identifier is invalid")]
-    InvalidSeatModelRoute,
     #[error("mission does not belong to the requested project")]
     MissionNotFound,
     #[error("slice does not belong to the requested mission and project")]
@@ -264,6 +258,23 @@ pub enum StoreError {
 struct PoisonedStoreMutex(String);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectLeadErrorKind {
+    InvalidDesignation,
+    Unavailable,
+}
+
+impl ProjectLeadErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidDesignation => {
+                "project lead designation is malformed or points outside its project"
+            }
+            Self::Unavailable => "project has no active lead designation",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectInputKind {
     Name,
     Root,
@@ -304,6 +315,8 @@ pub enum SeatInputKind {
     Name,
     Role,
     Identity,
+    ModelRoute,
+    TurnLimit,
 }
 
 impl SeatInputKind {
@@ -314,6 +327,8 @@ impl SeatInputKind {
                 "seat role must be a non-empty descriptive value of at most 128 characters"
             }
             Self::Identity => "seat icon or role instructions are invalid",
+            Self::ModelRoute => "seat model route identifier is invalid",
+            Self::TurnLimit => "seat turn limit must be greater than zero",
         }
     }
 }
@@ -341,6 +356,7 @@ impl StoreError {
         }
 
         match (base(self), base(expected)) {
+            (Self::ProjectLead(actual), Self::ProjectLead(expected)) => actual == expected,
             (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
                 actual == expected
             }
