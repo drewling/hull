@@ -230,18 +230,22 @@ impl Composer {
 
     fn attachment_button(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("{}.attach-file", self.config.id_prefix);
+        let disabled = self.status.attachment_busy || self.status.sending;
+        let icon = Icon::new(IconName::Plus).when(!disabled, |icon| {
+            icon.text_color(cx.hull_theme().text_muted)
+        });
         let listener = Self::emit(cx, ComposerEvent::AttachFile);
         let click_handler = listener.clone();
         let button = Button::new(id.clone())
             .accessibility_id(id)
             .accessibility_label("Attach file. Files up to 5 MiB.")
             .tooltip("Files up to 5 MiB.")
-            .icon(IconName::Plus)
+            .icon(icon)
             .small()
             .size(px(CONTROL_HEIGHT_SM))
             .rounded_full()
             .ghost()
-            .disabled(self.status.attachment_busy || self.status.sending)
+            .disabled(disabled)
             .tab_stop(false)
             .on_click(move |event, window, cx| click_handler(event, window, cx))
             .into_any_element();

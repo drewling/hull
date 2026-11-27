@@ -229,7 +229,8 @@ impl SeatView {
                 title = title.child(
                     div()
                         .flex_shrink_0()
-                        .text_color(cx.hull_theme().text_muted)
+                        .font_weight(gpui::FontWeight::NORMAL)
+                        .text_color(cx.hull_theme().text_faint)
                         .child(" / "),
                 );
             }
@@ -249,7 +250,8 @@ impl SeatView {
                 title = title.child(
                     div()
                         .flex_shrink_0()
-                        .text_color(cx.hull_theme().text_muted)
+                        .font_weight(gpui::FontWeight::NORMAL)
+                        .text_color(cx.hull_theme().text_faint)
                         .child(" / "),
                 );
             }

@@ -218,7 +218,14 @@ impl Composer {
             .when(keyboard_ring, |surface| {
                 surface.border_2().border_color(theme.accent)
             })
-            .shadow_md()
+            .shadow(vec![
+                gpui::BoxShadow::new(
+                    px(0.),
+                    px(crate::theme::COMPOSER_SHADOW_OFFSET),
+                    gpui::hsla(0., 0., 0., crate::theme::COMPOSER_SHADOW_OPACITY),
+                )
+                .blur_radius(px(crate::theme::COMPOSER_SHADOW_BLUR)),
+            ])
             .text_color(theme.text)
             .children(outline::outline_layers(
                 outline::GlowLevel::of(self.status.glow, editor_focused),
