@@ -297,12 +297,7 @@ impl OpenAiSiwcSessionManager {
         validate_token_value(&response.access_token)?;
         validate_token_value(&response.refresh_token)?;
         validate_token_value(&response.id_token)?;
-        if response.expires_in == 0 {
-            return Err(OAuthError::Other);
-        }
-        if !response.token_type.eq_ignore_ascii_case("bearer") {
-            return Err(OAuthError::Other);
-        }
+        validate_bearer_expiry(&response.token_type, response.expires_in)?;
         let grants = parse_scope_tokens(&response.scope).into_iter().collect();
         require_plan_scopes(&grants)?;
         let identity = self
@@ -417,12 +412,7 @@ impl OpenAiSiwcSessionManager {
             ])
             .await?;
         validate_token_value(&response.access_token)?;
-        if response.expires_in == 0 {
-            return Err(OAuthError::Other);
-        }
-        if !response.token_type.eq_ignore_ascii_case("bearer") {
-            return Err(OAuthError::Other);
-        }
+        validate_bearer_expiry(&response.token_type, response.expires_in)?;
         if let Some(scopes) = response.scope.as_deref() {
             let scopes = parse_scope_tokens(scopes).into_iter().collect();
             require_plan_scopes(&scopes)?;
@@ -731,6 +721,13 @@ fn require_plan_scopes(scopes: &BTreeSet<String>) -> Result<(), OAuthError> {
     } else {
         Err(OAuthError::Other)
     }
+}
+
+fn validate_bearer_expiry(token_type: &str, expires_in: u64) -> Result<(), OAuthError> {
+    if expires_in == 0 || !token_type.eq_ignore_ascii_case("bearer") {
+        return Err(OAuthError::Other);
+    }
+    Ok(())
 }
 
 fn validate_token_value(value: &str) -> Result<(), OAuthError> {
