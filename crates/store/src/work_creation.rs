@@ -185,14 +185,7 @@ impl Store {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let exists: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
-                [project.to_string()],
-                |row| row.get(0),
-            )?;
-            if !exists {
-                return Err(StoreError::ProjectNotFound);
-            }
+            validate_project_exists(&transaction, project)?;
             validate_seat_membership(&transaction, project, owner)?;
             transaction.execute(
                 "INSERT INTO tasks(id,project_id,title,accepted_at,owner) VALUES(?1,?2,?3,?4,?5)",
