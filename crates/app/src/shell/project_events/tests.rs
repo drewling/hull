@@ -108,33 +108,22 @@ fn open_test_project(
     project
 }
 
-fn create_routed_decision(
-    executor: &tokio::runtime::Runtime,
-    runtime: &Runtime,
-    store: &Store,
-    project: ProjectId,
-    name: &str,
-) -> DecisionId {
+fn create_routed_decision(store: &Store, project: ProjectId, name: &str) -> DecisionId {
     let requester = SeatId::new();
-    executor
-        .block_on(runtime.create_seat(
-            project,
-            requester,
-            format!("{name} requester"),
-            "worker".to_owned(),
-        ))
+    store
+        .create_seat(project, requester, &format!("{name} requester"), "worker")
         .expect("decision requester is created");
 
     let task = hull_core::TaskId::new();
-    executor
-        .block_on(runtime.create_work(hull_core::CreateWorkInput {
+    store
+        .create_work(hull_core::CreateWorkInput {
             task,
             scope: Scope::new(project, None, None).expect("project scope is valid"),
             title: name.to_owned(),
             outcome: "The question is answered".to_owned(),
             done_condition: "The selected option is recorded".to_owned(),
             owner: requester,
-        }))
+        })
         .expect("decision work is created");
 
     let now = Timestamp::now();
@@ -394,8 +383,7 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_loaded_r
     let root = tempfile::tempdir().expect("test data directory");
     let (executor, runtime, store) = runtime_and_executor(root.path());
     let project = open_test_project(&executor, &runtime, root.path(), "Inbox events");
-    let first_decision =
-        create_routed_decision(&executor, &runtime, &store, project, "First question");
+    let first_decision = create_routed_decision(&store, project, "First question");
     let data = runtime_data(runtime.clone(), &executor, project, "Inbox events");
     test_cx.update(crate::theme::init_test_app);
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -421,8 +409,7 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_loaded_r
     });
 
     wait_for_inbox_decision(window, &harness, first_decision).await;
-    let second_decision =
-        create_routed_decision(&executor, &runtime, &store, project, "Second question");
+    let second_decision = create_routed_decision(&store, project, "Second question");
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
@@ -993,9 +980,16 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
 
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
-    let (executor, runtime, store) = runtime_and_executor(root.path());
-    let project = open_test_project(&executor, &runtime, root.path(), "Folder recovery");
-    create_routed_decision(&executor, &runtime, &store, project, "Keep this work");
+    let executor = event_executor();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let project = seed_test_project(&store, root.path(), "Folder recovery");
+    create_routed_decision(&store, project, "Keep this work");
+    drop(store);
+    let runtime = executor.block_on(async {
+        let runtime = Runtime::open_local(root.path()).await.unwrap();
+        runtime.pin_project_roots().await.unwrap();
+        runtime
+    });
     let folder = root.path().join(project.as_uuid().to_string());
     let moved = root.path().join("moved-project");
     std::fs::rename(&folder, &moved).unwrap();
