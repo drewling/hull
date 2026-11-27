@@ -137,7 +137,6 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 
 - **P2-51:** Implement and verify Hull direct access to project-scoped MCP using existing project, session and root guards. Built-ins and cross-seat user skills are covered. Refusal-labelled bound-root MCP and the optional project-folder file-tool limit (#3283) are outside alpha.
 - **P2-53:** Address full-array rescans and unbounded single references in outcome evidence paging. Preserve authorization, continuation and explicit resource errors; do not restore the former 64 KiB declaration/finalization cap.
-- **P2-73:** Finish unifying tools and run lifecycle across seats, chat, providers and composer; preserve FigCraft, edit/restore draft ordering, shutdown drain and MCP-child safety.
 
 ### Remaining app and design work
 
