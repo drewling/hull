@@ -718,6 +718,9 @@ impl SeatView {
     }
 
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.active == active {
+            return;
+        }
         self.active = active;
         if active {
             self.unread = false;
