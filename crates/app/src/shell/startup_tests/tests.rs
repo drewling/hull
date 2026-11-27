@@ -282,7 +282,11 @@ async fn global_inbox_receives_new_question_without_a_selected_project(
         .condition(&shell, |shell, _| {
             shell.pending_inbox_seat.is_none()
                 && shell.destination == crate::shell::AppDestination::ProjectHome
-                && shell.new_work_notice.as_deref() == Some("The requesting seat is unavailable.")
+                && !shell.load_in_flight
         })
         .await;
+    window.update(|window, cx| {
+        use gpui_component::WindowExt as _;
+        assert_eq!(window.notifications(cx).len(), 1);
+    });
 }
