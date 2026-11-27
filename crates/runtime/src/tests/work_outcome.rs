@@ -594,7 +594,7 @@ async fn accept_completed_task(
     assert_eq!(completed.accepted_at, None);
     assert_eq!(completed.state, hull_core::TaskState::Completed);
     let home_results = runtime
-        .project_completed_work(project, hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0)
+        .project_completed_work_page(project, 0)
         .await
         .unwrap();
     let projected = home_results
@@ -636,7 +636,7 @@ async fn accept_completed_task(
     let accepted = runtime.work_snapshot(project, task, 16).await.unwrap();
     let accepted_at = accepted.accepted_at.unwrap();
     let home_results = runtime
-        .project_completed_work(project, hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0)
+        .project_completed_work_page(project, 0)
         .await
         .unwrap();
     assert_eq!(
@@ -648,7 +648,7 @@ async fn accept_completed_task(
     );
     runtime.accept_task(task, Actor::User).await.unwrap();
     let after_retry = runtime
-        .project_completed_work(project, hull_store::PROJECT_COMPLETED_WORK_PAGE_SIZE, 0)
+        .project_completed_work_page(project, 0)
         .await
         .unwrap();
     assert_eq!(after_retry, home_results);

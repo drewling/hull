@@ -77,11 +77,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
         .finish_run(run, RunState::Completed, seat, None)
         .unwrap();
     let item = executor
-        .block_on(runtime.project_completed_work(
-            project,
-            hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
-            0,
-        ))
+        .block_on(runtime.project_completed_work_page(project, 0))
         .unwrap()
         .remove(0);
     let data = crate::runtime_data::RuntimeProjectData::for_test(

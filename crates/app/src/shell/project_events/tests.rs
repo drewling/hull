@@ -1165,11 +1165,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
 
     let data = runtime_data(runtime.clone(), &executor, project, "Completed result");
     let result = executor
-        .block_on(runtime.project_completed_work(
-            project,
-            hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE,
-            0,
-        ))
+        .block_on(runtime.project_completed_work_page(project, 0))
         .expect("completed result loads");
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
