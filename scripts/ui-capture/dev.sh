@@ -174,7 +174,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (plan,))
 PYTHON
     fi
-    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported ]]; then
+    if [[ ${HULL_CAPTURE_VIEWER:-} == 1 || ${HULL_CAPTURE_VIEWER:-} == unsupported || ${HULL_CAPTURE_VIEWER:-} == read-error ]]; then
       python3 - "$DATA" "$HULL_CAPTURE_VIEWER" <<'PYTHON'
 import json, sqlite3, sys
 from pathlib import Path
@@ -184,7 +184,8 @@ if sys.argv[2] == "unsupported":
     (root / filename).write_bytes(bytes.fromhex("504b0506") + bytes(18))
 else:
     filename = "viewer-preview.md"
-    (root / filename).write_text("# Project report\n\nThe viewer opens this local Markdown file beside the conversation.\n\n## Next steps\n\nReview the result with the team.\n")
+    if sys.argv[2] != "read-error":
+        (root / filename).write_text("# Project report\n\nThe viewer opens this local Markdown file beside the conversation.\n\n## Next steps\n\nReview the result with the team.\n")
 with sqlite3.connect(root / "hull.sqlite") as db:
     rows = db.execute("SELECT t.id, t.message_json FROM transcripts t JOIN runs r ON r.id=t.run_id JOIN seats s ON s.id=r.seat_id WHERE s.name='Builder' ORDER BY t.id").fetchall()
     for row_id, encoded in rows:
