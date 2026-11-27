@@ -243,8 +243,8 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (root, _store, runtime, executor, project_data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let (endpoint, server) = model_list_server(&[
         r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"}]}"#,
     ]);
@@ -397,8 +397,8 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 async fn failed_model_discovery_shows_new_models_after_retry(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (root, _store, runtime, executor, project_data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let (endpoint, server) = model_list_server(&[
         "invalid model response",
         r#"{"data":[{"id":"model-a"},{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"}]}"#,
@@ -476,8 +476,8 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (root, _store, runtime, executor, project_data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
     let route_path = hull_runtime::host_provider_routes_path(root.path());
     let (endpoint, server) = model_list_server(
         &[r#"{"data":[{"id":"model-a"},{"id":"model-a2"},{"id":"model-b"},{"id":"model-b2"}]}"#; 2],

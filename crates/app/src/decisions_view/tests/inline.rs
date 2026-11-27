@@ -32,7 +32,7 @@ async fn inbox_segments_switch_with_arrows_without_changing_tab_or_enter(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, _store, _runtime, _executor, data) = test_support::decision_runtime_fixture();
+    let (_root, _runtime, _executor, data) = test_support::local_project_fixture();
     let mounted = std::rc::Rc::new(std::cell::RefCell::new(None));
     let slot = mounted.clone();
     let (_root_view, window) = test_cx.add_window_view(move |window, cx| {

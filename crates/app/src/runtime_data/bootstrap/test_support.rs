@@ -337,36 +337,6 @@ pub(crate) fn local_project_fixture() -> (
     (root, runtime, executor, data)
 }
 
-pub(crate) fn decision_runtime_fixture() -> (
-    tempfile::TempDir,
-    Store,
-    Runtime,
-    tokio::runtime::Runtime,
-    RuntimeProjectData,
-) {
-    use hull_core::ProjectId;
-
-    let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let project = ProjectId::new();
-    executor
-        .block_on(runtime.create_project(project, "Test project".into(), root.path().to_path_buf()))
-        .unwrap();
-    let data = RuntimeProjectData::for_test(
-        runtime.clone(),
-        executor.handle().clone(),
-        project,
-        "Test project",
-    );
-    (root, store, runtime, executor, data)
-}
-
 impl std::ops::DerefMut for RuntimeProjectData {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.host
