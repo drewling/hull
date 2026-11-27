@@ -55,6 +55,10 @@ fn append_rows(
 }
 
 impl SeatView {
+    pub(crate) fn file_browser_visible(&self) -> bool {
+        self.file_tree.as_ref().is_some_and(|tree| tree.visible)
+    }
+
     pub(crate) fn open_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.target.project else {
             return;
@@ -62,8 +66,12 @@ impl SeatView {
         let data = self.data.clone();
         let target = self.target;
         if let Some(tree) = &mut self.file_tree {
-            tree.visible = true;
-            cx.notify();
+            if !tree.visible {
+                tree.visible = true;
+                window.focus(&self.file_panel_focus, cx);
+                cx.emit(super::SeatViewEvent::FileBrowserVisibilityChanged);
+                cx.notify();
+            }
             return;
         }
         if self.file_viewer.is_none() {
@@ -81,6 +89,7 @@ impl SeatView {
             error: None,
             visible: true,
         });
+        cx.emit(super::SeatViewEvent::FileBrowserVisibilityChanged);
         window.focus(&self.file_panel_focus, cx);
         self.file_tree_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = async {
