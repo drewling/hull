@@ -311,6 +311,47 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
     );
 }
 
+#[test]
+fn corrupt_todo_plan_is_not_overwritten_by_a_stale_edit() {
+    let (directory, store, seat, run) = host_plan_fixture();
+    let connection = rusqlite::Connection::open(directory.path().join("hull.sqlite3")).unwrap();
+    connection
+        .execute(
+            "UPDATE seats SET todo_revision=1, todo_items_json='[{}]' WHERE id=?1",
+            [seat.to_string()],
+        )
+        .unwrap();
+
+    assert!(matches!(
+        store.replace_seat_todo_plan(host_plan_write(seat, seat, run, "Replacement")),
+        Err(StoreError::Serialization(_))
+    ));
+    let wrong_scope = hull_core::TodoPlanCursor {
+        project: None,
+        seat: SeatId::new(),
+        revision: 1,
+        offset: 1,
+    };
+    assert!(matches!(
+        store.get_seat_todo_plan_page_for_run_owner(
+            run,
+            hull_core::AttemptId::FIRST,
+            seat,
+            seat,
+            Some(wrong_scope)
+        ),
+        Err(StoreError::InvalidCursor)
+    ));
+    let saved: (i64, String) = connection
+        .query_row(
+            "SELECT todo_revision, todo_items_json FROM seats WHERE id=?1",
+            [seat.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(saved, (1, "[{}]".into()));
+}
+
 fn host_plan_fixture() -> (tempfile::TempDir, Store, SeatId, RunId) {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
