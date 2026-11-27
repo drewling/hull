@@ -46,7 +46,11 @@ fn seed_seat_plan(root: &std::path::Path, steps: &[TodoItemId]) -> (ProjectId, S
                     .map(|(index, id)| TodoItem {
                         id: *id,
                         title: format!("Saved step {}", index + 1),
-                        status: TodoStatus::Pending,
+                        status: if index == 0 {
+                            TodoStatus::InProgress
+                        } else {
+                            TodoStatus::Pending
+                        },
                         blocked_reason: None,
                     })
                     .collect(),
