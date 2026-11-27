@@ -14,6 +14,8 @@ use hull_providers::{ProviderId, Route, RouteId};
 use hull_store::{AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, Store};
 use std::sync::Arc;
 
+mod route_recovery;
+
 fn spawn_busy_hull(
     runtime: Runtime,
     route: RouteId,
