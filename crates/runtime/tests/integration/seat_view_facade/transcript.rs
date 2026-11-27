@@ -304,7 +304,7 @@ async fn corrupt_oversized_json_is_only_returned_as_unverified_fragments() {
 )]
 async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
+    let database = directory.path().join("hull.sqlite");
     let project = ProjectId::new();
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
@@ -433,7 +433,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     drop(runtime);
     drop(store);
 
-    let reopened = make_runtime(&directory, &database);
+    let reopened = Runtime::open_local(directory.path()).await.unwrap();
     let after_reopen = reopened
         .transcript_page(Some(project), run, Some(continuation), 1, 4096)
         .await

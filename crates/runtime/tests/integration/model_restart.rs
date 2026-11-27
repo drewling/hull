@@ -11,7 +11,7 @@ use hull_runtime::{
 use hull_store::Store;
 use tokio::sync::Notify;
 
-fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
+async fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
     let provider_id = ProviderId::from("scripted");
     let routes = ["route-a", "route-b"]
         .into_iter()
@@ -25,9 +25,8 @@ fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runt
             )
         })
         .collect();
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root,
         routes,
         vec![ProviderRegistration {
             id: provider_id,
@@ -37,6 +36,7 @@ fn open_runtime(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runt
         vec![ToolRegistration::skill(root)],
         None,
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -61,7 +61,7 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
         ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = open_runtime(root.path(), provider);
+    let runtime = open_runtime(root.path(), provider).await;
     let seat = runtime.hull_seat_id();
     let selection = runtime
         .seat_model_selection(None, seat)
@@ -123,7 +123,7 @@ async fn host_lead_keeps_its_model_and_applies_pending_after_restart() {
     let resumed_provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
         ProviderEvent::Completed,
     )]]));
-    let reopened = open_runtime(root.path(), resumed_provider.clone());
+    let reopened = open_runtime(root.path(), resumed_provider.clone()).await;
     let saved = reopened
         .seat_model_selection(None, seat)
         .await
@@ -215,7 +215,7 @@ async fn unselected_seat_pins_the_default_at_first_admission() {
     let provider = Arc::new(ScriptedProvider::new(vec![vec![Ok(
         ProviderEvent::Completed,
     )]]));
-    let runtime = open_runtime(root.path(), provider);
+    let runtime = open_runtime(root.path(), provider).await;
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     assert!(
         runtime
@@ -269,7 +269,7 @@ async fn unselected_seat_pins_the_default_at_first_admission() {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    let reopened = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    let reopened = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![]))).await;
     assert_eq!(
         reopened
             .seat_model_selection(project, seat)
@@ -285,7 +285,7 @@ async fn unselected_seat_pins_the_default_at_first_admission() {
 #[tokio::test]
 async fn new_seat_stays_unselected_when_the_host_default_changes() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![]))).await;
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     std::fs::write(root.path().join("provider-routes.json"), r#"{"default_route":"route-b","routes":[{"id":"route-a","provider_id":"ollama-a","provider":"chat_completions","preset":"ollama","model":"route-a"},{"id":"route-b","provider_id":"ollama-b","provider":"chat_completions","preset":"ollama","model":"route-b"}]}"#).unwrap();
     runtime.refresh_host_provider_routes(root.path()).unwrap();
@@ -299,7 +299,7 @@ async fn existing_unselected_seat_stays_unselected_until_admission() {
     let root = tempfile::tempdir().unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     store
         .create_project(project, "Existing", root.path())
         .unwrap();
@@ -307,7 +307,7 @@ async fn existing_unselected_seat_stays_unselected_until_admission() {
         .create_seat(project, seat, "Builder", "worker")
         .unwrap();
     drop(store);
-    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![]))).await;
     assert_eq!(
         runtime
             .seat_model_selection(project, seat)
@@ -345,7 +345,7 @@ async fn catalog_seat(runtime: &Runtime, root: &std::path::Path) -> (ProjectId, 
     (project, seat)
 }
 
-fn open_scripted_catalog_runtime(
+async fn open_scripted_catalog_runtime(
     root: &std::path::Path,
     settings: HostProviderRouteSettings,
 ) -> Runtime {
@@ -374,14 +374,14 @@ fn open_scripted_catalog_runtime(
             adapter: provider.clone(),
         })
         .collect();
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root,
         routes,
         providers,
         vec![ToolRegistration::skill(root)],
         None,
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(settings)
@@ -759,7 +759,7 @@ async fn signed_out_base_cannot_create_catalog_route() {
     let path = root.path().join("provider-routes.json");
     let original = br#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna","auth":"openai_siwc"}]}"#;
     std::fs::write(&path, original).unwrap();
-    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![]))).await;
     runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let request = catalog_request(project, seat);
@@ -807,7 +807,7 @@ async fn active_turn_keeps_catalog_change_pending() {
         ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = open_runtime(root.path(), provider);
+    let runtime = open_runtime(root.path(), provider).await;
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let task = TaskId::new();
     runtime
@@ -861,7 +861,7 @@ async fn assert_catalog_applied_on_next_turn(
     target: SeatModelRoute,
 ) {
     let (project, seat, task) = scope;
-    let runtime = open_scripted_catalog_runtime(root, settings);
+    let runtime = open_scripted_catalog_runtime(root, settings).await;
     assert_eq!(
         runtime
             .seat_model_selection(project, seat)
@@ -914,7 +914,7 @@ async fn runtime_discovers_models_from_a_configured_provider_route() {
         configured_routes: vec![route_id.clone()],
         ..HostProviderRouteSettings::default()
     };
-    let runtime = open_scripted_catalog_runtime(root.path(), settings);
+    let runtime = open_scripted_catalog_runtime(root.path(), settings).await;
 
     let discovered = runtime
         .discover_route_models(route_id, tokio_util::sync::CancellationToken::new())
@@ -937,7 +937,7 @@ async fn runtime_preserves_incomplete_model_list_status() {
         vec!["first-page-model".to_owned()],
         hull_providers::ModelListCompleteness::Incomplete,
     ));
-    let runtime = open_runtime(root.path(), provider);
+    let runtime = open_runtime(root.path(), provider).await;
 
     let discovered = runtime
         .discover_route_models(
@@ -963,7 +963,7 @@ async fn runtime_maps_model_list_failure_without_partial_ids() {
         ScriptedProvider::new(vec![])
             .with_model_list_error(hull_providers::ProviderError::Authentication),
     );
-    let runtime = open_runtime(root.path(), provider);
+    let runtime = open_runtime(root.path(), provider).await;
 
     let discovered = runtime
         .discover_route_models(
@@ -989,7 +989,7 @@ async fn runtime_keeps_model_list_cancellation_as_an_error() {
         ScriptedProvider::new(vec![])
             .with_model_list_error(hull_providers::ProviderError::Cancelled),
     );
-    let runtime = open_runtime(root.path(), provider);
+    let runtime = open_runtime(root.path(), provider).await;
 
     let result = runtime
         .discover_route_models(
@@ -1010,7 +1010,7 @@ async fn runtime_keeps_model_list_cancellation_as_an_error() {
 #[tokio::test]
 async fn runtime_returns_cancellation_when_discovery_token_is_already_cancelled() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    let runtime = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![]))).await;
     let cancellation = tokio_util::sync::CancellationToken::new();
     cancellation.cancel();
 
@@ -1033,7 +1033,7 @@ async fn discovered_model_selection_creates_route_and_survives_restart() {
     let path = root.path().join("provider-routes.json");
     std::fs::write(&path, r#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-main","provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-6-luna"}]}"#).unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![]));
-    let runtime = open_runtime(root.path(), provider.clone());
+    let runtime = open_runtime(root.path(), provider.clone()).await;
     runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (project, seat) = catalog_seat(&runtime, root.path()).await;
     let request = catalog_request(project, seat);
@@ -1083,7 +1083,7 @@ async fn discovered_model_selection_creates_route_and_survives_restart() {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    let reopened = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![])));
+    let reopened = open_runtime(root.path(), Arc::new(ScriptedProvider::new(vec![]))).await;
     reopened.refresh_host_provider_routes(root.path()).unwrap();
     let restored = reopened.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(restored.selection.current, selected);
@@ -1103,7 +1103,7 @@ async fn shutdown_rejects_new_seat_selected_generation_while_draining() {
         ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = open_runtime(root.path(), provider.clone());
+    let runtime = open_runtime(root.path(), provider.clone()).await;
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -1179,7 +1179,7 @@ async fn shutdown_rejects_new_seat_selected_generation_while_draining() {
         .unwrap()
         .unwrap();
     assert_eq!(provider.request_count(), 1);
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     assert_eq!(
         store
             .run_record(Some(project), active_run)
@@ -1216,7 +1216,7 @@ async fn shutdown_drains_a_seat_message_queued_behind_an_active_turn() {
         ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = open_runtime(root.path(), provider.clone());
+    let runtime = open_runtime(root.path(), provider.clone()).await;
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -1321,7 +1321,7 @@ async fn shutdown_drains_a_seat_message_queued_behind_an_active_turn() {
             matches!(block, ContentBlock::Text { text } if text.contains("Review drain marker"))
         }));
     });
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     for run in [active_run, queued_run] {
         assert_eq!(
             store.run_record(Some(project), run).unwrap().unwrap().state,
@@ -1343,7 +1343,7 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         ScriptedProvider::new(vec![vec![Ok(ProviderEvent::Completed)]])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = open_runtime(root.path(), provider);
+    let runtime = open_runtime(root.path(), provider).await;
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -1464,7 +1464,8 @@ async fn model_changed_during_turn_survives_restart_before_next_turn() {
         Arc::new(ScriptedProvider::new(vec![vec![Ok(
             ProviderEvent::Completed,
         )]])),
-    );
+    )
+    .await;
     let saved = restarted.seat_model_selection(project, seat).await.unwrap();
     assert_eq!(
         saved.selection.current,

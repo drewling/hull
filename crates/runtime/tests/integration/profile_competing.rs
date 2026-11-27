@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 #[tokio::test]
 async fn competing_profile_rewrites_publish_only_one_revision() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     super::profile_cadence::seed_profile(&store, root.path(), "Original");
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -21,9 +21,9 @@ async fn competing_profile_rewrites_publish_only_one_revision() {
     );
     let provider_id = ProviderId::from("competing-profile-provider");
     let route = RouteId::from("competing-profile-route");
-    let runtime = Runtime::new(
-        store,
-        root.path().join("artifacts"),
+    drop(store);
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -37,6 +37,7 @@ async fn competing_profile_rewrites_publish_only_one_revision() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     let first_runtime = runtime.clone();
     let first_route = route.clone();

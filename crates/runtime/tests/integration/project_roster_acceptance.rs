@@ -1008,9 +1008,8 @@ async fn worker_and_project_lead_both_use_team_tools() {
     ]));
     let provider_id = ProviderId::from("team-provider");
     let route_id = RouteId::from("team-route");
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -1026,6 +1025,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
         vec![ToolRegistration::project_list_seats(project)],
         None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Team".into(), project_root)
@@ -1076,8 +1076,8 @@ async fn worker_and_project_lead_both_use_team_tools() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
-#[test]
-fn configured_tools_cannot_shadow_common_cross_project_tools() {
+#[tokio::test]
+async fn configured_tools_cannot_shadow_common_cross_project_tools() {
     let root = TempDir::new().unwrap();
     for name in [
         "list_projects",
@@ -1103,14 +1103,10 @@ fn configured_tools_cannot_shadow_common_cross_project_tools() {
             },
         )
         .unwrap();
-        let runtime = Runtime::new_with_tools(
-            Store::open(root.path().join(format!("{name}.sqlite"))).unwrap(),
-            root.path().join("artifacts"),
-            vec![],
-            vec![],
-            vec![registration],
-            None,
-        );
+        let data_dir = root.path().join(name);
+        std::fs::create_dir(&data_dir).unwrap();
+        let runtime =
+            Runtime::open_with_tools(&data_dir, vec![], vec![], vec![registration], None).await;
         assert!(matches!(
             runtime,
             Err(hull_runtime::RuntimeError::InvalidToolRegistration)
@@ -1201,10 +1197,9 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
     ]));
     let route = RouteId::from("brief-route");
     let provider_id = ProviderId::from("brief-provider");
-    let make_runtime = || {
-        Runtime::new_with_tools(
-            Store::open(root.path().join("store.sqlite")).unwrap(),
-            root.path().join("artifacts"),
+    let make_runtime = async || {
+        Runtime::open_with_providers(
+            root.path(),
             vec![Route::new(
                 route.clone(),
                 provider_id.clone(),
@@ -1217,12 +1212,11 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
                 name: "scripted".into(),
                 adapter: provider.clone(),
             }],
-            vec![],
-            None,
         )
+        .await
         .unwrap()
     };
-    let runtime = make_runtime();
+    let runtime = make_runtime().await;
     runtime
         .create_project(project, "Team".into(), root.path().into())
         .await
@@ -1267,7 +1261,7 @@ async fn hired_seat_receives_its_prior_brief_on_a_later_turn_after_reopen() {
     drop(runtime);
 
     // This checks ordinary history after reopening, not cleared or compacted context.
-    let runtime = make_runtime();
+    let runtime = make_runtime().await;
     let seats = runtime
         .seat_view_snapshot(project, 100)
         .await
@@ -1348,9 +1342,8 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
     ]));
     let provider_id = ProviderId::from("seat-provider");
     let route = RouteId::from("seat-route");
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -1363,9 +1356,8 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![],
-        None,
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -1452,7 +1444,7 @@ async fn worker_can_create_a_seat_and_send_first_instructions() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
-    let selection = Store::open(root.path().join("store.sqlite"))
+    let selection = Store::open(root.path().join("hull.sqlite"))
         .unwrap()
         .seat_model_selection(project, helper_id)
         .unwrap();
@@ -1524,9 +1516,8 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
     ]));
     let provider_id = ProviderId::from("list-target-provider");
     let route = RouteId::from("list-target-route");
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -1539,9 +1530,8 @@ async fn seats_list_an_explicit_project_root_with_bounded_and_unrestricted_paths
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![],
-        None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(source, "Source".into(), source_root)
@@ -1648,10 +1638,8 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
     ]));
     let reply_provider_id = ProviderId::from("reply-provider");
     let reply_route = RouteId::from("reply-route");
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let runtime = Runtime::new_with_tools(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![
             Route::new(
                 route.clone(),
@@ -1686,6 +1674,7 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
         ],
         None,
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(hull_runtime::HostProviderRouteSettings {
@@ -1805,8 +1794,10 @@ async fn worker_sends_to_an_explicit_foreign_seat_with_replyable_identity() {
     assert!(reply_input.messages.iter().flat_map(Message::content).any(|block| matches!(block,
         ContentBlock::Text { text } if text.contains("Recipient on Target") && text.contains("reply received")
     )));
-    assert!(store.pending_messages(Some(source)).unwrap().is_empty());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    assert!(store.pending_messages(Some(source)).unwrap().is_empty());
 }
 
 async fn run_team_request(runtime: &Runtime, project: ProjectId, seat: SeatId, route: &RouteId) {

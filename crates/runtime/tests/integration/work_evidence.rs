@@ -59,7 +59,7 @@ async fn assert_outcome_during_drain(tool: &str, args: serde_json::Value) {
     release.notify_one();
     turn.await.unwrap().unwrap();
     shutdown.await.unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let snapshot = store.work_snapshot(project, task, 100).unwrap();
     if tool == "project.complete_work" {
         assert!(snapshot.completion.is_some());
@@ -814,7 +814,7 @@ async fn artifact_pages_reject_missing_references_and_stale_revisions() {
             .await,
         Err(RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::WorkEvidenceMismatch
     ));
-    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
+    let connection = rusqlite::Connection::open(fixture.root.path().join("hull.sqlite")).unwrap();
     connection
         .execute(
             "UPDATE tasks SET outcome_revision=outcome_revision+1 WHERE id=?1",
@@ -990,7 +990,7 @@ async fn artifact_pages_reject_symlinked_paths_even_when_target_bytes_match() {
         fixture.selection.project
     ))
     .unwrap();
-    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
+    let connection = rusqlite::Connection::open(fixture.root.path().join("hull.sqlite")).unwrap();
     let evidence_json: String = connection
         .query_row(
             "SELECT outcome_evidence_json FROM tasks WHERE id=?1",
@@ -1015,7 +1015,7 @@ async fn artifact_pages_reject_symlinked_paths_even_when_target_bytes_match() {
 #[tokio::test]
 async fn unsupported_commitment_versions_are_unavailable_without_file_access() {
     let fixture = completed_evidence_fixture("future evidence".into()).await;
-    let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
+    let connection = rusqlite::Connection::open(fixture.root.path().join("hull.sqlite")).unwrap();
     let evidence_json: String = connection
         .query_row(
             "SELECT outcome_evidence_json FROM tasks WHERE id=?1",
@@ -1147,9 +1147,8 @@ async fn fixture(
 ) -> Runtime {
     let route = RouteId::from("primary");
     let provider_id = ProviderId::from("primary");
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -1168,6 +1167,7 @@ async fn fixture(
         ],
         None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Team".into(), root.path().into())
