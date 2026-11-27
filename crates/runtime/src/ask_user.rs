@@ -428,24 +428,24 @@ fn build_decision_request(
 }
 
 fn store_error(error: &StoreError) -> ToolOutcome {
-    use StoreError::{
-        CommandPayloadConflict, DecisionAlreadyExists, DecisionNotAuthorized, InvalidDecision,
-        InvalidDecisionState, InvalidTransition, WrongOwner,
+    use StoreError::{CommandPayloadConflict, Decision, InvalidTransition, WrongOwner};
+    use hull_store::DecisionErrorKind::{
+        AlreadyExists, InvalidPayload, InvalidState, NotAuthorized,
     };
     let (code, message) = if error.is_kind(&WrongOwner)
         || error.is_kind(&InvalidTransition)
-        || error.is_kind(&DecisionNotAuthorized)
+        || error.is_kind(&Decision(NotAuthorized))
     {
         (
             "not_authorized",
             "This seat is no longer authorized to ask the user for this run.",
         )
-    } else if error.is_kind(&CommandPayloadConflict) || error.is_kind(&DecisionAlreadyExists) {
+    } else if error.is_kind(&CommandPayloadConflict) || error.is_kind(&Decision(AlreadyExists)) {
         (
             "request_conflict",
             "This tool call conflicts with an existing Inbox request.",
         )
-    } else if error.is_kind(&InvalidDecision) || error.is_kind(&InvalidDecisionState) {
+    } else if error.is_kind(&Decision(InvalidPayload)) || error.is_kind(&Decision(InvalidState)) {
         (
             "invalid_question",
             "The Inbox question is not valid for this project.",

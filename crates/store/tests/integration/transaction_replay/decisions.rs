@@ -348,7 +348,9 @@ fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
             hull_store::DecisionReadScope::new(&[project], false, Some(project)),
             decision
         ),
-        Err(StoreError::DecisionNotFound)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotFound
+        ))
     ));
     connection
         .execute_batch("DROP TRIGGER reject_decision_activity")
@@ -360,7 +362,9 @@ fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
         .unwrap();
     assert!(matches!(
         store.create_decision_for_run(input),
-        Err(StoreError::DecisionAlreadyExists)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::AlreadyExists
+        ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     assert_eq!(
@@ -564,14 +568,18 @@ fn forged_tool_call_provenance_is_rejected_without_writing() {
             owner,
             request: request.clone(),
         }),
-        Err(StoreError::InvalidDecisionState)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::InvalidState
+        ))
     ));
     assert!(matches!(
         store.get_decision(
             hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             request.id,
         ),
-        Err(StoreError::DecisionNotFound)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotFound
+        ))
     ));
 }
 
@@ -605,14 +613,18 @@ fn stale_tool_call_provenance_is_rejected_without_writing() {
             owner,
             request: request.clone(),
         }),
-        Err(StoreError::InvalidDecisionState)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::InvalidState
+        ))
     ));
     assert!(matches!(
         store.get_decision(
             hull_store::DecisionReadScope::new(&[project], false, Some(project),),
             request.id,
         ),
-        Err(StoreError::DecisionNotFound)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::NotFound
+        ))
     ));
 }
 
@@ -645,6 +657,8 @@ fn run_bound_decision_rejects_an_unrelated_same_scope_work_origin() {
 
     assert!(matches!(
         store.create_decision_for_run(input),
-        Err(StoreError::InvalidDecisionState)
+        Err(StoreError::Decision(
+            hull_store::DecisionErrorKind::InvalidState
+        ))
     ));
 }

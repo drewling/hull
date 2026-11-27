@@ -69,7 +69,7 @@ fn validate_run_decision_authority(
         call,
     } = source
     else {
-        return Err(StoreError::InvalidDecisionState);
+        return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
     };
     let record = crate::load_run(transaction, run)?;
     crate::runs::validate_live_run(transaction, &record, input.owner)?;
@@ -78,7 +78,7 @@ fn validate_run_decision_authority(
         || input.request.origin.requester != input.owner
         || input.request.id.as_uuid() != call.as_uuid()
     {
-        return Err(StoreError::InvalidDecisionState);
+        return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
     }
     match (
         record.context.target,
@@ -95,7 +95,7 @@ fn validate_run_decision_authority(
             crate::validate_scope_parents(transaction, &scope)?;
             crate::validate_seat_membership(transaction, project, input.owner)?;
         }
-        _ => return Err(StoreError::InvalidDecisionState),
+        _ => return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState)),
     }
     let message_json: Option<String> = transaction
         .query_row(
@@ -108,12 +108,13 @@ fn validate_run_decision_authority(
             |row| row.get(0),
         )
         .optional()?;
-    let message: hull_core::Message =
-        serde_json::from_str(&message_json.ok_or(StoreError::InvalidDecisionState)?)?;
+    let message: hull_core::Message = serde_json::from_str(
+        &message_json.ok_or(StoreError::Decision(crate::DecisionErrorKind::InvalidState))?,
+    )?;
     if message.id() != assistant_message || message.role() != Role::Assistant
         || !message.content().iter().any(|block| matches!(block, ContentBlock::ToolCall(proposal) if proposal.id() == call && proposal.name() == "project.ask_user"))
     {
-        return Err(StoreError::InvalidDecisionState);
+        return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
     }
     Ok(())
 }
@@ -130,7 +131,9 @@ fn persist_decision_create(
         |row| row.get(0),
     )?;
     if decision_exists {
-        return Err(StoreError::DecisionAlreadyExists);
+        return Err(StoreError::Decision(
+            crate::DecisionErrorKind::AlreadyExists,
+        ));
     }
     if request.validate().is_err()
         || request.state != DecisionState::Open
@@ -145,7 +148,7 @@ fn persist_decision_create(
         || input.actor != Actor::Seat(request.origin.requester)
         || input.owner != request.origin.requester
     {
-        return Err(StoreError::InvalidDecisionState);
+        return Err(StoreError::Decision(crate::DecisionErrorKind::InvalidState));
     }
     match request.scope {
         DecisionScope::Host => {
@@ -187,7 +190,9 @@ fn persist_decision_create(
                 Some(load_blocker_pin(&transaction, request, task)?)
             }
             (DecisionQuestionKind::ResolveBlock, None) => {
-                return Err(StoreError::InvalidDecision);
+                return Err(StoreError::Decision(
+                    crate::DecisionErrorKind::InvalidPayload,
+                ));
             }
             (_, Some(task)) => {
                 validate_linked_work(&transaction, request, task)?;

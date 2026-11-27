@@ -128,7 +128,7 @@ impl Store {
             .project
             .map_or(!scope.include_host, |project| !projects.contains(&project))
         {
-            return Err(StoreError::DecisionNotFound);
+            return Err(StoreError::Decision(crate::DecisionErrorKind::NotFound));
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
@@ -218,7 +218,7 @@ impl Store {
         validate_page_limit(limit)?;
         let projects = canonical_projects(authorized_projects, include_host)?;
         if project.map_or(!include_host, |project| !projects.contains(&project)) {
-            return Err(StoreError::DecisionNotFound);
+            return Err(StoreError::Decision(crate::DecisionErrorKind::NotFound));
         }
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
