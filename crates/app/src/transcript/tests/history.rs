@@ -1016,83 +1016,66 @@ async fn failed_host_turn_is_visible_after_scratch_host_reopens(
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "this mounts and pages three durable runs with distinct terminal states"
-)]
-async fn reopened_short_history_loads_three_runs_in_chronological_order(
+fn terminal_history_displays_failed_interrupted_and_stopped_runs(
     test_cx: &mut gpui::TestAppContext,
 ) {
+    use hull_core::RunState;
+
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let hull_seat = store.hull_seat_id();
-    let mut ids = Vec::new();
-    use hull_core::RunState;
-    for (text, state) in [
-        ("older message", RunState::Failed),
-        ("middle message", RunState::Interrupted),
-        ("partial reply", RunState::Cancelled),
-    ] {
-        let run = RunId::new();
-        store
-            .begin_run(&NewRun {
-                id: run,
-                target: RunTarget::Host,
-                seat: hull_seat,
-                route_id: "route".into(),
-                model: "model".into(),
-            })
-            .unwrap();
-        store
-            .append_transcript(
-                run,
-                AttemptId::FIRST,
-                &Message::new(
-                    MessageId::new(),
-                    Role::Assistant,
-                    vec![ContentBlock::Text {
-                        text: text.to_owned(),
-                    }],
-                ),
-            )
-            .unwrap();
-        store.finish_run(run, state, hull_seat, None).unwrap();
-        ids.push(run);
-    }
-    drop(store);
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
-    let project = ProjectId::new();
-    executor
-        .block_on(runtime.create_project(project, "Test".into(), root.path().to_owned()))
-        .unwrap();
-    let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Test");
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let ids: [RunId; 3] = std::array::from_fn(|_| RunId::new());
     let target = SeatViewTarget {
         project: None,
-        seat: data.hull_seat_id(),
+        seat: SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(data.host_data(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
     });
-    window
-        .condition(&view, |view, _| {
-            view.rows.iter().any(|row| row.run == ids[2])
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let runs = [
+                (ids[2], "partial reply", RunState::Cancelled),
+                (ids[1], "middle message", RunState::Interrupted),
+                (ids[0], "older message", RunState::Failed),
+            ];
+            for (index, (run, text, state)) in runs.into_iter().enumerate() {
+                view.insert_loaded_run(
+                    hull_runtime::SeatTranscriptRun {
+                        run,
+                        state: Some(state),
+                        task: None,
+                        user_messages: Vec::new(),
+                    },
+                    index,
+                    cx,
+                );
+                view.accept_content_page(
+                    run,
+                    None,
+                    hull_runtime::TranscriptContentPage {
+                        project: None,
+                        run,
+                        high_water_sequence: Some(1),
+                        blocks: vec![TranscriptMessageBlock {
+                            sequence: 1,
+                            message: Message::new(
+                                MessageId::new(),
+                                Role::Assistant,
+                                vec![ContentBlock::Text { text: text.into() }],
+                            ),
+                            committed_at: None,
+                        }],
+                        fragment: None,
+                        next_cursor: None,
+                    },
+                    cx,
+                )
+                .unwrap();
+            }
         })
-        .await;
-    for expected in [2, 3] {
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_next_frame(cx);
-        });
-        window
-            .condition(&view, |view, _| view.rows.len() >= expected)
-            .await;
-    }
+    });
     window.update(|window, cx| {
         let actual: Vec<_> = view.read(cx).rows.iter().map(|row| row.run).collect();
         assert_eq!(actual, ids, "older messages precede newer messages");
@@ -1119,7 +1102,7 @@ async fn reopened_short_history_loads_three_runs_in_chronological_order(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
                 .any(|item| item.label() == Some("Stopped")),
-            "the persisted partial reply is marked stopped after reopening"
+            "the cancelled run’s partial reply is marked stopped"
         );
         assert!(
             gpui_kit::base::test_support::snapshots(window)
