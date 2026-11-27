@@ -230,7 +230,7 @@ async fn named_utf8_evidence_is_read_as_text() {
     assert_eq!(
         fixture
             .runtime
-            .work_evidence_text_for_user(&context, selection)
+            .work_evidence_text(fixture.project, selection)
             .await
             .unwrap(),
         (None, text)

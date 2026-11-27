@@ -677,16 +677,16 @@ async fn evidence_text_authenticates_all_pages_and_hides_serialization() {
     assert_eq!(
         fixture
             .runtime
-            .work_evidence_text_for_user(&fixture.context, fixture.selection)
+            .work_evidence_text(fixture.selection.project, fixture.selection)
             .await
             .unwrap(),
         (Some("Research seat".into()), text)
     );
-    let unauthorized = DecisionReadContext::for_local_user(vec![ProjectId::new()]).unwrap();
+    let other_open_project = ProjectId::new();
     assert!(matches!(
         fixture
             .runtime
-            .work_evidence_text_for_user(&unauthorized, fixture.selection)
+            .work_evidence_text(other_open_project, fixture.selection)
             .await,
         Err(RuntimeError::Store(StoreError::WorkNotAuthorized))
     ));
@@ -702,7 +702,7 @@ async fn evidence_text_authenticates_all_pages_and_hides_serialization() {
     assert!(matches!(
         fixture
             .runtime
-            .work_evidence_text_for_user(&fixture.context, fixture.selection)
+            .work_evidence_text(fixture.selection.project, fixture.selection)
             .await,
         Err(RuntimeError::WorkEvidenceArtifactRead)
     ));
@@ -716,7 +716,7 @@ async fn evidence_text_accepts_verified_plain_text_and_rejects_binary() {
     assert_eq!(
         fixture
             .runtime
-            .work_evidence_text_for_user(&fixture.context, fixture.selection)
+            .work_evidence_text(fixture.selection.project, fixture.selection)
             .await
             .unwrap(),
         (None, expected)
@@ -729,7 +729,7 @@ async fn evidence_text_accepts_verified_plain_text_and_rejects_binary() {
     assert!(matches!(
         fixture
             .runtime
-            .work_evidence_text_for_user(&fixture.context, fixture.selection)
+            .work_evidence_text(fixture.selection.project, fixture.selection)
             .await,
         Err(RuntimeError::WorkEvidenceArtifactRead)
     ));
