@@ -210,20 +210,32 @@ impl Render for ModelMenu {
                                 .role(gpui::Role::Status)
                                 .aria_label(message.clone())
                                 .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(spacing::SM))
-                                .px(px(spacing::SM))
-                                .py(px(spacing::XS))
+                                .flex_col()
+                                .gap(px(MODEL_ROW_GAP))
                                 .text_size(px(crate::theme::BODY_SIZE))
                                 .text_color(cx.hull_theme().text)
-                                .child(div().min_w_0().truncate().child(message))
+                                .child(
+                                    div()
+                                        .h(px(MODEL_ROW_HEIGHT))
+                                        .px(px(MODEL_ROW_INSET_RIGHT))
+                                        .flex()
+                                        .items_center()
+                                        .child(div().min_w_0().truncate().child(message)),
+                                )
                                 .child(
                                     Button::new("model-search-clear")
-                                        .label("Clear search")
-                                        .xsmall()
+                                        .accessibility_label("Clear search")
+                                        .w_full()
+                                        .h(px(MODEL_ROW_HEIGHT))
+                                        .px(px(MODEL_ROW_INSET_RIGHT))
+                                        .rounded(px(crate::theme::CONTROL_RADIUS))
                                         .ghost()
-                                        .text_size(px(crate::theme::BODY_SIZE))
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .text_size(px(crate::theme::BODY_SIZE))
+                                                .child("Clear search"),
+                                        )
                                         .text_color(cx.hull_theme().accent)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.search.update(cx, |search, cx| {
