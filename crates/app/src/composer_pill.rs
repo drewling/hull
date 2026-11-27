@@ -17,13 +17,13 @@ use crate::{dictation::Dictation, voice_controls::VoiceControlState};
 pub(crate) const COMPOSER_ACTION_SIZE: f32 = 28.0;
 
 mod chips;
+#[cfg(target_os = "macos")]
+mod control_glass;
 mod focus;
 mod model_chip;
 mod model_menu;
 mod model_warning;
 mod outline;
-#[cfg(target_os = "macos")]
-mod send_glass;
 mod status;
 mod surface;
 
