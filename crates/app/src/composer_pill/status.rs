@@ -1,7 +1,7 @@
 use super::*;
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner;
-use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, spacing};
+use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 use gpui::AnyElement;
 use gpui_component::{Disableable, Sizable, button::Button};
 use gpui_kit::TestSupportExt;
