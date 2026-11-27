@@ -507,7 +507,14 @@ async fn first_run_welcome_shows_provider_refresh_as_busy(test_cx: &mut gpui::Te
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
-    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+        *mounted.borrow_mut() = Some(shell.clone());
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let shell = slot.borrow().clone().expect("mounted shell");
     window
         .condition(&shell, |shell, cx| {
             shell.destination_restore_finished
@@ -526,6 +533,10 @@ async fn first_run_welcome_shows_provider_refresh_as_busy(test_cx: &mut gpui::Te
     ).unwrap();
     window.update(|window, cx| {
         chat.update(cx, |chat, cx| chat.provider_settings_changed(cx));
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
