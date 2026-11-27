@@ -1008,9 +1008,8 @@ async fn worker_and_project_lead_both_use_team_tools() {
     ]));
     let provider_id = ProviderId::from("team-provider");
     let route_id = RouteId::from("team-route");
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -1026,6 +1025,7 @@ async fn worker_and_project_lead_both_use_team_tools() {
         vec![ToolRegistration::project_list_seats(project)],
         None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Team".into(), project_root)
