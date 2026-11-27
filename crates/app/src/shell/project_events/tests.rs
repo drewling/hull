@@ -315,14 +315,6 @@ fn event_executor() -> tokio::runtime::Runtime {
         .expect("Runtime executor starts")
 }
 
-fn runtime_and_executor(root: &std::path::Path) -> (tokio::runtime::Runtime, Runtime, Store) {
-    let executor = event_executor();
-    let store = Store::open(root.join("hull.sqlite")).expect("test Store opens");
-    let runtime = Runtime::new(store.clone(), root.join("artifacts"), vec![], vec![])
-        .expect("Runtime starts");
-    (executor, runtime, store)
-}
-
 fn runtime_data(
     runtime: Runtime,
     executor: &tokio::runtime::Runtime,
@@ -380,11 +372,10 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_loaded_r
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
-    let root = tempfile::tempdir().expect("test data directory");
-    let (executor, runtime, store) = runtime_and_executor(root.path());
-    let project = open_test_project(&executor, &runtime, root.path(), "Inbox events");
-    let first_decision = create_routed_decision(&store, project, "First question");
-    let data = runtime_data(runtime.clone(), &executor, project, "Inbox events");
+    use crate::runtime_data::test_support::{ask_routed_question, routed_question_runtime_fixture};
+    let (_root, runtime, executor, data) = routed_question_runtime_fixture();
+    let project = data.project();
+    let first_decision = ask_routed_question(&data).answer.decision;
     test_cx.update(crate::theme::init_test_app);
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let mounted = slot.clone();
@@ -409,7 +400,7 @@ async fn app_shell_decision_event_refreshes_mounted_inbox_and_preserves_loaded_r
     });
 
     wait_for_inbox_decision(window, &harness, first_decision).await;
-    let second_decision = create_routed_decision(&store, project, "Second question");
+    let second_decision = ask_routed_question(&data).answer.decision;
     window.update(|window, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| {
@@ -544,12 +535,11 @@ async fn decision_notifications_baseline_deduplicate_and_rebaseline(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
-    let root = tempfile::tempdir().unwrap();
-    let (executor, runtime, store) = runtime_and_executor(root.path());
-    let project = open_test_project(&executor, &runtime, root.path(), "Notifications");
-    let owner = create_inbox_count_fixture_owner(&executor, &runtime, project);
-    create_inbox_count_fixture_decision(&store, project, owner, "Already waiting");
-    let data = runtime_data(runtime.clone(), &executor, project, "Notifications").host_data();
+    use crate::runtime_data::test_support::{ask_routed_question, routed_question_runtime_fixture};
+    let (_root, runtime, executor, project_data) = routed_question_runtime_fixture();
+    let project = project_data.project();
+    ask_routed_question(&project_data);
+    let data = project_data.host_data();
     test_cx.update(|cx| {
         crate::theme::init_test_app(cx);
         cx.set_app_identity("com.example.hull-test", "Hull test");
@@ -570,7 +560,7 @@ async fn decision_notifications_baseline_deduplicate_and_rebaseline(
                 .is_some_and(|ids| ids.len() == 1)
         })
         .await;
-    let decision = create_inbox_count_fixture_decision(&store, project, owner, "New question");
+    let decision = ask_routed_question(&project_data).answer.decision;
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
             shell.refresh_decision_notifications(data.clone(), false, cx)
@@ -594,7 +584,7 @@ async fn decision_notifications_baseline_deduplicate_and_rebaseline(
             shell.decision_notification_task.is_none()
         })
         .await;
-    create_inbox_count_fixture_decision(&store, project, owner, "While disconnected");
+    ask_routed_question(&project_data);
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
             shell.refresh_decision_notifications(data.clone(), true, cx)
