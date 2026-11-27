@@ -135,10 +135,8 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 ### Remaining harness and store work
 
 - **P1-07 · Store:** Remove remaining `AppShell.capture_mode` branches. #4444, #4460, #4502, #4552 and #4564 removed earlier branches; the seeded chrome, rail and project_events mounts still use it. Move them to normal mounted startup with deterministic stale-read coverage.
-- **P2-14 · Design + Runtime:** Move remaining orchestration and read admission from `crates/app/src/runtime_data` into Runtime. #4504, #4509, #4530, #4554, #4555 and #4585 landed; App read-wait/cancel, the decisions adapter, Busy/Closed policies and archive reads remain. Preserve scoped snapshots, exact counts, paging and stale-response protection.
 - **P2-15 · Review:** Hide `Store` and `StoreError` from the Runtime constructor, classifiers and fixtures. #4514, #4541, #4556 and #4561 moved some callers; seeded App fixtures, code_mode tools and MCP diagnostics still use them. Use production replacements, not a test-only builder.
 - **P2-20 · FigCraft:** Consolidate StoreError variants with their callers; preserve public classifications.
-- **P2-23 · Runtime:** Consolidate duplicate `tool_dispatch.rs` result paths after #4520 without weakening distinct Host, BuiltinWeb or MCP checks. Keep web provenance, MCP project/session/catalog identity, hooks, targets, cancellation, read-before-edit and skill validation.
 - **P2-51 · Runtime:** Implement Hull direct access to project-scoped MCP: an explicit, visible per-message project scope chosen before Send (one project, no carry-over), validated and bound at admission; tool advertisement and invocation read the same scope with no tool-argument override; stale project, root or session fails closed. Bound-root refusal labels and the optional project-folder file-tool limit (#3283) are outside alpha.
 
 
