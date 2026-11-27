@@ -13,14 +13,16 @@ impl DiscoverSkillsView {
     ) {
         let incomplete = matches!(scan.status, GitHubSkillScanStatus::Incomplete(_));
         let repository = scan.repository.id.clone();
+        let key = format!("{}/{}", repository.owner, repository.repo);
         self.upsert_scan(scan);
         if !incomplete {
+            window.remove_toast1::<PartialSkillScan>(key, cx);
             return;
         }
         let view = cx.weak_entity();
         window.push_toast(
             Notice::error()
-                .id::<PartialSkillScan>()
+                .id1::<PartialSkillScan>(key)
                 .message("Some sources couldn’t load.")
                 .action(move |_, cx| {
                     let notice = cx.weak_entity();
