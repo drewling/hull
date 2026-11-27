@@ -5,6 +5,36 @@ use super::{
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 
+pub(super) fn skill_call_title(
+    call: &hull_core::ToolCall,
+    result: Option<&ToolResult>,
+) -> Option<String> {
+    if call.name() != "skill" {
+        return None;
+    }
+    let outcome = result?.outcome();
+    let succeeded = matches!(outcome, hull_core::ToolOutcome::Success { .. });
+    match call.arguments().get("name") {
+        None if succeeded => Some("Listed skills".to_owned()),
+        Some(name) => {
+            let name = name.as_str().filter(|name| {
+                !name.is_empty()
+                    && name.len() <= 64
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                    })
+            })?;
+            let action = match outcome {
+                hull_core::ToolOutcome::Success { .. } => "Loaded skill",
+                hull_core::ToolOutcome::Error { .. } => "Load skill",
+                _ => return None,
+            };
+            Some(format!("{action} · {}", super::clean_tool_output(name)))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn render_collapsed_success_tool_row(
     name: &str,
     count: Option<&str>,

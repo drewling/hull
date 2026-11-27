@@ -80,6 +80,8 @@ fn render_tool_call_card(
     };
     let name = if let Some(details) = &file_details {
         details.title.clone()
+    } else if let Some(summary) = row::skill_call_title(call, result) {
+        summary
     } else if let Some(host) = host_name {
         format!("{host} · {display_tool_name}")
     } else {
