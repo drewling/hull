@@ -10,7 +10,6 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
-    switch::Switch,
 };
 use hull_runtime::SkillDefinitionView;
 
@@ -333,18 +332,23 @@ fn render_agent_install_check_button(
 }
 
 fn render_agent_install_switch(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
-    Switch::new("github-skill-agent-install-enabled")
-        .checked(view.agent_install_enabled.unwrap_or(false))
-        .disabled(
-            view.data.is_none() || view.agent_install_enabled.is_none() || view.agent_install_busy,
-        )
-        .accessibility_label("Allow Hull and teammates to install skills")
-        .on_change(cx.listener(|view, _, _, cx| {
+    let weak = cx.weak_entity();
+    crate::components::toggle(
+        "github-skill-agent-install-enabled",
+        view.agent_install_enabled.unwrap_or(false),
+        view.data.is_none() || view.agent_install_enabled.is_none() || view.agent_install_busy,
+        cx,
+    )
+    .accessibility_label("Allow Hull and teammates to install skills")
+    .on_change(move |_, _, _, cx| {
+        weak.update(cx, |view, cx| {
             if let Some(enabled) = view.agent_install_enabled {
                 view.set_agent_install_enabled(!enabled, cx);
             }
-        }))
-        .into_any_element()
+        })
+        .ok();
+    })
+    .into_any_element()
 }
 
 fn render_skill_count(count: usize, cx: &gpui::App) -> impl IntoElement {
@@ -377,7 +381,7 @@ fn render_skill_row(
     let status_label = skill_definition_status(view, definition);
     let weak = cx.weak_entity();
     let primary = render_skill_primary(definition, &scope, &status_label, theme, weak.clone());
-    let toggle = render_skill_toggle(definition, view.busy, weak);
+    let toggle = render_skill_toggle(definition, view.busy, weak, cx);
     h_flex()
         .w_full()
         .items_center()
@@ -468,6 +472,7 @@ fn render_skill_toggle(
     definition: &SkillDefinitionView,
     busy: bool,
     weak: WeakEntity<SkillsView>,
+    cx: &gpui::App,
 ) -> impl IntoElement {
     let source_id = &definition.source_id.0;
     let name = &definition.name;
@@ -477,21 +482,24 @@ fn render_skill_toggle(
         && !busy;
     let identity = definition.identity.clone();
     let revision = definition.revision.clone();
-    Switch::new(format!("skill-enabled-{source_id}-{name}"))
-        .checked(enabled)
-        .disabled(!can_toggle)
-        .accessibility_label(format!(
-            "{} {name}",
-            if enabled { "Disable" } else { "Enable" }
-        ))
-        .on_change(move |_, _, cx| {
-            let identity = identity.clone();
-            let revision = revision.clone();
-            weak.update(cx, |view, cx| {
-                view.set_enabled(identity, revision, !enabled, cx)
-            })
-            .ok();
+    crate::components::toggle(
+        format!("skill-enabled-{source_id}-{name}"),
+        enabled,
+        !can_toggle,
+        cx,
+    )
+    .accessibility_label(format!(
+        "{} {name}",
+        if enabled { "Disable" } else { "Enable" }
+    ))
+    .on_change(move |_, _, _, cx| {
+        let identity = identity.clone();
+        let revision = revision.clone();
+        weak.update(cx, |view, cx| {
+            view.set_enabled(identity, revision, !enabled, cx)
         })
+        .ok();
+    })
 }
 
 fn skill_source_scope(view: &SkillsView, definition: &SkillDefinitionView) -> String {

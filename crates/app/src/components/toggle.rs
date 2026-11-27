@@ -1,0 +1,67 @@
+use gpui::{App, ElementId, Window, div, prelude::*, px};
+use gpui_component::ActiveTheme as _;
+use gpui_kit::base::{Switch, spring};
+
+use crate::theme::ActiveHullTheme as _;
+
+const TRACK_WIDTH: f32 = 36.0;
+const TRACK_HEIGHT: f32 = 20.0;
+const THUMB_SIZE: f32 = 16.0;
+
+pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx: &App) -> Switch {
+    let id = id.into();
+    let theme = cx.hull_theme();
+    let track = if checked {
+        cx.theme().tokens.primary
+    } else {
+        cx.theme().tokens.switch
+    };
+    Switch::new(id.clone())
+        .checked(checked)
+        .disabled(disabled)
+        .w(px(TRACK_WIDTH))
+        .h(px(TRACK_HEIGHT))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .rounded(px(TRACK_HEIGHT / 2.0))
+        .border_1()
+        .p(px(1.0))
+        .border_color(if !checked && !disabled {
+            theme.border_strong
+        } else {
+            gpui::transparent_black()
+        })
+        .bg(track.opacity(if disabled { 0.5 } else { 1.0 }))
+        .when(disabled, |switch| switch.cursor_not_allowed())
+        .focus_visible(move |style| style.border_2().p_0().border_color(theme.focus))
+        .child(Thumb { id, checked })
+}
+
+#[derive(IntoElement)]
+struct Thumb {
+    id: ElementId,
+    checked: bool,
+}
+
+impl RenderOnce for Thumb {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let x = spring(
+            (self.id, "thumb"),
+            px(if self.checked {
+                TRACK_WIDTH - TRACK_HEIGHT
+            } else {
+                0.
+            }),
+            cx.theme().motion_tokens().spring_move,
+            window,
+            cx,
+        );
+        div()
+            .relative()
+            .left(x)
+            .size(px(THUMB_SIZE))
+            .rounded_full()
+            .bg(cx.theme().tokens.switch_thumb)
+    }
+}

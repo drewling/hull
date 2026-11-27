@@ -1,6 +1,6 @@
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Disableable, Sizable, h_flex, switch::Switch};
+use gpui_component::{Disableable, Sizable, h_flex};
 use hull_core::UserProfileSnapshot;
 
 use super::{ProfileChange, UserModelView};
@@ -245,15 +245,13 @@ impl UserModelView {
                     ),
             )
             .child(
-                Switch::new("profile-learning")
+                crate::components::toggle("profile-learning", learning, self.busy, cx)
                     .self_start()
                     .relative()
                     .top(px(learned_layout::LEARNING_SWITCH_TOP_SHIFT))
                     .left(px(learned_layout::LEARNING_SWITCH_LEFT_SHIFT))
-                    .checked(learning)
-                    .disabled(self.busy)
                     .accessibility_label("Learn from answers and overrides")
-                    .on_change(move |_, _, cx| {
+                    .on_change(move |_, _, _, cx| {
                         weak.update(cx, |view, cx| {
                             view.change(
                                 ProfileChange::Learning {

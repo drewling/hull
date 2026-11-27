@@ -13,6 +13,8 @@ pub(crate) const DIALOG_WIDTH: f32 = 420.0;
 
 mod copy_button;
 mod list_state;
+mod toggle;
+pub(crate) use toggle::toggle;
 
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
