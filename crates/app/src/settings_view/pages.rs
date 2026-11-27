@@ -11,10 +11,11 @@ use gpui_component::{Icon, IconName};
 use super::{SettingsEvent, SettingsView};
 use crate::hull_row::HullRow;
 use crate::sidebar::{
-    SIDEBAR_NAV_ICON_SIZE, SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X,
-    SIDEBAR_STATUS_GAP,
+    SIDEBAR_NAV_ROW_HEIGHT, SIDEBAR_ROW_INSET, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, settings_layout, spacing};
+use crate::theme::{
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_SIZE, settings_layout, spacing,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SettingsPage {
@@ -116,7 +117,7 @@ impl SettingsView {
             .accessibility_label("Back to Hull")
             .child(
                 Icon::new(IconName::ArrowLeft)
-                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                    .size(px(INLINE_ICON_SIZE))
                     .text_color(theme.text_faint),
             )
             .child("Back to Hull")
@@ -218,14 +219,14 @@ impl SettingsView {
                 row.child(
                     gpui::svg()
                         .path("seat/hammer.svg")
-                        .size(px(SIDEBAR_NAV_ICON_SIZE))
+                        .size(px(INLINE_ICON_SIZE))
                         .text_color(theme.text_faint),
                 )
             })
             .when(page != SettingsPage::Tools, |row| {
                 row.child(
                     page.icon()
-                        .size(px(SIDEBAR_NAV_ICON_SIZE))
+                        .size(px(INLINE_ICON_SIZE))
                         .text_color(theme.text_faint),
                 )
             })

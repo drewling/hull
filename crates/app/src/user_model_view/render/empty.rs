@@ -3,13 +3,12 @@ use gpui_component::Icon;
 
 use super::super::UserModelView;
 use super::heading;
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, learned_layout, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, INLINE_ICON_SIZE, learned_layout, spacing};
 
 /// The empty-state explanation wraps to centred lines of about this width.
 const EMPTY_TEXT_MAX_WIDTH: f32 = 300.0;
 /// The empty state's icon disc, from the frame (44px with a 14px glyph).
 const EMPTY_ICON_DISC: f32 = 44.0;
-const EMPTY_ICON_SIZE: f32 = 14.0;
 /// The Learned empty icon uses the rose seat tone (FigCraft color/seat-symbol-rose), as drawn.
 const EMPTY_ICON_TONE: usize = 4;
 
@@ -55,7 +54,7 @@ pub(super) fn render_empty_state_body(cx: &mut Context<UserModelView>) -> gpui::
                 .bg(theme.surface)
                 .child(
                     Icon::new(gpui_kit::assets::IconName::Sparkles)
-                        .size(px(EMPTY_ICON_SIZE))
+                        .size(px(INLINE_ICON_SIZE))
                         .text_color(theme.seat_tones[EMPTY_ICON_TONE]),
                 ),
         )
