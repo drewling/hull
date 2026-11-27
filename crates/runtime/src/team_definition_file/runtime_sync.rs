@@ -58,11 +58,14 @@ impl Runtime {
                 self.materialize_missing_team_file(project, snapshot, bound_root, expected_hash)
                     .await
             }
-            ProjectTeamFileStatus::Invalid(_) => {
-                self.set_team_definition_issue(
-                    project,
-                    Some(ProjectTeamDefinitionIssueKind::InvalidFile),
-                );
+            status
+            @ (ProjectTeamFileStatus::Invalid(_) | ProjectTeamFileStatus::Unavailable(_)) => {
+                let kind = if matches!(status, ProjectTeamFileStatus::Invalid(_)) {
+                    ProjectTeamDefinitionIssueKind::InvalidFile
+                } else {
+                    ProjectTeamDefinitionIssueKind::SyncWriteFailed
+                };
+                self.set_team_definition_issue(project, Some(kind));
                 report_team_definition_issue(issue);
                 Ok(ProjectTeamDefinitionPreparation {
                     root: snapshot.root,
@@ -237,12 +240,10 @@ impl Runtime {
         project: ProjectId,
         error: &ProjectTeamFileWriteError,
     ) {
-        let kind = if matches!(error, ProjectTeamFileWriteError::InvalidFile) {
-            ProjectTeamDefinitionIssueKind::InvalidFile
-        } else {
-            ProjectTeamDefinitionIssueKind::SyncWriteFailed
-        };
-        self.set_team_definition_issue(project, Some(kind));
+        self.set_team_definition_issue(
+            project,
+            Some(ProjectTeamDefinitionIssueKind::SyncWriteFailed),
+        );
         report_team_definition_issue(Some(ProjectTeamDefinitionIssue {
             path: TEAM_DEFINITION_FILE_PATH.to_owned(),
             reason: error.to_string(),
@@ -359,7 +360,7 @@ impl Runtime {
                 ProjectTeamFileStatus::Found(_) => {
                     (true, ProjectTeamDefinitionIssueKind::SyncWriteFailed)
                 }
-                ProjectTeamFileStatus::Missing => {
+                ProjectTeamFileStatus::Missing | ProjectTeamFileStatus::Unavailable(_) => {
                     (false, ProjectTeamDefinitionIssueKind::SyncWriteFailed)
                 }
                 ProjectTeamFileStatus::Invalid(_) => {
@@ -487,7 +488,7 @@ impl Runtime {
         match file.status {
             ProjectTeamFileStatus::Found(definition) => Ok(Some((root, bound, definition))),
             ProjectTeamFileStatus::Missing => Ok(None),
-            ProjectTeamFileStatus::Invalid(_) => {
+            ProjectTeamFileStatus::Invalid(_) | ProjectTeamFileStatus::Unavailable(_) => {
                 report_team_definition_issue(issue);
                 Ok(None)
             }
@@ -541,7 +542,7 @@ fn is_invalid_team_definition(error: &hull_store::StoreError) -> bool {
         hull_store::StoreError::Project(hull_store::ProjectErrorKind::InvalidDefinition)
             | hull_store::StoreError::Project(hull_store::ProjectErrorKind::InvalidName)
             | hull_store::StoreError::Team(hull_store::TeamErrorKind::InvalidSeatInput(
-                hull_store::SeatInputKind::ModelRoute
+                hull_store::SeatInputKind::Identity | hull_store::SeatInputKind::ModelRoute
             ))
             | hull_store::StoreError::Project(hull_store::ProjectErrorKind::DefinitionConflict)
     )
