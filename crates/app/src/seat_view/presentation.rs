@@ -228,6 +228,8 @@ impl SeatView {
             context_usage: (self.target.project.is_none()
                 && self.target.seat == self.data.hull_seat_id())
             .then_some(self.context_usage),
+            effort: self.route_effort(cx),
+            effort_saving: self.effort_task.is_some(),
             project_scope: (self.target.project.is_none()
                 && self.target.seat == self.data.hull_seat_id())
             .then(|| crate::composer_pill::ProjectScopeChooser {
@@ -277,6 +279,9 @@ impl SeatView {
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.select(target.clone(), window, cx));
                 }
+            }
+            ComposerEvent::EffortChanged(route, effort) => {
+                self.save_effort(route.clone(), *effort, window, cx);
             }
             ComposerEvent::ProjectScopeChanged(project) => {
                 if self.target.project.is_none()
