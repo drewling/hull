@@ -313,7 +313,8 @@ impl SeatView {
                             .when(
                                 matches!(
                                     viewer.content,
-                                    FileContent::Unsupported
+                                    FileContent::Image(_)
+                                        | FileContent::Unsupported
                                         | FileContent::Loading
                                         | FileContent::Error
                                         | FileContent::ResolutionError
@@ -470,6 +471,8 @@ impl SeatView {
                 let target = self.target;
                 let path = viewer.path.clone();
                 div()
+                    .my_auto()
+                    .flex_shrink_0()
                     .w_full()
                     .flex()
                     .justify_center()
