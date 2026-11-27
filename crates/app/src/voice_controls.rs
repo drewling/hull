@@ -18,7 +18,7 @@ use crate::composer_pill::COMPOSER_ACTION_SIZE;
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::{
     composer_pill::{ComposerPillFocusHandles, Listener},
-    theme::{CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing},
+    theme::{CONTROL_RADIUS, ICON_SIZE, ICON_SIZE_SM, META_SIZE, spacing},
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -199,7 +199,14 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         .debug_selector(move || selector)
         .accessibility_id(id.clone())
         .accessibility_label(accessibility_label)
-        .icon(spec.icon)
+        .map(|button| {
+            if spec.suffix == "voice-stop" {
+                // Button::icon overrides the glyph size; this child keeps the 16 pt artboard.
+                button.child(spec.icon.with_size(px(ICON_SIZE))).p_0()
+            } else {
+                button.icon(spec.icon)
+            }
+        })
         .size(px(COMPOSER_ACTION_SIZE))
         .border_1()
         .border_color(props.cx.hull_theme().border)
