@@ -165,8 +165,8 @@ pub enum StoreError {
     WorkExecutionInputNotFound,
     #[error("work action is not authorized for this actor")]
     WorkNotAuthorized,
-    #[error("cursor is invalid for the requested read")]
-    InvalidCursor,
+    #[error("{}", .0.message())]
+    Read(ReadErrorKind),
     #[error("{}", .0.message())]
     AwayBriefing(AwayBriefingErrorKind),
     #[error("{}", .0.message())]
@@ -177,18 +177,12 @@ pub enum StoreError {
     WorkEvidenceMismatch,
     #[error("work obligation chain is not complete")]
     WorkIncomplete,
-    #[error("cursor signing is unavailable")]
-    CursorSigningUnavailable,
-    #[error("transcript sequence contains a gap within the requested snapshot")]
-    TranscriptGap,
     #[error("task does not exist")]
     TaskNotFound,
     #[error("task is not active")]
     TaskNotActive,
     #[error("task owner does not match the command")]
     WrongOwner,
-    #[error("snapshot or event query exceeded the configured limit")]
-    LimitExceeded,
     #[error("{context}")]
     Caused {
         context: Box<StoreError>,
@@ -224,6 +218,27 @@ impl CommandErrorKind {
                 "stored revision does not match the caller's expected revision"
             }
             Self::Conflict(message) => message,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReadErrorKind {
+    InvalidCursor,
+    CursorSigningUnavailable,
+    TranscriptGap,
+    LimitExceeded,
+}
+
+impl ReadErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidCursor => "cursor is invalid for the requested read",
+            Self::CursorSigningUnavailable => "cursor signing is unavailable",
+            Self::TranscriptGap => {
+                "transcript sequence contains a gap within the requested snapshot"
+            }
+            Self::LimitExceeded => "snapshot or event query exceeded the configured limit",
         }
     }
 }
@@ -513,6 +528,7 @@ impl StoreError {
             (Self::Command(actual), Self::Command(expected)) => {
                 std::mem::discriminant(actual) == std::mem::discriminant(expected)
             }
+            (Self::Read(actual), Self::Read(expected)) => actual == expected,
             (Self::AwayBriefing(actual), Self::AwayBriefing(expected)) => actual == expected,
             (Self::Team(actual), Self::Team(expected)) => actual == expected,
             (Self::WorkParentNotFound(actual), Self::WorkParentNotFound(expected)) => {

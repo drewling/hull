@@ -588,7 +588,7 @@ fn decision_history_paginates_without_accepting_another_decisions_cursor() {
             Some(second_history.items[0].id),
             1
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
 }
 
@@ -1169,7 +1169,7 @@ fn inbox_pages_continue_after_the_last_decision_id() {
             Some(DecisionId::new()),
             1,
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
     assert!(
         store

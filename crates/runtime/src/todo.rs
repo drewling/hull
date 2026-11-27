@@ -416,7 +416,7 @@ fn store_error(error: &StoreError) -> ToolOutcome {
         return tool_error("invalid_todo_plan", &message);
     }
     match error {
-        StoreError::InvalidCursor => tool_error(
+        StoreError::Read(hull_store::ReadErrorKind::InvalidCursor) => tool_error(
             "invalid_cursor",
             "The todo cursor is invalid or belongs to another plan.",
         ),

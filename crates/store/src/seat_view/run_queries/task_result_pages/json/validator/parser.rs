@@ -26,7 +26,7 @@ impl TaskMessageValidation {
         byte_budget: usize,
     ) -> Result<Option<TaskMessageValidationResult>, StoreError> {
         if self.version != STATE_VERSION || self.frames.len() > JSON_DEPTH_LIMIT + 4 {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
         let mut remaining = byte_budget;
         while remaining > 0 {
@@ -372,7 +372,7 @@ impl TaskMessageValidation {
         frame.text_count = frame
             .text_count
             .checked_add(1)
-            .ok_or(StoreError::LimitExceeded)?;
+            .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
         Ok(())
     }
 
@@ -515,7 +515,7 @@ impl TaskMessageValidation {
                         parent.text_length = parent
                             .text_length
                             .checked_add(text.byte_length)
-                            .ok_or(StoreError::LimitExceeded)?;
+                            .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
                         parent.has_non_whitespace |= text.has_non_whitespace;
                         if parent.first_text.is_none() && text.byte_length > 0 {
                             parent.first_text = Some(TaskTextStreamCursor {

@@ -37,13 +37,13 @@ fn load_title_page(
     cursor: Option<&ProjectTaskTitleCursor>,
 ) -> Result<ProjectTaskTitlePage, StoreError> {
     if cursor.is_some_and(|cursor| cursor.project != project || cursor.task != task) {
-        return Err(StoreError::InvalidCursor);
+        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
     }
     let offset = cursor.map_or(0, |cursor| cursor.byte_offset);
     i64::try_from(offset)
         .ok()
         .and_then(|value| value.checked_add(1))
-        .ok_or(StoreError::InvalidCursor)?;
+        .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
     let row = load_title_row(transaction, task)?;
     build_title_page(transaction, project, task, cursor, row)
 }
@@ -86,12 +86,18 @@ fn build_title_page(
             crate::PersistenceError::MalformedRecord,
         ))?;
     validate_title_cursor(cursor, task_revision, offset, total_title_bytes)?;
-    let start = usize::try_from(offset).map_err(|_| StoreError::InvalidCursor)?;
+    let start = usize::try_from(offset)
+        .map_err(|_| StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
     let remaining = total_title_bytes
         .checked_sub(offset)
-        .ok_or(StoreError::InvalidCursor)?;
-    let length = usize::try_from(remaining.min(WORK_OUTCOME_TEXT_PAGE_BYTES as u64))
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
+    let length =
+        usize::try_from(remaining.min(WORK_OUTCOME_TEXT_PAGE_BYTES as u64)).map_err(|source| {
+            StoreError::caused(
+                StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                source,
+            )
+        })?;
     let blob = transaction.blob_open(rusqlite::MAIN_DB, "tasks", "title", row_id, true)?;
     let mut bytes = vec![0; length];
     blob.read_at_exact(&mut bytes, start)?;
@@ -104,13 +110,13 @@ fn build_title_page(
         .first()
         .is_some_and(|byte| byte & 0b1100_0000 == 0b1000_0000)
     {
-        return Err(StoreError::InvalidCursor);
+        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
     }
     let (title, consumed) =
         crate::work_outcome::decode_text_page(&bytes, offset, total_title_bytes)?;
     let next_offset = offset
         .checked_add(consumed)
-        .ok_or(StoreError::InvalidCursor)?;
+        .ok_or(StoreError::Read(crate::ReadErrorKind::InvalidCursor))?;
     let has_more = next_offset < total_title_bytes;
     let next_cursor = has_more.then_some(ProjectTaskTitleCursor {
         project,
@@ -143,11 +149,11 @@ fn validate_title_cursor(
             ));
         }
         if cursor.byte_offset >= total_bytes {
-            return Err(StoreError::InvalidCursor);
+            return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
         }
     }
     if offset > total_bytes {
-        return Err(StoreError::InvalidCursor);
+        return Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor));
     }
     Ok(())
 }

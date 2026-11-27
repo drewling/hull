@@ -43,7 +43,7 @@ pub(super) fn load(
     let header = load_header(transaction, project, task)?;
     let evidence = load_evidence(transaction, task)?;
     if evidence.len() > limit {
-        return Err(StoreError::LimitExceeded);
+        return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
     }
     let completion = load_completion(transaction, task, header.revision)?;
     let cancellation = load_cancellation(transaction, task)?;
@@ -131,15 +131,20 @@ pub(super) fn load_evidence(
     transaction: &Transaction<'_>,
     task: TaskId,
 ) -> Result<Vec<WorkEvidenceRecord>, StoreError> {
-    let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+    let evidence_byte_limit = i64::try_from(MAX_WORK_EVIDENCE_BYTES).map_err(|source| {
+        StoreError::caused(
+            StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+            source,
+        )
+    })?;
     let evidence_json: Option<String> = transaction.query_row(
         "SELECT CASE WHEN octet_length(evidence_json)<=?2 THEN evidence_json END
          FROM tasks WHERE id=?1",
         params![task.to_string(), evidence_byte_limit],
         |row| row.get(0),
     )?;
-    let evidence_json = evidence_json.ok_or(StoreError::LimitExceeded)?;
+    let evidence_json =
+        evidence_json.ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
     let evidence: Vec<WorkEvidenceRecord> = serde_json::from_str(&evidence_json)?;
     Ok(evidence)
 }

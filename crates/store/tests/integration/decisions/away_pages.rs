@@ -303,7 +303,7 @@ fn continuation_freezes_activity_membership_and_authorization_scope() {
     changed_interval.interval = AwayIntervalId::new();
     assert!(matches!(
         store.away_briefing_page(page_input(changed_interval, Some(cursor.clone()))),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
     let mut changed_host_scope = briefing.clone();
     changed_host_scope.include_host = true;

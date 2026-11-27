@@ -123,7 +123,12 @@ pub(crate) fn usage_totals_in(
 }
 
 fn to_sql(count: u64) -> Result<i64, StoreError> {
-    i64::try_from(count).map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))
+    i64::try_from(count).map_err(|source| {
+        StoreError::caused(
+            StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+            source,
+        )
+    })
 }
 
 fn from_sql(count: i64) -> Result<u64, StoreError> {

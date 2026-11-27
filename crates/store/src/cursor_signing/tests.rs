@@ -60,7 +60,7 @@ fn missing_key_recreates_signer_and_old_mac_is_rejected() {
     let restarted = CursorKeyFile::open_for_database(&database).unwrap();
     assert!(matches!(
         restarted.verify(b"cursor payload", &old_mac),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(crate::ReadErrorKind::InvalidCursor))
     ));
     let new_mac = restarted.sign(b"cursor payload").unwrap();
     restarted.verify(b"cursor payload", &new_mac).unwrap();
@@ -206,7 +206,9 @@ fn malformed_key_fails_closed_without_replacing_existing_bytes() {
 
     assert!(matches!(
         signer.sign(b"payload"),
-        Err(StoreError::CursorSigningUnavailable)
+        Err(StoreError::Read(
+            crate::ReadErrorKind::CursorSigningUnavailable
+        ))
     ));
     assert_eq!(fs::read(path).unwrap(), b"preserve this malformed file");
 }
@@ -223,7 +225,9 @@ fn symlink_key_fails_closed_without_reading_or_replacing_its_target() {
 
     assert!(matches!(
         signer.sign(b"payload"),
-        Err(StoreError::CursorSigningUnavailable)
+        Err(StoreError::Read(
+            crate::ReadErrorKind::CursorSigningUnavailable
+        ))
     ));
     assert!(fs::symlink_metadata(path).unwrap().file_type().is_symlink());
     assert_eq!(fs::read(target).unwrap(), original);
@@ -240,7 +244,9 @@ fn permissive_key_fails_closed_without_replacing_existing_bytes() {
 
     assert!(matches!(
         signer.sign(b"payload"),
-        Err(StoreError::CursorSigningUnavailable)
+        Err(StoreError::Read(
+            crate::ReadErrorKind::CursorSigningUnavailable
+        ))
     ));
     assert_eq!(fs::read(path).unwrap(), original);
 }
@@ -275,7 +281,12 @@ fn read_only_directory_does_not_publish_a_partial_key_on_write_failure() {
     let result = signer.sign(b"payload");
     fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
 
-    assert!(matches!(result, Err(StoreError::CursorSigningUnavailable)));
+    assert!(matches!(
+        result,
+        Err(StoreError::Read(
+            crate::ReadErrorKind::CursorSigningUnavailable
+        ))
+    ));
     assert!(!key_path(&database).exists());
 }
 
@@ -288,7 +299,9 @@ fn conflicting_key_directory_is_preserved_when_signing_cannot_create_key() {
 
     assert!(matches!(
         signer.sign(b"payload"),
-        Err(StoreError::CursorSigningUnavailable)
+        Err(StoreError::Read(
+            crate::ReadErrorKind::CursorSigningUnavailable
+        ))
     ));
     assert!(path.is_dir());
 }

@@ -239,7 +239,7 @@ fn host_inbox_cursor_requires_host_authorization() {
             Some(cursor),
             1,
         ),
-        Err(StoreError::InvalidCursor)
+        Err(StoreError::Read(hull_store::ReadErrorKind::InvalidCursor))
     ));
 }
 
@@ -253,7 +253,7 @@ fn host_decision_scope_rejects_implicit_authority() {
             hull_store::DecisionReadScope::new(&[], false, None,),
             decision.id,
         ),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));
 }
 

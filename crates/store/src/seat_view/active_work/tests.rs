@@ -146,7 +146,7 @@ fn seat_projection_rejects_more_than_500_seats_without_partial_results() {
     connection.execute("INSERT INTO seats(id,project_id,name,role,created_at) VALUES(?1,?2,'extra','worker','2025-01-01T00:00:00Z')", params![SeatId::new().to_string(), fixture.project.to_string()]).unwrap();
     assert!(matches!(
         fixture.store.active_work_seats(fixture.project),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded))
     ));
 }
 

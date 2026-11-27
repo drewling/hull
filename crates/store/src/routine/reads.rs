@@ -60,13 +60,23 @@ impl Store {
         limit: usize,
     ) -> Result<RoutineListPage, StoreError> {
         if limit == 0 || limit > MAX_ROUTINE_LIST_LIMIT {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
-        let query_limit = i64::try_from(limit + 1)
-            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-        let query_offset = i64::try_from(offset)
-            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-        let next_offset = offset.checked_add(limit).ok_or(StoreError::LimitExceeded)?;
+        let query_limit = i64::try_from(limit + 1).map_err(|source| {
+            StoreError::caused(
+                StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                source,
+            )
+        })?;
+        let query_offset = i64::try_from(offset).map_err(|source| {
+            StoreError::caused(
+                StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                source,
+            )
+        })?;
+        let next_offset = offset
+            .checked_add(limit)
+            .ok_or(StoreError::Read(crate::ReadErrorKind::LimitExceeded))?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
@@ -120,10 +130,14 @@ impl Store {
         limit: usize,
     ) -> Result<RoutineSchedulerPage, StoreError> {
         if limit == 0 || limit > MAX_ROUTINE_LIST_LIMIT {
-            return Err(StoreError::LimitExceeded);
+            return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
         }
-        let query_limit = i64::try_from(limit + 1)
-            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        let query_limit = i64::try_from(limit + 1).map_err(|source| {
+            StoreError::caused(
+                StoreError::Read(crate::ReadErrorKind::LimitExceeded),
+                source,
+            )
+        })?;
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Deferred)?;

@@ -24,7 +24,7 @@ fn briefing_rejects_empty_authorized_scope_without_changing_policy() {
             authorized_projects: Vec::new(),
             include_host: false,
         }),
-        Err(StoreError::LimitExceeded)
+        Err(StoreError::Read(hull_store::ReadErrorKind::LimitExceeded))
     ));
     assert_eq!(store.away_policy().unwrap(), policy_before);
 }

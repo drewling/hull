@@ -60,7 +60,7 @@ impl Store {
                 rows.collect::<Result<Vec<_>, _>>()?
             };
             if rows.len() > MAX_SEAT_VIEW_LIMIT {
-                return Err(StoreError::LimitExceeded);
+                return Err(StoreError::Read(crate::ReadErrorKind::LimitExceeded));
             }
             let seats = rows
                 .into_iter()
