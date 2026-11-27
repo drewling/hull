@@ -102,6 +102,7 @@ pub(crate) fn composer_menu_shell(
         .flex()
         .flex_col()
         .rounded(px(crate::theme::MENU_RADIUS))
+        .shadow(vec![crate::theme::menu_shadow()])
         .bg(theme.raised)
         .border_1()
         .border_color(theme.border)

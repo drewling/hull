@@ -58,7 +58,6 @@ impl Render for ModelMenu {
             .aria_label("Choose model")
             .w((viewport.width - px(spacing::MD * 2.0)).min(px(MODEL_MENU_MAX_WIDTH)))
             .min_w_0()
-            .shadow(vec![crate::theme::menu_shadow()])
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
                     this.return_focus.focus(window, cx);
