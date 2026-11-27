@@ -1,7 +1,7 @@
 use super::wake_consumer::runtime_diagnostics::{Severity, report_runtime_error};
 use super::{HostProviderRouteSettings, Runtime};
 use hull_core::ProjectId;
-use hull_runtime::ShutdownMode;
+use hull_runtime::{RootHealth, ShutdownMode, canonical_project_root};
 #[cfg(test)]
 pub(super) mod test_support;
 use std::{
@@ -362,31 +362,6 @@ impl ProjectRuntimeContexts {
             tracing::warn!("Could not drain the root runtime during shutdown");
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum RootHealth {
-    Missing,
-    Unavailable,
-    Unknown,
-}
-
-pub(super) async fn canonical_project_root(root: PathBuf) -> Result<PathBuf, RootHealth> {
-    tokio::task::spawn_blocking(move || {
-        let canonical = match std::fs::canonicalize(root) {
-            Ok(root) => root,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(RootHealth::Missing);
-            }
-            Err(_) => return Err(RootHealth::Unavailable),
-        };
-        if !canonical.is_dir() || std::fs::read_dir(&canonical).is_err() {
-            return Err(RootHealth::Unavailable);
-        }
-        Ok(canonical)
-    })
-    .await
-    .map_err(|_| RootHealth::Unknown)?
 }
 
 #[cfg(test)]
