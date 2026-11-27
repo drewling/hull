@@ -91,6 +91,7 @@ impl SeatView {
         div()
             .w_full()
             .h(px(HEADER_HEIGHT))
+            .flex_shrink_0()
             .flex()
             .items_center()
             .border_b_1()
