@@ -195,6 +195,13 @@ async fn check_pagination(
             steps[index]
         )))
     };
+    let first_unloaded = step(8);
+    assert!(
+        !snapshots
+            .iter()
+            .any(|item| item.path().last() == Some(&first_unloaded)),
+        "opening the plan must not automatically fetch its second page"
+    );
     let (last_appended, next_page) = (step(15), step(16));
     let appended = crate::notification_test_support::wait_for_rendered_view(
         window,
@@ -350,7 +357,15 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         "opening must move focus off the trigger"
     );
     check_pagination(window, &open_focus, &steps).await;
-    dispatch_matched_platform_key(window, "escape");
+    let close = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Close work plan") && item.visible())
+            .expect("Close remains visible after the final page")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(close, gpui::Modifiers::default());
     crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
