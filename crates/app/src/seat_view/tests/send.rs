@@ -1811,7 +1811,7 @@ async fn binary_file_reaches_provider_with_original_name_and_bytes(
 }
 
 #[gpui::test]
-async fn provider_rejection_keeps_the_file_and_message_for_editing(
+async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
@@ -1832,9 +1832,10 @@ async fn provider_rejection_keeps_the_file_and_message_for_editing(
                 })
         })
         .await;
-    let path = fixture.root.path().join("data.weird");
-    std::fs::write(&path, [0xff, 0x00]).unwrap();
-    select_attachment_path(window, Some(path));
+    let path = fixture.root.path().join("draft.png");
+    let image = b"\x89PNG\r\n\x1a\nimage";
+    std::fs::write(&path, image).unwrap();
+    select_attachment_path(window, Some(path.clone()));
     window
         .condition(&view, |view, _| {
             selected_attachment(view).is_some() && view.attachment_task.is_none()
@@ -1846,22 +1847,88 @@ async fn provider_rejection_keeps_the_file_and_message_for_editing(
                 .update(cx, |input, cx| input.set_value("Check this", window, cx))
         })
     });
-    window.update(|_, cx| {
-        view.read(cx).composer.clone().update(cx, |_, cx| {
-            cx.emit(crate::composer_pill::ComposerEvent::Send)
-        })
+    let removed_image = fixture.root.path().join("removed.png");
+    std::fs::copy(&path, &removed_image).unwrap();
+    std::fs::remove_file(&removed_image).unwrap();
+    select_attachment_path(window, Some(removed_image));
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Couldn't read file. Try again."))
+        },
+    )
+    .await;
+    let draft_matches = |view: &SeatView, cx: &gpui::App| {
+        view.editor.read(cx).value() == "Check this"
+            && selected_attachment(view).as_deref().is_some_and(|file| {
+                file.display_name == "draft.png"
+                    && matches!(
+                        &file.contents,
+                        crate::runtime_data::AttachmentContent::Image { media_type, bytes }
+                            if media_type == "image/png" && bytes.as_slice() == image
+                    )
+            })
+    };
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(draft_matches(view.read(cx), cx));
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(
+                    |item| item.visible() && item.label() == Some("Couldn't read file. Try again.")
+                )
+                .count(),
+            1
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Retry"))
+        );
     });
+    assert_eq!(fixture.provider.request_count(), 0);
+    let send = window
+        .debug_bounds("seat-chat.send")
+        .expect("draft can be sent");
+    window.simulate_click(send.center(), Modifiers::default());
     window
         .condition(&view, |view, _| {
             !view.failed_sent_drafts.is_empty() && !view.composer_sending
         })
         .await;
-    window.update(|_, cx| {
-        view.read(cx).composer.clone().update(cx, |_, cx| {
-            cx.emit(crate::composer_pill::ComposerEvent::Retry)
-        })
+    let copy = window.update(|window, cx| {
+        view.read(cx)
+            .editor
+            .clone()
+            .update(cx, |input, cx| input.set_value("A newer draft", window, cx));
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Copy message"))
+            .expect("newer draft changes recovery to Copy message")
+            .bounds()
     });
-    window.condition(&view, |view, cx| view.editor.read(cx).value() == "Check this" && selected_attachment(view).as_deref().is_some_and(|file| file.display_name == "data.weird" && matches!(&file.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == &[0xff, 0x00]))).await;
+    window.simulate_click(copy.center(), Modifiers::default());
+    let edit = window.update(|window, cx| {
+        let editor = view.read(cx).editor.clone();
+        assert_eq!(editor.read(cx).value(), "A newer draft");
+        editor.update(cx, |input, cx| input.set_value(String::new(), window, cx));
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Edit and resend"))
+            .expect("empty composer offers Edit and resend")
+            .bounds()
+    });
+    window.simulate_click(edit.center(), Modifiers::default());
+    window
+        .condition(&view, |view, cx| draft_matches(view, cx))
+        .await;
     assert_eq!(
         fixture.provider.request_count(),
         1,
