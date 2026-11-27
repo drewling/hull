@@ -21,17 +21,11 @@ struct TranscriptFixture {
 
 async fn transcript_fixture(title: &str) -> TranscriptFixture {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
+    let database = directory.path().join("hull.sqlite");
     let project = ProjectId::new();
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     create_project_and_seat(&runtime, project, seat).await;
     let task = TaskId::new();
     store.create_task(project, task, title, seat).unwrap();
@@ -200,14 +194,8 @@ async fn oversized_transcript_message_has_a_continuation_instead_of_failing_the_
 #[tokio::test]
 async fn complete_record_page_includes_framing_in_its_serialized_budget() {
     let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     create_project_and_seat(&runtime, project, seat).await;
     store.create_task(project, task, "Budget", seat).unwrap();
@@ -308,17 +296,11 @@ async fn corrupt_oversized_json_is_only_returned_as_unverified_fragments() {
 )]
 async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
+    let database = directory.path().join("hull.sqlite");
     let project = ProjectId::new();
     let seat = SeatId::new();
     let store = Store::open(&database).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     create_project_and_seat(&runtime, project, seat).await;
     let task = TaskId::new();
     store
@@ -439,7 +421,7 @@ async fn runtime_transcript_page_freezes_high_water_and_reopens_without_waking()
     drop(runtime);
     drop(store);
 
-    let reopened = make_runtime(&directory, &database);
+    let reopened = Runtime::open_local(directory.path()).await.unwrap();
     let after_reopen = reopened
         .transcript_page(Some(project), run, Some(continuation), 1, 4096)
         .await
