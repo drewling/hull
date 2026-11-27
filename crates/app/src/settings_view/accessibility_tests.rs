@@ -18,10 +18,10 @@ async fn learned_tab_order_reaches_actions_and_returns_to_switch(
         crate::theme::init_test_app(cx);
         cx.set_global(crate::keymap::KeymapState::default());
     });
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-    store.answer_decision(answer).unwrap();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+    executor.block_on(runtime.answer_decision(answer)).unwrap();
     let (settings, window) = test_cx.add_window_view(|window, cx| {
         let mut view = SettingsView::new(window, cx);
         view.set_runtime_state(Some(data.host_data()), false, cx);
@@ -114,7 +114,14 @@ async fn learned_tab_order_reaches_actions_and_returns_to_switch(
     assert_focus(window, "Update now");
     window.simulate_keystrokes("shift-tab");
     assert_focus(window, "Learn from answers and overrides");
-    assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
+    assert_eq!(
+        executor
+            .block_on(runtime.user_profile())
+            .unwrap()
+            .evidence
+            .len(),
+        1
+    );
 }
 
 #[test]

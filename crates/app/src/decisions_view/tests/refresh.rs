@@ -13,9 +13,9 @@ async fn answered_inbox_distinguishes_automatic_and_manual_answers(cx: &mut gpui
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let (_root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
-    let mut automatic = test_support::create_routed_question(&data, &store);
-    let manual = test_support::create_routed_question(&data, &store);
+    let (_root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let mut automatic = test_support::ask_routed_question(&data);
+    let manual = test_support::ask_routed_question(&data);
     let automatic_id = automatic.answer.decision;
     let manual_id = manual.answer.decision;
     executor.block_on(async {
@@ -97,8 +97,8 @@ async fn answered_history_keeps_retry_when_answer_record_cannot_be_read(
     use crate::runtime_data::test_support;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (root, store, runtime, executor, data) = test_support::decision_runtime_fixture();
-    let input = test_support::create_routed_question(&data, &store);
+    let (root, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let input = test_support::ask_routed_question(&data);
     let decision = input.answer.decision;
     let expected = input.answer.payload.clone();
     executor.block_on(data.answer_decision(input)).unwrap();
@@ -224,30 +224,25 @@ async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext)
 )]
 async fn replacing_history_read_releases_its_foreground_slot(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::ProjectId;
-    use hull_runtime::{DecisionInboxFilter, Runtime, ShutdownMode, Store};
+    use hull_runtime::{DecisionInboxFilter, ShutdownMode};
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let store = Store::open(root.path().join("inbox.sqlite")).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let (_root, runtime, _setup_executor, setup_data) =
+        test_support::routed_question_runtime_fixture();
+    let project = setup_data.project();
+    let decision = test_support::ask_routed_question(&setup_data)
+        .answer
+        .decision;
     let executor = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .max_blocking_threads(1)
         .enable_all()
         .build()
         .unwrap();
-    executor
-        .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
-        .unwrap();
     let data =
         RuntimeProjectData::for_test(runtime.clone(), executor.handle().clone(), project, "Inbox");
-    let answer = test_support::create_routed_question(&data, &store);
-    let decision = answer.answer.decision;
     let view_data = data.clone();
     let (view, window) = cx.add_window_view(move |window, cx| {
         DecisionsView::new(&view_data, DecisionInboxFilter::WaitingOnYou, window, cx)
@@ -305,27 +300,15 @@ async fn replacing_history_read_releases_its_foreground_slot(cx: &mut gpui::Test
     reason = "Exercises an externally answered question in a mounted Inbox."
 )]
 async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::TestAppContext) {
-    use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::ProjectId;
-    use hull_runtime::{DecisionInboxFilter, Runtime, Store};
+    use crate::runtime_data::test_support;
+    use hull_runtime::DecisionInboxFilter;
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let root = tempfile::tempdir().expect("scratch data");
-    let project = ProjectId::new();
-    let store = Store::open(root.path().join("inbox.sqlite")).expect("scratch store");
-    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
-        .expect("runtime");
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("executor");
-    executor
-        .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
-        .expect("project");
-    let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
-    let answer = test_support::create_routed_question(&data, &store);
+    let (_scratch, _runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let project = data.project();
+    let answer = test_support::ask_routed_question(&data);
     let decision = answer.answer.decision;
     let answering_data = data.clone();
     let (view, window) = cx.add_window_view(move |window, cx| {
@@ -383,7 +366,7 @@ async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::Tes
             .expect("answered row");
         assert_eq!(
             view.state.project_names.get(&project).map(String::as_str),
-            Some("Inbox")
+            Some("Test project")
         );
         assert_eq!(
             view.state
@@ -412,18 +395,20 @@ async fn answered_team_question_leaves_handling_group(cx: &mut gpui::TestAppCont
     let root = tempfile::tempdir().expect("scratch data");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let store = Store::open(root.path().join("inbox.sqlite")).expect("scratch store");
-    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
-        .expect("runtime");
+    let store = Store::open(root.path().join("hull.sqlite")).expect("scratch store");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("executor");
-    executor
-        .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
+    store
+        .create_project(
+            project,
+            "Inbox",
+            &root.path().canonicalize().expect("scratch root"),
+        )
         .expect("project");
-    executor
-        .block_on(runtime.create_seat(project, seat, "Requester".into(), "worker".into()))
+    store
+        .create_seat(project, seat, "Requester", "worker")
         .expect("seat");
     let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
     snapshot.request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
@@ -439,6 +424,13 @@ async fn answered_team_question_leaves_handling_group(cx: &mut gpui::TestAppCont
             request: snapshot.request,
         })
         .expect("question");
+    drop(store);
+    let runtime = executor
+        .block_on(Runtime::open_local(root.path()))
+        .expect("runtime");
+    executor
+        .block_on(runtime.pin_project_roots())
+        .expect("pin scratch project roots");
     let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
     let answering_data = data.clone();
     let (view, window) = cx.add_window_view(move |window, cx| {
@@ -493,28 +485,16 @@ async fn answered_team_question_leaves_handling_group(cx: &mut gpui::TestAppCont
 async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::ProjectId;
-    use hull_runtime::{DecisionInboxFilter, Runtime, Store};
+    use crate::runtime_data::test_support;
+    use hull_runtime::DecisionInboxFilter;
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
-    let root = tempfile::tempdir().expect("scratch data");
-    let project = ProjectId::new();
-    let store = Store::open(root.path().join("inbox.sqlite")).expect("scratch store");
-    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
-        .expect("runtime");
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("executor");
-    executor
-        .block_on(runtime.create_project(project, "Inbox".into(), root.path().to_owned()))
-        .expect("project");
-    let data = RuntimeProjectData::for_test(runtime, executor.handle().clone(), project, "Inbox");
-    test_support::create_routed_question(&data, &store);
-    test_support::create_routed_question(&data, &store);
+    let (_scratch, _runtime, _executor, data) = test_support::routed_question_runtime_fixture();
+    let project = data.project();
+    test_support::ask_routed_question(&data);
+    test_support::ask_routed_question(&data);
     let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let view_for_window = view_slot.clone();
     let (_root, window) = cx.add_window_view(move |window, cx| {
@@ -573,37 +553,16 @@ async fn answering_then_refreshing_an_unchanged_question_shows_no_stale_warning(
     reason = "Exercises retained Inbox content through a real Runtime outage and reload."
 )]
 async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppContext) {
-    use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::ProjectId;
-    use hull_runtime::{Runtime, ShutdownMode, Store};
+    use crate::runtime_data::test_support;
+    use hull_runtime::ShutdownMode;
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
-    let root = tempfile::tempdir().expect("test data directory");
-    let project = ProjectId::new();
-    let store = Store::open(root.path().join("inbox-stale-refresh.sqlite")).expect("test store");
-    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
-        .expect("test runtime");
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("test executor");
-    executor
-        .block_on(runtime.create_project(
-            project,
-            "Inbox stale refresh test".into(),
-            root.path().to_owned(),
-        ))
-        .expect("test project");
-    let data = RuntimeProjectData::for_test(
-        runtime.clone(),
-        executor.handle().clone(),
-        project,
-        "Inbox stale refresh test",
-    );
-    let question = test_support::create_routed_question(&data, &store);
+    let (_scratch, runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let project = data.project();
+    let question = test_support::ask_routed_question(&data);
     let decision_id = question.answer.decision;
     let view_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let view_for_window = view_slot.clone();
@@ -720,39 +679,19 @@ async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppC
 async fn direct_details_are_read_only_when_answered_and_waiting_questions_remain_answerable(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use crate::runtime_data::{RuntimeProjectData, test_support};
-    use hull_core::{DecisionState, ProjectId};
-    use hull_runtime::{DecisionInboxFilter, Runtime, Store};
+    use crate::runtime_data::test_support;
+    use hull_core::DecisionState;
+    use hull_runtime::DecisionInboxFilter;
 
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
 
-    let root = tempfile::tempdir().expect("test data directory");
-    let project = ProjectId::new();
-    let store = Store::open(root.path().join("direct-decision-answer.sqlite")).expect("test store");
-    let runtime = Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![])
-        .expect("test runtime");
-    let executor = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("test executor");
-    executor
-        .block_on(runtime.create_project(
-            project,
-            "Direct decision answer test".into(),
-            root.path().to_owned(),
-        ))
-        .expect("test project");
-    let data = RuntimeProjectData::for_test(
-        runtime,
-        executor.handle().clone(),
-        project,
-        "Direct decision answer test",
-    );
-    let waiting_answer = test_support::create_routed_question(&data, &store);
+    let (_scratch, _runtime, executor, data) = test_support::routed_question_runtime_fixture();
+    let project = data.project();
+    let waiting_answer = test_support::ask_routed_question(&data);
     let waiting_id = waiting_answer.answer.decision;
-    let answered_input = test_support::create_routed_question(&data, &store);
+    let answered_input = test_support::ask_routed_question(&data);
     let answered_id = answered_input.answer.decision;
     let expected_answer = answered_input.answer.payload.clone();
     executor
