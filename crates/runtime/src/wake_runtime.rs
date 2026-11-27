@@ -5,6 +5,7 @@ use super::{
 };
 use hull_core::TaskState;
 use hull_core::{ContentBlock, Message, MessageId, Role};
+use tokio_util::task::task_tracker::TaskTrackerToken;
 
 fn answer_context_message(context: &str) -> Message {
     Message::new(
@@ -338,17 +339,11 @@ impl Runtime {
         input: WakeDispatchInput,
         wait_for_completion: bool,
     ) -> Result<WakeDispatchExecution, RuntimeError> {
-        let mut operation = Some(self.begin_public_operation()?);
+        let operation = self.begin_public_operation()?;
         let (project, task, seat) = match input.wake.target {
             hull_core::WakeTarget::Host { source_run, seat } => {
                 return self
-                    .dispatch_host_wake(
-                        input,
-                        source_run,
-                        seat,
-                        wait_for_completion,
-                        &mut operation,
-                    )
+                    .dispatch_host_wake(input, source_run, seat, wait_for_completion, operation)
                     .await;
             }
             hull_core::WakeTarget::Project {
@@ -358,7 +353,7 @@ impl Runtime {
             } => (project, task, seat),
             hull_core::WakeTarget::ProjectChat { .. } => {
                 return self
-                    .dispatch_project_chat_wake(input, wait_for_completion, &mut operation)
+                    .dispatch_project_chat_wake(input, wait_for_completion, operation)
                     .await;
             }
         };
@@ -522,7 +517,7 @@ impl Runtime {
             submission_receipt: None,
             provisional_events: None,
         };
-        self.generate_wake_dispatch(request, wake_id, wait_for_completion, &mut operation)
+        self.generate_wake_dispatch(request, wake_id, wait_for_completion, operation)
             .await
     }
 
@@ -531,9 +526,8 @@ impl Runtime {
         mut request: crate::generation_payload::GenerateInnerInput,
         wake: WakeId,
         wait_for_completion: bool,
-        operation: &mut Option<tokio_util::task::task_tracker::TaskTrackerToken>,
+        operation: TaskTrackerToken,
     ) -> Result<WakeDispatchExecution, RuntimeError> {
-        let operation = operation.take().ok_or(RuntimeError::StoreWorkerFailed)?;
         if wait_for_completion {
             let _operation = operation;
             self.generate_operation(request).await?;
@@ -704,7 +698,7 @@ impl Runtime {
         &self,
         input: WakeDispatchInput,
         wait_for_completion: bool,
-        operation: &mut Option<tokio_util::task::task_tracker::TaskTrackerToken>,
+        operation: TaskTrackerToken,
     ) -> Result<WakeDispatchExecution, RuntimeError> {
         let hull_core::WakeTarget::ProjectChat {
             project,
@@ -761,7 +755,7 @@ impl Runtime {
         source_run: RunId,
         seat: hull_core::SeatId,
         wait_for_completion: bool,
-        operation: &mut Option<tokio_util::task::task_tracker::TaskTrackerToken>,
+        operation: TaskTrackerToken,
     ) -> Result<WakeDispatchExecution, RuntimeError> {
         let wake = input.wake.id;
         let unavailable = |reason| WakeDispatchOutcome::Unavailable { wake, reason };
