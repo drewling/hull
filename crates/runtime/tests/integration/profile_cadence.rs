@@ -20,7 +20,8 @@ use tokio::sync::Notify;
 #[tokio::test]
 async fn eight_user_answers_start_one_bounded_background_rewrite() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+
+    let answers = seed_profile_questions(root.path(), 8);
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
@@ -29,9 +30,8 @@ async fn eight_user_answers_start_one_bounded_background_rewrite() {
     );
     let provider_id = ProviderId::from("cadence-provider");
     let route = RouteId::from("cadence-route");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -45,6 +45,7 @@ async fn eight_user_answers_start_one_bounded_background_rewrite() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -52,10 +53,8 @@ async fn eight_user_answers_start_one_bounded_background_rewrite() {
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
-    let (project, seat) = profile_project(&runtime, root.path()).await;
     runtime.start_routine_scheduler().unwrap();
-    for index in 0..8 {
-        let answer = create_question(&store, project, seat);
+    for (index, answer) in answers.into_iter().enumerate() {
         runtime.answer_decision(answer).await.unwrap();
         if index == 6 {
             assert_eq!(runtime.user_profile().await.unwrap().new_evidence_count, 7);
@@ -77,40 +76,41 @@ async fn eight_user_answers_start_one_bounded_background_rewrite() {
     .await
     .unwrap()
     .unwrap();
-    let profile = store.user_profile().unwrap();
+    let reopened = Runtime::open_local(root.path()).await.unwrap();
+    let profile = reopened.user_profile().await.unwrap();
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
     assert_eq!(profile.new_evidence_count, 8);
     assert!(profile.rewrite_required);
     assert!(profile.text.is_empty());
 }
 
-async fn profile_project(runtime: &Runtime, root: &std::path::Path) -> (ProjectId, SeatId) {
+fn seed_profile_questions(root: &std::path::Path, count: usize) -> Vec<AnswerDecisionInput> {
+    let store = Store::open(root.join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
-    runtime
-        .create_project(project, "Profile".into(), root.to_path_buf())
-        .await
+    store
+        .create_project(project, "Profile", &root.canonicalize().unwrap())
         .unwrap();
-    runtime
-        .create_seat(project, seat, "Requester".into(), "worker".into())
-        .await
+    store
+        .create_seat(project, seat, "Requester", "worker")
         .unwrap();
-    (project, seat)
+    (0..count)
+        .map(|_| create_question(&store, project, seat))
+        .collect()
 }
 
 struct SchedulerFixture {
     root: tempfile::TempDir,
-    store: Store,
+    answers: Vec<AnswerDecisionInput>,
     runtime: Runtime,
     provider: Arc<ScriptedProvider>,
     started: Arc<Notify>,
     release: Arc<Notify>,
-    project: ProjectId,
-    seat: SeatId,
 }
 
 async fn scheduler_fixture() -> SchedulerFixture {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let answers = seed_profile_questions(root.path(), 16);
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
@@ -122,9 +122,8 @@ async fn scheduler_fixture() -> SchedulerFixture {
     );
     let provider_id = ProviderId::from("profile-publication");
     let route = RouteId::from("profile-publication");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -138,6 +137,7 @@ async fn scheduler_fixture() -> SchedulerFixture {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -145,31 +145,31 @@ async fn scheduler_fixture() -> SchedulerFixture {
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
-    let (project, seat) = profile_project(&runtime, root.path()).await;
     runtime.start_routine_scheduler().unwrap();
     SchedulerFixture {
         root,
-        store,
+        answers,
         runtime,
         provider,
         started,
         release,
-        project,
-        seat,
     }
 }
 
-async fn submit_eight_answers(fixture: &SchedulerFixture) {
-    for _ in 0..8 {
-        let answer = create_question(&fixture.store, fixture.project, fixture.seat);
-        fixture.runtime.answer_decision(answer).await.unwrap();
+async fn submit_answers(fixture: &SchedulerFixture, offset: usize) {
+    for answer in fixture.answers.iter().skip(offset).take(8) {
+        fixture
+            .runtime
+            .answer_decision(answer.clone())
+            .await
+            .unwrap();
     }
 }
 
 #[tokio::test]
 async fn scheduled_profile_rewrite_publishes_and_survives_reopen() {
     let fixture = scheduler_fixture().await;
-    submit_eight_answers(&fixture).await;
+    submit_answers(&fixture, 0).await;
     tokio::time::timeout(Duration::from_secs(5), fixture.started.notified())
         .await
         .unwrap();
@@ -207,18 +207,18 @@ async fn scheduled_profile_rewrite_publishes_and_survives_reopen() {
     assert_eq!(fixture.provider.request_count(), 1);
     fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(fixture.runtime);
-    drop(fixture.store);
-    let reopened = Store::open(fixture.root.path().join("store.sqlite")).unwrap();
+    let reopened = Runtime::open_local(fixture.root.path()).await.unwrap();
     assert_eq!(
-        reopened.user_profile().unwrap().text,
+        reopened.user_profile().await.unwrap().text,
         "Favors reversible changes"
     );
+    reopened.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
 async fn reset_during_scheduled_rewrite_cannot_publish_stale_profile() {
     let fixture = scheduler_fixture().await;
-    submit_eight_answers(&fixture).await;
+    submit_answers(&fixture, 0).await;
     tokio::time::timeout(Duration::from_secs(5), fixture.started.notified())
         .await
         .unwrap();
@@ -228,7 +228,7 @@ async fn reset_during_scheduled_rewrite_cannot_publish_stale_profile() {
         .reset_user_profile(snapshot.revision)
         .await
         .unwrap();
-    submit_eight_answers(&fixture).await;
+    submit_answers(&fixture, 8).await;
     let next_rewrite = fixture.started.notified();
     fixture.release.notify_one();
     tokio::time::timeout(Duration::from_secs(5), next_rewrite)
