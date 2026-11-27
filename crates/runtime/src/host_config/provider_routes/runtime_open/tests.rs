@@ -174,10 +174,12 @@ fn startup_domain_errors_preserve_wrapped_causes_and_reset_backups() {
         hull_store::StoreError::CoordinatorAlreadyRunning,
         std::io::Error::other("wrapped-busy"),
     );
-    let error = OpenHostRuntimeError::from_store_open(hull_store::StoreError::DataReset {
-        backup: "hull.sqlite.v91.bak".to_owned(),
-        source: Box::new(wrapped),
-    });
+    let error = OpenHostRuntimeError::from_store_open(hull_store::StoreError::Open(
+        hull_store::StoreOpenError::DataReset {
+            backup: "hull.sqlite.v91.bak".to_owned(),
+            source: Box::new(wrapped),
+        },
+    ));
     let OpenHostRuntimeError::DataReset { backup, source } = error else {
         panic!("backup must be preserved")
     };
@@ -192,17 +194,19 @@ fn startup_domain_errors_preserve_wrapped_causes_and_reset_backups() {
         .unwrap();
     assert!(matches!(cause, hull_store::StoreError::Caused { .. }));
     let sqlite = OpenHostRuntimeError::data_open(hull_store::StoreError::caused(
-        hull_store::StoreError::SqliteTooOld {
+        hull_store::StoreError::Open(hull_store::StoreOpenError::SqliteTooOld {
             found: "private-version-detail".into(),
-        },
+        }),
         std::io::Error::other("wrapped-sqlite"),
     ));
     assert!(matches!(sqlite, OpenHostRuntimeError::SqliteTooOld { .. }));
     assert!(!sqlite.to_string().contains("private-version-detail"));
-    let context_error = OpenHostRuntimeError::data_open(hull_store::StoreError::DataReset {
-        backup: "context-backup".into(),
-        source: Box::new(hull_store::StoreError::CoordinatorAlreadyRunning),
-    });
+    let context_error = OpenHostRuntimeError::data_open(hull_store::StoreError::Open(
+        hull_store::StoreOpenError::DataReset {
+            backup: "context-backup".into(),
+            source: Box::new(hull_store::StoreError::CoordinatorAlreadyRunning),
+        },
+    ));
     assert!(matches!(
         context_error,
         OpenHostRuntimeError::DataUnavailable { .. }

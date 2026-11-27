@@ -117,20 +117,29 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectSourceFileErrorKind {
+    InvalidPath,
+    RevisionChanged,
+}
+
+impl ProjectSourceFileErrorKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidPath => "project file path or root is invalid",
+            Self::RevisionChanged => "portable source reference changed since it was read",
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum StoreError {
-    #[error("Hull moved old data to {backup} before opening failed: {source}")]
-    DataReset {
-        backup: String,
-        #[source]
-        source: Box<StoreError>,
-    },
+    #[error(transparent)]
+    Open(StoreOpenError),
     #[error(
         "This Hull data folder is already in use. Close the other Hull window or choose another data folder."
     )]
     CoordinatorAlreadyRunning,
-    #[error("Hull needs a newer local database library. Update Hull, then try again.")]
-    SqliteTooOld { found: String },
     #[error(
         "Hull could not access its local data. Check that the data folder is available, then try again."
     )]
@@ -153,8 +162,8 @@ pub enum StoreError {
     InvalidProjectInput(ProjectInputKind),
     #[error("portable project definition conflicts with the local project or existing IDs")]
     ProjectDefinitionConflict,
-    #[error("portable source reference changed since it was read")]
-    SourceRevisionChanged,
+    #[error("{}", .0.message())]
+    ProjectSourceFile(ProjectSourceFileErrorKind),
     #[error("project is archived")]
     ProjectArchived,
     #[error("{}", .0.message())]
@@ -213,8 +222,6 @@ pub enum StoreError {
     RunNotFound,
     #[error("run or attempt is not in a state that permits this operation")]
     InvalidTransition,
-    #[error("project file path or root is invalid")]
-    InvalidProjectFilePath,
     #[error("wake intent does not exist or is not eligible")]
     WakeNotEligible,
     #[error("stored revision does not match the caller's expected revision")]
@@ -244,6 +251,42 @@ pub enum StoreError {
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct PoisonedStoreMutex(String);
+
+#[derive(Debug)]
+pub enum StoreOpenError {
+    DataReset {
+        backup: String,
+        source: Box<StoreError>,
+    },
+    SqliteTooOld {
+        found: String,
+    },
+}
+
+impl std::fmt::Display for StoreOpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DataReset { backup, source } => {
+                write!(
+                    f,
+                    "Hull moved old data to {backup} before opening failed: {source}"
+                )
+            }
+            Self::SqliteTooOld { .. } => f.write_str(
+                "Hull needs a newer local database library. Update Hull, then try again.",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for StoreOpenError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::DataReset { source, .. } => Some(source.as_ref()),
+            Self::SqliteTooOld { .. } => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AwayBriefingErrorKind {
@@ -424,6 +467,12 @@ impl StoreError {
                 actual == expected
             }
             (Self::InvalidSeatInput(actual), Self::InvalidSeatInput(expected)) => {
+                actual == expected
+            }
+            (Self::Open(actual), Self::Open(expected)) => {
+                std::mem::discriminant(actual) == std::mem::discriminant(expected)
+            }
+            (Self::ProjectSourceFile(actual), Self::ProjectSourceFile(expected)) => {
                 actual == expected
             }
             (actual, expected) => {

@@ -88,9 +88,9 @@ impl Store {
         acquire_coordinator_lock(&lock, lock_wait)?;
 
         if rusqlite::version_number() < SQLITE_MIN_VERSION {
-            return Err(StoreError::SqliteTooOld {
+            return Err(StoreError::Open(crate::StoreOpenError::SqliteTooOld {
                 found: rusqlite::version().to_owned(),
-            });
+            }));
         }
         let (mut connection, moved_aside_as) = open_hull_database(path)?;
         let result = (|| -> Result<SeatId, StoreError> {
@@ -115,10 +115,10 @@ impl Store {
             Ok(hull_seat)
         })();
         let hull_seat = result.map_err(|source| match moved_aside_as.as_ref() {
-            Some(backup) => StoreError::DataReset {
+            Some(backup) => StoreError::Open(crate::StoreOpenError::DataReset {
                 backup: backup.clone(),
                 source: Box::new(source),
-            },
+            }),
             None => source,
         })?;
         let cursor_key_file = crate::cursor_signing::CursorKeyFile::open_for_database(path).ok();
@@ -187,9 +187,11 @@ fn open_hull_database(path: &Path) -> Result<(Connection, Option<String>), Store
     }
     drop(connection);
     let backup = move_database_aside(path, schema_version)?;
-    let connection = Connection::open(path).map_err(|source| StoreError::DataReset {
-        backup: backup.clone(),
-        source: Box::new(source.into()),
+    let connection = Connection::open(path).map_err(|source| {
+        StoreError::Open(crate::StoreOpenError::DataReset {
+            backup: backup.clone(),
+            source: Box::new(source.into()),
+        })
     })?;
     Ok((connection, Some(backup)))
 }
@@ -266,9 +268,11 @@ fn move_database_aside(path: &Path, schema_version: i64) -> Result<String, Store
     }
     for (source, _) in &sidecars {
         if let Err(error) = std::fs::remove_file(source) {
-            restore_database(path, &backup, &sidecars).map_err(|source| StoreError::DataReset {
-                backup: backup_name.clone(),
-                source: Box::new(source),
+            restore_database(path, &backup, &sidecars).map_err(|source| {
+                StoreError::Open(crate::StoreOpenError::DataReset {
+                    backup: backup_name.clone(),
+                    source: Box::new(source),
+                })
             })?;
             return Err(error.into());
         }
