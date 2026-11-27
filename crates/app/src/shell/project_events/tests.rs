@@ -1146,6 +1146,44 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
         .unwrap();
 }
 
+async fn complete_fixture_work(
+    runtime: &Runtime,
+    scope: Scope,
+    task: hull_core::TaskId,
+    owner: SeatId,
+) {
+    use hull_core::{ContentBlock, Message, MessageId, Role, RunId};
+    let messages = vec![Message::new(
+        MessageId::new(),
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "Record the completed result".into(),
+        }],
+    )];
+    let input = runtime
+        .write_work_execution_input_artifact(scope.project(), task, messages.clone())
+        .await
+        .unwrap();
+    runtime
+        .set_work_execution_input(scope.project(), task, 0, input)
+        .await
+        .unwrap();
+    runtime
+        .generate(
+            owner,
+            hull_runtime::SeatMessageExecution {
+                run: RunId::new(),
+                work: Some((scope, task)),
+                route: hull_runtime::RouteId::from("completed-result"),
+                max_output_tokens: None,
+            },
+            messages,
+            None,
+        )
+        .await
+        .unwrap();
+}
+
 #[gpui::test]
 async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     test_cx: &mut gpui::TestAppContext,
@@ -1156,10 +1194,49 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         .enable_all()
         .build()
         .unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
-    let project = open_test_project(&executor, &runtime, root.path(), "Completed result");
+    use hull_runtime::testing::{ScriptedProvider, tool_calls_turn};
+    use hull_runtime::{ProviderId, ProviderRegistration, Route, RouteId, ToolRegistration};
+    let project = ProjectId::new();
+    let route = RouteId::from("completed-result");
+    let provider_id = ProviderId::from("completed-result-fixture");
+    let provider = ScriptedProvider::new(Vec::new()).with_responder(|turn, _| {
+        let result = match turn {
+            0 => "The feature is complete",
+            1 => "The retry is complete",
+            _ => "Done",
+        };
+        tool_calls_turn(&[(
+            &format!("complete-{turn}"),
+            "project.complete_work",
+            serde_json::json!({"result": result}),
+        )])
+    });
+    let runtime = executor
+        .block_on(Runtime::open_with_tools(
+            root.path(),
+            vec![Route::new(
+                route,
+                provider_id.clone(),
+                "https://example.invalid",
+                "fixture",
+                None,
+            )],
+            vec![ProviderRegistration {
+                id: provider_id,
+                name: "Completed result fixture".into(),
+                adapter: std::sync::Arc::new(provider),
+            }],
+            vec![ToolRegistration::project_complete_work(project)],
+            None,
+        ))
+        .unwrap();
+    executor
+        .block_on(runtime.create_project(
+            project,
+            "Completed result".into(),
+            root.path().to_owned(),
+        ))
+        .unwrap();
     let owner = SeatId::new();
     executor
         .block_on(runtime.create_seat(
@@ -1180,26 +1257,12 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             owner,
         }))
         .expect("work is created");
-    let run = hull_core::RunId::new();
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat: owner,
-            route_id: "test-route".to_owned(),
-            model: "test-model".to_owned(),
-        })
-        .expect("running attempt is created");
-    store
-        .declare_work_completed(
-            task,
-            run,
-            hull_core::AttemptId::FIRST,
-            owner,
-            "The feature is complete".to_owned(),
-            Vec::new(),
-        )
-        .expect("task completion and result are persisted");
+    executor.block_on(complete_fixture_work(
+        &runtime,
+        Scope::of_project(project),
+        task,
+        owner,
+    ));
 
     let data = runtime_data(runtime.clone(), &executor, project, "Completed result");
     let result = executor
@@ -1336,9 +1399,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             results.error.as_deref() == Some(error)
         })
         .await;
-    store
-        .finish_run(run, hull_core::RunState::Completed, owner, None)
-        .unwrap();
     // Make the previously missing task valid before retrying, so completion is observed
     // through the durable result rather than racing an immediately restored error.
     executor
@@ -1351,29 +1411,12 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             owner,
         }))
         .unwrap();
-    let retry_run = hull_core::RunId::new();
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: retry_run,
-            target: hull_core::RunTarget::Project {
-                project,
-                task: retry_task,
-            },
-            seat: owner,
-            route_id: "test-route".to_owned(),
-            model: "test-model".to_owned(),
-        })
-        .unwrap();
-    store
-        .declare_work_completed(
-            retry_task,
-            retry_run,
-            hull_core::AttemptId::FIRST,
-            owner,
-            "The retry is complete".to_owned(),
-            Vec::new(),
-        )
-        .unwrap();
+    executor.block_on(complete_fixture_work(
+        &runtime,
+        Scope::of_project(project),
+        retry_task,
+        owner,
+    ));
     window.update(|window, cx| window.draw(cx).clear(cx));
     let retry_button = window
         .debug_bounds("project-home-accept")
@@ -1391,9 +1434,6 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             .accepted_at
             .is_some()
     );
-    store
-        .finish_run(retry_run, hull_core::RunState::Completed, owner, None)
-        .unwrap();
     for index in 0..6 {
         let task = hull_core::TaskId::new();
         executor
@@ -1406,29 +1446,12 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 owner,
             }))
             .unwrap();
-        let run = hull_core::RunId::new();
-        store
-            .begin_run(&hull_runtime::NewRun {
-                id: run,
-                target: hull_core::RunTarget::Project { project, task },
-                seat: owner,
-                route_id: "test-route".into(),
-                model: "test-model".into(),
-            })
-            .unwrap();
-        store
-            .declare_work_completed(
-                task,
-                run,
-                hull_core::AttemptId::FIRST,
-                owner,
-                "Done".into(),
-                Vec::new(),
-            )
-            .unwrap();
-        store
-            .finish_run(run, hull_core::RunState::Completed, owner, None)
-            .unwrap();
+        executor.block_on(complete_fixture_work(
+            &runtime,
+            Scope::of_project(project),
+            task,
+            owner,
+        ));
         if index == 2 {
             assert_eq!(
                 executor
