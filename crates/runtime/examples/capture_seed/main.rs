@@ -10,12 +10,12 @@ mod root_preflight;
 use hull_core::CreateWorkInput;
 use hull_core::{
     Actor, AttemptId, AwayIntervalId, BlockedWorkContext, ContentBlock, CreateMissionInput,
-    CreatePodInput, CreateSliceInput, DecisionHopState, DecisionId, DecisionOption,
-    DecisionOptionId, DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind,
-    DecisionRevision, DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId,
-    MissionId, PodId, PresenceMode, ProjectId, Role, RunId, RunState, Scope, SeatId,
-    SetPresenceInput, SetSeatPodInput, SliceId, TaskId, Timestamp, TodoItem, TodoItemId,
-    TodoPlanContent, TodoStatus, ToolCall, ToolCallId, ToolOutcome, ToolResult,
+    CreateSliceInput, DecisionHopState, DecisionId, DecisionOption, DecisionOptionId,
+    DecisionOrigin, DecisionQuestionKind, DecisionRequest, DecisionResponseKind, DecisionRevision,
+    DecisionRouteHop, DecisionState, DecisionUrgency, Message, MessageId, MissionId, PodId,
+    PresenceMode, ProjectId, Role, RunId, RunState, Scope, SeatId, SetPresenceInput, SliceId,
+    TaskId, Timestamp, TodoItem, TodoItemId, TodoPlanContent, TodoStatus, ToolCall, ToolCallId,
+    ToolOutcome, ToolResult,
 };
 use hull_runtime::{Runtime, ShutdownMode};
 use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, ReplaceSeatTodoPlanInput, Store};
@@ -327,7 +327,9 @@ async fn seed(
     };
 
     let project_home_scope = if sidebar_fixture {
-        Some(seed_sidebar_fixture(&store, project, &seat_ids)?)
+        author_sidebar_pods(root)?;
+        runtime.project_roster(project, seat_ids.len()).await?;
+        Some(seed_sidebar_fixture(&store, project)?)
     } else {
         None
     };
@@ -612,37 +614,45 @@ async fn create_capture_seats(
     Ok((seat_ids, transcript_seat))
 }
 
+fn author_sidebar_pods(root: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    let path = root.join(".hull/team.toml");
+    let mut team: toml::Table = toml::from_str(&fs::read_to_string(&path)?)?;
+    let build = PodId::new().to_string();
+    let review = PodId::new().to_string();
+    let seats = team
+        .get_mut("seats")
+        .and_then(toml::Value::as_array_mut)
+        .ok_or("sidebar fixture is missing authored seats")?;
+    for (name, pod) in [
+        ("Builder", &build),
+        ("Reviewer", &review),
+        ("Designer", &review),
+    ] {
+        let seat = seats
+            .iter_mut()
+            .filter_map(toml::Value::as_table_mut)
+            .find(|seat| seat.get("name").and_then(toml::Value::as_str) == Some(name))
+            .ok_or_else(|| format!("sidebar fixture is missing {name}"))?;
+        seat.insert("pod_id".into(), pod.clone().into());
+    }
+    let pods = [(build, "Build team"), (review, "Review team")]
+        .into_iter()
+        .map(|(id, name)| {
+            toml::Value::Table(toml::Table::from_iter([
+                ("id".to_owned(), id.into()),
+                ("name".to_owned(), name.into()),
+            ]))
+        })
+        .collect();
+    team.insert("pods".into(), toml::Value::Array(pods));
+    fs::write(path, toml::to_string(&team)?)?;
+    Ok(())
+}
+
 fn seed_sidebar_fixture(
     store: &Store,
     project: ProjectId,
-    seats: &[(&str, SeatId)],
 ) -> Result<Scope, Box<dyn std::error::Error>> {
-    let pods = [(PodId::new(), "Build team"), (PodId::new(), "Review team")];
-    for (pod, name) in pods {
-        store.create_pod(CreatePodInput {
-            project,
-            pod,
-            name: name.into(),
-            actor: Actor::User,
-        })?;
-    }
-    for (name, pod) in [
-        ("Builder", Some(pods[0].0)),
-        ("Reviewer", Some(pods[1].0)),
-        ("Designer", Some(pods[1].0)),
-    ] {
-        let seat = seats
-            .iter()
-            .find_map(|(seat_name, seat)| (*seat_name == name).then_some(*seat))
-            .ok_or_else(|| format!("sidebar fixture is missing {name}"))?;
-        store.set_seat_pod(SetSeatPodInput {
-            project,
-            seat,
-            pod,
-            actor: Actor::User,
-        })?;
-    }
-
     let mission = MissionId::new();
     store.create_mission(CreateMissionInput {
         project,
