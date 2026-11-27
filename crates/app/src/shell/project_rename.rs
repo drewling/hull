@@ -11,6 +11,12 @@ pub(super) fn project_rename_overlay(
     saving: bool,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
+    let empty = input.read(cx).value().trim().is_empty();
+    let error = if empty {
+        Some("Project name can’t be empty.")
+    } else {
+        error
+    };
     let theme = cx.hull_theme();
     let weak = shell.clone();
     let cancel_shell = shell;
@@ -74,7 +80,7 @@ pub(super) fn project_rename_overlay(
                                 .when(error == Some(PROJECT_RENAME_SAVE_ERROR), |button| {
                                     button.w(px(crate::theme::WIDE_RETRY_WIDTH))
                                 })
-                                .disabled(saving)
+                                .disabled(saving || empty)
                                 .on_click(move |_, _, cx| {
                                     // The view or window may already be closed.
                                     weak.update(cx, AppShell::commit_project_rename).ok();
