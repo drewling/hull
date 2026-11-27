@@ -153,38 +153,35 @@ impl RuntimeProjectData {
         &self,
         selection: super::ProjectSelection,
     ) -> ProjectHomeLoadOutcome {
-        let Some(guard) = self.tracker.begin_when_available().await else {
-            return ProjectHomeLoadOutcome::stopped(selection);
-        };
         let runtime = self.runtime.clone();
         let project_contexts = self.project_contexts.clone();
         let project = selection.project();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
-            let cached_issue = project_contexts.recovery_issue(project).await;
-            load_project_home_sources(runtime, selection, project, cached_issue).await
-        });
-        tokio_util::task::AbortOnDropHandle::new(task)
-            .await
-            .unwrap_or_else(|error| {
-                ProjectHomeLoadOutcome::task_failed(selection, std::sync::Arc::new(error))
+        match self
+            .tracker
+            .run_read(&self.executor, async move {
+                let cached_issue = project_contexts.recovery_issue(project).await;
+                load_project_home_sources(runtime, selection, project, cached_issue).await
             })
+            .await
+        {
+            Ok(outcome) => outcome,
+            Err(hull_runtime::ReadExecutionError::TaskFailed(error)) => {
+                ProjectHomeLoadOutcome::task_failed(selection, Arc::new(error))
+            }
+            Err(
+                hull_runtime::ReadExecutionError::Closed | hull_runtime::ReadExecutionError::Busy,
+            ) => ProjectHomeLoadOutcome::stopped(selection),
+        }
     }
 
     pub async fn load_mission_usage(
         &self,
         mission: hull_core::MissionId,
     ) -> Result<hull_core::UsageTotals, ProjectLoadError> {
-        let guard = self
-            .tracker
-            .begin_when_available()
-            .await
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
         let project = self.project;
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
+        self.tracker
+            .wait_and_drain(&self.executor, async move {
                 let totals = runtime
                     .usage_totals(project, hull_core::UsageBy::Mission)
                     .await
@@ -196,7 +193,7 @@ impl RuntimeProjectData {
                     .unwrap_or(hull_core::UsageTotals::empty(subject)))
             })
             .await
-            .map_err(super::map_join_error)?
+            .map_err(ProjectLoadError::from)?
     }
 
     pub async fn retry_project_root_recovery(&self) -> ProjectRootRecoveryOutcome {
