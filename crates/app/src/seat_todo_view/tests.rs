@@ -498,59 +498,17 @@ async fn saved_seat_plan_refresh_shows_new_plan_data(test_cx: &mut gpui::TestApp
         .unwrap();
 }
 
-fn plan_test_target(
-    store: &Store,
-    runtime: &Runtime,
-    executor: &tokio::runtime::Runtime,
-    project: hull_core::ProjectId,
-) -> (SeatViewTarget, hull_core::SeatView, hull_core::TaskId) {
-    let seat = hull_core::SeatId::new();
-    let task = hull_core::TaskId::new();
-    store
-        .create_seat(project, seat, "Builder", "worker")
-        .unwrap();
-    store
-        .create_task(project, task, "Saved plan", seat)
-        .unwrap();
-    let seat_view = executor
-        .block_on(runtime.seat_view_snapshot(project, 10))
-        .unwrap()
-        .seats
+fn plan_turns(
+    revision: u64,
+    titles: impl IntoIterator<Item = String>,
+) -> [hull_runtime::testing::Turn; 2] {
+    use hull_runtime::testing::{text_turn, tool_calls_turn};
+    let items: Vec<_> = titles
         .into_iter()
-        .find(|view| view.seat == seat)
-        .unwrap();
-    (
-        SeatViewTarget {
-            project: Some(project),
-            seat,
-        },
-        seat_view,
-        task,
-    )
-}
-
-fn save_hull_plan(
-    store: &Store,
-    target: (hull_core::ProjectId, hull_core::TaskId, hull_core::SeatId),
-    expected_revision: u64,
-    title_prefix: &str,
-    item_count: usize,
-) {
-    let (project, task, seat) = target;
-    let run = RunId::new();
-    store
-        .begin_run(&hull_runtime::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Project { project, task },
-            seat,
-            route_id: "fixture".into(),
-            model: "fixture".into(),
-        })
-        .unwrap();
-    let items = (0..item_count)
-        .map(|index| hull_core::TodoItem {
+        .enumerate()
+        .map(|(index, title)| hull_core::TodoItem {
             id: hull_core::TodoItemId::new(),
-            title: format!("{title_prefix} {index}"),
+            title,
             status: if index == 0 {
                 TodoStatus::InProgress
             } else {
@@ -559,40 +517,107 @@ fn save_hull_plan(
             blocked_reason: None,
         })
         .collect();
-    store
-        .replace_seat_todo_plan(hull_runtime::ReplaceSeatTodoPlanInput {
-            seat,
-            run,
-            attempt: hull_core::AttemptId::FIRST,
-            owner: seat,
-            expected_revision,
-            content: hull_core::TodoPlanContent { items },
-        })
-        .unwrap();
-    let message = hull_core::Message::new(
-        hull_core::MessageId::new(),
-        hull_core::Role::User,
-        vec![hull_core::ContentBlock::Text {
-            text: "Show the saved work plan".into(),
-        }],
-    );
-    store
-        .append_transcript(run, hull_core::AttemptId::FIRST, &message)
-        .unwrap();
-    store
-        .finish_run(run, RunState::Completed, seat, None)
-        .unwrap();
+    [
+        tool_calls_turn(&[(
+            &format!("save-plan-{revision}"),
+            "todo",
+            serde_json::json!({"action": "replace", "expected_revision": revision, "items": items}),
+        )]),
+        text_turn("Plan saved"),
+    ]
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Runs two real plan revisions around the mounted cursor read."
+)]
 async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, runtime, executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let project = data.project();
-    let (target, _seat_view, task) = plan_test_target(&store, &runtime, &executor, project);
-    save_hull_plan(&store, (project, task, target.seat), 0, "Old step", 10);
+    use hull_core::{ContentBlock, Message, MessageId, Role, Scope, TaskId};
+    use hull_runtime::testing::ScriptedProvider;
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = std::sync::Arc::new(ScriptedProvider::new(
+        plan_turns(0, (0..10).map(|i| format!("Old step {i}")))
+            .into_iter()
+            .chain(plan_turns(1, (0..10).map(|i| format!("New step {i}"))))
+            .collect(),
+    ));
+    let runtime = executor.block_on(crate::runtime_data::test_support::scripted_host_runtime(
+        root.path(),
+        provider,
+    ));
+    let project = hull_core::ProjectId::new();
+    let seat = hull_core::SeatId::new();
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat,
+    };
+    executor.block_on(async {
+        runtime
+            .create_project(project, "Test project".into(), root.path().to_owned())
+            .await
+            .unwrap();
+        runtime
+            .create_seat(project, seat, "Builder".into(), "worker".into())
+            .await
+            .unwrap();
+    });
+    let save_plan = || {
+        executor.block_on(async {
+            let task = TaskId::new();
+            let scope = Scope::of_project(project);
+            runtime
+                .create_work(hull_core::CreateWorkInput {
+                    task,
+                    scope,
+                    title: "Saved plan".into(),
+                    outcome: "Update plan".into(),
+                    done_condition: "Plan persisted".into(),
+                    owner: seat,
+                })
+                .await
+                .unwrap();
+            let messages = vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Save the work plan".into(),
+                }],
+            )];
+            let artifact = runtime
+                .write_work_execution_input_artifact(project, task, messages.clone())
+                .await
+                .unwrap();
+            runtime
+                .set_work_execution_input(project, task, 0, artifact)
+                .await
+                .unwrap();
+            runtime
+                .generate(
+                    seat,
+                    hull_runtime::SeatMessageExecution {
+                        run: RunId::new(),
+                        work: Some((scope, task)),
+                        route: hull_runtime::RouteId::from("host-wake-test"),
+                        max_output_tokens: None,
+                    },
+                    messages,
+                    None,
+                )
+                .await
+                .unwrap();
+        })
+    };
+    save_plan();
+    let data = RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Test project",
+    );
     let (view, window) = test_cx.add_window_view(move |window, cx| {
         SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
     });
@@ -603,7 +628,7 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
                 if plan.items.len() == hull_core::TODO_PLAN_PAGE_SIZE)
         })
         .await;
-    save_hull_plan(&store, (project, task, target.seat), 1, "New step", 10);
+    save_plan();
     window.update(|window, cx| {
         view.update(cx, |view, cx| view.load_more(window, cx));
     });
