@@ -110,7 +110,7 @@ fn file_read_runtime(
 ) -> Runtime {
     let provider_id = ProviderId::from("root-read-provider");
     Runtime::new_with_tools(
-        Store::open(scratch.join("store.sqlite")).unwrap(),
+        Store::open(scratch.join("hull.sqlite")).unwrap(),
         scratch.join("artifacts"),
         vec![file_route(route, &provider_id)],
         vec![ProviderRegistration {
@@ -203,9 +203,8 @@ async fn async_runtime_startup_pins_saved_project_roots() {
     first.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(first);
     let provider_id = ProviderId::from("root-read-provider");
-    let reopened = Runtime::new_with_mcp_servers(
-        Store::open(scratch.path().join("store.sqlite")).unwrap(),
-        scratch.path().join("artifacts"),
+    let reopened = Runtime::open_with_mcp_servers(
+        scratch.path(),
         vec![file_route(&route, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,

@@ -153,26 +153,29 @@ impl Runtime {
         )
     }
 
-    /// Connects project-scoped MCP servers and registers their discovered tools behind the
-    /// Runtime's existing durable effect broker. Session handles remain private to Runtime.
+    /// Opens local data and connects project-scoped MCP servers behind the Runtime's
+    /// existing durable effect broker. Session handles remain private to Runtime.
     /// Stdio servers require the captured shell environment; HTTP servers do not.
     ///
     /// # Errors
     /// Returns an error if Runtime construction fails. A server that cannot connect or discover
     /// tools is skipped and reported by [`Runtime::project_mcp_failures`]; it does not alone fail
     /// construction or disable healthy servers.
-    pub async fn new_with_mcp_servers(
-        store: Store,
-        artifact_root: impl Into<PathBuf>,
+    pub async fn open_with_mcp_servers(
+        data_dir: &std::path::Path,
         routes: Vec<Route>,
         providers: Vec<ProviderRegistration>,
         tools: Vec<ToolRegistration>,
         servers: Vec<McpServerRegistration>,
         shell_environment: Option<crate::ShellEnvironment>,
     ) -> Result<Self, RuntimeError> {
+        let store_path = data_dir.join("hull.sqlite");
+        let store = tokio::task::spawn_blocking(move || Store::open(store_path))
+            .await
+            .map_err(RuntimeError::StoreWorkerFailedCause)??;
         Self::new_with_mcp_servers_and_hooks(
             store,
-            artifact_root,
+            data_dir.join("artifacts"),
             routes,
             providers,
             tools,
