@@ -7,10 +7,9 @@ use hull_runtime::{
     SeatMessageExecution, ShutdownMode,
     testing::{ScriptedProvider, Turn, text_turn, tool_turn},
 };
-use hull_store::Store;
 use std::sync::Arc;
 
-fn runtime(
+async fn runtime(
     root: &std::path::Path,
     turns: Vec<Turn>,
     fallback_turns: Vec<Turn>,
@@ -38,13 +37,9 @@ fn runtime(
             adapter,
         })
         .collect();
-    let runtime = Runtime::new(
-        Store::open(root.join("store.sqlite")).unwrap(),
-        root.join("artifacts"),
-        routes,
-        registrations,
-    )
-    .unwrap();
+    let runtime = Runtime::open_with_providers(root, routes, registrations)
+        .await
+        .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("primary")),
@@ -88,7 +83,8 @@ async fn rate_limited_or_unavailable_route_completes_on_next_route_with_transcri
             root.path(),
             vec![vec![Err(error)]],
             vec![text_turn("Recovered")],
-        );
+        )
+        .await;
         let run = RunId::new();
         runtime
             .send_to_seat_with_cancellation(
@@ -141,7 +137,8 @@ async fn project_task_fallback_preserves_task_lineage_and_records_notice() {
         root.path(),
         vec![vec![Err(ProviderError::Transient)]],
         vec![text_turn("Recovered")],
-    );
+    )
+    .await;
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -206,7 +203,7 @@ async fn fallback_never_replays_an_attempt_after_output_or_tool_activity() {
         let root = tempfile::tempdir().unwrap();
         let expected_calls = turns.len();
         let (runtime, primary, fallback) =
-            runtime(root.path(), turns, vec![text_turn("Recovered")]);
+            runtime(root.path(), turns, vec![text_turn("Recovered")]).await;
         let run = RunId::new();
         let _result = runtime
             .send_to_seat_with_cancellation(
@@ -244,7 +241,8 @@ async fn authentication_and_cancellation_do_not_fall_back() {
             root.path(),
             vec![vec![Err(error)]],
             vec![text_turn("Recovered")],
-        );
+        )
+        .await;
         let run = RunId::new();
         let _result = runtime
             .send_to_seat_with_cancellation(
@@ -296,13 +294,9 @@ async fn cancelling_a_held_provider_never_dispatches_fallback() {
             adapter,
         })
         .collect();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        routes,
-        registrations,
-    )
-    .unwrap();
+    let runtime = Runtime::open_with_providers(root.path(), routes, registrations)
+        .await
+        .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(RouteId::from("primary")),
@@ -340,7 +334,8 @@ async fn exhausted_routes_fail_without_retrying_any_provider() {
         root.path(),
         vec![vec![Err(ProviderError::Transient)]],
         vec![vec![Err(ProviderError::RateLimited { retry_after: None })]],
-    );
+    )
+    .await;
     let run = RunId::new();
     let _result = runtime
         .send_to_seat_with_cancellation(
@@ -366,8 +361,9 @@ async fn failed_notice_does_not_advance_or_dispatch_the_fallback() {
         root.path(),
         vec![vec![Err(ProviderError::Transient)]],
         vec![text_turn("Recovered")],
-    );
-    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    )
+    .await;
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection
         .execute_batch(
             "CREATE TRIGGER reject_fallback_notice BEFORE INSERT ON transcripts

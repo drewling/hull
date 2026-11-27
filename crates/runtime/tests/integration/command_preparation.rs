@@ -100,13 +100,7 @@ async fn project_command_preparation_uses_project_precedence_and_keeps_invocatio
         "User review: $1",
     )
     .unwrap();
-    let runtime = Runtime::new(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
     let project = ProjectId::new();
     runtime
         .create_project(project, "Project".into(), project_root)
