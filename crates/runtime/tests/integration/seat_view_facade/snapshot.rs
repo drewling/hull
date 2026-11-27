@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn persisted_running_without_a_runtime_execution_is_not_observed_active() {
     let directory = TempDir::new().unwrap();
-    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
+    let store = Store::open(directory.path().join("hull.sqlite3")).unwrap();
     let (project, seat, task, run) = (ProjectId::new(), SeatId::new(), TaskId::new(), RunId::new());
     store
         .create_project(project, "Scratch", directory.path())
@@ -22,7 +22,7 @@ async fn persisted_running_without_a_runtime_execution_is_not_observed_active() 
         })
         .unwrap();
     // Constructing Runtime over the already-open Store does not start or register this run.
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
+    let runtime = Runtime::new(store, directory.path().join("artifacts"), vec![], vec![]).unwrap();
     let snapshot = runtime.project_active_work_snapshot(project).await.unwrap();
     let item = snapshot
         .items
@@ -272,8 +272,9 @@ fn gated_runtime(
     );
     let route = hull_providers::RouteId::from("route");
     let provider_id = hull_providers::ProviderId::from("provider");
-    let runtime = Runtime::open_with_providers(
-        directory.path(),
+    let runtime = Runtime::new(
+        Store::open(directory.path().join("hull.sqlite3")).unwrap(),
+        directory.path().join("artifacts"),
         vec![hull_providers::Route::new(
             route.clone(),
             provider_id.clone(),
@@ -287,7 +288,6 @@ fn gated_runtime(
             adapter: provider,
         }],
     )
-    .await
     .unwrap();
     (runtime, route)
 }
@@ -318,10 +318,11 @@ async fn setup_observation_work(
 #[tokio::test]
 async fn runtime_seat_view_facade_reopens_without_waking() {
     let directory = TempDir::new().unwrap();
+    let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
 
-    let runtime = Runtime::open_local(directory.path()).await.unwrap();
+    let runtime = make_runtime(&directory, &database);
     create_project_and_seat(&runtime, project, seat).await;
 
     let before = runtime.seat_view_snapshot(project, 10).await.unwrap();
@@ -345,7 +346,7 @@ async fn runtime_seat_view_facade_reopens_without_waking() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
-    let reopened = Runtime::open_local(directory.path()).await.unwrap();
+    let reopened = make_runtime(&directory, &database);
     let reopened_view = reopened.seat_view_snapshot(project, 10).await.unwrap();
     assert_eq!(reopened_view.project, before.project);
     assert_eq!(reopened_view.seats[0].seat, before.seats[0].seat);

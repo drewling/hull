@@ -14,7 +14,7 @@ use hull_store::Store;
 #[tokio::test]
 async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     // Store deduplicates projects by root, so keep the profile fixture distinct.
     let profile_root = root.path().join("profile");
     std::fs::create_dir(&profile_root).unwrap();
@@ -31,8 +31,9 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
     ]));
     let provider_id = ProviderId::from("profile-context-provider");
     let route = RouteId::from("profile-context");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
+    let runtime = Runtime::new(
+        store.clone(),
+        root.path().join("artifacts"),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -46,7 +47,6 @@ async fn away_profile_reaches_all_seat_kinds_as_untrusted_non_system_context() {
             adapter: provider.clone(),
         }],
     )
-    .await
     .unwrap();
     let project = ProjectId::new();
     runtime

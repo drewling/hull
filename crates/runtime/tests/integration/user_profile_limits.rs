@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 #[tokio::test]
 async fn profile_rewrite_rejects_oversized_output_without_publishing() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     super::profile_cadence::seed_profile(&store, root.path(), "Original profile");
     let provider = Arc::new(ScriptedProvider::new(vec![vec![
         Ok(ProviderEvent::TextDelta(
@@ -25,8 +25,9 @@ async fn profile_rewrite_rejects_oversized_output_without_publishing() {
     ]]));
     let route_id = RouteId::from("profile");
     let provider_id = ProviderId::from("profile-test");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
+    let runtime = Runtime::new(
+        store,
+        root.path().join("artifacts"),
         vec![Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -40,7 +41,6 @@ async fn profile_rewrite_rejects_oversized_output_without_publishing() {
             adapter: provider,
         }],
     )
-    .await
     .unwrap();
     assert!(matches!(
         runtime
@@ -58,7 +58,7 @@ async fn profile_rewrite_rejects_oversized_output_without_publishing() {
 #[tokio::test]
 async fn profile_rewrite_rejects_a_tool_proposal_without_dispatch_or_publication() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     super::profile_cadence::seed_profile(&store, root.path(), "Original profile");
     let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
         "call-1",
@@ -67,8 +67,9 @@ async fn profile_rewrite_rejects_a_tool_proposal_without_dispatch_or_publication
     )]));
     let route_id = RouteId::from("profile");
     let provider_id = ProviderId::from("profile-test");
-    let runtime = Runtime::open_with_providers(
-        root.path(),
+    let runtime = Runtime::new(
+        store,
+        root.path().join("artifacts"),
         vec![Route::new(
             route_id.clone(),
             provider_id.clone(),
@@ -82,7 +83,6 @@ async fn profile_rewrite_rejects_a_tool_proposal_without_dispatch_or_publication
             adapter: provider.clone(),
         }],
     )
-    .await
     .unwrap();
     assert!(matches!(
         runtime

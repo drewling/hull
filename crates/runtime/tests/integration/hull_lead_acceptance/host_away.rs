@@ -6,11 +6,11 @@ use hull_runtime::{
     DecisionInboxFilter, DecisionReadContext, WakeDispatchInput, WakeDispatchOutcome,
 };
 
-pub(super) async fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
-    configured_with_default(root, provider, "host-away").await
+pub(super) fn configured(root: &std::path::Path, provider: Arc<ScriptedProvider>) -> Runtime {
+    configured_with_default(root, provider, "host-away")
 }
 
-async fn configured_with_default(
+fn configured_with_default(
     root: &std::path::Path,
     provider: Arc<ScriptedProvider>,
     default_route: &str,
@@ -18,8 +18,9 @@ async fn configured_with_default(
     let (route, provider_id) = route("host-away");
     let mut alternate = route.clone();
     alternate.id = RouteId::from("host-away-alternate");
-    let runtime = Runtime::open_with_providers(
-        root,
+    let runtime = Runtime::new(
+        Store::open(root.join("store.sqlite")).unwrap(),
+        root.join("artifacts"),
         vec![route, alternate],
         vec![ProviderRegistration {
             id: provider_id,
@@ -27,7 +28,6 @@ async fn configured_with_default(
             adapter: provider,
         }],
     )
-    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -76,7 +76,7 @@ pub(super) async fn ask_while_present(root: &std::path::Path) -> hull_core::Deci
             "question": "Which direction?", "options": ["North", "South"]
         }),
     )]));
-    let runtime = configured(root, provider.clone()).await;
+    let runtime = configured(root, provider.clone());
     send_host_message(&runtime, RunId::new(), "Help me choose").await;
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
     let page = runtime
@@ -117,7 +117,7 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
         ])
         .with_gate(started.clone(), release.clone()),
     );
-    let runtime = configured(root.path(), provider.clone()).await;
+    let runtime = configured(root.path(), provider.clone());
     set_away(&runtime).await;
     tokio::time::timeout(std::time::Duration::from_secs(10), started.notified())
         .await
@@ -135,7 +135,7 @@ async fn admitted_away_answer_survives_drain_and_continues_after_restart() {
     release.notify_one();
     shutdown.await.unwrap();
     let continuing = Arc::new(ScriptedProvider::new(vec![text_turn("Continuing north")]));
-    let reopened = configured(root.path(), continuing.clone()).await;
+    let reopened = configured(root.path(), continuing.clone());
     let record = reopened
         .get_decision(&context, None, decision)
         .await
@@ -191,7 +191,7 @@ async fn zero_project_away_answers_host_question_and_continues_once() {
         text_turn("Answered"),
         text_turn("Continuing north"),
     ]));
-    let runtime = configured(root.path(), provider.clone()).await;
+    let runtime = configured(root.path(), provider.clone());
     let mut changes = runtime.subscribe_changes();
     let policy = runtime.away_policy().await.unwrap();
     let interval = AwayIntervalId::new();
@@ -319,7 +319,7 @@ async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
         ),
         text_turn("The answer is saved."),
     ]));
-    let runtime = configured(root.path(), answering).await;
+    let runtime = configured(root.path(), answering);
     let seat = runtime.hull_seat_id();
     assert_eq!(
         runtime
@@ -346,7 +346,7 @@ async fn away_wake_keeps_pinned_route_after_default_change_and_restart() {
         "Continued on the saved route.",
     )]));
     let reopened =
-        configured_with_default(root.path(), continuation.clone(), "host-away-alternate").await;
+        configured_with_default(root.path(), continuation.clone(), "host-away-alternate");
     assert_eq!(
         reopened
             .seat_model_selection(None, seat)
@@ -401,7 +401,7 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
     assert_eq!(question.away_triage, Some(hull_core::AwayTriage::Ready));
     let decision = question.request.id;
     let option = question.request.response_options[0].id;
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let store = Store::open(root.path().join("store.sqlite")).unwrap();
     let policy = store.away_policy().unwrap();
     store
         .set_presence(SetPresenceInput {
@@ -475,7 +475,7 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
         text_turn("Triage complete"),
         text_turn("Continued once"),
     ]));
-    let runtime = configured(root.path(), provider.clone()).await;
+    let runtime = configured(root.path(), provider.clone());
     let mut changes = runtime.subscribe_changes();
     wait_for_automatic_answer(&runtime, decision, &mut changes).await;
     let triage_run = runtime
@@ -515,7 +515,7 @@ async fn competing_automatic_claims_for_one_question_produce_one_continuation() 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(changes);
     drop(runtime);
-    let runtime = configured(root.path(), provider.clone()).await;
+    let runtime = configured(root.path(), provider.clone());
     let mut changes = runtime.subscribe_changes();
     let wakes = runtime
         .pending_host_wakes_due_page(Timestamp::now(), None, 10)
@@ -656,7 +656,7 @@ async fn host_question_while_away_routes_into_triage_without_a_project() {
         ),
         text_turn("Reviewing the question"),
     ]));
-    let runtime = configured(root.path(), provider.clone()).await;
+    let runtime = configured(root.path(), provider.clone());
     let policy = runtime.away_policy().await.unwrap();
     runtime
         .set_presence(SetPresenceInput {
@@ -836,7 +836,7 @@ async fn away_tool_accepts_each_valid_approval_response_kind() {
         DecisionResponseKind::Defer,
     ] {
         let root = tempfile::tempdir().unwrap();
-        let (decision, option) = seed_host_approval(&root.path().join("hull.sqlite"), kind);
+        let (decision, option) = seed_host_approval(&root.path().join("store.sqlite"), kind);
         let provider = Arc::new(ScriptedProvider::new(vec![
             tool_turn(
                 "answer",
@@ -848,7 +848,7 @@ async fn away_tool_accepts_each_valid_approval_response_kind() {
             ),
             text_turn("Answered"),
         ]));
-        let runtime = configured(root.path(), provider).await;
+        let runtime = configured(root.path(), provider);
         let mut changes = runtime.subscribe_changes();
         set_away(&runtime).await;
         let context = DecisionReadContext::for_local_user_including_host(Vec::new());
@@ -917,7 +917,7 @@ async fn host_answer_tool_cannot_answer_when_away_is_off() {
         ]),
         text_turn("Cannot answer while present"),
     ]));
-    let runtime = configured(root.path(), provider).await;
+    let runtime = configured(root.path(), provider);
     let run = RunId::new();
     send_host_message(&runtime, run, "Review").await;
     let read = DecisionReadContext::for_local_user_including_host(Vec::new());
