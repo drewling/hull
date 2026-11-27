@@ -29,6 +29,7 @@ mod portable_instruction_update;
 mod presence;
 mod project_active_work;
 mod project_apply_patch;
+mod project_contexts;
 mod project_definition;
 mod project_definition_runtime;
 mod project_edit;
@@ -124,6 +125,9 @@ pub use project_active_work::ProjectCompletedWorkPage;
 pub use project_active_work::{
     ActiveWorkSeatFreshness, ProjectActiveWorkItem, ProjectActiveWorkSnapshot,
 };
+pub use project_contexts::{
+    ProjectRecoveryIssue, ProjectRootRecoveryOutcome, ProjectRuntimeContext, ProjectRuntimeContexts,
+};
 pub use project_definition::{
     ProjectDefinitionError, ProjectFolderImport, ProjectFolderImportError,
 };
@@ -157,11 +161,12 @@ pub use shell_environment::{ShellEnvironment, capture_login_shell_environment};
 pub use team_definition_file::ProjectTeamDefinitionIssueKind;
 pub use tool_activity::{ToolActivityPhase, ToolActivitySnapshot, ToolActivitySubscription};
 mod tools;
+mod wake_consumer;
 #[doc(hidden)]
 pub mod wake_diagnostics;
+pub use wake_consumer::run_wake_consumer;
 mod wake_runtime;
 mod wake_scan;
-pub use wake_scan::WAKE_POLL_INTERVAL;
 
 pub use hull_core::{
     AdvanceDecisionRouteInput, AnswerDecisionInput, CreateDecisionInput, DueWakePage,
