@@ -687,9 +687,9 @@ fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
             RuntimeStoreErrorKind::WakeNotEligible,
         ),
         (
-            StoreError::WorkBlocked,
+            StoreError::Work(hull_store::WorkErrorKind::Blocked),
             StoreError::caused(
-                StoreError::WorkBlocked,
+                StoreError::Work(hull_store::WorkErrorKind::Blocked),
                 std::io::Error::other("wrapped blocked work"),
             ),
             RuntimeStoreErrorKind::WorkBlocked,
@@ -722,10 +722,13 @@ fn wake_store_kinds_are_direct_only_but_diagnostic_kinds_follow_causes() {
         wrapped_filesystem.store_error_kind(),
         Some(RuntimeStoreErrorKind::Filesystem)
     );
-    assert!(RuntimeError::from(StoreError::ProjectArchived).is_project_archived());
+    assert!(
+        RuntimeError::from(StoreError::Project(hull_store::ProjectErrorKind::Archived))
+            .is_project_archived()
+    );
     assert!(
         !RuntimeError::from(StoreError::caused(
-            StoreError::ProjectArchived,
+            StoreError::Project(hull_store::ProjectErrorKind::Archived),
             std::io::Error::other("wrapped archived project"),
         ))
         .is_project_archived()

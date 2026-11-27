@@ -274,7 +274,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     }
     assert!(matches!(
         store.get_work_evidence_artifact_page_for_user(&[], selection, None),
-        Err(StoreError::WorkNotAuthorized)
+        Err(StoreError::Work(hull_store::WorkErrorKind::NotAuthorized))
     ));
     let cross_project = WorkEvidenceArtifactSelection {
         project: foreign_project,
@@ -287,7 +287,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
             cross_project,
             None
         ),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
     let invalid_index = WorkEvidenceArtifactSelection {
         evidence_index: u64::MAX,
@@ -295,7 +295,9 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     };
     assert!(matches!(
         store.get_work_evidence_artifact_page_for_user(&[project], invalid_index, None),
-        Err(StoreError::WorkEvidenceMismatch)
+        Err(StoreError::Work(
+            hull_store::WorkErrorKind::EvidenceMismatch
+        ))
     ));
     assert!(matches!(
         store.get_work_outcome_page_for_run_owner(
@@ -308,7 +310,7 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
             task,
             None,
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     let connection = rusqlite::Connection::open(&database).unwrap();
     let mut many = vec![evidence[0].clone(); 9];
@@ -438,7 +440,9 @@ fn work_completion_rolls_back_on_activity_failure_and_rejects_a_second_outcome()
             "Repeated completion".into(),
             Vec::new(),
         ),
-        Err(hull_store::StoreError::WrongOwner)
+        Err(hull_store::StoreError::Work(
+            hull_store::WorkErrorKind::WrongOwner
+        ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), recorded);
 }
@@ -555,7 +559,9 @@ fn completed_result_and_task_title_are_explicitly_paged() {
 
     assert!(matches!(
         store.get_project_task_title_page_for_user(&[], project, task, None),
-        Err(hull_store::StoreError::WorkNotAuthorized)
+        Err(hull_store::StoreError::Work(
+            hull_store::WorkErrorKind::NotAuthorized
+        ))
     ));
 
     let first_title = store
@@ -695,7 +701,9 @@ fn completed_result_and_task_title_are_explicitly_paged() {
     let stale_outcome_cursor = next.clone();
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[], project, task, Some(next.clone())),
-        Err(hull_store::StoreError::WorkNotAuthorized)
+        Err(hull_store::StoreError::Work(
+            hull_store::WorkErrorKind::NotAuthorized
+        ))
     ));
     let second_outcome = store
         .get_work_outcome_page_for_user(&[project], project, task, Some(next))
@@ -974,26 +982,38 @@ fn outcome_and_title_reads_distinguish_authorization_and_missing_tasks() {
     );
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[], project, task, None),
-        Err(hull_store::StoreError::WorkNotAuthorized)
+        Err(hull_store::StoreError::Work(
+            hull_store::WorkErrorKind::NotAuthorized
+        ))
     ));
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, TaskId::new(), None),
-        Err(hull_store::StoreError::TaskNotFound)
+        Err(hull_store::StoreError::Work(
+            hull_store::WorkErrorKind::TaskNotFound
+        ))
     ));
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, foreign_task, None),
-        Err(hull_store::StoreError::ProjectNotFound)
+        Err(hull_store::StoreError::Project(
+            hull_store::ProjectErrorKind::NotFound
+        ))
     ));
     assert!(matches!(
         store.get_project_task_title_page_for_user(&[], project, task, None),
-        Err(hull_store::StoreError::WorkNotAuthorized)
+        Err(hull_store::StoreError::Work(
+            hull_store::WorkErrorKind::NotAuthorized
+        ))
     ));
     assert!(matches!(
         store.get_project_task_title_page_for_user(&[project], project, TaskId::new(), None),
-        Err(hull_store::StoreError::TaskNotFound)
+        Err(hull_store::StoreError::Work(
+            hull_store::WorkErrorKind::TaskNotFound
+        ))
     ));
     assert!(matches!(
         store.get_project_task_title_page_for_user(&[project], project, foreign_task, None),
-        Err(hull_store::StoreError::ProjectNotFound)
+        Err(hull_store::StoreError::Project(
+            hull_store::ProjectErrorKind::NotFound
+        ))
     ));
 }

@@ -90,10 +90,10 @@ fn atomic_replace_opened_file<R: Read>(
 fn map_project_file_write_error(error: ProjectFileWriteError) -> StoreError {
     match error {
         ProjectFileWriteError::Conflict => {
-            StoreError::ProjectSourceFile(crate::ProjectSourceFileErrorKind::RevisionChanged)
+            StoreError::Project(crate::ProjectErrorKind::SourceRevisionChanged)
         }
         ProjectFileWriteError::InvalidPath => {
-            StoreError::ProjectSourceFile(crate::ProjectSourceFileErrorKind::InvalidPath)
+            StoreError::Project(crate::ProjectErrorKind::InvalidSourcePath)
         }
         ProjectFileWriteError::Io => StoreError::Persistence(crate::PersistenceError::Io(
             io::Error::other("portable instruction atomic replacement failed"),
@@ -341,8 +341,8 @@ impl Store {
         let seat = input.owner;
         let source = input.expected_source;
         if ContentHash::sha256(&input.before_bytes) != source.content_hash {
-            return Err(StoreError::ProjectSourceFile(
-                crate::ProjectSourceFileErrorKind::RevisionChanged,
+            return Err(StoreError::Project(
+                crate::ProjectErrorKind::SourceRevisionChanged,
             ));
         }
         let root = project_paths::canonical_project_root(&input.project_root)?;
@@ -370,8 +370,8 @@ impl Store {
             Some(std::io::Cursor::new(input.bytes.as_slice())),
         )
         .map_err(map_project_file_write_error)?
-        .ok_or(StoreError::ProjectSourceFile(
-            crate::ProjectSourceFileErrorKind::RevisionChanged,
+        .ok_or(StoreError::Project(
+            crate::ProjectErrorKind::SourceRevisionChanged,
         ))?;
 
         let metadata = self.with_connection(|connection| {
@@ -439,8 +439,8 @@ fn validate_portable_source(
         {
             Ok(())
         }
-        _ => Err(StoreError::ProjectSourceFile(
-            crate::ProjectSourceFileErrorKind::RevisionChanged,
+        _ => Err(StoreError::Project(
+            crate::ProjectErrorKind::SourceRevisionChanged,
         )),
     }
 }

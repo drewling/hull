@@ -154,7 +154,7 @@ fn read_designation(
         )
         .optional()?;
     let Some((state, seat_text)) = row else {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     };
     const INVALID_DESIGNATION: StoreError = StoreError::Team(crate::TeamErrorKind::ProjectLead(
         crate::ProjectLeadErrorKind::InvalidDesignation,

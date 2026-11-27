@@ -173,9 +173,9 @@ impl Runtime {
         let artifact = self
             .store_call(move |store| store.task_execution_input(project, task))
             .await?
-            .ok_or(RuntimeError::from(
-                crate::StoreError::WorkExecutionInputNotFound,
-            ))?;
+            .ok_or(RuntimeError::from(crate::StoreError::Work(
+                hull_store::WorkErrorKind::ExecutionInputNotFound,
+            )))?;
         let artifact_root = self.inner.artifact_root.clone();
         self.blocking_call(move || read_work_execution_input(&artifact_root, project, &artifact))
             .await

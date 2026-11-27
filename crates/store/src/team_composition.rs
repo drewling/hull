@@ -124,7 +124,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if !project_exists {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             let (pod_exists, same_name): (bool, bool) = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pods WHERE id=?1),
@@ -300,7 +300,7 @@ pub(super) fn validate_seat_mutation(
         return Ok(());
     };
     if actor != Actor::Seat(seat) {
-        return Err(StoreError::WrongOwner);
+        return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     super::runs::validate_live_run_owner(transaction, run, seat)?;
     super::seat_view::ensure_project_active(transaction, project)

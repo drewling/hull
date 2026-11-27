@@ -201,7 +201,7 @@ fn project_member_plan_read_checks_run_owner_and_finds_target_seats() {
             worker,
             None,
         ),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
 }
 
@@ -292,7 +292,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
     let stale = hull_core::AttemptId::FIRST.next().unwrap();
     assert!(matches!(
         store.get_seat_todo_plan_page_for_run_owner(first_run, stale, first, first, None),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     let attempt = ReplaceSeatTodoPlanInput {
         seat: first,
@@ -306,7 +306,7 @@ fn stale_attempt_and_missing_target_leave_the_todo_plan_unchanged() {
     };
     assert!(matches!(
         store.replace_seat_todo_plan(attempt.clone()),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     assert!(matches!(
         store.replace_seat_todo_plan(ReplaceSeatTodoPlanInput {

@@ -94,8 +94,8 @@ async fn seat_page_outcome(
         Err(error) => {
             let (code, message) = match error {
                 RuntimeError::Store(RuntimeStoreFailure(
-                    StoreError::ProjectNotFound
-                    | StoreError::WrongOwner
+                    StoreError::Project(hull_store::ProjectErrorKind::NotFound)
+                    | StoreError::Work(hull_store::WorkErrorKind::WrongOwner)
                     | StoreError::Run(hull_store::RunErrorKind::NotFound),
                 )) if caller.is_some() => {
                     ("project_unavailable", "The target project is unavailable.")

@@ -35,13 +35,13 @@ impl Store {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             };
             if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             if state != "pending" || stop_reason.is_some() {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             }
             if parse_id::<SeatId>(&target_seat)? != seat {
-                return Err(StoreError::WrongOwner);
+                return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
             }
             if u64::try_from(stored_revision)
                 .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?
@@ -100,10 +100,10 @@ impl Store {
                 return Err(StoreError::Run(crate::RunErrorKind::WakeNotEligible));
             };
             if wake_project.as_deref().map(parse_id::<ProjectId>).transpose()? != project {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             if parse_id::<SeatId>(&target_seat)? != seat {
-                return Err(StoreError::WrongOwner);
+                return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
             }
             if u64::try_from(stored_revision)
                 .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?

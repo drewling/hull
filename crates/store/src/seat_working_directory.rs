@@ -52,11 +52,11 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let record = crate::load_run(&transaction, input.run)?;
             if record.context.project() != Some(input.project) {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             crate::runs::validate_live_run(&transaction, &record, input.owner)?;
             if record.attempt != input.attempt {
-                return Err(StoreError::WrongOwner);
+                return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
             }
             let changed = transaction.execute(
                 "UPDATE seats SET working_directory_path=?3 WHERE project_id=?1 AND id=?2",
@@ -175,7 +175,7 @@ mod tests {
         };
         assert!(matches!(
             store.set_seat_working_directory_for_run(wrong_attempt),
-            Err(StoreError::WrongOwner)
+            Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
         ));
 
         let wrong_project_replay = SetSeatWorkingDirectoryForRunInput {
@@ -184,7 +184,7 @@ mod tests {
         };
         assert!(matches!(
             store.set_seat_working_directory_for_run(wrong_project_replay),
-            Err(StoreError::ProjectNotFound)
+            Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
         ));
         let wrong_owner_replay = SetSeatWorkingDirectoryForRunInput {
             owner: SeatId::new(),
@@ -192,7 +192,7 @@ mod tests {
         };
         assert!(matches!(
             store.set_seat_working_directory_for_run(wrong_owner_replay),
-            Err(StoreError::WrongOwner)
+            Err(StoreError::Work(crate::WorkErrorKind::WrongOwner))
         ));
 
         assert_eq!(

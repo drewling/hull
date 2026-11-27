@@ -95,7 +95,7 @@ impl Store {
                     |row| row.get(0),
                 )?;
                 if !active {
-                    return Err(StoreError::ProjectNotFound);
+                    return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
                 }
             }
             if let Some(pending) = pending_message {
@@ -336,8 +336,9 @@ fn admit_wake(
         )
         .optional()?
         .flatten();
-    let artifact: ArtifactRef =
-        serde_json::from_str(&pin.ok_or(StoreError::WorkExecutionInputNotFound)?)?;
+    let artifact: ArtifactRef = serde_json::from_str(&pin.ok_or(StoreError::Work(
+        crate::WorkErrorKind::ExecutionInputNotFound,
+    ))?)?;
     if &artifact != input {
         return Err(StoreError::Command(
             crate::CommandErrorKind::RevisionConflict,

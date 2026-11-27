@@ -307,11 +307,11 @@ fn unanswered_run_decision_blocks_new_run_admission_without_writing() {
     let before = store.work_snapshot(project, task, 10).unwrap();
     assert!(matches!(
         store.begin_run(&new_run),
-        Err(StoreError::WorkBlocked)
+        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
     ));
     assert!(matches!(
         store.admit_generate(&new_run, hull_store::GenerateAdmissionOptions::default()),
-        Err(StoreError::WorkBlocked)
+        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), before);
     assert!(matches!(
@@ -408,7 +408,7 @@ fn briefing_keeps_pre_interval_waiting_in_the_interval_snapshot() {
                 vec![]
             )
         ),
-        Err(StoreError::WorkBlocked)
+        Err(StoreError::Work(hull_store::WorkErrorKind::Blocked))
     ));
     let interval = hull_core::AwayIntervalId::new();
     store

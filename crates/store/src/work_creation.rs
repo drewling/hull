@@ -131,13 +131,9 @@ impl Store {
             let mission = input
                 .parent
                 .mission()
-                .ok_or(StoreError::WorkParentNotFound(
-                    crate::WorkParentKind::Mission,
-                ))?;
+                .ok_or(StoreError::Work(crate::WorkErrorKind::MissionNotFound))?;
             if input.parent.slice().is_some() {
-                return Err(StoreError::WorkParentNotFound(
-                    crate::WorkParentKind::Mission,
-                ));
+                return Err(StoreError::Work(crate::WorkErrorKind::MissionNotFound));
             }
             if let Some((run, seat)) = run_owner {
                 super::team_composition::validate_seat_mutation(
@@ -249,7 +245,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::TaskNotFound`] or [`StoreError::ProjectNotFound`] when the task is
+    /// Returns [`StoreError::Work(crate::WorkErrorKind::TaskNotFound)`] or [`StoreError::Project(crate::ProjectErrorKind::NotFound)`] when the task is
     /// absent or belongs to another project, and a database or decoding error on corrupt state.
     pub fn task_execution_input(
         &self,
@@ -264,9 +260,9 @@ impl Store {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?
-                .ok_or(StoreError::TaskNotFound)?;
+                .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotFound))?;
             if parse_id::<ProjectId>(&task_project)? != project {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             artifact
                 .map(|artifact| serde_json::from_str(&artifact).map_err(StoreError::from))
@@ -277,7 +273,7 @@ impl Store {
     /// Returns the revisioned input pin for a persisted task.
     ///
     /// # Errors
-    /// Returns [`StoreError::TaskNotFound`] or [`StoreError::ProjectNotFound`] when the task is
+    /// Returns [`StoreError::Work(crate::WorkErrorKind::TaskNotFound)`] or [`StoreError::Project(crate::ProjectErrorKind::NotFound)`] when the task is
     /// absent or belongs to another project, and a database or decoding error on corrupt state.
     pub fn task_execution_input_pin(
         &self,
@@ -292,9 +288,9 @@ impl Store {
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?
-                .ok_or(StoreError::TaskNotFound)?;
+                .ok_or(StoreError::Work(crate::WorkErrorKind::TaskNotFound))?;
             if parse_id::<ProjectId>(&task_project)? != project {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             artifact
                 .map(|artifact| {
@@ -324,8 +320,8 @@ pub(super) fn validate_task_input_artifact(
             .as_deref()
             .is_some_and(|media_type| media_type != "application/json")
     {
-        return Err(StoreError::InvalidWorkInput(
-            crate::WorkInputKind::Execution,
+        return Err(StoreError::Work(
+            crate::WorkErrorKind::InvalidExecutionInput,
         ));
     }
     Ok(())

@@ -233,13 +233,13 @@ fn block_source_task(
         )
         .optional()?;
     let Some((owner, state, existing_reason)) = row else {
-        return Err(StoreError::TaskNotFound);
+        return Err(StoreError::Work(crate::WorkErrorKind::TaskNotFound));
     };
     if crate::parse_id::<hull_core::SeatId>(&owner)? != request.origin.requester {
-        return Err(StoreError::WrongOwner);
+        return Err(StoreError::Work(crate::WorkErrorKind::WrongOwner));
     }
     if state != "pending" || existing_reason.is_some() {
-        return Err(StoreError::WorkBlocked);
+        return Err(StoreError::Work(crate::WorkErrorKind::Blocked));
     }
     let reason = format!("Waiting for an answer to decision {}", request.id);
     transaction.execute(

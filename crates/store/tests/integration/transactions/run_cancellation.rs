@@ -104,7 +104,7 @@ fn only_the_run_owner_can_finish_it() {
     store.begin_run(&new_run).unwrap();
     assert!(matches!(
         store.finish_run(run, hull_core::RunState::Cancelled, SeatId::new(), None),
-        Err(StoreError::WrongOwner)
+        Err(StoreError::Work(hull_store::WorkErrorKind::WrongOwner))
     ));
     assert!(matches!(
         store.finish_run(RunId::new(), hull_core::RunState::Cancelled, owner, None),
