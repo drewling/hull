@@ -208,7 +208,12 @@ impl AppShell {
                 && self.snapshot.seats.is_empty(),
             screen_loading: self.snapshot.availability
                 == crate::view_model::RosterAvailability::Loading,
-            root_issue: home.and_then(root_issue_copy),
+            root_issue: home
+                .filter(|home| {
+                    destination != AppDestination::ProjectHome
+                        || !home.shows_unavailable_folder_recovery()
+                })
+                .and_then(root_issue_copy),
             needs_you: home.and_then(ProjectHomeModel::exact_visible_needs_you_count),
             inbox: self.inbox_count,
             chat_unread: self

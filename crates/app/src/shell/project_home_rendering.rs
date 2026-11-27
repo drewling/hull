@@ -375,7 +375,10 @@ fn project_home_header(
                     ),
                 ),
         )
-        .child(metadata)
+        .when(
+            !model.is_some_and(ProjectHomeModel::shows_unavailable_folder_recovery),
+            |header| header.child(metadata),
+        )
         .when_some(root_recovery, gpui::ParentElement::child)
 }
 
@@ -437,7 +440,11 @@ fn project_home_sections(
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
     sections = sections
-        .child(super::project_active_work_rendering::project_home_active_work(model, shell, cx))
+        .when(!model.shows_unavailable_folder_recovery(), |sections| {
+            sections.child(
+                super::project_active_work_rendering::project_home_active_work(model, shell, cx),
+            )
+        })
         .children(completed_results.cloned());
     if let Some(count) = model
         .exact_visible_needs_you_count()

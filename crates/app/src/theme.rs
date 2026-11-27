@@ -8,6 +8,7 @@ pub(crate) const ATTACHMENT_ERROR_TOAST_WIDTH: f32 = 400.0;
 pub(crate) const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 pub(crate) const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const PROJECT_RENAME_RETRY_WIDTH: f32 = 144.0;
+pub(crate) const PROJECT_FOLDER_RETRY_WIDTH: f32 = 144.0;
 
 use crate::view_model::AppSeatStatus;
 
