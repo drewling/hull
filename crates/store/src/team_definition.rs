@@ -175,10 +175,11 @@ fn ensure_project(
     name: &str,
     root: &str,
 ) -> Result<bool, StoreError> {
+    let project = definition.project.to_string();
     let existing: Option<(String, String)> = transaction
         .query_row(
             "SELECT id,root FROM projects WHERE id=?1",
-            [definition.project.to_string()],
+            [&project],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -188,7 +189,7 @@ fn ensure_project(
         }
         transaction.execute(
             "UPDATE projects SET name=?2 WHERE id=?1",
-            params![definition.project.to_string(), name],
+            params![project, name],
         )?;
         return Ok(false);
     }
@@ -208,13 +209,7 @@ fn ensure_project(
     )?;
     transaction.execute(
         "INSERT INTO projects(id,name,created_at,root,sort_order) VALUES(?1,?2,?3,?4,?5)",
-        params![
-            definition.project.to_string(),
-            name,
-            created_at.to_string(),
-            root,
-            sort_order
-        ],
+        params![project, name, created_at.to_string(), root, sort_order],
     )?;
     Ok(true)
 }
