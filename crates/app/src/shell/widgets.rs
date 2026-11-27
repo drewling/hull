@@ -88,7 +88,7 @@ pub(super) fn new_work_started_notice(
                 .gap(px(spacing::SM))
                 .child(
                     div()
-                        .font_semibold()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
                         .child("Previous screen file preserved"),
                 )
                 .child(message)
