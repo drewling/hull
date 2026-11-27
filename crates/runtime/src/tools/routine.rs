@@ -184,7 +184,7 @@ pub(crate) async fn cancel_own_routine(
     };
     match runtime.delete_own_routine(input).await {
         Ok(()) => cancelled_routine(arguments.routine_id, false),
-        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::RoutineNotFound))) => {
+        Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::Routine(hull_store::RoutineErrorKind::NotFound)))) => {
             own_routine_not_found()
         }
         Err(crate::RuntimeError::Store(RuntimeStoreFailure(hull_store::StoreError::RevisionConflict))) => {
