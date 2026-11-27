@@ -1,6 +1,68 @@
 use super::*;
 
 #[gpui::test]
+async fn file_dividers_resize_their_panels_at_wide_and_narrow_widths(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, MouseButton, point, px, size};
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (_runtime, data, target, seat, _) = catalog::scripted_model_fixture(
+        root.path(),
+        &executor,
+        Arc::new(ScriptedProvider::new(vec![])),
+    );
+    let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| view.update(cx, |view, cx| view.open_project_files(window, cx)));
+    window
+        .condition(&view, |view, _| view.file_browser_visible())
+        .await;
+    let outer = "resize-file-viewer";
+    let inner = "resize-file-tree";
+    for (selector, delta) in [(outer, px(-36.)), (inner, px(24.)), (inner, px(-24.))] {
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let edge = window.debug_bounds(selector).unwrap().center();
+        let modifiers = Modifiers::default();
+        let button = MouseButton::Left;
+        let target = point(edge.x + delta, edge.y);
+        window.simulate_mouse_down(edge, button, modifiers);
+        window.simulate_mouse_move(point(edge.x + delta / 2., edge.y), Some(button), modifiers);
+        window.simulate_mouse_move(target, Some(button), modifiers);
+        window.simulate_mouse_up(target, button, modifiers);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let moved = window.debug_bounds(selector).unwrap().center().x - edge.x;
+        assert_eq!(moved, delta);
+        if delta == px(24.) {
+            window.simulate_resize(size(px(760.), px(800.)));
+            window.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(window.debug_bounds(outer).is_none());
+        }
+    }
+
+    let edge = window.debug_bounds(inner).unwrap().center();
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    window.simulate_mouse_down(edge, button, modifiers);
+    window.simulate_mouse_move(point(px(730.), edge.y), Some(button), modifiers);
+    for (limit, step) in [(740., -12.), (10., 12.)] {
+        window.simulate_mouse_move(point(px(limit), edge.y), Some(button), modifiers);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let clamped = window.debug_bounds(inner).unwrap().center().x;
+        window.simulate_mouse_move(point(px(limit + step), edge.y), Some(button), modifiers);
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            window.debug_bounds(inner).unwrap().center().x,
+            clamped + px(step)
+        );
+    }
+    window.simulate_mouse_up(point(px(22.), edge.y), button, modifiers);
+}
+
+#[gpui::test]
 async fn narrow_source_view_scrolls_long_lines_and_many_rows(cx: &mut gpui::TestAppContext) {
     use super::super::file_viewer::FileContent;
     use gpui::{ScrollDelta, ScrollWheelEvent, point, px, size};

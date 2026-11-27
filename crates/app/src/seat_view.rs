@@ -2,6 +2,7 @@
 
 mod attachment;
 mod command_suggestions;
+mod file_resize;
 mod file_tree;
 mod file_viewer;
 pub(crate) use command_suggestions::command_footer_bindings;
@@ -133,6 +134,10 @@ pub(crate) struct SeatView {
     file_request_task: Option<Task<()>>,
     file_viewer_focus: Option<FocusHandle>,
     file_panel_focus: FocusHandle,
+    file_viewer_resize_focus: FocusHandle,
+    file_tree_resize_focus: FocusHandle,
+    file_viewer_width: f32,
+    file_tree_width: f32,
     _transcript_subscription: Subscription,
     context_usage: hull_runtime::ContextUsageState,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
@@ -436,6 +441,10 @@ impl SeatView {
             file_request_task: None,
             file_viewer_focus: None,
             file_panel_focus: cx.focus_handle().tab_stop(true),
+            file_viewer_resize_focus: cx.focus_handle(),
+            file_tree_resize_focus: cx.focus_handle(),
+            file_viewer_width: crate::theme::FILE_VIEWER_WIDTH,
+            file_tree_width: crate::theme::FILE_TREE_WIDTH,
             _transcript_subscription: transcript_subscription,
             context_usage: hull_runtime::ContextUsageState::Unknown,
             todo_view,

@@ -276,9 +276,7 @@ impl Render for SeatView {
                     .child(self.transcript.clone())
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
-        div()
-            .size_full()
-            .flex()
+        self.track_file_resize(div().size_full().flex(), cx)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if this.file_viewer.is_some()
                     && event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -327,8 +325,11 @@ impl Render for SeatView {
                 }
             }))
             .when(!narrow || !viewer_open, |view| view.child(chat))
+            .when(viewer_open && !narrow, |view| {
+                view.child(self.file_divider(super::file_resize::FileDivider::Viewer, window, cx))
+            })
             .when(viewer_open, |view| {
-                view.child(self.render_file_viewer(narrow, cx))
+                view.child(self.render_file_viewer(narrow, window, cx))
             })
     }
 }
