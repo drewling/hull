@@ -266,9 +266,10 @@ impl Store {
         let answer = &input.answer;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let decision = answer.decision.to_string();
             let (mut snapshot, stored_answer) = {
                 let mut statement = transaction.prepare("SELECT * FROM decisions WHERE decision_id=?1")?;
-                let mut rows = statement.query([answer.decision.to_string()])?;
+                let mut rows = statement.query([&decision])?;
                 let row = rows.next()?.ok_or(StoreError::DecisionNotFound)?;
                 let snapshot = super::read_decision_snapshot(row)?;
                 let stored_answer: Option<String> = row.get("answer_command_json")?;
@@ -364,7 +365,7 @@ impl Store {
                 "UPDATE decisions SET state='answered', current_hop=NULL, current_holder_json='null',
                  revision=?2, route_json=?3, answer_command_json=?4 WHERE decision_id=?1",
                 params![
-                    answer.decision.to_string(),
+                    decision,
                     i64::try_from(next_revision.get()).map_err(|_| StoreError::LimitExceeded)?,
                     serde_json::to_string(&snapshot.request.route)?,
                     serde_json::to_string(&input)?,
@@ -422,7 +423,7 @@ impl Store {
                 })).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
                 transaction.execute(
                     "INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_run_id,state,continuation_context) VALUES(?1,?2,?3,?4,?5,?6,'pending',?7)",
-                    params![wake.to_string(), project, task, owner.to_string(), answer.decision.to_string(), source_run, context],
+                    params![wake.to_string(), project, task, owner.to_string(), decision, source_run, context],
                 )?;
             }
             transaction.commit()?;
