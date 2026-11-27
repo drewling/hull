@@ -39,14 +39,14 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P6-02a · Design:** File viewer (`128849023456`): samples source-checked; gutter and code-block inset are toolkit limits.
   - **P6-03 · Design:** Seat header & work plan (`77309427660`): loading wired; failure toast frame reference-only (inline Retry kept).
   - **P6-04 · Design:** Composer (`68719480652`): P5-02, P5-03.
-  - **P6-05 · FigCraft:** Models & skill commands (`64424514012`): open.
+  - **P6-05 · App:** Models & skill commands (`64424514012`): open.
   - **P6-06 · FigCraft:** Settings / Providers (`64424514013`): provider recovery source-checked; journeys are P5-07.
   - **P6-07 · Runtime:** Settings / Provider forms (`77309420719`): open.
   - **P6-09 · QA:** Settings / Learned (`68719480614`): open.
   - **P6-10 · QA:** Settings / Skills (`68719480617`): open.
   - **P6-10a · QA:** Settings / Tools (`85899356348`): open.
   - **P6-11 · Runtime:** Settings / MCP targets (`68719480618`): open.
-  - **P6-12 · FigCraft:** Settings / Voice & shortcuts (`68719480619`): Voice install source-checked.
+  - **P6-12 · App:** Settings / Voice & shortcuts (`68719480619`): Voice install source-checked.
   - **P6-13 · FigCraft:** Inbox (`55834574999`): page-failure Retry and tabs source-checked.
   - **P6-13a · FigCraft:** Routines (`85899390739`): P5-04, P5-05.
   - **P6-14 · Design:** Onboarding (`55834574910`): Welcome source-checked; startup failure is P5-06.
