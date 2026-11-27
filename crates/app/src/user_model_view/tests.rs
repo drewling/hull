@@ -7,17 +7,19 @@ async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
     for _ in 0..2 {
-        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-        store.answer_decision(answer).unwrap();
+        let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+        executor.block_on(runtime.answer_decision(answer)).unwrap();
     }
-    let profile = store.user_profile().unwrap();
-    store.set_profile_learning(profile.revision, false).unwrap();
-    let profile = store.user_profile().unwrap();
-    store
-        .forget_profile_evidence(profile.revision, profile.evidence[0].id)
+    let profile = executor.block_on(runtime.user_profile()).unwrap();
+    executor
+        .block_on(runtime.set_profile_learning(profile.revision, false))
+        .unwrap();
+    let profile = executor.block_on(runtime.user_profile()).unwrap();
+    executor
+        .block_on(runtime.forget_profile_evidence(profile.revision, profile.evidence[0].id))
         .unwrap();
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
@@ -46,7 +48,12 @@ async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
             Some("Profile saved, but it could not be rebuilt: No default model is set up.")
         );
     });
-    assert!(store.user_profile().unwrap().learning_enabled);
+    assert!(
+        executor
+            .block_on(runtime.user_profile())
+            .unwrap()
+            .learning_enabled
+    );
 }
 
 #[gpui::test]
@@ -55,11 +62,11 @@ async fn forgetting_without_a_provider_confirms_the_effect_and_next_step(
 ) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
     for _ in 0..2 {
-        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-        store.answer_decision(answer).unwrap();
+        let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+        executor.block_on(runtime.answer_decision(answer)).unwrap();
     }
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
@@ -89,7 +96,14 @@ async fn forgetting_without_a_provider_confirms_the_effect_and_next_step(
     window.update(|_, cx| {
         assert_eq!(view.read(cx).notice.as_deref(), Some("Evidence forgotten. Connect a provider or check provider settings, then update the profile."));
     });
-    assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
+    assert_eq!(
+        executor
+            .block_on(runtime.user_profile())
+            .unwrap()
+            .evidence
+            .len(),
+        1
+    );
 }
 
 #[gpui::test]
@@ -240,12 +254,14 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
 async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-    store.answer_decision(answer).unwrap();
-    let revision = store.user_profile().unwrap().revision;
-    store.set_profile_learning(revision, false).unwrap();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+    executor.block_on(runtime.answer_decision(answer)).unwrap();
+    let revision = executor.block_on(runtime.user_profile()).unwrap().revision;
+    executor
+        .block_on(runtime.set_profile_learning(revision, false))
+        .unwrap();
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -330,10 +346,10 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
 async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-    store.answer_decision(answer).unwrap();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+    executor.block_on(runtime.answer_decision(answer)).unwrap();
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -361,20 +377,27 @@ async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext
         assert!(view.read(cx).reset_focus.is_focused(window));
         assert!(!view.read(cx).confirmation);
     });
-    assert_eq!(store.user_profile().unwrap().evidence.len(), 1);
+    assert_eq!(
+        executor
+            .block_on(runtime.user_profile())
+            .unwrap()
+            .evidence
+            .len(),
+        1
+    );
 }
 
 #[gpui::test]
 async fn keyboard_forget_removes_only_the_selected_evidence(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
     for _ in 0..2 {
-        let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-        store.answer_decision(answer).unwrap();
+        let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+        executor.block_on(runtime.answer_decision(answer)).unwrap();
     }
-    let evidence = store.user_profile().unwrap().evidence;
+    let evidence = executor.block_on(runtime.user_profile()).unwrap().evidence;
     let first = evidence.first().unwrap().id;
     let second = evidence.get(1).unwrap().id;
     let (view, window) = test_cx.add_window_view(|window, cx| {
@@ -440,7 +463,7 @@ async fn keyboard_forget_removes_only_the_selected_evidence(test_cx: &mut gpui::
                 .is_focused(window)
         );
     });
-    let remaining = store.user_profile().unwrap();
+    let remaining = executor.block_on(runtime.user_profile()).unwrap();
     assert_eq!(remaining.evidence.len(), 1);
     assert_eq!(remaining.evidence.first().unwrap().id, second);
 }
@@ -449,11 +472,11 @@ async fn keyboard_forget_removes_only_the_selected_evidence(test_cx: &mut gpui::
 async fn forgetting_last_evidence_focuses_learning_switch(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
-    let (_root, store, _runtime, _executor, data) =
-        crate::runtime_data::test_support::decision_runtime_fixture();
-    let answer = crate::runtime_data::test_support::create_routed_question(&data, &store);
-    store.answer_decision(answer).unwrap();
-    let evidence = store.user_profile().unwrap().evidence[0].id;
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+    executor.block_on(runtime.answer_decision(answer)).unwrap();
+    let evidence = executor.block_on(runtime.user_profile()).unwrap().evidence[0].id;
     let (view, window) = test_cx.add_window_view(|window, cx| {
         UserModelView::new(data.host_data(), window.window_handle(), cx)
     });
@@ -489,7 +512,13 @@ async fn forgetting_last_evidence_focuses_learning_switch(test_cx: &mut gpui::Te
                 )
         );
     });
-    assert!(store.user_profile().unwrap().evidence.is_empty());
+    assert!(
+        executor
+            .block_on(runtime.user_profile())
+            .unwrap()
+            .evidence
+            .is_empty()
+    );
 }
 
 struct SlotHolder;
