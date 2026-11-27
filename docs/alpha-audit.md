@@ -130,7 +130,6 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 
 ### Near-term cuts
 
-- **P2-14 · App + Runtime:** Move remaining orchestration and read admission from `crates/app/src/runtime_data` into Runtime; preserve scoped snapshots, exact counts, paging and stale-response protection.
 - **P3-23 · Cleanup (picker), App (composer):** #4478 unified configured/discovered provider grouping in `model_picker/choices.rs`. Compare remaining picker and slash-skill states with live FigCraft; preserve the selected provider/model route and cached rows during refresh.
 
 ### Remaining harness and store work
