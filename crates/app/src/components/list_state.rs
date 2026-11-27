@@ -10,7 +10,7 @@ use gpui::{
 use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button, h_flex};
 use gpui_kit::TestSupportExt;
 
-use crate::theme::{ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{BODY_SIZE, ICON_SIZE, META_SIZE, spacing};
 
 /// A muted one-line note while the first page is on its way.
 pub(crate) fn loading_state(label: &'static str, cx: &gpui::App) -> impl IntoElement + use<> {
@@ -46,26 +46,30 @@ pub(crate) fn empty_state(
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let title_element = div()
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .child(title)
-        .mt(px(spacing::SM));
-
     div()
         .flex()
         .flex_col()
         .items_start()
-        .gap(px(spacing::XS))
-        .py(px(spacing::XS))
+        .gap(px(spacing::XS - spacing::XXXS))
+        .pt(px(spacing::XXS))
+        .pb(px(spacing::XS))
         .child(
             Icon::new(icon)
                 .size(px(ICON_SIZE))
                 .text_color(theme.text_faint),
         )
-        .child(title_element)
+        .child(
+            div()
+                .mt(px(spacing::XXS))
+                .text_size(px(BODY_SIZE))
+                .line_height(px(BODY_SIZE + spacing::XXXS))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(title),
+        )
         .child(
             div()
                 .text_size(px(META_SIZE))
+                .line_height(px(META_SIZE + spacing::XXXS))
                 .text_color(theme.text_muted)
                 .child(body),
         )
