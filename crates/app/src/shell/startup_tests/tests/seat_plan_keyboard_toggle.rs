@@ -145,22 +145,36 @@ async fn check_pagination(
         window.update(|window, cx| window.focused(cx).as_ref() == Some(open_focus)),
         "wheel must leave the initial popover focus unchanged"
     );
-    let mut focused = false;
-    for _ in 0..4 {
+    for tab in 1..=4 {
         dispatch_matched_platform_key(window, "tab");
-        focused = window.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
+        let (focused_labels, continuation) = window.update(|window, _| {
+            let items = gpui_kit::base::test_support::snapshots(window);
+            let focused_labels: Vec<_> = items
                 .iter()
-                .any(|item| reachable(item) && item.focused() == Some(true))
+                .filter(|item| item.focused() == Some(true))
+                .filter_map(|item| item.label().map(str::to_owned))
+                .collect();
+            let continuation = items
+                .iter()
+                .find(|item| item.label() == Some("Load more saved steps"))
+                .map(|item| (item.focused(), reachable(item), item.bounds()));
+            (focused_labels, continuation)
         });
-        if focused {
+        eprintln!("Tab {tab}: focused labels={focused_labels:?}; continuation={continuation:?}");
+        if tab == 1 {
+            assert!(
+                focused_labels
+                    .iter()
+                    .any(|label| label == "Close work plan"),
+                "first Tab from the opened popover must focus Close work plan: {focused_labels:?}"
+            );
+        }
+        if let Some((Some(true), visible, bounds)) = continuation {
+            assert!(visible, "focused Load more is clipped: {bounds:?}");
             break;
         }
+        assert_ne!(tab, 4, "Tab never focused Load more");
     }
-    assert!(
-        focused,
-        "Tab must reveal and focus Load more in the 760×480 popover"
-    );
     dispatch_matched_platform_key(window, "enter");
     let step = |index: usize| {
         gpui::ElementId::from(gpui::SharedString::from(format!(
