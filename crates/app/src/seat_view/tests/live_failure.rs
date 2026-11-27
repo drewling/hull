@@ -360,9 +360,7 @@ async fn successful_later_turn_clears_old_composer_failure_but_keeps_failed_mess
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            !snapshots
-                .iter()
-                .any(|item| item.label() == Some("Edit and resend")),
+            !snapshots.iter().any(|item| item.label() == Some("Edit")),
             "old failure action must not remain under a successful turn"
         );
         assert!(
@@ -509,7 +507,7 @@ async fn provider_rejection_is_visible_and_the_sent_composer_is_cleared(
         assert!(
             snapshots
                 .iter()
-                .any(|item| item.label().is_some_and(|label| label == "Edit and resend")),
+                .any(|item| item.label().is_some_and(|label| label == "Edit")),
             "failure offers a review action"
         );
         assert!(
@@ -542,7 +540,7 @@ async fn provider_rejection_is_visible_and_the_sent_composer_is_cleared(
     let edit = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.label().is_some_and(|label| label == "Edit and resend"))
+            .find(|item| item.label().is_some_and(|label| label == "Edit"))
             .expect("review action returns when composer is empty")
             .bounds()
     });

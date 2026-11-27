@@ -1811,6 +1811,10 @@ async fn binary_file_reaches_provider_with_original_name_and_bytes(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The mounted journey distinguishes a failed file selection from a rejected send and checks recovery without dispatch."
+)]
 async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
@@ -1901,28 +1905,48 @@ async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
             !view.failed_sent_drafts.is_empty() && !view.composer_sending
         })
         .await;
+    let newer_path = fixture.root.path().join("newer.png");
+    let newer_image = b"\x89PNG\r\n\x1a\nnewer";
+    std::fs::write(&newer_path, newer_image).unwrap();
+    select_attachment_path(window, Some(newer_path));
+    window
+        .condition(&view, |view, _| {
+            selected_attachment(view).is_some_and(|file| file.display_name == "newer.png")
+                && view.attachment_task.is_none()
+        })
+        .await;
     let copy = window.update(|window, cx| {
-        view.read(cx)
-            .editor
-            .clone()
-            .update(cx, |input, cx| input.set_value("A newer draft", window, cx));
+        assert!(view.read(cx).editor.read(cx).value().is_empty());
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
             .find(|item| item.visible() && item.label() == Some("Copy message"))
-            .expect("newer draft changes recovery to Copy message")
+            .expect("an attachment alone changes recovery to Copy message")
             .bounds()
     });
     window.simulate_click(copy.center(), Modifiers::default());
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(view.editor.read(cx).value().is_empty());
+        let file = selected_attachment(view).expect("Copy preserves the selected attachment");
+        assert_eq!(file.display_name, "newer.png");
+        assert!(matches!(&file.contents, crate::runtime_data::AttachmentContent::Image { bytes, .. } if bytes.as_slice() == newer_image));
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Check this"));
+        window.draw(cx).clear(cx);
+    });
+    let remove = window
+        .debug_bounds("seat-chat.attachment-remove")
+        .expect("attachment can be removed");
+    window.simulate_click(remove.center(), Modifiers::default());
+    window
+        .condition(&view, |view, _| selected_attachment(view).is_none())
+        .await;
     let edit = window.update(|window, cx| {
-        let editor = view.read(cx).editor.clone();
-        assert_eq!(editor.read(cx).value(), "A newer draft");
-        editor.update(cx, |input, cx| input.set_value(String::new(), window, cx));
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Edit and resend"))
-            .expect("empty composer offers Edit and resend")
+            .find(|item| item.visible() && item.label() == Some("Edit"))
+            .expect("empty composer offers Edit")
             .bounds()
     });
     window.simulate_click(edit.center(), Modifiers::default());

@@ -160,7 +160,7 @@ fn failed_send_recovery_stays_actionable_alongside_a_notice(cx: &mut TestAppCont
     window.update(|_, cx| {
         view.update(cx, |this, cx| {
             this.props.error = Some("Could not send the failed message".to_owned());
-            this.props.error_action = Some("Edit and resend");
+            this.props.error_action = Some("Edit");
             this.props.notice =
                 Some("Earlier failed messages remain in the transcript.".to_owned());
             cx.notify();
@@ -179,7 +179,7 @@ fn failed_send_recovery_stays_actionable_alongside_a_notice(cx: &mut TestAppCont
                 .iter()
                 .any(|label| label.contains("Earlier failed messages"))
         );
-        assert!(labels.iter().any(|label| label == "Edit and resend"));
+        assert!(labels.iter().any(|label| label == "Edit"));
         assert!(
             labels
                 .iter()
@@ -199,7 +199,7 @@ fn failed_send_recovery_is_keyboard_reachable(cx: &mut TestAppContext) {
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.props.error = Some("Could not send the failed message".to_owned());
-            view.props.error_action = Some("Edit and resend");
+            view.props.error_action = Some("Edit");
             cx.notify();
         });
         window.draw(cx).clear(cx);
@@ -217,7 +217,7 @@ fn failed_send_recovery_is_keyboard_reachable(cx: &mut TestAppContext) {
             window.draw(cx).clear(cx);
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Edit and resend") && item.focused() == Some(true))
+                .any(|item| item.label() == Some("Edit") && item.focused() == Some(true))
         });
         if focused {
             break;
