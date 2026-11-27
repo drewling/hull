@@ -3,7 +3,7 @@ use std::ptr::NonNull;
 use std::sync::OnceLock;
 
 use gpui::{Window, canvas, prelude::*};
-use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 unsafe extern "C" {
     fn hull_send_glass_available(view: *mut c_void) -> bool;
@@ -32,7 +32,7 @@ impl Drop for Glass {
 }
 
 fn native_view(window: &Window) -> Option<NonNull<c_void>> {
-    match window.window_handle().ok()?.as_raw() {
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::AppKit(handle) => Some(handle.ns_view),
         _ => None,
     }
