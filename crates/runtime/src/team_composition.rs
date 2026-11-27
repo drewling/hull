@@ -706,7 +706,7 @@ mod command_failure_tests {
     #[test]
     fn duplicate_pod_name_suggests_a_distinct_project_name() {
         assert_eq!(
-            error_fields(command_failure(RuntimeError::from(StoreError::Team(
+            error_fields(command_failure(RuntimeError::from_store(StoreError::Team(
                 hull_store::TeamErrorKind::Pod(hull_store::PodErrorKind::NameAlreadyExists)
             )))),
             (
@@ -720,21 +720,21 @@ mod command_failure_tests {
     #[test]
     fn missing_team_references_point_to_the_project_scoped_lists() {
         assert!(
-            error_fields(command_failure(RuntimeError::from(StoreError::Team(
+            error_fields(command_failure(RuntimeError::from_store(StoreError::Team(
                 hull_store::TeamErrorKind::SeatNotFound
             ))))
             .1
             .contains("project seat list")
         );
         assert!(
-            error_fields(command_failure(RuntimeError::from(StoreError::Team(
+            error_fields(command_failure(RuntimeError::from_store(StoreError::Team(
                 hull_store::TeamErrorKind::Pod(hull_store::PodErrorKind::NotFound)
             ))))
             .1
             .contains("project roster")
         );
         assert!(
-            error_fields(slice_command_failure(RuntimeError::from(StoreError::Work(
+            error_fields(slice_command_failure(RuntimeError::from_store(StoreError::Work(
                 hull_store::WorkErrorKind::MissionNotFound
             ))))
             .1
@@ -745,14 +745,14 @@ mod command_failure_tests {
     #[test]
     fn archived_project_rejection_names_the_blocked_operation() {
         assert!(
-            error_fields(mission_command_failure(RuntimeError::from(
+            error_fields(mission_command_failure(RuntimeError::from_store(
                 StoreError::Project(hull_store::ProjectErrorKind::Archived)
             )))
             .1
             .contains("missions cannot be created")
         );
         assert!(
-            error_fields(slice_command_failure(RuntimeError::from(
+            error_fields(slice_command_failure(RuntimeError::from_store(
                 StoreError::Project(hull_store::ProjectErrorKind::Archived)
             )))
             .1

@@ -176,7 +176,7 @@ pub use hull_core::{
     WakeFailure, WakeIntent,
 };
 pub use hull_core::{DecisionInboxFilter, DecisionInboxPage};
-pub use hull_store::{Store, StoreError};
+use hull_store::{Store, StoreError};
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
     McpServerFailure, McpServerRegistration, McpTransportConfig, NativeSearchContext,
@@ -425,7 +425,7 @@ impl Runtime {
         store_workers::call(
             &self.inner.store_workers,
             self.inner.store.clone(),
-            move |store| operation(store).map_err(RuntimeError::from),
+            move |store| operation(store).map_err(RuntimeError::from_store),
         )
         .await
     }
