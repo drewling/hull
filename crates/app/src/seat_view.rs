@@ -529,14 +529,14 @@ impl SeatView {
         });
         let target_changed = self.target != target;
         if target_changed {
-            use gpui_component::WindowExt as _;
+            use crate::toast_stack::ToastWindowExt as _;
             self.file_request_task = None;
             self.file_viewer_task = None;
             self.file_tree_task = None;
             self.file_tree = None;
             self.file_viewer = None;
             self.file_viewer_focus = None;
-            window.remove_notification1::<Self>("attachment", cx);
+            window.remove_toast1::<Self>("attachment", cx);
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
             }

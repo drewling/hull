@@ -469,8 +469,8 @@ async fn inline_unknown_answer_keeps_draft_and_retries_the_same_committed_comman
     )
     .await;
     window.update(|window, cx| {
-        use gpui_component::WindowExt as _;
-        assert_eq!(window.notifications(cx).len(), 1);
+        use crate::toast_stack::ToastWindowExt as _;
+        assert_eq!(window.toasts(cx).len(), 1);
     });
     let pending = window.update(|_, cx| {
         let view = view.read(cx);

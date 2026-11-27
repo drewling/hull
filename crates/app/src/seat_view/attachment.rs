@@ -1,14 +1,11 @@
 use std::{fs::File, io::Read, path::Path, sync::Arc};
 
-use gpui::prelude::FluentBuilder as _;
+use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
     AppContext, Context, InteractiveElement, IntoElement, ParentElement, PathPromptOptions,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use gpui_component::WindowExt as _;
 use gpui_kit::TestSupportExt as _;
-
-use crate::theme::ActiveHullTheme as _;
 
 use crate::runtime_data::{AttachmentContent, PendingAttachment};
 
@@ -104,7 +101,7 @@ impl SeatView {
         if self.attachment_task.is_some() || self.composer_sending {
             return;
         }
-        window.remove_notification1::<Self>("attachment", cx);
+        window.remove_toast1::<Self>("attachment", cx);
         let window_handle = window.window_handle();
         let response = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -196,15 +193,11 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         let weak = cx.weak_entity();
-        let note = crate::theme::toast(retry)
+        let note = crate::toast_stack::Notice::default()
             .id1::<Self>("attachment")
-            .placement(gpui::Anchor::TopCenter)
-            .autohide(false)
-            .when(!retry, |note| {
-                note.max_w(px(crate::theme::WIDE_TOAST_WIDTH))
-            })
-            .bg(cx.hull_theme().bg)
-            .content(move |_, _, _| {
+            .top()
+            .persistent()
+            .content(move || {
                 div()
                     .id("attachment-error-message")
                     .role(gpui::Role::Status)
@@ -215,7 +208,7 @@ impl SeatView {
                     .into_any_element()
             });
         let note = if retry {
-            note.action(move |_, _, _| {
+            note.action(move |_, _| {
                 let weak = weak.clone();
                 crate::theme::toast_retry("attachment-error-retry").on_click(
                     move |_, window, cx| {
@@ -227,7 +220,7 @@ impl SeatView {
         } else {
             note
         };
-        window.push_notification(note, cx);
+        window.push_toast(note, cx);
     }
 
     pub(super) fn remove_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {

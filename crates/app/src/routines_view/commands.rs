@@ -1,6 +1,5 @@
 use super::*;
-use crate::theme::ActiveHullTheme as _;
-use gpui_component::WindowExt as _;
+use crate::toast_stack::ToastWindowExt as _;
 
 fn show_save_error(
     view: gpui::WeakEntity<RoutinesView>,
@@ -9,12 +8,11 @@ fn show_save_error(
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    let notification = crate::theme::toast(retry)
+    let notification = crate::toast_stack::Notice::default()
         .id::<RoutinesView>()
-        .message("Couldn’t save routine.")
-        .bg(cx.hull_theme().bg);
+        .message("Couldn’t save routine.");
     let notification = if retry {
-        notification.action(move |_, _, cx| {
+        notification.action(move |_, cx| {
             let view = view.clone();
             let notification = cx.weak_entity();
             crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
@@ -32,7 +30,7 @@ fn show_save_error(
     } else {
         notification
     };
-    window.push_notification(notification, cx);
+    window.push_toast(notification, cx);
 }
 
 impl RoutinesView {

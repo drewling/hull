@@ -253,9 +253,9 @@ impl DecisionsView {
             });
             if matches!(&applied, Ok((_, true))) {
                 cx.update_window(window_handle, |_, window, cx| {
-                    use gpui_component::WindowExt as _;
-                    window.push_notification(
-                        crate::theme::toast(false)
+                    use crate::toast_stack::ToastWindowExt as _;
+                    window.push_toast(
+                        crate::toast_stack::Notice::default()
                             .id1::<DecisionsView>("answer-recorded")
                             .message("Answer recorded"),
                         cx,
@@ -265,8 +265,8 @@ impl DecisionsView {
             }
             if !retryable && retrying {
                 cx.update_window(window_handle, |_, window, cx| {
-                    use gpui_component::WindowExt as _;
-                    window.remove_notification1::<DecisionsView>(ANSWER_FAILURE_STATUS, cx);
+                    use crate::toast_stack::ToastWindowExt as _;
+                    window.remove_toast1::<DecisionsView>(ANSWER_FAILURE_STATUS, cx);
                 })
                 .ok();
             }

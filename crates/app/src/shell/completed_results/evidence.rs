@@ -5,13 +5,13 @@ pub(in crate::shell) use outcome_status::render_outcome_status;
 use super::{
     CompletedResults, ContinuationError, EvidenceArtifactContinuation, OutcomeContentState,
 };
-use crate::theme::ActiveHullTheme as _;
+use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
     AppContext, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable, Icon, IconName, Sizable, WindowExt};
+use gpui_component::{Disableable, Icon, IconName, Sizable};
 use gpui_kit::TestSupportExt;
 use hull_core::{ProjectCompletedWorkItem, WorkEvidenceArtifactSelection};
 
@@ -65,7 +65,7 @@ impl CompletedResults {
             .as_ref()
             .is_some_and(|state| state.error.is_some())
         {
-            window.remove_notification::<EvidenceErrorToast>(cx);
+            window.remove_toast::<EvidenceErrorToast>(cx);
         }
         let retry_item = item.clone();
         self.evidence_artifact = Some(EvidenceArtifactContinuation {
@@ -137,17 +137,16 @@ impl CompletedResults {
         cx: &mut gpui::Context<Self>,
     ) {
         let weak = cx.weak_entity();
-        window.push_notification(
-            crate::theme::toast(true)
+        window.push_toast(
+            crate::toast_stack::Notice::default()
                 .id::<EvidenceErrorToast>()
-                .bg(cx.hull_theme().bg)
-                .content(|_, _, _| {
+                .content(|| {
                     div()
                         .text_size(px(crate::theme::BODY_SIZE))
                         .child("Couldn’t load evidence.")
                         .into_any_element()
                 })
-                .action(move |_, _, _| {
+                .action(move |_, _| {
                     let weak = weak.clone();
                     let item = item.clone();
                     crate::theme::toast_retry("evidence-retry")
@@ -157,9 +156,9 @@ impl CompletedResults {
                                 if !view.evidence_artifact.as_ref().is_some_and(|state| {
                                     state.selection == Some(selection) && state.error == Some(error)
                                 }) {
-                                    window.remove_notification::<EvidenceErrorToast>(cx);
+                                    window.remove_toast::<EvidenceErrorToast>(cx);
                                 } else if error == ContinuationError::Changed {
-                                    window.remove_notification::<EvidenceErrorToast>(cx);
+                                    window.remove_toast::<EvidenceErrorToast>(cx);
                                     view.refresh(cx);
                                 } else {
                                     view.load_evidence(&item, selection.evidence_index, window, cx);
@@ -250,7 +249,7 @@ impl CompletedResults {
                         .as_ref()
                         .is_some_and(|state| state.error.is_some())
                     {
-                        window.remove_notification::<EvidenceErrorToast>(cx);
+                        window.remove_toast::<EvidenceErrorToast>(cx);
                     }
                     if selected {
                         results.evidence_artifact = None;

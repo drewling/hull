@@ -138,7 +138,9 @@ impl AppShell {
     }
 
     pub(super) fn show_seat_notice(message: &'static str, window: &mut Window, cx: &mut gpui::App) {
-        crate::toast_stack::ToastLayer::show("seat-notice", message, window, cx);
+        use crate::toast_stack::{Notice, ToastWindowExt as _};
+        struct SeatNotice;
+        window.push_toast(Notice::default().id::<SeatNotice>().message(message), cx);
     }
 
     pub(super) fn open_lead_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
