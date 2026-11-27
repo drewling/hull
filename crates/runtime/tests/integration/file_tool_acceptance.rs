@@ -444,8 +444,6 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
     ]).with_gate(started.clone(), release.clone()));
     let route = RouteId::from("root-check");
     let provider_id = ProviderId::from("root-check");
-    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
     let shell_environment = hull_runtime::capture_login_shell_environment(
         std::path::Path::new("/bin/sh"),
         vec![("HOME".into(), scratch.path().as_os_str().to_owned())],
@@ -453,9 +451,8 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
     )
     .await
     .unwrap();
-    let runtime = Runtime::new_with_tools(
-        store,
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         vec![file_route(&route, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -472,6 +469,7 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
         ],
         Some(shell_environment),
     )
+    .await
     .unwrap();
     create_file_project_and_task(&runtime, project, task, owner, root.clone()).await;
     let generation = runtime.generate(
@@ -505,7 +503,12 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
     .await
     .unwrap();
     result.unwrap();
-    let history = observer.transcripts_for_run(run).unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let history = Store::open(scratch.path().join("hull.sqlite"))
+        .unwrap()
+        .transcripts_for_run(run)
+        .unwrap();
     let results = history
         .iter()
         .flat_map(|record| record.message.content())
@@ -538,7 +541,6 @@ async fn default_file_tools_accept_absolute_paths_after_project_root_replacement
     assert!(outside.join("patch.txt").exists());
     assert!(!outside.join("shell.txt").exists());
     assert!(format!("{results:?}").contains("outside-only-secret"));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[cfg(unix)]
@@ -672,8 +674,13 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         fs::read_to_string(acceptance.project_root.join(FILE_PATH)).unwrap(),
         FILE_CONTENT,
     );
-    let transcript = acceptance
-        .store_observer
+    acceptance
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
+    let transcript = Store::open(acceptance.root.path().join("hull.sqlite"))
+        .unwrap()
         .transcripts_for_run(acceptance.run)
         .unwrap();
     assert!(transcript.iter().any(
@@ -693,22 +700,16 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
     let FileAcceptance {
         root,
         project_root,
-        store_path,
-        artifacts,
         project,
         runtime,
-        store_observer,
         provider,
         route_id,
         ..
     } = acceptance;
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    drop(store_observer);
     let provider_id = ProviderId::from("qa-scripted-provider");
-    let reopened = Runtime::new_with_tools(
-        Store::open(&store_path).unwrap(),
-        artifacts,
+    let reopened = Runtime::open_with_tools(
+        root.path(),
         vec![file_route(&route_id, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -721,6 +722,7 @@ async fn public_runtime_file_tool_persists_effect_and_restart_does_not_repeat_it
         )],
         None,
     )
+    .await
     .unwrap();
     assert_eq!(provider.request_count(), 2);
     assert_eq!(
@@ -756,8 +758,6 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
         r#"{{"version":1,"project":{{"id":"{project}","name":"Portable"}},"project_lead_seat_id":"{lead}","seats":[{{"id":"{lead}","name":"Lead","role":"lead","instructions":"lead.md"}}]}}"#
     );
     fs::write(project_root.join(".hull/project.json"), manifest).unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(
@@ -778,9 +778,8 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
     );
     let route_id = RouteId::from("qa-portable-route");
     let provider_id = ProviderId::from("qa-scripted-provider");
-    let runtime = Runtime::new_with_tools(
-        store,
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![file_route(&route_id, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -793,6 +792,7 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
         ],
         None,
     )
+    .await
     .unwrap();
     runtime
         .import_project_folder(project_root.clone())
@@ -848,6 +848,9 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
         fs::read_to_string(project_root.join("lead.md")).unwrap(),
         expected
     );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let observer = Store::open(root.path().join("hull.sqlite")).unwrap();
     let transcript = observer.transcripts_for_run(run).unwrap();
     assert!(transcript.iter().any(|record| record.message.content().iter().any(|block| match block {
         ContentBlock::ToolResult(result) if change_after_read => matches!(result.outcome(), hull_core::ToolOutcome::Error { code, .. } if code == "source_revision_changed"),
@@ -856,17 +859,13 @@ async fn portable_lead_instruction_update(change_after_read: bool) {
         _ => false,
     })));
     assert_eq!(provider.request_count(), 3);
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 struct FileAcceptance {
     root: tempfile::TempDir,
     project_root: std::path::PathBuf,
-    store_path: std::path::PathBuf,
-    artifacts: std::path::PathBuf,
     project: ProjectId,
     runtime: Runtime,
-    store_observer: Store,
     provider: Arc<ScriptedProvider>,
     task: TaskId,
     owner: SeatId,
@@ -880,17 +879,12 @@ async fn setup_file_acceptance() -> FileAcceptance {
     let project_root = root.path().join("project");
     fs::create_dir_all(&project_root).unwrap();
     let project = ProjectId::new();
-    let store_path = root.path().join("store.sqlite");
-    let store = Store::open(&store_path).unwrap();
-    let store_observer = store.clone();
     let provider = file_tool_provider();
     let route_id = RouteId::from("qa-file-route");
     let provider_id = ProviderId::from("qa-scripted-provider");
     let route = file_route(&route_id, &provider_id);
-    let artifacts = root.path().join("artifacts");
-    let runtime = Runtime::new_with_tools(
-        store.clone(),
-        &artifacts,
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -903,6 +897,7 @@ async fn setup_file_acceptance() -> FileAcceptance {
         )],
         None,
     )
+    .await
     .unwrap();
 
     let owner = SeatId::new();
@@ -911,11 +906,8 @@ async fn setup_file_acceptance() -> FileAcceptance {
     FileAcceptance {
         root,
         project_root,
-        store_path,
-        artifacts,
         project,
         runtime,
-        store_observer,
         provider,
         task,
         owner,
@@ -982,11 +974,8 @@ async fn project_search_uses_the_authorized_target_project_root() {
         ]),
         text_turn("done"),
     ]));
-    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
-    let runtime = Runtime::new_with_tools(
-        store,
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         vec![file_route(&route, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -999,6 +988,7 @@ async fn project_search_uses_the_authorized_target_project_root() {
         ],
         None,
     )
+    .await
     .unwrap();
     create_file_project_and_task(&runtime, caller_project, task, owner, caller_root).await;
     runtime
@@ -1026,6 +1016,9 @@ async fn project_search_uses_the_authorized_target_project_root() {
         .await
         .unwrap();
 
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let observer = Store::open(scratch.path().join("hull.sqlite")).unwrap();
     let transcript = observer.transcripts_for_run(run).unwrap();
     let results = transcript
         .iter()
@@ -1058,7 +1051,6 @@ async fn project_search_uses_the_authorized_target_project_root() {
         missing,
         hull_core::ToolOutcome::Error { code, .. } if code == "not_authorized"
     ));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[cfg(unix)]
@@ -1144,12 +1136,9 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
         tool_calls_turn(&calls),
         text_turn("done"),
     ]));
-    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
     let tools = hull_runtime::host_tool_registrations(project, &project_root, scratch.path());
-    let runtime = Runtime::new_with_tools(
-        store,
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         vec![file_route(&route, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -1159,6 +1148,7 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
         tools,
         None,
     )
+    .await
     .unwrap();
     create_file_project_and_task(&runtime, project, task, owner, project_root).await;
     runtime
@@ -1182,6 +1172,9 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
         .await
         .unwrap();
 
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let observer = Store::open(scratch.path().join("hull.sqlite")).unwrap();
     let transcript = observer.transcripts_for_run(run).unwrap();
     let outcomes = transcript
         .iter()
@@ -1200,7 +1193,6 @@ async fn project_file_tools_accept_parent_absolute_and_symlink_paths() {
             matches!(block, ContentBlock::Text { text } if text.contains("needle"))
         }));
     }
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
@@ -1217,8 +1209,6 @@ async fn directory_listing_without_target_uses_the_callers_project() {
     let owner = SeatId::new();
     let task = TaskId::new();
     let run = RunId::new();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("foreign-list", "project.list_dir", serde_json::json!({})),
         text_turn("finished"),
@@ -1227,9 +1217,8 @@ async fn directory_listing_without_target_uses_the_callers_project() {
     ]));
     let route_id = RouteId::from("list-route");
     let provider_id = ProviderId::from("list-provider");
-    let runtime = Runtime::new_with_tools(
-        store,
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![file_route(&route_id, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -1239,6 +1228,7 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         hull_runtime::host_tool_registrations(protected_project, &protected, root.path()),
         None,
     )
+    .await
     .unwrap();
     runtime
         .create_project(other_project, "Other".into(), other_root)
@@ -1272,11 +1262,6 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         )
         .await
         .unwrap();
-    let transcript = observer.transcripts_for_run(run).unwrap();
-    assert!(transcript.iter().flat_map(|record| record.message.content()).any(|block| {
-        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("own-name.txt")))))
-    }), "{transcript:?}");
-    assert!(!format!("{transcript:?}").contains("private-name.txt"));
     let own_task = TaskId::new();
     let own_seat = SeatId::new();
     let own_run = RunId::new();
@@ -1317,11 +1302,18 @@ async fn directory_listing_without_target_uses_the_callers_project() {
         )
         .await
         .unwrap();
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let observer = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let transcript = observer.transcripts_for_run(run).unwrap();
+    assert!(transcript.iter().flat_map(|record| record.message.content()).any(|block| {
+        matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("own-name.txt")))))
+    }), "{transcript:?}");
+    assert!(!format!("{transcript:?}").contains("private-name.txt"));
     let own_transcript = observer.transcripts_for_run(own_run).unwrap();
     assert!(own_transcript.iter().flat_map(|record| record.message.content()).any(|block| {
         matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(), hull_core::ToolOutcome::Success { content } if content.iter().any(|item| matches!(item, ContentBlock::Text { text } if text.contains("private-name.txt")))))
     }));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 async fn create_file_project_and_task(

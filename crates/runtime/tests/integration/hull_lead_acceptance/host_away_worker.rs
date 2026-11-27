@@ -64,7 +64,7 @@ async fn send_worker_answer(
 }
 
 fn set_away_before_open(root: &std::path::Path) {
-    let store = Store::open(root.join("store.sqlite")).unwrap();
+    let store = Store::open(root.join("hull.sqlite")).unwrap();
     let policy = store.away_policy().unwrap();
     store
         .set_presence(SetPresenceInput {
@@ -95,7 +95,7 @@ async fn project_worker_answers_host_question_and_continues_once() {
         text_turn("Answered"),
         text_turn("Continuing north"),
     ]));
-    let runtime = configured(root.path(), provider.clone());
+    let runtime = configured(root.path(), provider.clone()).await;
     let (project, worker, task) = project_worker(&runtime, root.path()).await;
     send_worker_answer(&runtime, project, worker, task).await;
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());

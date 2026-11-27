@@ -11,7 +11,19 @@ use tokio::sync::Notify;
 #[tokio::test]
 async fn paused_threshold_rewrite_starts_when_learning_resumes() {
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    store
+        .create_project(project, "Profile", &root.path().canonicalize().unwrap())
+        .unwrap();
+    store
+        .create_seat(project, seat, "Requester", "worker")
+        .unwrap();
+    let answers = (0..8)
+        .map(|_| super::profile_cadence::create_question(&store, project, seat))
+        .collect::<Vec<_>>();
+    drop(store);
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let provider = Arc::new(
@@ -19,9 +31,8 @@ async fn paused_threshold_rewrite_starts_when_learning_resumes() {
     );
     let provider_id = ProviderId::from("resume-profile-provider");
     let route = RouteId::from("resume-profile-route");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -35,6 +46,7 @@ async fn paused_threshold_rewrite_starts_when_learning_resumes() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -42,23 +54,8 @@ async fn paused_threshold_rewrite_starts_when_learning_resumes() {
             ..HostProviderRouteSettings::default()
         })
         .unwrap();
-    let project = ProjectId::new();
-    let seat = SeatId::new();
-    runtime
-        .create_project(project, "Profile".into(), root.path().to_path_buf())
-        .await
-        .unwrap();
-    runtime
-        .create_seat(project, seat, "Requester".into(), "worker".into())
-        .await
-        .unwrap();
-    for _ in 0..8 {
-        runtime
-            .answer_decision(super::profile_cadence::create_question(
-                &store, project, seat,
-            ))
-            .await
-            .unwrap();
+    for answer in answers {
+        runtime.answer_decision(answer).await.unwrap();
     }
     let profile = runtime.user_profile().await.unwrap();
     runtime

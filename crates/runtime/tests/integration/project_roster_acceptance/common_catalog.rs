@@ -24,7 +24,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     let target = ProjectId::new();
     let missing = ProjectId::new();
     let mission = hull_core::MissionId::new();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     store
         .create_project(target, "Target", &target_root)
         .unwrap();
@@ -158,9 +158,9 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
     .unwrap();
     let mut tools = hull_runtime::host_tool_registrations(source, &source_root, root.path());
     tools.push(ToolRegistration::skill(root.path()));
-    let runtime = Runtime::new_with_tools(
-        store,
-        root.path().join("artifacts"),
+    drop(store);
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -176,6 +176,7 @@ async fn every_seat_can_use_common_tools_in_an_explicit_project() {
         tools,
         Some(shell_environment),
     )
+    .await
     .unwrap();
     runtime
         .create_project(source, "Source".into(), source_root)
