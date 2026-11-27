@@ -292,6 +292,7 @@ impl SeatView {
                     .child(
                         div()
                             .id("file-viewer-content")
+                            .debug_selector(|| "file-viewer-content".into())
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
@@ -319,6 +320,7 @@ impl SeatView {
         match &viewer.content {
             FileContent::Browse => div().into_any_element(),
             FileContent::Loading => div()
+                .debug_selector(|| "file-viewer-loading".into())
                 .my_auto()
                 .flex_shrink_0()
                 .flex()
@@ -328,6 +330,7 @@ impl SeatView {
                 .child(crate::hull_spinner::hull_spinner(ICON_SIZE, true, cx))
                 .child(
                     div()
+                        .debug_selector(|| "file-viewer-loading-label".into())
                         .text_size(px(FILE_VIEWER_STATUS_TEXT_SIZE))
                         .text_color(theme.text_muted)
                         .child("Opening file…"),
