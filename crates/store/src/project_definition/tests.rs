@@ -368,7 +368,9 @@ fn malformed_definition_is_rejected_before_existing_project_conflict() {
         invalid.root = root.path().join("different-root");
         assert!(matches!(
             store.import_project_definition(invalid),
-            Err(StoreError::InvalidProjectDefinition)
+            Err(StoreError::InvalidProjectInput(
+                crate::ProjectInputKind::Definition
+            ))
         ));
     }
     let mut duplicate_seat = input.clone();
@@ -391,7 +393,9 @@ fn malformed_definition_is_rejected_before_existing_project_conflict() {
         duplicate.root = root.path().join("different-root");
         assert!(matches!(
             store.import_project_definition(duplicate),
-            Err(StoreError::InvalidProjectDefinition)
+            Err(StoreError::InvalidProjectInput(
+                crate::ProjectInputKind::Definition
+            ))
         ));
     }
     assert_eq!(
