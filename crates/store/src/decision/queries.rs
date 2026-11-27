@@ -34,13 +34,12 @@ fn inbox_filter_query(
 
 fn load_inbox_candidates(
     transaction: &Transaction<'_>,
-    authorization: (&[ProjectId], bool),
+    authorization: (&str, bool),
     filter: &InboxFilterQuery,
     after: Option<&InboxCursorKey>,
     limit: usize,
 ) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
-    let (projects, include_host) = authorization;
-    let project_ids = serde_json::to_string(projects)?;
+    let (project_ids, include_host) = authorization;
     let query_limit = i64::try_from(limit.saturating_add(1))
         .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
     let mut statement = transaction.prepare(
@@ -183,14 +182,14 @@ impl Store {
         let projects = canonical_projects(authorized_projects, include_host)?;
         self.with_connection(|connection| {
             let transaction = connection.unchecked_transaction()?;
-            validate_read_context(&transaction, &projects)?;
+            let project_ids = validate_read_context(&transaction, &projects)?;
             let filter_query = inbox_filter_query(actor, filter)?;
             let after = if let Some(after_id) = after_id {
                 let id = after_id.to_string();
                 let row: Option<(i64, String)> = transaction.query_row(
                     "SELECT CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END,created_at FROM decisions
                      WHERE decision_id=?1 AND (project_id IN (SELECT value FROM json_each(?2)) OR (?3=1 AND project_id IS NULL))",
-                    params![id, serde_json::to_string(&projects)?, include_host],
+                    params![id, project_ids, include_host],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 ).optional()?;
                 let (urgency, created_at) = row.ok_or(StoreError::InvalidCursor)?;
@@ -208,7 +207,7 @@ impl Store {
                 ),
                 _ => load_inbox_candidates(
                     &transaction,
-                    (&projects, include_host),
+                    (&project_ids, include_host),
                     &filter_query,
                     after.as_ref(),
                     limit,
