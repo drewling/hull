@@ -84,7 +84,7 @@ async fn admitted_message_to_named_teammate_is_saved_during_drain() {
     release.notify_one();
     turn.await.unwrap().unwrap();
     shutdown.await.unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let pending = store.pending_messages(Some(project)).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].seat, recipient);
@@ -258,22 +258,14 @@ async fn seat_creation_survives_a_failed_team_file_projection() {
         ),
         text_turn("Finished"),
     ]));
-    let (runtime, project, route, store) = drain_fixture_at_with_store(
+    let (runtime, project, route) = drain_fixture_at(
         &root,
         provider.clone(),
         |_| vec![],
-        (seat, task),
-        ProjectId::new(),
+        (seat, task, ProjectId::new()),
+        Some(pod),
     )
     .await;
-    store
-        .create_pod(hull_core::CreatePodInput {
-            project,
-            pod,
-            name: "Build".into(),
-            actor: hull_core::Actor::User,
-        })
-        .unwrap();
     runtime.project_roster(project, 100).await.unwrap();
 
     let team_directory = root.path().join(".hull");
@@ -534,8 +526,8 @@ async fn project_lead_keeps_local_work_shape_and_can_inspect_an_explicit_project
         &root,
         provider.clone(),
         |project| vec![ToolRegistration::project_list_active_work(project)],
-        (worker, initial_task),
-        source,
+        (worker, initial_task, source),
+        None,
     )
     .await;
     create_active_target(&runtime, &root, target, &[target_task]).await;
@@ -601,7 +593,7 @@ async fn active_work_tool_keeps_work_when_seat_projection_exceeds_limit() {
 }
 
 fn seed_usage_that_cannot_be_aggregated(root: &TempDir, project: ProjectId, seat: SeatId) {
-    let connection = rusqlite::Connection::open(root.path().join("store.sqlite")).unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     // Synthetic unrelated history makes the full usage aggregate fail without touching user data.
     connection
         .pragma_update(None, "foreign_keys", false)
@@ -904,34 +896,34 @@ async fn drain_fixture(
     tools: fn(ProjectId) -> Vec<ToolRegistration>,
     (seat, task): (SeatId, TaskId),
 ) -> (Runtime, ProjectId, RouteId) {
-    drain_fixture_at(root, provider, tools, (seat, task), ProjectId::new()).await
+    drain_fixture_at(root, provider, tools, (seat, task, ProjectId::new()), None).await
 }
 
 async fn drain_fixture_at(
     root: &TempDir,
     provider: Arc<ScriptedProvider>,
     tools: fn(ProjectId) -> Vec<ToolRegistration>,
-    (seat, task): (SeatId, TaskId),
-    project: ProjectId,
+    (seat, task, project): (SeatId, TaskId, ProjectId),
+    pod: Option<hull_core::PodId>,
 ) -> (Runtime, ProjectId, RouteId) {
-    let (runtime, project, route, _) =
-        drain_fixture_at_with_store(root, provider, tools, (seat, task), project).await;
-    (runtime, project, route)
-}
-
-async fn drain_fixture_at_with_store(
-    root: &TempDir,
-    provider: Arc<ScriptedProvider>,
-    tools: fn(ProjectId) -> Vec<ToolRegistration>,
-    (seat, task): (SeatId, TaskId),
-    project: ProjectId,
-) -> (Runtime, ProjectId, RouteId, Store) {
     let route = RouteId::from("primary");
     let provider_id = ProviderId::from("primary");
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let runtime = Runtime::new_with_tools(
-        store.clone(),
-        root.path().join("artifacts"),
+    if let Some(pod) = pod {
+        let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+        store
+            .create_project(project, "Team", &root.path().canonicalize().unwrap())
+            .unwrap();
+        store
+            .create_pod(hull_core::CreatePodInput {
+                project,
+                pod,
+                name: "Build".into(),
+                actor: hull_core::Actor::User,
+            })
+            .unwrap();
+    }
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -947,11 +939,16 @@ async fn drain_fixture_at_with_store(
         tools(project),
         None,
     )
+    .await
     .unwrap();
-    runtime
-        .create_project(project, "Team".into(), root.path().into())
-        .await
-        .unwrap();
+    if pod.is_some() {
+        runtime.pin_project_roots().await.unwrap();
+    } else {
+        runtime
+            .create_project(project, "Team".into(), root.path().into())
+            .await
+            .unwrap();
+    }
     runtime
         .create_seat(project, seat, "Worker".into(), "worker".into())
         .await
@@ -960,7 +957,7 @@ async fn drain_fixture_at_with_store(
         .create_task(project, task, "Manage team".into(), seat)
         .await
         .unwrap();
-    (runtime, project, route, store)
+    (runtime, project, route)
 }
 
 #[tokio::test]
