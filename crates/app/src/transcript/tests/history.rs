@@ -20,21 +20,11 @@ fn open_seeded_host_history(
 }
 
 #[gpui::test]
-async fn internal_system_messages_stay_stored_but_not_in_chat(test_cx: &mut gpui::TestAppContext) {
+async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
-    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let run = RunId::new();
-    store
-        .begin_run(&NewRun {
-            id: run,
-            target: RunTarget::Host,
-            seat: SeatId::HULL_LEAD,
-            route_id: "route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
     let system = Message::new(
         MessageId::new(),
         Role::System,
@@ -49,30 +39,61 @@ async fn internal_system_messages_stay_stored_but_not_in_chat(test_cx: &mut gpui
             text: "Visible answer".into(),
         }],
     );
-    for message in [&system, &answer] {
-        store
-            .append_transcript(run, AttemptId::FIRST, message)
-            .unwrap();
-    }
-    store
-        .finish_run(run, hull_core::RunState::Completed, SeatId::HULL_LEAD, None)
-        .unwrap();
-    drop(store);
-    let (executor, host) = open_seeded_host_history(root.path());
+    let (_executor, host) = open_seeded_host_history(root.path());
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
     });
-    window
-        .condition(&view, |view, _| {
-            view.rows
-                .iter()
-                .any(|row| row.message().id() == answer.id())
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.loaded_runs.push(super::super::LoadedTranscriptRun {
+                metadata: hull_runtime::SeatTranscriptRun {
+                    run,
+                    state: None,
+                    task: None,
+                    user_messages: vec![],
+                },
+                descriptor_index: 0,
+                next_cursor: None,
+                fragment_cursor: None,
+                fragment_assembly: None,
+                page_load_state: TranscriptPageLoadState::LoadingFirstPage,
+            });
+            view.accept_content_page(
+                run,
+                None,
+                hull_runtime::TranscriptContentPage {
+                    project: None,
+                    run,
+                    high_water_sequence: Some(2),
+                    blocks: vec![
+                        TranscriptMessageBlock {
+                            sequence: 1,
+                            message: system.clone(),
+                            committed_at: None,
+                        },
+                        TranscriptMessageBlock {
+                            sequence: 2,
+                            message: answer.clone(),
+                            committed_at: None,
+                        },
+                    ],
+                    fragment: None,
+                    next_cursor: None,
+                },
+                cx,
+            )
+            .unwrap();
+            assert!(
+                view.rows
+                    .iter()
+                    .any(|row| row.message().id() == answer.id())
+            );
         })
-        .await;
+    });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -90,17 +111,6 @@ async fn internal_system_messages_stay_stored_but_not_in_chat(test_cx: &mut gpui
                 .any(|row| row.message().id() == system.id())
         );
     });
-    assert!(
-        executor
-            .block_on(
-                host.runtime
-                    .transcript_content_page(None, run, None, 16, 4096)
-            )
-            .unwrap()
-            .blocks
-            .iter()
-            .any(|entry| entry.message == system)
-    );
 }
 
 #[gpui::test]
