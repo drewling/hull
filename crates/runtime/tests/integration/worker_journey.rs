@@ -12,7 +12,6 @@ use hull_runtime::{
     ShutdownMode, ToolRegistration, WakeDispatchInput, WakeDispatchOutcome,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_store::Store;
 
 #[tokio::test]
 #[expect(
@@ -84,14 +83,14 @@ async fn worker_answer_continues_once_through_project_lead_to_hull() {
             adapter: adapter.clone(),
         })
         .collect();
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         routes,
         registrations,
         vec![ToolRegistration::project_send_message(project)],
         None,
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
@@ -352,14 +351,14 @@ async fn hull_global_chat_reads_result_and_rejects_a_wrong_project_task_pair() {
             adapter: adapter.clone(),
         })
         .collect();
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         routes,
         registrations,
         vec![ToolRegistration::project_read_task_result(project)],
         None,
     )
+    .await
     .unwrap();
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
