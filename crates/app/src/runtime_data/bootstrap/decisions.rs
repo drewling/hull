@@ -142,24 +142,19 @@ impl RuntimeHostData {
         decision: DecisionId,
     ) -> Result<Option<hull_core::DecisionRecord>, ProjectLoadError> {
         let project = project.into();
-        let guard = self
-            .tracker
-            .begin_operation()
-            .ok_or(ProjectLoadError::ExecutorStopped)?;
         let runtime = self.runtime.clone();
-        let task = self.executor.spawn(async move {
-            let _guard = guard;
+        self.run_on_executor(async move {
             let context = if project.is_none() {
                 DecisionReadContext::for_local_user_including_host(projects)
             } else {
                 DecisionReadContext::for_local_user(projects)?
             };
-            runtime.get_decision(&context, project, decision).await
-        });
-        tokio_util::task::AbortOnDropHandle::new(task)
-            .await
-            .map_err(super::map_join_error)?
-            .map_err(ProjectLoadError::from)
+            runtime
+                .get_decision(&context, project, decision)
+                .await
+                .map_err(ProjectLoadError::from)
+        })
+        .await
     }
 
     pub async fn load_decision_history(
