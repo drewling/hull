@@ -71,6 +71,24 @@ pub(crate) fn primary_inline_retry(
         .focus(|style| style.border_2().border_color(theme.text))
 }
 
+pub(crate) fn composer_menu_shell(
+    id: &'static str,
+    max_height: gpui::Pixels,
+    cx: &gpui::App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.hull_theme();
+    div()
+        .id(id)
+        .max_h(max_height)
+        .p(px(crate::theme::spacing::XXS))
+        .flex()
+        .flex_col()
+        .rounded(px(crate::theme::MENU_RADIUS))
+        .bg(theme.raised)
+        .border_1()
+        .border_color(theme.border)
+}
+
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
     div()
         .text_size(px(crate::theme::PAGE_TITLE_SIZE))

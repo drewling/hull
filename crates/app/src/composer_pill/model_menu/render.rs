@@ -11,9 +11,8 @@ use gpui_kit::TestSupportExt;
 use super::rows::{self, choice_accessible_label, provider_mark};
 use super::{
     MODEL_DIVIDER_HEIGHT, MODEL_HEADING_HEIGHT, MODEL_HEADING_INSET, MODEL_ICON_SIZE,
-    MODEL_MENU_MAX_WIDTH, MODEL_MENU_PADDING, MODEL_ROW_GAP, MODEL_ROW_HEIGHT,
-    MODEL_ROW_INSET_RIGHT, MODEL_TAG_PADDING, ModelMenu, ModelMenuNotice, is_model, is_removed,
-    model_warning,
+    MODEL_MENU_MAX_WIDTH, MODEL_ROW_GAP, MODEL_ROW_HEIGHT, MODEL_ROW_INSET_RIGHT,
+    MODEL_TAG_PADDING, ModelMenu, ModelMenuNotice, is_model, is_removed, model_warning,
 };
 
 impl Render for ModelMenu {
@@ -51,23 +50,14 @@ impl Render for ModelMenu {
             && !rows
                 .iter()
                 .any(|(index, _)| self.choices.get(*index).is_some_and(is_model));
-        div()
-            .id("model-menu")
+        crate::components::composer_menu_shell("model-menu", viewport.height * 0.6, cx)
             .when(no_search, |menu| {
                 menu.track_focus(&self.menu_focus).focusable()
             })
             .role(gpui::Role::Menu)
             .aria_label("Choose model")
             .w((viewport.width - px(spacing::MD * 2.0)).min(px(MODEL_MENU_MAX_WIDTH)))
-            .max_h(viewport.height * 0.6)
-            .p(px(MODEL_MENU_PADDING))
-            .flex()
-            .flex_col()
             .min_w_0()
-            .rounded(px(crate::theme::MENU_RADIUS))
-            .bg(cx.hull_theme().raised)
-            .border_1()
-            .border_color(cx.hull_theme().border)
             .shadow(vec![crate::theme::menu_shadow()])
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {

@@ -117,13 +117,15 @@ impl SeatView {
         }
         let registry = self.command_registry.as_ref()?;
         // Leave room for the composer in short windows; only the rows scroll.
-        let menu_height =
-            px(crate::theme::COMMAND_MENU_MAX_HEIGHT).min(window.viewport_size().height / 2.0);
+        let half_height = window.viewport_size().height / 2.0;
+        let height_limit = px(crate::theme::COMMAND_MENU_MAX_HEIGHT);
+        let menu_height = height_limit.min(half_height);
+        let shell_height = height_limit.min((half_height - px(spacing::XXS)).max(px(0.)));
         let mut panel = div()
             .id("seat-command-list")
             .w_full()
             .min_h_0()
-            .max_h(menu_height - px(crate::theme::CONTROL_HEIGHT + spacing::XS))
+            .max_h((menu_height - px(crate::theme::CONTROL_HEIGHT + spacing::XS)).max(px(0.)))
             .overflow_y_scroll()
             .track_scroll(&self.command_scroll)
             .flex()
@@ -211,18 +213,10 @@ impl SeatView {
             }
         }
         Some(
-            div()
-                .id("seat-command-suggestions")
+            crate::components::composer_menu_shell("seat-command-suggestions", shell_height, cx)
                 .w(px(crate::theme::COMMAND_MENU_WIDTH))
                 .max_w_full()
                 .min_h_0()
-                .p(px(spacing::XXS))
-                .rounded(px(crate::theme::MENU_RADIUS))
-                .border_1()
-                .border_color(cx.hull_theme().border)
-                .bg(cx.hull_theme().raised)
-                .flex()
-                .flex_col()
                 .child(panel)
                 .child(
                     div()

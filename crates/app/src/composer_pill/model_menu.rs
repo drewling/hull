@@ -2,7 +2,6 @@
 pub(super) const MODEL_MENU_MAX_WIDTH: f32 = 280.0;
 // Cleaned FigCraft picker: 3px inside the 1px border, 28px rows on a 30px pitch, names inset 28px
 // (32px from the menu edge), 10px right inset, 18px tags; headings sit at 10px, with a 16px provider mark and a 6px gap when the provider has one.
-pub(super) const MODEL_MENU_PADDING: f32 = 4.0;
 pub(super) const MODEL_ROW_HEIGHT: f32 = 28.0;
 pub(super) const MODEL_ROW_GAP: f32 = 2.0;
 pub(super) const MODEL_ROW_INSET_LEFT: f32 = 28.0;
