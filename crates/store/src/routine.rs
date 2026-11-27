@@ -163,7 +163,7 @@ impl Store {
                 super::runs::validate_live_run_owner(&transaction, run, seat)?;
             }
             if input.definition.revision != RoutineRevision::FIRST || !input.definition.enabled {
-                return Err(StoreError::InvalidRoutine);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
             validate_scope_parents(&transaction, &input.definition.scope)?;
             validate_seat_membership(&transaction, project, input.definition.target)?;
@@ -213,7 +213,7 @@ impl Store {
                         .next()
                         .ok_or(StoreError::LimitExceeded)?
             {
-                return Err(StoreError::InvalidRoutine);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
             let current = load_routine(
                 &transaction,
@@ -224,10 +224,10 @@ impl Store {
                 return Err(StoreError::RevisionConflict);
             }
             if current.deleted_at.is_some() {
-                return Err(StoreError::RoutineNotFound);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
             }
             if current.definition.scope.project() != input.definition.scope.project() {
-                return Err(StoreError::InvalidRoutine);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
             }
             validate_scope_parents(&transaction, &input.definition.scope)?;
             validate_seat_membership(
@@ -267,7 +267,7 @@ impl Store {
             let project = routine_project(&transaction, input.routine)?;
             let mut record = load_routine(&transaction, project, input.routine)?;
             if record.deleted_at.is_some() {
-                return Err(StoreError::RoutineNotFound);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
             }
             if record.definition.revision != input.expected_revision {
                 return Err(StoreError::RevisionConflict);
@@ -296,10 +296,10 @@ impl Store {
                     .last_mut()
                     .filter(|range| range.resumed_at.is_none())
                 else {
-                    return Err(StoreError::InvalidRoutine);
+                    return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
                 };
                 if input.paused_at < open_pause.paused_at {
-                    return Err(StoreError::InvalidRoutine);
+                    return Err(StoreError::Routine(crate::RoutineErrorKind::Invalid));
                 }
                 open_pause.resumed_at = Some(input.paused_at);
             }
@@ -366,7 +366,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let record = load_routine(&transaction, input.project, input.routine)?;
             if record.definition.target != input.seat {
-                return Err(StoreError::RoutineNotFound);
+                return Err(StoreError::Routine(crate::RoutineErrorKind::NotFound));
             }
             super::validate_run_owner(&transaction, input.run, input.project, input.seat)?;
             if record.deleted_at.is_some() {
@@ -417,9 +417,12 @@ fn routine_task_title(outcome: &str) -> String {
 }
 
 fn validate_routine_definition(definition: &RoutineDefinition) -> Result<(), StoreError> {
-    definition
-        .validate()
-        .map_err(|source| StoreError::caused(StoreError::InvalidRoutine, source))
+    definition.validate().map_err(|source| {
+        StoreError::caused(
+            StoreError::Routine(crate::RoutineErrorKind::Invalid),
+            source,
+        )
+    })
 }
 
 fn load_routine(
@@ -427,7 +430,8 @@ fn load_routine(
     project: ProjectId,
     routine: RoutineId,
 ) -> Result<RoutineListItem, StoreError> {
-    load_routine_optional(transaction, project, routine)?.ok_or(StoreError::RoutineNotFound)
+    load_routine_optional(transaction, project, routine)?
+        .ok_or(StoreError::Routine(crate::RoutineErrorKind::NotFound))
 }
 
 fn latest_terminal_run(
@@ -507,7 +511,8 @@ fn routine_project(
     transaction: &rusqlite::Transaction<'_>,
     routine: RoutineId,
 ) -> Result<ProjectId, StoreError> {
-    routine_project_optional(transaction, routine)?.ok_or(StoreError::RoutineNotFound)
+    routine_project_optional(transaction, routine)?
+        .ok_or(StoreError::Routine(crate::RoutineErrorKind::NotFound))
 }
 
 fn routine_project_optional(
