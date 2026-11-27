@@ -239,7 +239,7 @@ impl Composer {
                     }
                 }
                 if let Some(dictation) = &keys
-                    && dictation.update(cx, |dictation, cx| dictation.key_down(event, cx))
+                    && dictation.update(cx, |dictation, cx| dictation.key_down(event, window, cx))
                 {
                     window.prevent_default();
                     cx.stop_propagation();
