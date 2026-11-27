@@ -3,7 +3,7 @@ use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
-    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
+    CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::IconName;
@@ -960,12 +960,7 @@ fn answer_choice_indicator(checked: bool, cx: &mut Context<DecisionsView>) -> gp
             theme.border_strong
         })
         .when(checked, |ring| {
-            ring.child(
-                div()
-                    .size(px(STATUS_DOT_SIZE))
-                    .rounded_full()
-                    .bg(theme.accent),
-            )
+            ring.child(div().size(px(spacing::XS)).rounded_full().bg(theme.accent))
         })
 }
 
