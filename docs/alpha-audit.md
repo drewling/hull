@@ -138,7 +138,7 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 - **P2-09 · Store:** Simplify decision cursor state around `decision/commands.rs`; preserve manual answers, full override reasons, Away, drafts and transactional continuation.
 - **P2-16 · Store:** Remove demonstrably redundant CommandId and CAS checks, starting in `generation_admission.rs`. Preserve Run Now and decision Retry identity, edit and admission fences, pending sends, drafts and atomic writes.
 - **P2-10 · Store:** After #4428, remove only proven duplicate reads or serialization in `todo.rs` and `seat_model.rs`. Retain model/todo CAS, revision-bound paging, next-turn promotion, and draft, edit and admission safety.
-- **P1-07 · Cleanup:** Simplify `shell/destination_persistence/restore.rs` without racing mounted shell state; retain deterministic stale-read coverage. #4444 removed `AppLaunch.fixture`; keep `AppShell.capture_mode` until a replacement preserves mounted behavior.
+- **P1-07 · Cleanup:** Remove remaining `AppShell.capture_mode` branches only where normal mounted behavior and deterministic stale-read coverage survive. #4444 removed `AppLaunch.fixture`; #4460 removed capture-only destination restore branches.
 - **P3-23 · Cleanup (picker), App (composer):** Collapse duplicate picker projections in `model_picker/choices.rs`. Preserve the selected provider/model route and cached rows during refresh; unify configured/discovered rows and match picker and slash-skill states to live FigCraft.
 
 ### Remaining harness and store work
