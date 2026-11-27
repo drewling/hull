@@ -5,7 +5,7 @@ const INVALID: &str =
 const MISMATCH: &str = "This transcript page no longer matches the selected seat.";
 
 impl TranscriptView {
-    pub(super) fn accept_content_page(
+    pub(in crate::transcript) fn accept_content_page(
         &mut self,
         requested_run: RunId,
         requested_cursor: Option<TranscriptCursor>,
