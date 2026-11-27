@@ -61,11 +61,7 @@ fn model_trigger(
         })
         .min_w_0()
         .flex_shrink_1()
-        .px(px(if no_model {
-            spacing::XS
-        } else {
-            spacing::ICON_GAP
-        }))
+        .px(px(spacing::XS))
         .gap(px(spacing::ICON_GAP))
         .text_size(px(META_SIZE))
         .text_color(if no_model || configured {

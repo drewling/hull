@@ -3,7 +3,7 @@ use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, ME
 use gpui::{Anchor, Context, IntoElement, ParentElement as _, Styled as _, div, px};
 use gpui_component::{
     Disableable as _, Icon, IconName,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
@@ -38,7 +38,9 @@ impl Composer {
         Button::new("hull-project-scope")
             .accessibility_id("hull-project-scope")
             .accessibility_label(format!("Project for this message: {label}"))
-            .ghost()
+            .outline()
+            .bg(theme.bg)
+            .border_color(theme.border)
             .disabled(self.status.sending)
             .h(px(CONTROL_HEIGHT_SM))
             .w(px(PROJECT_CHIP_WIDTH))
