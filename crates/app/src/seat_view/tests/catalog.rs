@@ -158,6 +158,26 @@ async fn reopened_model_menu_keeps_cached_rows_during_discovery(
     let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     runtime.refresh_host_provider_routes(root.path()).unwrap();
     let (data, target, seat) = project_seat_fixture(&runtime, root.path(), &executor, "Refresh");
+    executor.block_on(async {
+        let selection = runtime
+            .seat_model_selection(target.project, target.seat)
+            .await
+            .unwrap();
+        let route = hull_core::SeatModelRoute::new("base").unwrap();
+        let saved = runtime
+            .request_seat_model_change(
+                target.project,
+                target.seat,
+                selection.selection.revision,
+                route,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            saved.current.as_ref().map(|route| route.route_id.as_str()),
+            Some("base")
+        );
+    });
     let (view, window) = mount_catalog_view(test_cx, data, target, seat);
     let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
     window
@@ -176,13 +196,26 @@ async fn reopened_model_menu_keeps_cached_rows_during_discovery(
                 && item.label().is_some_and(|text| text.starts_with(&label))
         })
     };
+    let base_is_selected = |window: &mut gpui::VisualTestContext| {
+        window.update(|_, cx| {
+            picker.read(cx).choices().iter().any(|choice| {
+                choice.label == crate::model_display::name("base-model")
+                    && choice.selected
+                    && !choice.disabled
+            })
+        })
+    };
     open(window);
     crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
-        |items| has_choice(items, "cached-model"),
+        |items| has_choice(items, "cached-model") && has_choice(items, "base-model"),
     )
     .await;
+    assert!(
+        base_is_selected(window),
+        "fixture must start with an explicit selection"
+    );
     window.simulate_keystrokes("escape");
     window.condition(&picker, |picker, _| !picker.open).await;
     open(window);
@@ -193,13 +226,10 @@ async fn reopened_model_menu_keeps_cached_rows_during_discovery(
     )
     .await;
     held.recv_timeout(Duration::from_secs(5)).unwrap();
-    window.update(|_, cx| {
-        assert!(picker.read(cx).choices().iter().any(|choice| {
-            choice.label == crate::model_display::name("base-model")
-                && choice.selected
-                && !choice.disabled
-        }))
-    });
+    assert!(
+        base_is_selected(window),
+        "the held refresh must retain the selection"
+    );
     release.send(()).unwrap();
     crate::notification_test_support::wait_for_rendered_view(
         window,
@@ -211,6 +241,10 @@ async fn reopened_model_menu_keeps_cached_rows_during_discovery(
         },
     )
     .await;
+    assert!(
+        base_is_selected(window),
+        "the completed refresh must retain the selection"
+    );
     server.join().unwrap();
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
