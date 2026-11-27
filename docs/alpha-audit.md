@@ -131,8 +131,6 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 ### Near-term cuts
 
 - **P2-14 · App + Runtime:** Move remaining orchestration and read admission from `crates/app/src/runtime_data` into Runtime; preserve scoped snapshots, exact counts, paging and stale-response protection.
-- **P2-09 · Store:** Simplify decision cursor state around `decision/commands.rs`; preserve manual answers, full override reasons, Away, drafts and transactional continuation.
-- **P2-71 · Store:** Simplify remaining team-definition and work-admission reads and writes in `team_definition.rs` and `work_validation.rs`. Preserve next-turn model behavior, stable IDs, project ownership, collision and active-work checks, and the team-file UX.
 - **P1-07 · Cleanup:** Remove remaining `AppShell.capture_mode` branches only where normal mounted behavior and deterministic stale-read coverage survive. #4444 removed `AppLaunch.fixture`; #4460 removed capture-only destination restore branches.
 - **P3-23 · Cleanup (picker), App (composer):** #4478 unified configured/discovered provider grouping in `model_picker/choices.rs`. Compare remaining picker and slash-skill states with live FigCraft; preserve the selected provider/model route and cached rows during refresh.
 
