@@ -18,8 +18,9 @@ use super::SeatView;
 mod tests;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, FILE_VIEWER_HEADER_HEIGHT,
-    FILE_VIEWER_HEADER_ICON_GAP, FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_WIDTH, ICON_SIZE,
-    META_SIZE, spacing,
+    FILE_VIEWER_HEADER_ICON_GAP, FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_RETRY_GAP,
+    FILE_VIEWER_RETRY_WIDTH, FILE_VIEWER_STATUS_TEXT_SIZE, FILE_VIEWER_WIDTH, ICON_SIZE, META_SIZE,
+    spacing,
 };
 
 pub(super) enum FileContent {
@@ -289,9 +290,16 @@ impl SeatView {
                             .when(!matches!(viewer.content, FileContent::Source(_)), |body| {
                                 body.overflow_y_scroll().p(px(spacing::LG))
                             })
-                            .when(matches!(viewer.content, FileContent::Unsupported), |body| {
-                                body.flex().flex_col()
-                            })
+                            .when(
+                                matches!(
+                                    viewer.content,
+                                    FileContent::Unsupported
+                                        | FileContent::Loading
+                                        | FileContent::Error
+                                        | FileContent::ResolutionError
+                                ),
+                                |body| body.flex().flex_col(),
+                            )
                             .child(self.render_file_content(viewer, cx)),
                     ),
             )
@@ -299,25 +307,51 @@ impl SeatView {
     }
 
     fn render_file_content(&self, viewer: &FileViewer, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = cx.hull_theme();
         match &viewer.content {
             FileContent::Browse => div().into_any_element(),
             FileContent::Loading => div()
+                .my_auto()
+                .flex_shrink_0()
                 .flex()
                 .items_center()
+                .justify_center()
                 .gap(px(spacing::XS))
                 .child(crate::hull_spinner::hull_spinner(ICON_SIZE, true, cx))
-                .child("Opening file…")
+                .child(
+                    div()
+                        .text_size(px(FILE_VIEWER_STATUS_TEXT_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Opening file…"),
+                )
                 .into_any_element(),
             FileContent::Error | FileContent::ResolutionError => div()
+                .my_auto()
+                .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .items_start()
-                .gap(px(spacing::XS))
-                .child("Couldn’t open this file.")
+                .items_center()
+                .child(
+                    div().mb(px(spacing::SM)).child(
+                        Icon::new(IconName::TriangleAlert)
+                            .size(px(ICON_SIZE))
+                            .text_color(theme.status_waiting),
+                    ),
+                )
+                .child(
+                    div()
+                        .mb(px(FILE_VIEWER_RETRY_GAP))
+                        .text_size(px(FILE_VIEWER_STATUS_TEXT_SIZE))
+                        .text_center()
+                        .text_color(theme.text)
+                        .child("Couldn’t open this file."),
+                )
                 .child(
                     Button::new("retry-file-viewer")
                         .label("Retry")
-                        .small()
+                        .w(px(FILE_VIEWER_RETRY_WIDTH))
+                        .h(px(CONTROL_HEIGHT))
+                        .rounded(px(CONTROL_HEIGHT / 2.0))
                         .outline()
                         .on_click(cx.listener(|this, _, window, cx| {
                             if let Some(viewer) = &this.file_viewer {
