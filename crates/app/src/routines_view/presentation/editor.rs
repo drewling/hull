@@ -157,32 +157,7 @@ impl RoutinesView {
                     .child("Name"),
             )
             .child(Input::new(&self.outcome_input).w_full())
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Work instruction"),
-            )
-            .child(if self.instruction_loaded && !self.instruction_editable {
-                div()
-                    .w_full()
-                    .h(px(crate::theme::ROUTINE_INSTRUCTION_HEIGHT))
-                    .p(px(spacing::SM))
-                    .rounded(px(crate::theme::CONTROL_RADIUS))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .text_size(px(crate::theme::BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("This instruction has multiple parts and can’t be edited here.")
-                    .into_any_element()
-            } else {
-                Textarea::new(&self.instruction_input)
-                    .disabled(!self.instruction_loaded)
-                    .w_full()
-                    .h(px(crate::theme::ROUTINE_INSTRUCTION_HEIGHT))
-                    .into_any_element()
-            })
+            .child(self.render_instruction(cx))
             .child(self.render_editor_schedule(cx))
             .child(
                 h_flex()
@@ -205,6 +180,70 @@ impl RoutinesView {
                             ),
                     ),
             )
+    }
+
+    fn render_instruction(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
+        let failed = !self.instruction_loaded && self.instruction_load_task.is_none();
+        let mut field = div().flex().flex_col().gap(px(spacing::XS)).child(
+            div()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_muted)
+                .child("Work instruction"),
+        );
+        field = if !self.instruction_loaded || !self.instruction_editable {
+            field.child(
+                div()
+                    .w_full()
+                    .h(px(if failed {
+                        crate::theme::ROUTINE_INSTRUCTION_ERROR_HEIGHT
+                    } else {
+                        crate::theme::ROUTINE_INSTRUCTION_HEIGHT
+                    }))
+                    .p(px(spacing::SM))
+                    .rounded(px(crate::theme::CONTROL_RADIUS))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.surface)
+                    .text_size(px(crate::theme::BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .when(self.instruction_loaded, |field| {
+                        field.child("This instruction has multiple parts and can’t be edited here.")
+                    }),
+            )
+        } else {
+            field.child(
+                Textarea::new(&self.instruction_input)
+                    .w_full()
+                    .h(px(crate::theme::ROUTINE_INSTRUCTION_HEIGHT)),
+            )
+        };
+        if failed && let Some(editing) = &self.editing {
+            let selection = self.selection;
+            let editing = editing.clone();
+            let retry_id = gpui::ElementId::from("retry-routine-instruction");
+            let retry = Button::new(retry_id.clone())
+                .label("Retry")
+                .small()
+                .outline()
+                .w(px(crate::theme::INLINE_RETRY_WIDTH))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.selection == selection {
+                        this.load_instruction(editing.clone(), window, cx);
+                    }
+                }));
+            field = field.child(
+                crate::components::error_state_with_button(
+                    retry_id,
+                    "Couldn’t load routine instruction.",
+                    retry,
+                    cx,
+                )
+                .w_full()
+                .justify_between(),
+            );
+        }
+        field
     }
 
     pub(in crate::routines_view) fn render_editor_schedule(
