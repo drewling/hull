@@ -4,8 +4,8 @@ use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
     CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, INBOX_CHOICE_HEIGHT, INBOX_DETAIL_RADIUS,
-    INBOX_DETAIL_WIDTH, INBOX_QUESTION_SIZE, INBOX_RETRY_BUTTON_WIDTH, INBOX_RETRY_STATUS_GAP,
-    LABEL_SIZE, STATUS_DOT_SIZE, SURFACE_RADIUS, spacing,
+    INBOX_DETAIL_WIDTH, INBOX_QUESTION_SIZE, INBOX_RETRY_BUTTON_WIDTH, LABEL_SIZE, STATUS_DOT_SIZE,
+    SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_component::IconName;
@@ -430,7 +430,7 @@ impl DecisionsView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(INBOX_RETRY_STATUS_GAP))
+                    .gap(px(spacing::ICON_GAP))
                     .text_size(px(LABEL_SIZE))
                     .text_color(theme.text_muted)
                     .child(crate::hull_spinner::hull_spinner(

@@ -7,9 +7,9 @@ pub(crate) fn toast_retry(id: impl Into<gpui::ElementId>) -> gpui_component::but
     gpui_component::button::Button::new(id)
         .label("Retry")
         .flex_shrink_0()
-        .h(px(28.))
+        .h(px(CONTROL_HEIGHT))
         .px(px(spacing::SM))
-        .rounded(px(14.))
+        .rounded_full()
 }
 pub(crate) const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 pub(crate) const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
@@ -393,10 +393,6 @@ pub const WELCOME_CARD_HEIGHT: f32 = 59.0;
 pub const WELCOME_CARD_WIDTH: f32 = 354.0;
 pub const WELCOME_CARD_PADDING: f32 = 14.0;
 pub const WELCOME_CARD_ICON_GAP: f32 = 10.0;
-pub const WELCOME_MARK_GAP: f32 = 8.0;
-pub const WELCOME_SUBTITLE_GAP: f32 = 4.0;
-pub const WELCOME_COMPOSER_GAP: f32 = 24.0;
-pub const WELCOME_CARD_GAP: f32 = 12.0;
 /// The "Settings" heading above the Settings page list.
 pub const SETTINGS_NAV_TITLE_SIZE: f32 = 18.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
@@ -467,16 +463,11 @@ pub const FILE_TREE_ROW_HEIGHT: f32 = 28.0;
 pub const BRIEFING_ACTION_WIDTH: f32 = 64.0;
 pub const BRIEFING_RETRY_WIDTH: f32 = 144.0;
 pub(crate) const AWAY_BADGE_WIDTH: f32 = 112.0;
-pub(crate) const AWAY_BADGE_RADIUS: f32 = 14.0;
-pub(crate) const AWAY_BADGE_ICON_SIZE: f32 = 14.0;
 pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Compact chips and pickers inside a toolbar or row.
 pub const CONTROL_HEIGHT_SM: f32 = 24.0;
 /// FigCraft Inbox answer error action width; height and radius use the shared control tokens.
 pub const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
-/// FigCraft Inbox retained-refresh Retry width.
-/// FigCraft Inbox initial-load Retry width.
-pub const INBOX_RETRY_STATUS_GAP: f32 = 6.0;
 pub const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
 pub const INBOX_PENDING_VOICE_OPACITY: f32 = 0.45;
 pub const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
@@ -572,9 +563,7 @@ pub(crate) mod learned_layout {
     pub const EVIDENCE_ROW_HEIGHT: f32 = 60.0;
     pub const EVIDENCE_TEXT_INSET: f32 = 20.0;
     pub const FORGET_BUTTON_WIDTH: f32 = 70.0;
-    pub const FORGET_BUTTON_HEIGHT: f32 = 24.0;
     pub const RESET_BUTTON_WIDTH: f32 = 100.0;
-    pub const RESET_BUTTON_HEIGHT: f32 = 24.0;
     pub const RESET_BUTTON_Y_SHIFT: f32 = 6.0;
     pub const FOOTER_BOTTOM_INSET: f32 = 43.0;
     pub const FOOTER_ROW_SHIFT: f32 = 8.0;

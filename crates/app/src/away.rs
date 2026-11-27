@@ -24,7 +24,7 @@ pub(crate) fn status_badge(cx: &gpui::App) -> impl IntoElement {
         .aria_label("Away is on")
         .w(px(crate::theme::AWAY_BADGE_WIDTH))
         .h(px(crate::theme::CONTROL_HEIGHT))
-        .rounded(px(crate::theme::AWAY_BADGE_RADIUS))
+        .rounded_full()
         .border_1()
         .border_color(theme.border)
         .bg(theme.selected.opacity(0.45))
@@ -35,7 +35,7 @@ pub(crate) fn status_badge(cx: &gpui::App) -> impl IntoElement {
         .text_size(px(crate::theme::META_SIZE))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(theme.accent)
-        .child(Icon::new(IconName::Moon).size(px(crate::theme::AWAY_BADGE_ICON_SIZE)))
+        .child(Icon::new(IconName::Moon).size(px(crate::theme::INLINE_ICON_SIZE)))
         .child("Away is on")
         .test_support()
 }
