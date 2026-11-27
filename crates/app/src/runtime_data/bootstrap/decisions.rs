@@ -115,7 +115,7 @@ impl RuntimeHostData {
             .run_tracked_read(async move {
                 let context = DecisionReadContext::for_local_user_scope(projects, include_host)?;
                 runtime
-                    .decision_inbox_page(&context, filter, after_id, 100)
+                    .decision_inbox_feed_page(&context, filter, after_id)
                     .await
             })
             .await;
