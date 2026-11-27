@@ -366,13 +366,7 @@ mod tests {
     #[tokio::test]
     async fn draining_started_scheduler_releases_runtime() {
         let root = tempfile::tempdir().unwrap();
-        let runtime = crate::Runtime::new(
-            hull_store::Store::open(root.path().join("store.sqlite")).unwrap(),
-            root.path().join("artifacts"),
-            Vec::new(),
-            Vec::new(),
-        )
-        .unwrap();
+        let runtime = crate::Runtime::open_local(root.path()).await.unwrap();
         runtime.start_routine_scheduler().unwrap();
         runtime.start_routine_scheduler().unwrap();
         let weak = Arc::downgrade(&runtime.inner);
@@ -390,13 +384,7 @@ mod tests {
     #[tokio::test]
     async fn parked_scheduler_stops_when_shutdown_cancels_it() {
         let root = tempfile::tempdir().unwrap();
-        let runtime = crate::Runtime::new(
-            hull_store::Store::open(root.path().join("store.sqlite")).unwrap(),
-            root.path().join("artifacts"),
-            Vec::new(),
-            Vec::new(),
-        )
-        .unwrap();
+        let runtime = crate::Runtime::open_local(root.path()).await.unwrap();
         let stop = CancellationToken::new();
         let scheduler = tokio::spawn(scheduler_loop(
             Arc::downgrade(&runtime.inner),
