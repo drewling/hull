@@ -15,11 +15,7 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         self.tracker
             .try_read(&self.executor, async move {
-                let context = if project.is_none() {
-                    DecisionReadContext::for_local_user_including_host(projects)
-                } else {
-                    DecisionReadContext::for_local_user(projects)?
-                };
+                let context = DecisionReadContext::for_local_detail(projects, project)?;
                 runtime
                     .retry_away_triage(&context, project, decision, retry)
                     .await
