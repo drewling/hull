@@ -60,6 +60,16 @@ impl AppShell {
                 view.update(cx, |view, _| {
                     view.set_refresh_project_home(Some(refresh_project_home))
                 });
+                cx.subscribe(&view, |shell, view, event, cx| {
+                    if matches!(
+                        event,
+                        crate::seat_view::SeatViewEvent::FileBrowserVisibilityChanged
+                    ) && shell.seat_view.as_ref() == Some(&view)
+                    {
+                        cx.notify();
+                    }
+                })
+                .detach();
                 self.seat_view = Some(view.clone());
                 view
             }
