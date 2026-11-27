@@ -179,7 +179,6 @@ pub(crate) enum ComposerEvent {
 )]
 pub(crate) struct ComposerConfig {
     pub id_prefix: &'static str,
-    pub input_size: f32,
     pub send_label: &'static str,
     pub empty_send_label: &'static str,
     pub max_width: f32,

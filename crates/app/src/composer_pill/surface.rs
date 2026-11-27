@@ -268,7 +268,7 @@ impl Composer {
                     .bg(gpui::transparent_black())
                     .h(editor_height)
                     .w_full()
-                    .text_size(px(self.config.input_size))
+                    .text_size(px(crate::theme::LARGE_BODY_SIZE))
                     .text_color(theme.text)
                     .accessibility_id(format!("{}.input", self.config.id_prefix))
                     .aria_label(self.status.input_label.clone()),
