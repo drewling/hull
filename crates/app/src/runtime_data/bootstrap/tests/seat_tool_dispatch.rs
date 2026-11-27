@@ -173,13 +173,11 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         )]),
         text_turn("App tool flow completed with saved progress."),
     ]));
-    let store = Store::open(temp.path().join("store.sqlite")).unwrap();
     let mut tools = host_tool_registrations(project, &project_root, &data_dir);
     tools.retain(|tool| tool.schema().name != "web_search");
     tools.push(app_tool_flow_web_search());
-    let runtime = Runtime::new_with_tools(
-        store.clone(),
-        temp.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        temp.path(),
         vec![route],
         vec![ProviderRegistration {
             id: provider_id,
@@ -189,6 +187,7 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         tools,
         Some(crate::runtime_data::test_support::test_shell_environment(temp.path()).await),
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "App tool flow".into(), project_root.clone())
@@ -314,27 +313,13 @@ async fn app_dispatched_seat_uses_shared_project_tools() {
         .load_seat_todo_plan_page(Some(project), started.owner, None)
         .await
         .unwrap();
-    let stored_plan = store
-        .get_seat_todo_plan(
-            hull_core::Actor::Seat(started.owner),
-            &[],
-            Some(project),
-            started.owner,
-        )
-        .unwrap();
     assert_eq!(projected_page.project, Some(project));
     assert_eq!(projected_page.seat, started.owner);
-    assert_eq!(projected_page.revision, stored_plan.revision);
+    assert_eq!(projected_page.revision, 2);
     assert_eq!(projected_page.offset, 0);
     assert_eq!(projected_page.total_items, 2);
     assert!(projected_page.next_cursor.is_none());
-    assert_eq!(projected_page.items, stored_plan.items);
-    assert!(
-        projected_page
-            .items
-            .iter()
-            .all(|item| item.status == TodoStatus::Completed)
-    );
+    assert_eq!(projected_page.items, completed_items);
 
     let transcript = runtime
         .transcript_content_page(Some(project), started.run, None, 50, 64 * 1024)
