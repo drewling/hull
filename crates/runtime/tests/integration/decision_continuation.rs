@@ -9,32 +9,22 @@ use hull_runtime::{DecisionReadContext, Runtime, RuntimeError};
 use hull_store::{AdvanceDecisionRouteInput, CreateDecisionInput, Store, StoreError};
 use tempfile::TempDir;
 
-fn make_runtime(directory: &TempDir, database: &std::path::Path) -> (Runtime, Store) {
-    let store = Store::open(database).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
-    (runtime, store)
-}
-
-async fn create_project_and_seat_at_root(
-    runtime: &Runtime,
+fn create_project_and_seat_at_root(
+    store: &Store,
     project: ProjectId,
     seat: SeatId,
     root: std::path::PathBuf,
 ) {
     std::fs::create_dir_all(&root).unwrap();
-    runtime
-        .create_project(project, "W3b decision acceptance".into(), root)
-        .await
+    store
+        .create_project(
+            project,
+            "W3b decision acceptance",
+            &root.canonicalize().unwrap(),
+        )
         .unwrap();
-    runtime
-        .create_seat(project, seat, "Requester".into(), "worker".into())
-        .await
+    store
+        .create_seat(project, seat, "Requester", "worker")
         .unwrap();
 }
 
@@ -151,18 +141,13 @@ async fn create_and_route_to_user_with_review_links(
 #[tokio::test]
 async fn user_can_answer_current_question_after_it_routes_to_them() {
     let directory = TempDir::new().unwrap();
-    let (runtime, store) =
-        make_runtime(&directory, &directory.path().join("answer-current.sqlite3"));
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     let requester = SeatId::new();
-    create_project_and_seat_at_root(
-        &runtime,
-        project,
-        requester,
-        directory.path().join("project"),
-    )
-    .await;
+    create_project_and_seat_at_root(&store, project, requester, directory.path().join("project"));
     let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let mut wrong_holder = manual_answer(&request);
     wrong_holder.answer.actor = Actor::Seat(requester);
     wrong_holder.owner = Some(requester);
@@ -183,16 +168,10 @@ async fn user_can_answer_current_question_after_it_routes_to_them() {
 #[tokio::test]
 async fn user_cannot_answer_or_retry_project_seat_held_question() {
     let directory = TempDir::new().unwrap();
-    let (runtime, store) = make_runtime(&directory, &directory.path().join("holder-scope.sqlite3"));
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     let requester = SeatId::new();
-    create_project_and_seat_at_root(
-        &runtime,
-        project,
-        requester,
-        directory.path().join("project"),
-    )
-    .await;
+    create_project_and_seat_at_root(&store, project, requester, directory.path().join("project"));
     let (task, _, owner) = create_work(&store, project, requester);
     let project_request = decision_request(project, requester, task, Timestamp::now());
     store
@@ -202,6 +181,8 @@ async fn user_cannot_answer_or_retry_project_seat_held_question() {
             request: project_request.clone(),
         })
         .unwrap();
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let error = runtime
         .answer_decision(manual_answer(&project_request))
         .await
@@ -238,9 +219,9 @@ async fn user_cannot_answer_or_retry_project_seat_held_question() {
 #[tokio::test]
 async fn user_can_answer_host_seat_held_question_but_cannot_retry_it() {
     let directory = TempDir::new().unwrap();
-    let (runtime, store) = make_runtime(&directory, &directory.path().join("host-holder.sqlite3"));
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let context = DecisionReadContext::for_local_user_including_host(Vec::new());
-    let hull = runtime.hull_seat_id();
+    let hull = store.hull_seat_id();
     let mut host_request =
         decision_request(ProjectId::new(), hull, TaskId::new(), Timestamp::now());
     host_request.scope = hull_core::DecisionScope::Host;
@@ -252,6 +233,8 @@ async fn user_can_answer_host_seat_held_question_but_cannot_retry_it() {
             request: host_request.clone(),
         })
         .unwrap();
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     assert!(
         runtime
             .retry_away_triage(
@@ -328,17 +311,13 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
     use hull_runtime::AnswerRejection;
 
     let directory = TempDir::new().unwrap();
-    let (runtime, store) = make_runtime(&directory, &directory.path().join("answers.sqlite3"));
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     let requester = SeatId::new();
-    create_project_and_seat_at_root(
-        &runtime,
-        project,
-        requester,
-        directory.path().join("project"),
-    )
-    .await;
+    create_project_and_seat_at_root(&store, project, requester, directory.path().join("project"));
     let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let mut input = manual_answer(&request);
     input.answer.selected_option = DecisionOptionId::new();
     let invalid = runtime.answer_decision(input.clone()).await.unwrap_err();
@@ -378,20 +357,13 @@ async fn answer_rejections_distinguish_definitive_failures_from_unknown_retries(
 #[tokio::test]
 async fn competing_answers_commit_once_and_the_winner_retries_exactly() {
     let directory = TempDir::new().unwrap();
-    let (runtime, store) = make_runtime(
-        &directory,
-        &directory.path().join("competing-answers.sqlite3"),
-    );
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     let requester = SeatId::new();
-    create_project_and_seat_at_root(
-        &runtime,
-        project,
-        requester,
-        directory.path().join("project"),
-    )
-    .await;
+    create_project_and_seat_at_root(&store, project, requester, directory.path().join("project"));
     let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let first = manual_answer(&request);
     let second = manual_answer(&request);
     let (first_result, second_result) = tokio::join!(
@@ -407,23 +379,19 @@ async fn competing_answers_commit_once_and_the_winner_retries_exactly() {
         rejection.answer_rejection(),
         Some(hull_runtime::AnswerRejection::QuestionChanged)
     );
-    let profile = store.user_profile().unwrap();
+    let profile = runtime.user_profile().await.unwrap();
     assert_eq!(profile.evidence.len(), 1);
     runtime.answer_decision(winner.clone()).await.unwrap();
-    assert_eq!(store.user_profile().unwrap(), profile);
+    assert_eq!(runtime.user_profile().await.unwrap(), profile);
     runtime
         .shutdown(hull_runtime::ShutdownMode::Drain)
         .await
         .unwrap();
     drop(runtime);
-    drop(store);
 
-    let (runtime, store) = make_runtime(
-        &directory,
-        &directory.path().join("competing-answers.sqlite3"),
-    );
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     runtime.answer_decision(winner.clone()).await.unwrap();
-    assert_eq!(store.user_profile().unwrap(), profile);
+    assert_eq!(runtime.user_profile().await.unwrap(), profile);
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let record = runtime
         .get_decision(&context, project, request.id)
@@ -440,18 +408,14 @@ async fn competing_answers_commit_once_and_the_winner_retries_exactly() {
 #[tokio::test]
 async fn retry_reads_previous_answer_revision_without_rewriting_the_receipt() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("previous-answer.sqlite3");
-    let (runtime, store) = make_runtime(&directory, &database);
+    let database = directory.path().join("hull.sqlite");
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     let requester = SeatId::new();
-    create_project_and_seat_at_root(
-        &runtime,
-        project,
-        requester,
-        directory.path().join("project"),
-    )
-    .await;
+    create_project_and_seat_at_root(&store, project, requester, directory.path().join("project"));
     let (request, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let input = manual_answer(&request);
     runtime.answer_decision(input.clone()).await.unwrap();
     let connection = rusqlite::Connection::open(&database).unwrap();
@@ -498,16 +462,10 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
     use hull_core::DecisionInboxFilter;
 
     let directory = TempDir::new().unwrap();
-    let (runtime, store) = make_runtime(&directory, &directory.path().join("inbox.sqlite3"));
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     let requester = SeatId::new();
-    create_project_and_seat_at_root(
-        &runtime,
-        project,
-        requester,
-        directory.path().join("project"),
-    )
-    .await;
+    create_project_and_seat_at_root(&store, project, requester, directory.path().join("project"));
     let (task, _, owner) = create_work(&store, project, requester);
     let in_progress = decision_request(project, requester, task, Timestamp::now());
     store
@@ -518,6 +476,8 @@ async fn inbox_filters_show_waiting_routed_and_answered_decisions() {
         })
         .unwrap();
     let (waiting, _) = create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     assert_inbox_filter(
         &runtime,
@@ -588,15 +548,16 @@ async fn assert_inbox_filter(
 #[tokio::test]
 async fn inbox_rejects_invalid_page_limits_and_cursors() {
     let directory = TempDir::new().unwrap();
-    let (runtime, _) = make_runtime(&directory, &directory.path().join("inbox-errors.sqlite3"));
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     create_project_and_seat_at_root(
-        &runtime,
+        &store,
         project,
         SeatId::new(),
         directory.path().join("project"),
-    )
-    .await;
+    );
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let filter = hull_core::DecisionInboxFilter::WaitingOnYou;
     assert!(matches!(
@@ -614,17 +575,16 @@ async fn inbox_rejects_invalid_page_limits_and_cursors() {
 #[tokio::test]
 async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("w3b.sqlite3");
-    let (runtime, store) = make_runtime(&directory, &database);
+    let database = directory.path().join("hull.sqlite");
+    let store = Store::open(&database).unwrap();
     let project = ProjectId::new();
     let other_project = ProjectId::new();
     let requester = SeatId::new();
     let other_requester = SeatId::new();
     let project_root = directory.path().join("project");
     let other_project_root = directory.path().join("other-project");
-    create_project_and_seat_at_root(&runtime, project, requester, project_root).await;
-    create_project_and_seat_at_root(&runtime, other_project, other_requester, other_project_root)
-        .await;
+    create_project_and_seat_at_root(&store, project, requester, project_root);
+    create_project_and_seat_at_root(&store, other_project, other_requester, other_project_root);
 
     let at = |seconds: i64| {
         Timestamp::from_utc(jiff::Timestamp::constant(1_800_000_000 + seconds, 0)).unwrap()
@@ -651,6 +611,8 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
     ))
     .await;
 
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let context = DecisionReadContext::for_local_user(vec![project, project]).unwrap();
     let first_page = runtime
         .decision_inbox_page(
@@ -667,11 +629,19 @@ async fn runtime_decision_reads_bind_project_context_and_page_by_id() {
         .next_after_id
         .expect("second authorized decision has a next page");
 
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+    drop(runtime);
+    let store = Store::open(&database).unwrap();
     let third_time = at(3);
     let (third, _) = Box::pin(create_and_route_to_user(
         &store, project, requester, third_time,
     ))
     .await;
+    drop(store);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let second_page = runtime
         .decision_inbox_page(
             &context,
@@ -734,21 +704,17 @@ fn seed_authorized_projects(directory: &TempDir, database: &std::path::Path) -> 
 #[tokio::test]
 async fn inbox_reads_all_authorized_projects_beyond_former_scope_limit() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("large-scope.sqlite3");
-    let (runtime, store) = make_runtime(&directory, &database);
+    let database = directory.path().join("hull.sqlite");
+    let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     let requester = SeatId::new();
-    create_project_and_seat_at_root(
-        &runtime,
-        project,
-        requester,
-        directory.path().join("project"),
-    )
-    .await;
+    create_project_and_seat_at_root(&store, project, requester, directory.path().join("project"));
     let (decision, _) =
         create_and_route_to_user(&store, project, requester, Timestamp::now()).await;
+    drop(store);
     let mut projects = seed_authorized_projects(&directory, &database);
     projects.push(project);
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     let context = DecisionReadContext::for_local_user(projects.clone()).unwrap();
     assert_inbox_filter(
         &runtime,

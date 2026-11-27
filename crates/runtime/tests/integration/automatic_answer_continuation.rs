@@ -26,7 +26,6 @@ const CONTINUATION_OUTPUT: &str = "continued after the automatic answer";
 struct Harness {
     _root: tempfile::TempDir,
     runtime: Runtime,
-    store: Store,
     provider: Arc<ScriptedProvider>,
     route: RouteId,
     project: ProjectId,
@@ -38,16 +37,10 @@ struct Harness {
     work_input: Message,
 }
 
-fn build_runtime(
-    root: &Path,
-    route: &RouteId,
-    provider: &Arc<ScriptedProvider>,
-) -> (Runtime, Store) {
+async fn build_runtime(root: &Path, route: &RouteId, provider: &Arc<ScriptedProvider>) -> Runtime {
     let provider_id = ProviderId::from("automatic-answer-continuation-provider");
-    let store = Store::open(root.join("store.sqlite")).unwrap();
-    let runtime = Runtime::new(
-        store.clone(),
-        root.join("artifacts"),
+    Runtime::open_with_providers(
+        root,
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -61,8 +54,8 @@ fn build_runtime(
             adapter: provider.clone(),
         }],
     )
-    .unwrap();
-    (runtime, store)
+    .await
+    .unwrap()
 }
 
 fn set_default_provider_route(runtime: &Runtime, route: &RouteId) {
@@ -191,7 +184,7 @@ async fn seed_project_work(
 async fn execution_input_replacement_requires_matching_project() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(Vec::new()));
-    let (runtime, store) = build_runtime(root.path(), &RouteId::from("input-test"), &provider);
+    let runtime = build_runtime(root.path(), &RouteId::from("input-test"), &provider).await;
     let project = ProjectId::new();
     let other = ProjectId::new();
     let seat = SeatId::new();
@@ -205,7 +198,12 @@ async fn execution_input_replacement_requires_matching_project() {
         "Original input",
     )
     .await;
-    let original = store.task_execution_input(project, task).unwrap().unwrap();
+    let original = runtime
+        .work_snapshot(project, task, 1)
+        .await
+        .unwrap()
+        .execution_input
+        .unwrap();
     let replacement = runtime
         .write_work_execution_input_artifact(project, task, vec![original_message.clone()])
         .await
@@ -227,7 +225,11 @@ async fn execution_input_replacement_requires_matching_project() {
         Err(hull_runtime::RuntimeError::Store(failure)) if failure.direct_kind() == hull_runtime::RuntimeStoreErrorKind::ProjectNotFound
     ));
     assert_eq!(
-        store.task_execution_input(project, task).unwrap(),
+        runtime
+            .work_snapshot(project, task, 1)
+            .await
+            .unwrap()
+            .execution_input,
         Some(original)
     );
     runtime
@@ -235,8 +237,14 @@ async fn execution_input_replacement_requires_matching_project() {
         .await
         .unwrap();
     assert_eq!(
-        store.task_execution_input(project, task).unwrap(),
-        Some(replacement)
+        runtime
+            .work_snapshot(project, task, 1)
+            .await
+            .unwrap()
+            .execution_input
+            .unwrap()
+            .artifact,
+        replacement
     );
 }
 
@@ -416,7 +424,7 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
     let seat = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("automatic-answer-continuation-route");
-    let (runtime, store) = build_runtime(root.path(), &route, &provider);
+    let runtime = build_runtime(root.path(), &route, &provider).await;
     let work_input = seed_project_work(
         &runtime,
         &root.path().join("artifacts"),
@@ -426,12 +434,17 @@ async fn harness_with_provider(provider: Arc<ScriptedProvider>) -> Harness {
         "Continue the routine task after its decision is answered",
     )
     .await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let (decision, option) = create_routed_block(&store, project, seat, task);
+    drop(store);
+    let runtime = build_runtime(root.path(), &route, &provider).await;
+    runtime.pin_project_roots().await.unwrap();
     enable_away(&runtime).await;
     Harness {
         _root: root,
         runtime,
-        store,
         provider,
         route,
         project,
@@ -541,8 +554,9 @@ async fn assert_dispatched_continuation(h: &Harness) {
         }
     );
     assert_eq!(
-        h.store
+        h.runtime
             .work_snapshot(h.project, h.task, 8)
+            .await
             .unwrap()
             .blocked_reason,
         None
@@ -702,7 +716,7 @@ async fn runtime_scheduler_dispatches_host_continuation_after_answer() {
         )]),
         text_turn("continued after the host answer"),
     ]));
-    let (runtime, _) = build_runtime(root.path(), &route, &provider);
+    let runtime = build_runtime(root.path(), &route, &provider).await;
     set_default_provider_route(&runtime, &route);
     let lead = runtime.hull_seat_id();
     deliver_host_message(&runtime, &route, "Ask me").await;
@@ -826,8 +840,7 @@ async fn automatic_resolve_block_answer_commits_and_dispatches_one_continuation(
 async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
     let root = tempfile::tempdir().unwrap();
     let route = RouteId::from("automatic-answer-continuation-route");
-    let setup_provider = Arc::new(ScriptedProvider::new(vec![text_turn("unused")]));
-    let (setup, store) = build_runtime(root.path(), &route, &setup_provider);
+    let setup = Runtime::open_local(root.path()).await.unwrap();
     let project = ProjectId::new();
     let requester = SeatId::new();
     let task = TaskId::new();
@@ -840,16 +853,16 @@ async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
         "Continue the work",
     )
     .await;
-    let (decision, option) = create_block(&store, project, requester, task, false);
     let worker = SeatId::new();
     setup
         .create_seat(project, worker, "Responder".into(), "worker".into())
         .await
         .unwrap();
-    setup
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
+    setup.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(setup);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let (decision, option) = create_block(&store, project, requester, task, false);
+    drop(store);
     let arguments = serde_json::json!({
         "project_id": project.to_string(), "decision_id": decision.to_string(),
         "option_id": option.to_string(), "answer": "Use the reversible option", "basis": "Reversible and low risk"
@@ -863,9 +876,8 @@ async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
         text_turn("Answered"),
     ]));
     let provider_id = ProviderId::from("automatic-answer-continuation-provider");
-    let runtime = Runtime::new_with_tools(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -889,6 +901,7 @@ async fn worker_can_answer_seat_held_decision_while_away_but_not_present() {
             .unwrap(),
         ),
     )
+    .await
     .unwrap();
     runtime.pin_project_roots().await.unwrap();
     runtime
@@ -1045,8 +1058,7 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
     let root = tempfile::tempdir().unwrap();
     let route = RouteId::from("automatic-answer-continuation-route");
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
-    let setup_provider = Arc::new(ScriptedProvider::new(vec![]));
-    let (setup, store) = build_runtime(root.path(), &route, &setup_provider);
+    let setup = Runtime::open_local(root.path()).await.unwrap();
     seed_project_work(
         &setup,
         &root.path().join("artifacts"),
@@ -1056,11 +1068,11 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
         "Continue",
     )
     .await;
+    setup.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(setup);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let (decision, option) = create_routed_block(&store, project, seat, task);
-    setup
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
+    drop(store);
     let started = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
     let provider = Arc::new(
@@ -1078,9 +1090,8 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
         .with_gate(started.clone(), release.clone()),
     );
     let provider_id = ProviderId::from("drain-away");
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -1094,7 +1105,9 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
+    runtime.pin_project_roots().await.unwrap();
     enable_away(&runtime).await;
     let running = runtime.clone();
     let send = tokio::spawn(async move {
@@ -1135,6 +1148,7 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
     release.notify_one();
     send.await.unwrap().unwrap();
     shutdown.await.unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let projects = [project];
     let scope = hull_store::DecisionReadScope::new(&projects, false, Some(project));
     let record = store.get_decision(scope, decision).unwrap();
@@ -1156,8 +1170,7 @@ async fn admitted_away_answer_to_project_decision_queues_continuation_during_dra
 async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing() {
     let root = tempfile::tempdir().unwrap();
     let route = RouteId::from("automatic-answer-continuation-route");
-    let setup_provider = Arc::new(ScriptedProvider::new(vec![text_turn("unused")]));
-    let (setup, store) = build_runtime(root.path(), &route, &setup_provider);
+    let setup = Runtime::open_local(root.path()).await.unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
     let task = TaskId::new();
@@ -1170,24 +1183,18 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         "Continue the work",
     )
     .await;
-    let (decision, option) = create_routed_block(&store, project, seat, task);
     let other_task = TaskId::new();
     setup
         .create_task(project, other_task, "Other question".into(), seat)
         .await
         .unwrap();
+    setup.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(setup);
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    let (decision, option) = create_routed_block(&store, project, seat, task);
     let (other_decision, _) = create_routed_block(&store, project, seat, other_task);
+    drop(store);
     let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
-    let waiting = setup
-        .get_decision(&context, project, decision)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(waiting.snapshot.request.id, decision);
-    setup
-        .shutdown(hull_runtime::ShutdownMode::Drain)
-        .await
-        .unwrap();
 
     let host_route = RouteId::from("away-lead");
     let host_id = ProviderId::from("away-lead-provider");
@@ -1197,7 +1204,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
             "present-answer",
             "answer_decision",
             serde_json::json!({
-                "project_id": project.to_string(), "decision_id": waiting.snapshot.request.id.to_string(),
+                "project_id": project.to_string(), "decision_id": decision.to_string(),
                 "option_id": option.to_string(), "answer": "Use the reversible option", "basis": "Reversible and low risk"
             }),
         ),
@@ -1206,16 +1213,15 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
             "answer",
             "answer_decision",
             serde_json::json!({
-                "project_id": project.to_string(), "decision_id": waiting.snapshot.request.id.to_string(),
+                "project_id": project.to_string(), "decision_id": decision.to_string(),
                 "option_id": option.to_string(), "answer": "Use the reversible option", "basis": "Reversible and low risk"
             }),
         ),
         text_turn("Answered the routine question"),
     ]));
     let worker = Arc::new(ScriptedProvider::new(vec![text_turn(CONTINUATION_OUTPUT)]));
-    let runtime = Runtime::new(
-        store.clone(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![
             Route::new(
                 host_route.clone(),
@@ -1245,7 +1251,9 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
             },
         ],
     )
+    .await
     .unwrap();
+    runtime.pin_project_roots().await.unwrap();
     runtime
         .send_to_seat_with_cancellation(
             hull_runtime::DeliverSeatMessageInput {
@@ -1451,7 +1459,7 @@ async fn repeated_public_away_transitions_do_not_duplicate_a_claimed_host_questi
         ),
         text_turn("Reviewing one question"),
     ]));
-    let (runtime, _store) = build_runtime(root.path(), &route, &provider);
+    let runtime = build_runtime(root.path(), &route, &provider).await;
     runtime
         .set_initial_host_provider_route_settings(HostProviderRouteSettings {
             default_route: Some(route.clone()),
