@@ -6,7 +6,7 @@ use gpui_component::{Icon, IconName, tooltip::Tooltip};
 use gpui_kit::TestSupportExt;
 
 use super::{
-    MODEL_ACTION_ICON_SIZE, MODEL_ICON_SIZE, MODEL_NOT_CONNECTED_HEIGHT,
+    MODEL_ACTION_ICON_SIZE, MODEL_HEADING_INSET, MODEL_ICON_SIZE, MODEL_NOT_CONNECTED_HEIGHT,
     MODEL_NOT_CONNECTED_LABEL_SIZE, MODEL_ROW_HEIGHT, MODEL_ROW_INSET_LEFT, MODEL_ROW_INSET_RIGHT,
     MODEL_TAG_HEIGHT, MODEL_TAG_PADDING, ModelMenu, enabled, is_model,
 };
@@ -73,7 +73,7 @@ impl ModelMenu {
         let settings_action = matches!(choice.target, Some(ModelChoiceTarget::OpenSettings));
         let highlighted = self.selected == index && (!settings_action || keyboard);
         let left_inset = if settings_action {
-            MODEL_TAG_PADDING
+            MODEL_ROW_INSET_RIGHT
         } else {
             MODEL_ROW_INSET_LEFT
         };
@@ -320,7 +320,7 @@ pub(super) fn not_connected_status(cx: &App) -> impl IntoElement + use<> {
         .flex()
         .items_center()
         .gap(px(MODEL_TAG_PADDING))
-        .pl(px(MODEL_TAG_PADDING))
+        .pl(px(MODEL_HEADING_INSET))
         .text_size(px(MODEL_NOT_CONNECTED_LABEL_SIZE))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_faint)
