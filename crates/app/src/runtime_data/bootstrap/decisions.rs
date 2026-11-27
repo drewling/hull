@@ -152,7 +152,7 @@ impl RuntimeHostData {
         self.run_tracked_read(async move {
             let context = DecisionReadContext::for_local_decision(projects, project)?;
             runtime
-                .decision_history_page(&context, project, decision, before_id, 100)
+                .decision_history_page(&context, project, decision, before_id)
                 .await
         })
         .await

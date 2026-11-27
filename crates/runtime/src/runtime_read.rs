@@ -418,7 +418,7 @@ impl Runtime {
         .await
     }
 
-    /// Reads one bounded, project-scoped decision activity history page.
+    /// Reads up to 100 entries of decision history in the authorized scope.
     ///
     /// # Errors
     ///
@@ -430,20 +430,12 @@ impl Runtime {
         project: impl Into<Option<ProjectId>>,
         decision: DecisionId,
         before_id: Option<u64>,
-        limit: usize,
     ) -> Result<DecisionHistoryPage, RuntimeError> {
         let projects = context.authorized_projects.clone();
         let include_host = context.include_host;
         let project = project.into();
         self.store_call(move |store| {
-            store.decision_history_page(
-                &projects,
-                include_host,
-                project,
-                decision,
-                before_id,
-                limit,
-            )
+            store.decision_history_page(&projects, include_host, project, decision, before_id, 100)
         })
         .await
     }
