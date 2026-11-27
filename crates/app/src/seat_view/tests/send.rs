@@ -1811,7 +1811,11 @@ async fn binary_file_reaches_provider_with_original_name_and_bytes(
 }
 
 #[gpui::test]
-async fn provider_rejection_keeps_the_file_and_message_for_editing(
+#[expect(
+    clippy::too_many_lines,
+    reason = "The mounted journey distinguishes a failed file selection from a rejected send and checks recovery without dispatch."
+)]
+async fn image_open_failure_and_provider_rejection_preserve_the_composer_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {
     crate::theme::prepare_test_app_context(test_cx);
@@ -1832,9 +1836,10 @@ async fn provider_rejection_keeps_the_file_and_message_for_editing(
                 })
         })
         .await;
-    let path = fixture.root.path().join("data.weird");
-    std::fs::write(&path, [0xff, 0x00]).unwrap();
-    select_attachment_path(window, Some(path));
+    let path = fixture.root.path().join("draft.png");
+    let image = b"\x89PNG\r\n\x1a\nimage";
+    std::fs::write(&path, image).unwrap();
+    select_attachment_path(window, Some(path.clone()));
     window
         .condition(&view, |view, _| {
             selected_attachment(view).is_some() && view.attachment_task.is_none()
@@ -1846,22 +1851,108 @@ async fn provider_rejection_keeps_the_file_and_message_for_editing(
                 .update(cx, |input, cx| input.set_value("Check this", window, cx))
         })
     });
-    window.update(|_, cx| {
-        view.read(cx).composer.clone().update(cx, |_, cx| {
-            cx.emit(crate::composer_pill::ComposerEvent::Send)
-        })
+    let removed_image = fixture.root.path().join("removed.png");
+    std::fs::copy(&path, &removed_image).unwrap();
+    std::fs::remove_file(&removed_image).unwrap();
+    select_attachment_path(window, Some(removed_image));
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(3),
+        |snapshots| {
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Couldn't read file. Try again."))
+        },
+    )
+    .await;
+    let draft_matches = |view: &SeatView, cx: &gpui::App| {
+        view.editor.read(cx).value() == "Check this"
+            && selected_attachment(view).as_deref().is_some_and(|file| {
+                file.display_name == "draft.png"
+                    && matches!(
+                        &file.contents,
+                        crate::runtime_data::AttachmentContent::Image { media_type, bytes }
+                            if media_type == "image/png" && bytes.as_slice() == image
+                    )
+            })
+    };
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(draft_matches(view.read(cx), cx));
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(
+                    |item| item.visible() && item.label() == Some("Couldn't read file. Try again.")
+                )
+                .count(),
+            1
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Retry"))
+        );
     });
+    assert_eq!(fixture.provider.request_count(), 0);
+    let send = window
+        .debug_bounds("seat-chat.send")
+        .expect("draft can be sent");
+    window.simulate_click(send.center(), Modifiers::default());
     window
         .condition(&view, |view, _| {
             !view.failed_sent_drafts.is_empty() && !view.composer_sending
         })
         .await;
-    window.update(|_, cx| {
-        view.read(cx).composer.clone().update(cx, |_, cx| {
-            cx.emit(crate::composer_pill::ComposerEvent::Retry)
+    let newer_path = fixture.root.path().join("newer.png");
+    let newer_image = b"\x89PNG\r\n\x1a\nnewer";
+    std::fs::write(&newer_path, newer_image).unwrap();
+    select_attachment_path(window, Some(newer_path));
+    window
+        .condition(&view, |view, _| {
+            selected_attachment(view).is_some_and(|file| file.display_name == "newer.png")
+                && view.attachment_task.is_none()
         })
+        .await;
+    let copy = window.update(|window, cx| {
+        assert!(view.read(cx).editor.read(cx).value().is_empty());
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Copy message"))
+            .expect("an attachment alone changes recovery to Copy message")
+            .bounds()
     });
-    window.condition(&view, |view, cx| view.editor.read(cx).value() == "Check this" && selected_attachment(view).as_deref().is_some_and(|file| file.display_name == "data.weird" && matches!(&file.contents, crate::runtime_data::AttachmentContent::File(bytes) if bytes == &[0xff, 0x00]))).await;
+    window.simulate_click(copy.center(), Modifiers::default());
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(view.editor.read(cx).value().is_empty());
+        let file = selected_attachment(view).expect("Copy preserves the selected attachment");
+        assert_eq!(file.display_name, "newer.png");
+        assert!(matches!(&file.contents, crate::runtime_data::AttachmentContent::Image { bytes, .. } if bytes.as_slice() == newer_image));
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("Check this"));
+        window.draw(cx).clear(cx);
+    });
+    let remove = window
+        .debug_bounds("seat-chat.attachment-remove")
+        .expect("attachment can be removed");
+    window.simulate_click(remove.center(), Modifiers::default());
+    window
+        .condition(&view, |view, _| selected_attachment(view).is_none())
+        .await;
+    let edit = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Edit"))
+            .expect("empty composer offers Edit")
+            .bounds()
+    });
+    window.simulate_click(edit.center(), Modifiers::default());
+    window
+        .condition(&view, |view, cx| draft_matches(view, cx))
+        .await;
     assert_eq!(
         fixture.provider.request_count(),
         1,

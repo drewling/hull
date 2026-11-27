@@ -321,12 +321,9 @@ fn dispatch_without_admission_receipt_reports_prestart_failure() {
             .create_work_with_message(plan.create.clone(), plan.authored_message.clone())
             .await
             .unwrap();
-        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-        let guard = fixture
-            .data
-            .tracker
-            .begin_operation()
-            .expect("the App read tracker is independent of Runtime shutdown");
+        // Request a different task so the spawned generation fails before durable admission.
+        plan.create.task = hull_core::TaskId::new();
+        let guard = fixture.data.tracker.begin_operation().unwrap();
         let result = fixture
             .data
             .dispatch_start_run(fixture.runtime.clone(), plan, guard)
@@ -339,6 +336,7 @@ fn dispatch_without_admission_receipt_reports_prestart_failure() {
             "The work was saved, but the provider run did not start. Retry the same work."
         );
         assert_eq!(fixture.provider.request_count(), 0);
+        fixture.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     });
 }
 

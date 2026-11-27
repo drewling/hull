@@ -5,14 +5,16 @@ pub(crate) const WIDE_TOAST_WIDTH: f32 = 400.0;
 
 pub(crate) fn toast(has_retry: bool) -> gpui_component::notification::Notification {
     gpui_component::notification::Notification::new()
-        .w_full()
-        .max_w(px(320.))
+        .w_auto()
+        .max_w_full()
         .mx_auto()
         .min_h(px(48.))
-        .pl(px(spacing::XL))
-        .pr(px(if has_retry { 9. } else { spacing::XL }))
+        .pl(px(19.))
+        .pr(px(if has_retry { 9. } else { 19. }))
         .py(px(if has_retry { 9. } else { 10. }))
+        .gap(px(20.))
         .items_center()
+        .text_center()
         .rounded(px(24.))
         .text_size(px(BODY_SIZE))
         .line_height(px(18.))
@@ -462,6 +464,9 @@ pub const FILE_VIEWER_NARROW_WINDOW: f32 = 840.0;
 pub const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
 pub const FILE_VIEWER_HEADER_ICON_RADIUS: f32 = 7.0;
 pub const FILE_VIEWER_HEADER_ICON_GAP: f32 = 10.0;
+pub const FILE_VIEWER_STATUS_TEXT_SIZE: f32 = 14.0;
+pub const FILE_VIEWER_RETRY_GAP: f32 = 11.0;
+pub const FILE_VIEWER_RETRY_WIDTH: f32 = 64.0;
 pub const FILE_VIEWER_SOURCE_LINE_HEIGHT: f32 = 20.0;
 pub(crate) const FILE_VIEWER_STATUS_ICON_SIZE: f32 = 24.0;
 pub(crate) const FILE_VIEWER_STATUS_TEXT_SIZE: f32 = 14.0;

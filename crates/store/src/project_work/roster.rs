@@ -158,7 +158,7 @@ impl Store {
                 return Err(StoreError::InvalidWorkExecutionInput);
             }
             crate::work_creation::validate_task_input_artifact(input.project, &work.execution_input)?;
-            crate::validate_scope_parents(&transaction, &work.work.scope)?;
+            crate::work_validation::validate_scope_mission_and_slice(&transaction, &work.work.scope)?;
             insert_seat(&transaction, input, pod)?;
             let first = &work.work;
             transaction.execute(

@@ -29,6 +29,7 @@ enum CaptureFixture {
     ToolRows,
     InboxHandling,
     ProjectHome,
+    CompletedResults,
     BusySeatSend,
     Sidebar,
     AskUserResult,
@@ -217,6 +218,10 @@ const FIXTURE_FLAGS: &[(&str, CaptureFixture)] = &[
     ("--tool-row-fixture", CaptureFixture::ToolRows),
     ("--inbox-handling-fixture", CaptureFixture::InboxHandling),
     ("--project-home-fixture", CaptureFixture::ProjectHome),
+    (
+        "--completed-results-fixture",
+        CaptureFixture::CompletedResults,
+    ),
     ("--sidebar-fixture", CaptureFixture::Sidebar),
     ("--busy-seat-send-fixture", CaptureFixture::BusySeatSend),
     ("--delegation-fixture", CaptureFixture::Delegation),
@@ -246,7 +251,7 @@ fn parse_args(
 
 fn print_usage() {
     eprintln!(
-        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
+        "usage: capture_seed [--empty-hull-fixture|--code-block-fixture|--tool-row-fixture|--inbox-handling-fixture|--project-home-fixture|--completed-results-fixture|--busy-seat-send-fixture|--delegation-fixture|--host-delegation-fixture|--sidebar-fixture|--ask-user-result-fixture|--saved-summary-fixture|--away-fixture|--away-long-fixture|--away-empty-fixture] <empty-scratch-dir>"
     );
 }
 
@@ -290,6 +295,15 @@ async fn seed(
         | hull_core::ProjectCreationOutcome::AlreadyExists(project) => project,
     };
     fs::write(root.join("project-id"), project.as_uuid().to_string())?;
+
+    if fixture == CaptureFixture::CompletedResults {
+        seed_completed_result(&runtime, &store, root, project).await?;
+        runtime.shutdown(ShutdownMode::Drain).await?;
+        return Ok(format!(
+            "seeded completed-result evidence in {}",
+            root.display()
+        ));
+    }
 
     let (seat_ids, transcript_seat) = create_capture_seats(&runtime, &store, project).await?;
     let away_interval = if matches!(fixture, CaptureFixture::Away | CaptureFixture::AwayLong) {
@@ -367,6 +381,77 @@ async fn seed(
     runtime.shutdown(ShutdownMode::Drain).await?;
     let summary = format_seed_summary(root, project, fixture, questions.len());
     Ok(summary)
+}
+
+async fn seed_completed_result(
+    runtime: &Runtime,
+    store: &Store,
+    root: &std::path::Path,
+    project: ProjectId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let seat = SeatId::new();
+    runtime
+        .create_seat(project, seat, "Reviewer".into(), "reviewer".into())
+        .await?;
+    let task = TaskId::new();
+    runtime
+        .create_work(CreateWorkInput {
+            task,
+            scope: Scope::new(project, None, None)?,
+            title: "Review release evidence".into(),
+            outcome: "Record notes and archive".into(),
+            done_condition: "Both evidence references are present".into(),
+            owner: seat,
+        })
+        .await?;
+    let run = RunId::new();
+    store.begin_run(&hull_store::NewRun {
+        id: run,
+        target: hull_core::RunTarget::Project { project, task },
+        seat,
+        route_id: "capture".into(),
+        model: "capture".into(),
+    })?;
+    let text = format!(
+        "Release review notes. {}\n\nEnd of the release review.",
+        "The reviewer confirmed the saved result and recorded the checks. ".repeat(32)
+    );
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text { text }],
+    )
+    .with_sender_label("Reviewer".into());
+    let conversation = runtime
+        .write_work_evidence_artifact(project, run, &message)
+        .await?;
+    let path = hull_core::ProjectRelativePath::new(format!("{project}/archive.zip"))?;
+    let bytes = [
+        0x50, 0x4b, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    fs::write(root.join("artifacts").join(path.as_str()), bytes)?;
+    let archive = hull_core::ArtifactRef {
+        path,
+        content_hash: hull_core::ContentHash::sha256(&bytes),
+        media_type: Some("application/zip".into()),
+        integrity_commitment: None,
+    };
+    store.declare_work_completed(
+        task,
+        run,
+        AttemptId::FIRST,
+        seat,
+        "Both evidence references are ready.".into(),
+        vec![conversation, archive],
+    )?;
+    store.finish_run(run, RunState::Completed, seat, None)?;
+    fs::write(
+        root.join("last-destination.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "destination": "ProjectHome", "project": project, "seat": null
+        }))?,
+    )?;
+    Ok(())
 }
 
 /// Starts or ends the app-wide Away interval as the user, so the questions and transcript seeded

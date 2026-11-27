@@ -261,7 +261,7 @@ async fn two_failed_runs_keep_both_recovery_actions_without_resending(
         assert!(
             snapshots
                 .iter()
-                .any(|item| item.label().is_some_and(|label| label == "Edit and resend")),
+                .any(|item| item.label().is_some_and(|label| label == "Edit")),
             "first failed message remains available for review"
         );
     });
@@ -290,7 +290,7 @@ async fn two_failed_runs_keep_both_recovery_actions_without_resending(
     let edit = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.label().is_some_and(|label| label == "Edit and resend"))
+            .find(|item| item.label().is_some_and(|label| label == "Edit"))
             .expect("first failure offers edit")
             .bounds()
     });

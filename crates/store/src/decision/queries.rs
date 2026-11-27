@@ -71,39 +71,6 @@ fn load_inbox_candidates(
     Ok((decisions, has_more))
 }
 
-struct InboxUrgencyQuery<'a> {
-    urgency: &'static str,
-    after: Option<&'a InboxCursorKey>,
-}
-
-fn load_single_project_inbox_group(
-    transaction: &Transaction<'_>,
-    project: &ProjectId,
-    filter: &InboxFilterQuery,
-    group: &InboxUrgencyQuery<'_>,
-    limit: usize,
-) -> Result<Vec<hull_core::DecisionSnapshot>, StoreError> {
-    let query_limit = i64::try_from(limit)
-        .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
-    let mut statement = transaction.prepare(include_str!("single_project_inbox_page.sql"))?;
-    let project_id = project.to_string();
-    let mut rows = statement.query(params![
-        project_id.as_str(),
-        filter.state,
-        group.urgency,
-        group.after.map(|cursor| cursor.1.as_str()),
-        group.after.map(|cursor| cursor.2.as_str()),
-        filter.holder_json.as_deref(),
-        filter.holder_equal,
-        query_limit,
-    ])?;
-    let mut snapshots = Vec::new();
-    while let Some(row) = rows.next()? {
-        snapshots.push(read_decision_snapshot(row)?);
-    }
-    Ok(snapshots)
-}
-
 // The project-prefixed index provides ordered keyset pages when urgency buckets are queried separately.
 fn load_single_project_inbox_candidates(
     transaction: &Transaction<'_>,
@@ -112,23 +79,30 @@ fn load_single_project_inbox_candidates(
     after: Option<&InboxCursorKey>,
     limit: usize,
 ) -> Result<(Vec<hull_core::DecisionSnapshot>, bool), StoreError> {
+    let mut statement = transaction.prepare(include_str!("single_project_inbox_page.sql"))?;
+    let project_id = project.to_string();
     let mut decisions = Vec::with_capacity(limit.saturating_add(1));
     for (urgency_rank, urgency) in [(0_i64, "urgent"), (1_i64, "normal")] {
         if after.is_some_and(|cursor| cursor.0 > urgency_rank) {
             continue;
         }
-        let group = InboxUrgencyQuery {
-            urgency,
-            after: after.filter(|cursor| cursor.0 == urgency_rank),
-        };
+        let bucket_cursor = after.filter(|cursor| cursor.0 == urgency_rank);
         let remaining = limit.saturating_add(1).saturating_sub(decisions.len());
-        decisions.extend(load_single_project_inbox_group(
-            transaction,
-            &project,
-            filter,
-            &group,
-            remaining,
-        )?);
+        let query_limit = i64::try_from(remaining)
+            .map_err(|source| StoreError::caused(StoreError::LimitExceeded, source))?;
+        let mut rows = statement.query(params![
+            project_id,
+            filter.state,
+            urgency,
+            bucket_cursor.map(|cursor| cursor.1.as_str()),
+            bucket_cursor.map(|cursor| cursor.2.as_str()),
+            filter.holder_json.as_deref(),
+            filter.holder_equal,
+            query_limit,
+        ])?;
+        while let Some(row) = rows.next()? {
+            decisions.push(read_decision_snapshot(row)?);
+        }
         if decisions.len() > limit {
             break;
         }

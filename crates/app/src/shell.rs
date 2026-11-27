@@ -85,7 +85,7 @@ use crate::runtime_data::{
 use crate::seat_view::{SeatView as SeatViewEntity, SeatViewTarget};
 pub(in crate::shell) use destination_navigation::AppDestination;
 
-const TITLEBAR_HEIGHT: f32 = 38.0;
+pub(crate) const TITLEBAR_HEIGHT: f32 = 38.0;
 const TITLEBAR_SWITCHER_WIDTH: f32 = 240.0;
 const TITLEBAR_TOP_PAD: f32 = 4.0;
 const TITLEBAR_WINDOWED_LEADING_INSET: f32 = 88.0;

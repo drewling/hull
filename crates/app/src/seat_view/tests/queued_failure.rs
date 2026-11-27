@@ -126,7 +126,7 @@ async fn queued_followup_does_not_hide_first_run_failure(test_cx: &mut gpui::Tes
         assert!(
             snapshots
                 .iter()
-                .any(|item| item.label().is_some_and(|label| label == "Edit and resend")),
+                .any(|item| item.label().is_some_and(|label| label == "Edit")),
             "first failed message remains available for review"
         );
     });
