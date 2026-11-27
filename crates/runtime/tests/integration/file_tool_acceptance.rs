@@ -982,11 +982,8 @@ async fn project_search_uses_the_authorized_target_project_root() {
         ]),
         text_turn("done"),
     ]));
-    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
-    let runtime = Runtime::new_with_tools(
-        store,
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         vec![file_route(&route, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -999,6 +996,7 @@ async fn project_search_uses_the_authorized_target_project_root() {
         ],
         None,
     )
+    .await
     .unwrap();
     create_file_project_and_task(&runtime, caller_project, task, owner, caller_root).await;
     runtime
@@ -1026,6 +1024,9 @@ async fn project_search_uses_the_authorized_target_project_root() {
         .await
         .unwrap();
 
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    let observer = Store::open(scratch.path().join("hull.sqlite")).unwrap();
     let transcript = observer.transcripts_for_run(run).unwrap();
     let results = transcript
         .iter()
@@ -1058,7 +1059,6 @@ async fn project_search_uses_the_authorized_target_project_root() {
         missing,
         hull_core::ToolOutcome::Error { code, .. } if code == "not_authorized"
     ));
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[cfg(unix)]
