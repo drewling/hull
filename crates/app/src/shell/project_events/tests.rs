@@ -1660,20 +1660,38 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
         Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
     let project = open_test_project(&executor, &runtime, root.path(), "Request races");
     let task = create_race_result(&executor, &runtime, &store, project);
-    let data = runtime_data(runtime.clone(), &executor, project, "Request races");
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+    drop(runtime);
+    drop(store);
+
+    use super::super::startup_tests::{controlled_shell, scratch_launch};
+    use crate::test_wait::RealCondition as _;
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = scratch_launch(root.path(), &shell_path);
     test_cx.update(crate::theme::init_test_app);
-    let (harness, window) = test_cx.add_window_view(shell_harness_view);
-    let shell = window.update(|_, cx| harness.read(cx).shell.clone());
+    let (shell, window) =
+        test_cx.add_window_view(move |window, cx| super::super::AppShell::new(window, cx, launch));
+    window
+        .real_condition(&shell, "normal scratch startup finishes", |shell, _| {
+            shell.runtime_host.is_some() && shell.destination_restore_finished
+        })
+        .await;
     let (mut home_started, home_release) = hold_request(project, RequestKind::Home);
     window.update(|_, cx| {
         shell.update(cx, |shell, cx| {
-            shell.runtime_data = Some(data.clone());
-            shell.destination = super::super::AppDestination::ProjectHome;
-            shell.request_project_home_load(cx);
+            shell.switch_project(project, "Request races".into(), false, cx)
         })
     });
     receive_with_window(&mut home_started, window).await;
-    let results = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
+    let (data, results) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.runtime_data.clone().unwrap(),
+            shell.completed_results.clone().unwrap(),
+        )
+    });
     let (mut page_started, page_release) = hold_request(project, RequestKind::Page);
     window.update(|_, cx| results.update(cx, |results, cx| results.load_page(0, cx)));
     receive_with_window(&mut page_started, window).await;
@@ -1702,9 +1720,14 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
         .await;
 
     assert_cancelled_page_requests(window, &shell, project, task).await;
-    window.update(|_, cx| shell.update(cx, |shell, _| shell.reset_project_event_consumer()));
+    let host = window.update(|_, cx| {
+        shell.update(cx, |shell, _| {
+            shell.reset_project_event_consumer();
+            shell.runtime_host.as_ref().unwrap().data()
+        })
+    });
     executor
-        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .block_on(host.runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
 }
 
