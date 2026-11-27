@@ -387,7 +387,7 @@ async fn externally_answered_selected_question_leaves_waiting(cx: &mut gpui::Tes
 async fn answered_team_question_leaves_handling_group(cx: &mut gpui::TestAppContext) {
     use crate::runtime_data::RuntimeProjectData;
     use hull_core::{Actor, ProjectId, Scope, SeatId};
-    use hull_runtime::{CreateDecisionInput, DecisionInboxFilter, Runtime, Store};
+    use hull_runtime::{DecisionInboxFilter, Runtime, testing::seed_inbox_questions};
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
@@ -395,21 +395,10 @@ async fn answered_team_question_leaves_handling_group(cx: &mut gpui::TestAppCont
     let root = tempfile::tempdir().expect("scratch data");
     let project = ProjectId::new();
     let seat = SeatId::new();
-    let store = Store::open(root.path().join("hull.sqlite")).expect("scratch store");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("executor");
-    store
-        .create_project(
-            project,
-            "Inbox",
-            &root.path().canonicalize().expect("scratch root"),
-        )
-        .expect("project");
-    store
-        .create_seat(project, seat, "Requester", "worker")
-        .expect("seat");
     let (mut snapshot, mut answer) = crate::decisions::test_support::fixture();
     snapshot.request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
     snapshot.request.origin.requester = seat;
@@ -417,14 +406,15 @@ async fn answered_team_question_leaves_handling_group(cx: &mut gpui::TestAppCont
     answer.answer.actor = Actor::Seat(seat);
     answer.owner = Some(seat);
     let decision = answer.answer.decision;
-    store
-        .create_decision(CreateDecisionInput {
-            actor: Actor::Seat(seat),
-            owner: seat,
-            request: snapshot.request,
-        })
-        .expect("question");
-    drop(store);
+    let project_root = root.path().canonicalize().expect("scratch root");
+    seed_inbox_questions(
+        &root,
+        &[(project, "Inbox", &project_root)],
+        &[(project, seat, "Requester")],
+        [snapshot.request],
+        false,
+    )
+    .expect("question");
     let runtime = executor
         .block_on(Runtime::open_local(root.path()))
         .expect("runtime");

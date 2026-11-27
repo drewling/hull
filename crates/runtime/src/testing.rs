@@ -117,6 +117,47 @@ pub async fn answered_host_wake(
         .ok_or_else(|| "expected a host continuation wake".into())
 }
 
+/// Seeds Inbox states that the successful `ask_user` tool cannot produce.
+/// Call before opening Runtime; the scratch writer is dropped before this returns.
+///
+/// # Errors
+/// Returns an error if the scratch database cannot be opened or a seed operation fails.
+pub fn seed_inbox_questions(
+    root: &tempfile::TempDir,
+    projects: &[(hull_core::ProjectId, &str, &std::path::Path)],
+    seats: &[(hull_core::ProjectId, SeatId, &str)],
+    requests: impl IntoIterator<Item = hull_core::DecisionRequest>,
+    advance_to_user: bool,
+) -> Result<(), crate::RuntimeError> {
+    let store = hull_store::Store::open(root.path().join("hull.sqlite"))?;
+    for &(project, name, path) in projects {
+        store.create_project(project, name, path)?;
+    }
+    for &(project, seat, name) in seats {
+        store.create_seat(project, seat, name, "worker")?;
+    }
+    for request in requests {
+        let decision = request.id;
+        let owner = request.origin.requester;
+        let actor = Actor::Seat(owner);
+        store.create_decision(hull_core::CreateDecisionInput {
+            actor,
+            owner,
+            request,
+        })?;
+        if advance_to_user {
+            store.advance_decision_route(hull_core::AdvanceDecisionRouteInput {
+                decision,
+                expected_revision: hull_core::DecisionRevision::FIRST,
+                actor,
+                owner: Some(owner),
+                user_override_reason: None,
+            })?;
+        }
+    }
+    Ok(())
+}
+
 pub fn scripted_question() -> Turn {
     tool_calls_turn(&[(
         "question",
