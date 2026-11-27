@@ -409,6 +409,7 @@ impl SeatView {
                 .flex()
                 .flex_col()
                 .items_center()
+                .min_h_0()
                 .px(px(spacing::MD))
                 .py(px(spacing::SM))
                 .gap(px(spacing::XS))
@@ -417,10 +418,19 @@ impl SeatView {
                         .then(|| self.render_command_suggestions(window, cx))
                         .flatten(),
                     |column, panel| {
-                        column.child(div().w_full().max_w(px(CHAT_COLUMN_MAX_WIDTH)).child(panel))
+                        column.child(
+                            div()
+                                .w_full()
+                                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                                .min_h_0()
+                                .flex()
+                                .flex_col()
+                                .items_start()
+                                .child(panel),
+                        )
                     },
                 )
-                .child(self.composer.clone()),
+                .child(div().w_full().flex_shrink_0().child(self.composer.clone())),
             cx,
         )
     }
