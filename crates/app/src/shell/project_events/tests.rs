@@ -287,13 +287,11 @@ async fn wait_for_inbox_count(
             .workspace_inbox_count
             .clone()
     });
-    crate::notification_test_support::wait_for_view(
-        window,
-        &count,
-        Duration::from_secs(5),
-        |count, _| count.state == expected,
-    )
-    .await;
+    window
+        .real_condition(&count, "workspace Inbox count refresh", |count, _| {
+            count.state == expected
+        })
+        .await;
 }
 
 fn event_executor() -> tokio::runtime::Runtime {
@@ -645,28 +643,23 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
             )
             .expect("filler project is persisted");
     }
-    use crate::runtime_data::test_support::{
-        ask_routed_question, routed_question_provider, scripted_host_runtime,
-    };
     let project = seed_test_project(&store, root.path(), "Global Inbox");
     let requester = SeatId::new();
     store
         .create_seat(project, requester, "Inbox count requester", "worker")
         .unwrap();
-    for index in 0..100 {
-        create_inbox_count_fixture_decision(
-            &store,
-            project,
-            requester,
-            &format!("Question {index}"),
-        );
-    }
+    let decisions: Vec<_> = (0..110)
+        .map(|index| {
+            create_inbox_count_fixture_decision(
+                &store,
+                project,
+                requester,
+                &format!("Question {index}"),
+            )
+        })
+        .collect();
     drop(store);
-    let runtime = executor.block_on(async {
-        let runtime = scripted_host_runtime(root.path(), routed_question_provider()).await;
-        runtime.pin_project_roots().await.unwrap();
-        runtime
-    });
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
     let data = runtime_data(runtime.clone(), &executor, project, "Global Inbox");
     test_cx.update(crate::theme::init_test_app);
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -690,7 +683,7 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     wait_for_inbox_count(
         window,
         &harness,
-        crate::decisions::InboxCountState::Ready(100),
+        crate::decisions::InboxCountState::Ready(110),
     )
     .await;
 
@@ -707,9 +700,24 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
         assert!(listed.iter().all(|item| item.id != project));
     });
 
-    for _ in 100..105 {
-        ask_routed_question(&data);
-    }
+    executor.block_on(async {
+        let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
+        for decision in decisions.into_iter().take(5) {
+            let (_, mut input) = crate::decisions::test_support::fixture();
+            let record = runtime
+                .get_decision(&context, project, decision)
+                .await
+                .unwrap()
+                .unwrap();
+            input.answer.decision = decision;
+            input.answer.selected_option = record.snapshot.request.response_options[0].id;
+            let label = record.snapshot.request.response_options[0].label.clone();
+            input.answer.payload = hull_core::DecisionResponsePayload::Choose {
+                value: hull_core::DecisionValue::Text(label),
+            };
+            runtime.answer_decision(input).await.unwrap();
+        }
+    });
     window.update(|_, cx| {
         let shell = harness.read(cx).shell.clone();
         shell.update(cx, |shell, cx| shell.refresh_inbox_count(cx));
