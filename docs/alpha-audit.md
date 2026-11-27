@@ -14,7 +14,7 @@ Finish the exit boxes first, then reduce machinery under the kept features in pa
 3. If work stalls, record the dependency and evidence, ask the lead or Design to resolve it, and take independent work. Use the smallest check that distinguishes causes; do not repeat an unchanged check.
 4. Prefer deletion. Keep tests that protect behaviour or recovery; delete tests that pin removed machinery in the same PR. Add none for sign-in.
 5. Keep the open PR description current: what changed, what remains, and the next action.
-6. Remove a section 3 entry only when verified complete, in the same PR or a follow-up docs PR. Route docs through the lead's shared merge-train lock before a candidate freezes or after that tested candidate is verified on remote main. Do not push docs straight to main.
+6. Remove a section 3 entry when its implementation lands with proportionate correctness checks, in the same PR or a follow-up docs PR. A scope decision alone does not remove an entry. Record capture or native states that were not observed as limits in the PR; they are not completion gates. Route docs through the lead's shared merge-train lock before a candidate freezes or after that tested candidate is verified on remote main. Do not push docs straight to main.
 
 **First: finish exit boxes** in section 5, including real core-loop and microphone evidence where available.
 
@@ -133,6 +133,19 @@ Each surface owns one tokio runtime. The app keeps `runtime_host.rs`, as Zed doe
 - **P3-23 · Cleanup (picker), App (composer):** #4478 unified configured/discovered provider grouping in `model_picker/choices.rs`. Compare remaining picker and slash-skill states with live FigCraft; preserve the selected provider/model route and cached rows during refresh.
 
 ### Remaining harness and store work
+
+- **P1-07 · App:** Remove remaining `AppShell.capture_mode` branches. #4444, #4460, #4502, #4552 and #4564 removed earlier branches; the seeded chrome, rail and project_events mounts still use it. Move them to normal mounted startup with deterministic stale-read coverage.
+- **P2-14 · Design:** Move remaining orchestration and read admission from `crates/app/src/runtime_data` into Runtime. #4504, #4509, #4530, #4554, #4555 and #4585 landed; App read-wait/cancel, the decisions adapter, Busy/Closed policies and archive reads remain. Preserve scoped snapshots, exact counts, paging and stale-response protection.
+- **P2-15 · Review:** Hide `Store` and `StoreError` from the Runtime constructor, classifiers and fixtures. #4514, #4541, #4556 and #4561 moved some callers; seeded App fixtures, code_mode tools and MCP diagnostics still use them. Use production replacements, not a test-only builder.
+- **P2-16 · QA:** Remove redundant CommandId and CAS checks, starting in `generation_admission.rs`. Preserve Run Now and decision Retry identity, edit and admission fences, pending sends, drafts and atomic writes.
+- **P2-17 · QA:** Collapse redundant `generation_admission.rs` admission and project single-flight machinery after #4517 and #4526. Preserve shutdown drain, rejection of late writes and one MCP child.
+- **P2-20 · Design:** Consolidate StoreError variants with their callers; preserve public classifications.
+- **P2-23 · Runtime:** Consolidate duplicate `tool_dispatch.rs` result paths after #4520 without weakening distinct Host, BuiltinWeb or MCP checks. Keep web provenance, MCP project/session/catalog identity, hooks, targets, cancellation, read-before-edit and skill validation.
+- **P2-44 · Cleanup:** Move behavior-equivalent non-text shortcuts to GPUI actions. Keep priority-, hold- and key-up-sensitive paths, including RoutineEditor Escape and Settings arrows; preserve overlay priority and editable bindings.
+- **P2-51 · Runtime:** Implement Hull direct access to project-scoped MCP: an explicit, visible per-message project scope chosen before Send (one project, no carry-over), validated and bound at admission; tool advertisement and invocation read the same scope with no tool-argument override; stale project, root or session fails closed. Bound-root refusal labels and the optional project-folder file-tool limit (#3283) are outside alpha.
+- **P2-53 · Store + Runtime:** Remove full-array rescans and unbounded single references in outcome evidence paging: Store list pages without instantiating every reference; Runtime selects once per local text open instead of per 64 KiB chunk. Preserve authorization, continuation, per-chunk integrity and explicit resource errors; do not restore the 64 KiB cap.
+- **P2-72 · FigCraft:** Reduce remaining Learned and Routines ledger and cursor machinery (Learned Forget, Routines stale page) after #4539 and #4540; preserve behavior and FigCraft.
+- **P3-27 · Cleanup:** Simplify OAuth in `openai_siwc.rs` after #4523 and #4547 without changing provider behavior, losing credentials or automatically retrying sign-in.
 
 
 ### Remaining app and design work
