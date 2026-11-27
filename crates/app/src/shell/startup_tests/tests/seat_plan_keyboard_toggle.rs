@@ -377,6 +377,7 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
     )
     .await;
 
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
     focused = false;
     for _ in 0..30 {
         window.simulate_keystrokes("shift-tab");
