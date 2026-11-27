@@ -118,6 +118,7 @@ pub(crate) struct ModelPickerChoice {
 pub(crate) struct ComposerPillFocusHandles {
     pub open_folder: FocusHandle,
     pub model: FocusHandle,
+    pub effort: FocusHandle,
     pub provider_settings: FocusHandle,
     pub model_chip_state: Rc<Cell<ModelChipState>>,
     pub voice: FocusHandle,
@@ -323,6 +324,7 @@ impl Composer {
         let focus = ComposerPillFocusHandles {
             open_folder: cx.focus_handle(),
             model: cx.focus_handle(),
+            effort: cx.focus_handle(),
             provider_settings: cx.focus_handle(),
             model_chip_state: Rc::new(Cell::new(ModelChipState::Quiet)),
             voice: cx.focus_handle(),
@@ -370,6 +372,7 @@ impl Composer {
             &self.editor.read(cx).focus_handle(cx),
             &focus.open_folder,
             &focus.model,
+            &focus.effort,
             &focus.voice,
             &focus.send,
             &focus.attach_file,
