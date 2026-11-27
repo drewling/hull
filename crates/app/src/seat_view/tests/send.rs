@@ -138,15 +138,13 @@ async fn no_provider_recovery_opens_settings(test_cx: &mut gpui::TestAppContext)
     let action = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(
-            snapshots
-                .iter()
-                .any(|item| item.label() == Some("Connect a provider to start work."))
-        );
+        assert!(snapshots.iter().any(|item| item.label()
+            == Some("Send message unavailable: Connect a provider to start work.")
+            && item.disabled() == Some(true)));
         snapshots
             .iter()
-            .find(|item| item.label() == Some("Connect"))
-            .expect("provider recovery action")
+            .find(|item| matches!(item.label(), Some("Connect" | "Connect a provider")))
+            .expect("inline provider recovery action")
             .bounds()
     });
     for _ in 0..6 {

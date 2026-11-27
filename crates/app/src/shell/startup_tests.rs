@@ -30,6 +30,21 @@ fn initialized_scratch_launch(
     scratch_launch(root, shell)
 }
 
+fn mount_shell_with_toasts(
+    test_cx: &mut gpui::TestAppContext,
+    launch: crate::launch::AppLaunch,
+) -> (gpui::Entity<AppShell>, &mut gpui::VisualTestContext) {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
+        *mounted.borrow_mut() = Some(shell.clone());
+        gpui_kit::base::Root::new(shell, window, cx)
+    });
+    let shell = slot.borrow().clone().expect("mounted shell");
+    (shell, window)
+}
+
 fn failed_login_launch(
     test_cx: &mut gpui::TestAppContext,
     root: &Path,
@@ -46,7 +61,7 @@ async fn provider_connection_completion_refreshes_open_hull_composer(
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = failed_login_launch(test_cx, root.path(), &shell_path);
-    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
     window
         .condition(&shell, |shell, _| {
             shell.destination_restore_finished && shell.hull_conversation.is_some()
@@ -507,14 +522,7 @@ async fn first_run_welcome_shows_provider_refresh_as_busy(test_cx: &mut gpui::Te
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
-    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let mounted = slot.clone();
-    let (_root, window) = test_cx.add_window_view(move |window, cx| {
-        let shell = cx.new(|cx| AppShell::new(window, cx, launch));
-        *mounted.borrow_mut() = Some(shell.clone());
-        gpui_kit::base::Root::new(shell, window, cx)
-    });
-    let shell = slot.borrow().clone().expect("mounted shell");
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
     window
         .condition(&shell, |shell, cx| {
             shell.destination_restore_finished
