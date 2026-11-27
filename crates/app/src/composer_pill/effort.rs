@@ -98,7 +98,6 @@ impl Render for EffortMenu {
             .track_focus(&self.focus)
             .focusable()
             .capture_key_down(cx.listener(Self::key_down))
-            .shadow(vec![crate::theme::menu_shadow()])
             .children(
                 EFFORT_CHOICES
                     .into_iter()
