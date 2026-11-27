@@ -1,4 +1,5 @@
 use super::*;
+use gpui::Focusable as _;
 
 impl AppShell {
     pub(super) fn create_project_from_picker(&mut self, cx: &mut Context<Self>) {
