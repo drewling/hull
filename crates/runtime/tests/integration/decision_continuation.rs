@@ -139,6 +139,57 @@ async fn create_and_route_to_user_with_review_links(
 }
 
 #[tokio::test]
+async fn handling_count_is_exact_beyond_the_first_bounded_page() {
+    use hull_runtime::DecisionInboxFilter;
+
+    let root = TempDir::new().unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
+    create_project_and_seat_at_root(&store, project, seat, root.path().to_owned());
+    for _ in 0..101 {
+        let mut request = decision_request(project, seat, TaskId::new(), Timestamp::now());
+        request.origin.task = None;
+        store
+            .create_decision(CreateDecisionInput {
+                actor: Actor::Seat(seat),
+                owner: seat,
+                request,
+            })
+            .unwrap();
+    }
+    drop(store);
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let (count, first) = runtime.decision_handling_inbox(&context, 0).await.unwrap();
+    assert_eq!(count, 101);
+    assert_eq!(first.decisions.len(), 100);
+    let cursor = first.next_after_id.expect("first page has more");
+    let next = runtime
+        .decision_inbox_page(
+            &context,
+            DecisionInboxFilter::InProgressElsewhere,
+            Some(cursor),
+            100,
+        )
+        .await
+        .unwrap();
+    assert_eq!(next.decisions.len(), 1);
+    assert!(next.next_after_id.is_none());
+    let (count, retained) = runtime
+        .decision_handling_inbox(&context, 101)
+        .await
+        .unwrap();
+    assert_eq!(count, 101);
+    assert_eq!(retained.decisions.len(), 101);
+    assert!(retained.next_after_id.is_none());
+    runtime
+        .shutdown(hull_runtime::ShutdownMode::Drain)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn user_can_answer_current_question_after_it_routes_to_them() {
     let directory = TempDir::new().unwrap();
     let store = Store::open(directory.path().join("hull.sqlite")).unwrap();
