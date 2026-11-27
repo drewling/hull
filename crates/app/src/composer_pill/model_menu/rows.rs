@@ -113,10 +113,18 @@ impl ModelMenu {
             .rounded(px(crate::theme::CONTROL_RADIUS))
             .text_size(px(crate::theme::BODY_SIZE))
             .text_color(theme.text)
-            .when(highlighted && !(settings_action && keyboard), |row| {
-                row.bg(theme.hover)
+            .when(choice.selected, |row| row.bg(theme.selected))
+            .when(
+                !choice.selected && highlighted && !(settings_action && keyboard),
+                |row| row.bg(theme.hover),
+            )
+            .hover(|row| {
+                row.bg(if choice.selected {
+                    theme.selected
+                } else {
+                    theme.hover
+                })
             })
-            .hover(|row| row.bg(theme.hover))
             .when(highlighted && keyboard, |row| {
                 row.shadow(vec![
                     gpui::BoxShadow::new(
@@ -288,8 +296,12 @@ fn model_tag(tag: &ModelTag, cx: &Context<ModelMenu>) -> impl IntoElement {
         .px(px(MODEL_TAG_PADDING))
         .flex()
         .items_center()
-        .border_1()
-        .border_color(theme.border)
+        .when(matches!(tag, ModelTag::Pending), |badge| {
+            badge.bg(theme.surface)
+        })
+        .when(!matches!(tag, ModelTag::Pending), |badge| {
+            badge.border_1().border_color(theme.border)
+        })
         .rounded(px(spacing::XXS))
         .text_size(px(LABEL_SIZE))
         .text_color(theme.text_muted)
@@ -393,7 +405,10 @@ pub(super) fn choice_accessible_label(
 }
 
 /// Approved FigCraft provider marks, shipped unmodified. Each mark is drawn in its exported fill colour.
-pub(super) fn provider_mark(provider: &str, dark: bool) -> Option<(&'static str, u32)> {
+pub(in crate::composer_pill) fn provider_mark(
+    provider: &str,
+    dark: bool,
+) -> Option<(&'static str, u32)> {
     match provider {
         "OpenAI" if dark => Some(("provider/openai-dark.svg", 0xECECEF)),
         "OpenAI" => Some(("provider/openai-light.svg", 0x18181B)),

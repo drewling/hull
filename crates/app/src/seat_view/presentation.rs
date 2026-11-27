@@ -197,6 +197,7 @@ impl SeatView {
             }),
             attachment_busy: self.attachment_task.is_some(),
             model: picker.map_or_else(Default::default, |picker| picker.label()),
+            model_provider: picker.and_then(crate::model_picker::ModelPicker::configured_provider),
             model_chip_state: if provider_recovery_primary && self.showing_open_folder(cx) {
                 ModelChipState::Hidden
             } else {
