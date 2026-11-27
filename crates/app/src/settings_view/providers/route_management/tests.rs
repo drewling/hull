@@ -245,11 +245,14 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     test_cx.update(crate::theme::init_test_app);
     let (root, _store, runtime, executor, project_data) =
         crate::runtime_data::test_support::decision_runtime_fixture();
-    let (endpoint, server) =
-        model_list_server(1, r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#);
+    let (endpoint, server) = model_list_server(
+        1,
+        r#"{"data":[{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"},{"id":"model-b"}]}"#,
+    );
     let config = serde_json::json!({"default_route":"a","routes":[
-        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"},
-        {"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-b"}
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-haiku-5-5"},
+        {"id":"b","provider_id":"local-b","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-b"},
+        {"id":"older","provider_id":"local-older","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"credential_route":"a","model":"model-haiku-4-5"}
     ]});
     std::fs::write(
         hull_runtime::host_provider_routes_path(root.path()),
@@ -278,8 +281,26 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
             .is_some_and(|page| !page.loading)
     })
     .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let older = snapshots
+            .iter()
+            .find(|row| row.label() == Some("Model Haiku 4.5") && row.checked().is_some())
+            .expect("Settings retains the older model checkbox alongside the latest model");
+        assert!(older.visible(), "the older model checkbox is visible");
+        assert_eq!(older.checked(), Some(true), "the older model stays checked");
+        assert_ne!(
+            older.disabled(),
+            Some(true),
+            "the older model is not locked"
+        );
+        assert!(snapshots.iter().any(|row| {
+            row.visible() && row.label() == Some("Model Haiku 5.5") && row.checked() == Some(true)
+        }));
+    });
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model Haiku 5.5");
     click_label(&mut window, "Model B");
     wait_for_route_management_state(&mut window, &settings, "new default saves", |view| {
         !view.provider_profiles.default_saving
@@ -293,7 +314,7 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     })
     .await;
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
-    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model Haiku 5.5");
     click_label(&mut window, "Save");
     wait_for_route_management_state(
         &mut window,
@@ -313,7 +334,7 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
         },
     )
     .await;
-    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model Haiku 5.5");
     click_label(&mut window, "Save");
     wait_for_route_management_state(&mut window, &settings, "old default is reenabled", |view| {
         view.provider_profiles
@@ -330,7 +351,7 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     .await;
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
     click_label(&mut window, "Model B");
-    click_label(&mut window, "Model A");
+    click_label(&mut window, "Model Haiku 5.5");
     wait_for_route_management_state(&mut window, &settings, "original default saves", |view| {
         !view.provider_profiles.default_saving
             && view
@@ -363,9 +384,13 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     )
     .unwrap();
     let routes = saved["routes"].as_array().unwrap();
-    assert_eq!(routes.len(), 2);
-    assert_eq!(routes[1]["id"], "b");
-    assert_eq!(routes[1]["enabled"], false);
+    assert_eq!(routes.len(), 3);
+    let unrelated = routes.iter().find(|route| route["id"] == "b").unwrap();
+    assert_eq!(unrelated["enabled"], false);
+    let older = routes.iter().find(|route| route["id"] == "older").unwrap();
+    assert_eq!(older["model"], "model-haiku-4-5");
+    assert_eq!(older["enabled"], true);
+    assert_eq!(saved["default_route"], "a");
     server.join().unwrap();
 }
 
