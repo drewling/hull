@@ -149,18 +149,12 @@ pub enum StoreError {
     CommandPayloadConflict,
     #[error("project does not exist")]
     ProjectNotFound,
-    #[error(
-        "project name must be non-empty, contain no control characters, and be at most 128 characters"
-    )]
-    InvalidProjectName,
-    #[error("project root must be an absolute UTF-8 path")]
-    InvalidProjectRoot,
+    #[error("{}", .0.message())]
+    InvalidProjectInput(ProjectInputKind),
     #[error("portable project definition conflicts with the local project or existing IDs")]
     ProjectDefinitionConflict,
     #[error("portable source reference changed since it was read")]
     SourceRevisionChanged,
-    #[error("portable project definition contains invalid or duplicate graph data")]
-    InvalidProjectDefinition,
     #[error("project is archived")]
     ProjectArchived,
     #[error("seat role must be a non-empty descriptive value of at most 128 characters")]
@@ -274,6 +268,27 @@ pub enum StoreError {
 struct PoisonedStoreMutex(String);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectInputKind {
+    Name,
+    Root,
+    Definition,
+}
+
+impl ProjectInputKind {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Name => {
+                "project name must be non-empty, contain no control characters, and be at most 128 characters"
+            }
+            Self::Root => "project root must be an absolute UTF-8 path",
+            Self::Definition => {
+                "portable project definition contains invalid or duplicate graph data"
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WorkInputKind {
     Execution,
     Outcome,
@@ -311,6 +326,9 @@ impl StoreError {
         }
 
         match (base(self), base(expected)) {
+            (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
+                actual == expected
+            }
             (Self::InvalidWorkInput(actual), Self::InvalidWorkInput(expected)) => {
                 actual == expected
             }
@@ -407,7 +425,9 @@ fn valid_team_text(text: &str) -> bool {
 fn normalize_project_name(name: &str) -> Result<String, StoreError> {
     let name = name.trim();
     if !valid_team_text(name) {
-        return Err(StoreError::InvalidProjectName);
+        return Err(StoreError::InvalidProjectInput(
+            crate::ProjectInputKind::Name,
+        ));
     }
     Ok(name.to_owned())
 }

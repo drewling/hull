@@ -533,8 +533,8 @@ fn prepared_team_definition(
 fn is_invalid_team_definition(error: &hull_store::StoreError) -> bool {
     matches!(
         error,
-        hull_store::StoreError::InvalidProjectDefinition
-            | hull_store::StoreError::InvalidProjectName
+        hull_store::StoreError::InvalidProjectInput(hull_store::ProjectInputKind::Definition)
+            | hull_store::StoreError::InvalidProjectInput(hull_store::ProjectInputKind::Name)
             | hull_store::StoreError::InvalidSeatModelRoute
             | hull_store::StoreError::ProjectDefinitionConflict
     )
