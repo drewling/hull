@@ -214,10 +214,9 @@ async fn named_utf8_evidence_is_read_as_text() {
     )
     .await
     .unwrap();
-    let context = crate::DecisionReadContext::for_local_user(vec![fixture.project]).unwrap();
     let outcome = fixture
         .runtime
-        .work_outcome_page_for_user(&context, fixture.project, fixture.task, None)
+        .work_outcome_page(fixture.project, fixture.task, None)
         .await
         .unwrap()
         .unwrap();
