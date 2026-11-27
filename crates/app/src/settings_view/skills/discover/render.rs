@@ -115,13 +115,29 @@ fn render_toolbar(
     } else {
         RepositoryManagementState::Ready
     };
+    const SEARCH_INLINE_WIDTH: f32 = 320.0;
     h_flex()
         .w_full()
+        .flex_wrap()
         .items_center()
         .gap(px(spacing::SM))
-        .child(div().flex_1().child(Input::new(&view.filter)))
-        .child(render_manage_dialog(repositories, scans, manage_state, cx))
-        .child(render_add_dialog(view, can_add, cx))
+        .child(
+            div()
+                .flex_grow_1()
+                .flex_basis(px(SEARCH_INLINE_WIDTH))
+                .min_w_0()
+                .max_w_full()
+                .child(Input::new(&view.filter)),
+        )
+        .child(
+            h_flex()
+                .flex_none()
+                .max_w_full()
+                .flex_wrap()
+                .gap(px(spacing::SM))
+                .child(render_manage_dialog(repositories, scans, manage_state, cx))
+                .child(render_add_dialog(view, can_add, cx)),
+        )
 }
 
 fn render_empty_repositories(
