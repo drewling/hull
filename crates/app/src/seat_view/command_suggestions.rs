@@ -3,7 +3,7 @@ use gpui::{
     Window, div, px,
 };
 use gpui_component::{
-    Selectable,
+    Icon, Selectable,
     button::{Button, ButtonVariants},
 };
 use gpui_kit::TestSupportExt;
@@ -182,6 +182,7 @@ impl SeatView {
                             .id("command-no-matches")
                             .role(gpui::Role::Status)
                             .aria_label(message.clone())
+                            .px(px(spacing::XS))
                             .text_size(px(META_SIZE))
                             .text_color(cx.hull_theme().text_muted)
                             .child(message)
@@ -240,7 +241,19 @@ impl SeatView {
                                 .px(px(spacing::XXS))
                                 .justify_start()
                                 .ghost()
-                                .child(div().w_full().text_left().child("Manage skills…"))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(spacing::ICON_GAP))
+                                        .child(
+                                            Icon::new(gpui_kit::assets::IconName::Settings2)
+                                                .size(px(crate::theme::ICON_SIZE))
+                                                .text_color(cx.hull_theme().text_muted),
+                                        )
+                                        .child("Manage skills…"),
+                                )
                                 .on_click(cx.listener(|_, _, window, cx| {
                                     window.dispatch_action(Box::new(super::OpenSkillsSettings), cx);
                                 })),
