@@ -38,9 +38,9 @@ pub async fn open_help_runtime(data_dir: &Path) -> Result<(Runtime, ProjectId), 
         }
     })?;
     runtime.pin_project_roots().await?;
-    let project =
-        super::runtime_setup::ensure_project_for_root(&runtime, project, "My workspace", root)
-            .await?;
+    let project = runtime
+        .ensure_workspace_project(project, "My workspace", root)
+        .await?;
     Ok((runtime, project))
 }
 
