@@ -4,9 +4,10 @@ use hull_core::{
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    DecisionReadContext, ProviderRegistration, Runtime, ShutdownMode, Store,
+    DecisionReadContext, ProviderRegistration, Runtime, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
+use hull_store::Store;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -20,20 +21,20 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("hull.sqlite");
     let store = Store::open(&path).unwrap();
-    let runtime =
-        Runtime::new(store.clone(), root.path().join("artifacts"), vec![], vec![]).unwrap();
     let project = ProjectId::new();
     let seat = SeatId::new();
-    runtime
-        .create_project(project, "Project".into(), root.path().to_owned())
-        .await
+    store
+        .create_project(project, "Project", &root.path().canonicalize().unwrap())
         .unwrap();
-    runtime
-        .create_seat(project, seat, "Requester".into(), "worker".into())
-        .await
+    store
+        .create_seat(project, seat, "Requester", "worker")
         .unwrap();
-    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let open = super::profile_cadence::create_question(&store, project, seat);
+    let mut automatic = super::profile_cadence::create_question(&store, project, seat);
+    let answer = super::profile_cadence::create_question(&store, project, seat);
+    drop(store);
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
+    let context = DecisionReadContext::for_local_user(vec![project]).unwrap();
     let open_revision = runtime.user_profile().await.unwrap().revision;
     assert!(
         runtime
@@ -50,7 +51,6 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
             .is_err()
     );
     runtime.answer_decision(open).await.unwrap();
-    let mut automatic = super::profile_cadence::create_question(&store, project, seat);
     let decision = automatic.answer.decision;
     let policy = runtime.away_policy().await.unwrap();
     runtime
@@ -123,16 +123,19 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
         .reset_user_profile(at_count_limit.revision)
         .await
         .unwrap();
-    let answer = super::profile_cadence::create_question(&store, project, seat);
     runtime.answer_decision(answer).await.unwrap();
     let existing = runtime.user_profile().await.unwrap();
     assert_eq!(existing.evidence.len(), 1);
-    store
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    drop(runtime);
+    Store::open(&path)
+        .unwrap()
         .commit_profile_rewrite(
             existing.revision,
             &"x".repeat(hull_core::USER_PROFILE_MAX_BYTES - 1200),
         )
         .unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
     let full = runtime.user_profile().await.unwrap();
     assert_eq!(
         runtime
@@ -208,7 +211,6 @@ async fn correction_is_bound_to_automatic_answer_and_stale_retry_cannot_restore_
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
-    drop(store);
     let provider = Arc::new(ScriptedProvider::new(vec![text_turn(
         "Prefers reversible choices.",
     )]));
