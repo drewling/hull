@@ -2902,15 +2902,15 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
         store.pending_messages(None).unwrap().is_empty(),
         "Present mode leaves the question waiting"
     );
-    let inbox = store
+    let context = hull_runtime::DecisionReadContext::for_local_user(vec![project]).unwrap();
+    let inbox = runtime
         .decision_inbox_page(
-            Actor::User,
-            &[project],
-            false,
+            &context,
             hull_core::DecisionInboxFilter::WaitingOnYou,
             None,
             10,
         )
+        .await
         .unwrap();
     assert_eq!(inbox.decisions.len(), 1);
     let decision = inbox.decisions[0].request.id;
@@ -2932,7 +2932,7 @@ async fn away_transition_routes_waiting_question_when_drain_starts_after_commit(
             }
         }
     }).await.expect("Away commit must emit a change while the transition is in flight");
-    let committed = store.away_policy().unwrap();
+    let committed = runtime.away_policy().await.unwrap();
     assert_eq!(committed.mode, PresenceMode::Away);
     assert_ne!(committed.revision, policy.revision);
     let shutdown = runtime.shutdown(ShutdownMode::Drain);
