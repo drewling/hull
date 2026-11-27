@@ -207,9 +207,9 @@ PYTHON
     fi
     # A keyless route gives the Hull chat composer its model chip and a Message box. Seat composers still read
     # "Checking providers..." because they wait on a real provider check that the offscreen app cannot finish.
-    if [[ ${SCEN##*/} == agent-stop.scn ]]; then
+    if [[ ${SCEN##*/} == ?(host-)agent-stop.scn ]]; then
       if (( ${#APP_ARGS[@]} )) || [[ -n ${HULL_VOICE_CAPTURE:-} || -n ${HULL_CAPTURE_CONFIGURED_MODEL:-} ]]; then
-        echo "agent-stop.scn requires its scratch route and does not accept app arguments or voice fixtures" >&2
+        echo "${SCEN##*/} requires its scratch route and does not accept app arguments or voice fixtures" >&2
         exit 2
       fi
       python3 "$HERE/agent-stop-provider.py" "$DATA" &
@@ -295,7 +295,7 @@ PYTHON
   TMPDIR="$TMPDIR" HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX="$CAPTURE_RUN_KEYCHAIN_SUFFIX" \
     HULL_CAPTURE_OFFSCREEN=1 HULL_APP_BIN="$BIN" "$HERE/capture.sh" \
     "$OUT" "$THEME" "$SIZE" "$SCEN" "${ENV_ARGS[@]}" -- "$@"
-  if [[ $MODE == shot && ${SCEN##*/} == agent-stop.scn && ! -f "$DATA/agent-stop-request-received" ]]; then
+  if [[ $MODE == shot && ${SCEN##*/} == ?(host-)agent-stop.scn && ! -f "$DATA/agent-stop-request-received" ]]; then
     echo 'capture: no synthetic turn reached the loopback provider' >&2
     exit 1
   fi
