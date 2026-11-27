@@ -134,18 +134,12 @@ impl ProjectSourceFileErrorKind {
 
 #[derive(Debug, Error)]
 pub enum StoreError {
-    #[error("Hull moved old data to {backup} before opening failed: {source}")]
-    DataReset {
-        backup: String,
-        #[source]
-        source: Box<StoreError>,
-    },
+    #[error(transparent)]
+    Open(StoreOpenError),
     #[error(
         "This Hull data folder is already in use. Close the other Hull window or choose another data folder."
     )]
     CoordinatorAlreadyRunning,
-    #[error("Hull needs a newer local database library. Update Hull, then try again.")]
-    SqliteTooOld { found: String },
     #[error(
         "Hull could not access its local data. Check that the data folder is available, then try again."
     )]
@@ -259,6 +253,42 @@ pub enum StoreError {
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct PoisonedStoreMutex(String);
+
+#[derive(Debug)]
+pub enum StoreOpenError {
+    DataReset {
+        backup: String,
+        source: Box<StoreError>,
+    },
+    SqliteTooOld {
+        found: String,
+    },
+}
+
+impl std::fmt::Display for StoreOpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DataReset { backup, source } => {
+                write!(
+                    f,
+                    "Hull moved old data to {backup} before opening failed: {source}"
+                )
+            }
+            Self::SqliteTooOld { .. } => f.write_str(
+                "Hull needs a newer local database library. Update Hull, then try again.",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for StoreOpenError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::DataReset { source, .. } => Some(source.as_ref()),
+            Self::SqliteTooOld { .. } => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProjectLeadErrorKind {
@@ -422,6 +452,9 @@ impl StoreError {
             }
             (Self::InvalidSeatInput(actual), Self::InvalidSeatInput(expected)) => {
                 actual == expected
+            }
+            (Self::Open(actual), Self::Open(expected)) => {
+                std::mem::discriminant(actual) == std::mem::discriminant(expected)
             }
             (Self::ProjectSourceFile(actual), Self::ProjectSourceFile(expected)) => {
                 actual == expected
