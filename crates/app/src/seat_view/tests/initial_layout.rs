@@ -467,14 +467,7 @@ async fn existing_hull_history_opens_with_composer_in_the_transcript_layout(
     executor.block_on(async {
         let crate::runtime_data::SeatMessageResult::Started(started) = data
             .host_data()
-            .send_seat_message(
-                target,
-                None,
-                "Earlier prompt".into(),
-                RunId::new(),
-                None,
-                None,
-            )
+            .send_seat_message(target, None, "Earlier prompt".into(), RunId::new(), None)
             .await
             .unwrap()
         else {

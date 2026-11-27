@@ -214,9 +214,6 @@ impl Composer {
         if let Some((route, effort)) = &self.status.effort {
             selectors = selectors.child(self.effort_chip(route, *effort, cx));
         }
-        if let Some(scope) = &self.status.project_scope {
-            selectors = selectors.child(self.project_chip(scope, cx));
-        }
         let actions = self.action_controls(presentation, dictate_shortcut, window, cx);
 
         div()
