@@ -18,9 +18,9 @@ use super::{SeatView, file_resize::FileDivider};
 mod tests;
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, FILE_VIEWER_HEADER_HEIGHT,
-    FILE_VIEWER_HEADER_ICON_GAP, FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_RETRY_GAP,
-    FILE_VIEWER_RETRY_WIDTH, FILE_VIEWER_STATUS_ICON_SIZE, FILE_VIEWER_STATUS_TEXT_SIZE, ICON_SIZE,
-    INLINE_ICON_SIZE, META_SIZE, spacing,
+    FILE_VIEWER_HEADER_ICON_GAP, FILE_VIEWER_HEADER_ICON_RADIUS, FILE_VIEWER_HEADER_TITLE_SIZE,
+    FILE_VIEWER_RETRY_GAP, FILE_VIEWER_RETRY_WIDTH, FILE_VIEWER_STATUS_ICON_SIZE,
+    FILE_VIEWER_STATUS_TEXT_SIZE, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE, spacing,
 };
 
 pub(super) enum FileContent {
@@ -178,6 +178,7 @@ impl SeatView {
             .child(
                 div()
                     .h(px(FILE_VIEWER_HEADER_HEIGHT))
+                    .bg(theme.surface)
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -198,7 +199,11 @@ impl SeatView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Icon::new(IconName::FileText).size(px(ICON_SIZE))),
+                            .child(
+                                Icon::new(IconName::FileText)
+                                    .size(px(ICON_SIZE))
+                                    .text_color(theme.text_muted),
+                            ),
                     )
                     .child(
                         div()
@@ -217,7 +222,7 @@ impl SeatView {
                             .flex_col()
                             .child(
                                 div()
-                                    .text_size(px(BODY_SIZE))
+                                    .text_size(px(FILE_VIEWER_HEADER_TITLE_SIZE))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(title),
                             )
@@ -353,6 +358,7 @@ impl SeatView {
                     div()
                         .mb(px(FILE_VIEWER_RETRY_GAP))
                         .text_size(px(FILE_VIEWER_STATUS_TEXT_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_center()
                         .text_color(theme.text)
                         .child("Couldn’t open this file."),
