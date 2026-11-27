@@ -76,8 +76,9 @@ impl Store {
                     Actor::Seat(seat),
                     Some((run, seat)),
                 )?;
+            } else {
+                validate_project_exists(&transaction, input.project)?;
             }
-            validate_project_exists(&transaction, input.project)?;
             let CreateMissionInput { name, goal, done_condition, .. } = input;
             transaction.execute(
                 "INSERT INTO missions(id,project_id,name,goal,done_condition) VALUES(?1,?2,?3,?4,?5)",
