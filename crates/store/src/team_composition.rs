@@ -112,7 +112,7 @@ impl Store {
                 validate_seat_membership(&transaction, input.project, actor_seat)?;
             }
             if !valid_team_text(&input.name) {
-                return Err(StoreError::InvalidPodName);
+                return Err(StoreError::Pod(crate::PodErrorKind::InvalidName));
             }
             let project_exists: bool = transaction.query_row(
                 "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
@@ -132,7 +132,7 @@ impl Store {
                 return Err(StoreError::Conflict("pod ID already exists"));
             }
             if same_name {
-                return Err(StoreError::PodNameAlreadyExists);
+                return Err(StoreError::Pod(crate::PodErrorKind::NameAlreadyExists));
             }
             let name = input.name;
             transaction.execute(
@@ -164,7 +164,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_seat_mutation(&transaction, input.project, input.actor, Some((run, seat)))?;
             if !valid_team_text(&input.name) {
-                return Err(StoreError::InvalidPodName);
+                return Err(StoreError::Pod(crate::PodErrorKind::InvalidName));
             }
             let project_id = input.project.to_string();
             let pod_id = input.pod.to_string();
@@ -176,7 +176,7 @@ impl Store {
                 )
                 .optional()?;
             let Some(current_name) = current_name else {
-                return Err(StoreError::PodNotFound);
+                return Err(StoreError::Pod(crate::PodErrorKind::NotFound));
             };
             if current_name == input.name {
                 transaction.commit()?;
@@ -188,7 +188,7 @@ impl Store {
                 |row| row.get(0),
             )?;
             if same_name {
-                return Err(StoreError::PodNameAlreadyExists);
+                return Err(StoreError::Pod(crate::PodErrorKind::NameAlreadyExists));
             }
             let name = input.name;
             transaction.execute("UPDATE pods SET name=?1 WHERE id=?2", params![name, pod_id])?;
@@ -256,7 +256,7 @@ impl Store {
                     )
                     .optional()?;
                 if pod_project.as_deref() != Some(project_id.as_str()) {
-                    return Err(StoreError::PodNotFound);
+                    return Err(StoreError::Pod(crate::PodErrorKind::NotFound));
                 }
             }
             let new_pod = input.pod.map(|pod| pod.to_string());

@@ -423,7 +423,7 @@ fn seat_creation_requires_a_live_project_member_run() {
     ));
     assert!(matches!(
         store.create_seat_for_run(input.clone(), Some(PodId::new()), &work),
-        Err(StoreError::PodNotFound)
+        Err(StoreError::Pod(crate::PodErrorKind::NotFound))
     ));
     assert!(matches!(
         store.seat_role_prompt(Some(project), new_seat),
