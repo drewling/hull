@@ -238,21 +238,26 @@ impl SeatView {
                         !matches!(viewer.content, FileContent::Browse)
                             && self.target.project.is_some(),
                         |header| {
+                            let tree_visible = self.file_browser_visible();
+                            let label = if tree_visible {
+                                "Hide project files"
+                            } else {
+                                "Show project files"
+                            };
                             header.child(
                                 Button::new("toggle-project-file-tree")
-                                    .icon(Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)))
+                                    .accessibility_label(label)
+                                    .child(
+                                        Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)),
+                                    )
                                     .ghost()
                                     .xsmall()
                                     .w(px(CONTROL_HEIGHT_SM))
                                     .h(px(CONTROL_HEIGHT_SM))
                                     .flex_shrink_0()
                                     .rounded(px(CONTROL_HEIGHT_SM / 2.0))
-                                    .selected(self.file_browser_visible())
-                                    .tooltip(if self.file_browser_visible() {
-                                        "Hide project files"
-                                    } else {
-                                        "Show project files"
-                                    })
+                                    .selected(tree_visible)
+                                    .tooltip(label)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         if let Some(tree) = &mut this.file_tree {
                                             tree.visible = !tree.visible;
