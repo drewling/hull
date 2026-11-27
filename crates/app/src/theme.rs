@@ -131,6 +131,15 @@ impl Theme {
         cx.refresh_windows();
     }
 
+    /// Hover fill and border for accent cards; dark uses the neutral treatment.
+    pub(crate) fn accent_hover(self) -> (Rgba, Rgba) {
+        if self.dark {
+            (self.hover, self.border)
+        } else {
+            (rgb(0x00f6_f7fe), rgb(0x00ae_b9ec))
+        }
+    }
+
     /// Apply the common interaction surface to a list row without changing its
     /// content layout or padding. Callers keep their row's existing geometry,
     /// while the square background and pressed state always cover the full
