@@ -98,7 +98,8 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
         ScriptedProvider::new(vec![scripted_question(), text_turn("continued")])
             .with_gate(started.clone(), release.clone()),
     );
-    let runtime = super::super::test_support::scripted_host_runtime(root.path(), provider.clone());
+    let runtime =
+        super::super::test_support::scripted_host_runtime(root.path(), provider.clone()).await;
     let settings = HostProviderRouteSettings {
         default_route: Some(RouteId::from("host-wake-test")),
         ..Default::default()
@@ -236,7 +237,7 @@ async fn held_host_continuation_does_not_block_project_wake_and_drains() {
 async fn host_wake_failure_deferral_rejects_stale_and_repeated_attempts() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(ScriptedProvider::new(vec![scripted_question()]));
-    let runtime = super::super::test_support::scripted_host_runtime(root.path(), provider);
+    let runtime = super::super::test_support::scripted_host_runtime(root.path(), provider).await;
     let wake = answered_host_wake(&runtime).await;
     let error = RuntimeError::Provider(ProviderError::Transient);
     let mut stale = wake.clone();
@@ -279,7 +280,8 @@ async fn post_admission_provider_failure_does_not_defer_or_redispatch_host_wake(
         scripted_question(),
         vec![Err(ProviderError::Transient)],
     ]));
-    let runtime = super::super::test_support::scripted_host_runtime(root.path(), provider.clone());
+    let runtime =
+        super::super::test_support::scripted_host_runtime(root.path(), provider.clone()).await;
     let wake = answered_host_wake(&runtime).await;
     let mut admitted = hull_runtime::testing::run_starts(&runtime);
     let (_stop, mut stop_rx) = oneshot::channel();
@@ -335,7 +337,8 @@ async fn direct_host_wake_state_skips_deferral_but_wrapped_state_retries() {
     let runtime = super::super::test_support::scripted_host_runtime(
         root.path(),
         Arc::new(ScriptedProvider::new(vec![scripted_question()])),
-    );
+    )
+    .await;
     let wake = answered_host_wake(&runtime).await;
     defer_host_dispatch_error(
         &runtime,
@@ -372,7 +375,8 @@ async fn direct_dispatch_blocker_skips_deferral_but_wrapped_blocker_retries() {
     let runtime = super::super::test_support::scripted_host_runtime(
         root.path(),
         Arc::new(ScriptedProvider::new(vec![scripted_question()])),
-    );
+    )
+    .await;
     let wake = answered_host_wake(&runtime).await;
     let project = ProjectId::new();
     handle_dispatch_error(
