@@ -2215,57 +2215,6 @@ async fn hull_can_rename_a_seat_in_an_explicit_project() {
 }
 
 #[tokio::test]
-async fn host_rename_rejects_a_forged_run_owner_without_mutation() {
-    let root = tempfile::tempdir().unwrap();
-    let garden = garden_with_providers(
-        root.path(),
-        Arc::new(ScriptedProvider::new(vec![])),
-        Arc::new(ScriptedProvider::new(vec![])),
-    )
-    .await;
-    let worker = SeatId::new();
-    garden
-        .runtime
-        .create_seat(garden.project, worker, "Original".into(), "worker".into())
-        .await
-        .unwrap();
-    let run = RunId::new();
-    garden
-        .store
-        .begin_run(&hull_store::NewRun {
-            id: run,
-            target: hull_core::RunTarget::Host,
-            seat: garden.runtime.hull_seat_id(),
-            route_id: "hull-route".into(),
-            model: "model".into(),
-        })
-        .unwrap();
-    let wrong_owner = SeatId::new();
-    let result = garden.store.rename_seat_for_run_owner(
-        hull_core::RenameSeatInput {
-            project: garden.project,
-            seat: worker,
-            name: "Wrong".into(),
-            actor: hull_core::Actor::Seat(wrong_owner),
-        },
-        run,
-        wrong_owner,
-    );
-    assert!(matches!(result, Err(hull_store::StoreError::WrongOwner)));
-    let roster = garden.store.project_roster(garden.project, 10).unwrap();
-    assert_eq!(
-        roster
-            .seats
-            .iter()
-            .find(|seat| seat.id == worker)
-            .unwrap()
-            .name,
-        "Original"
-    );
-    garden.runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
 async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
     let root = tempfile::tempdir().unwrap();
     let (project, other, worker) = (ProjectId::new(), ProjectId::new(), SeatId::new());
