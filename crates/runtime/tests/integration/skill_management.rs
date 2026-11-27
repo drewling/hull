@@ -1,5 +1,4 @@
 use hull_core::ProjectId;
-use hull_providers::Route;
 use hull_runtime::{
     Runtime, ShutdownMode, SkillDefinitionStatus, SkillSourceKind, SkillSourceScope,
     skills::discovery::{
@@ -9,19 +8,8 @@ use hull_runtime::{
         GitHubSkillRepositoryRemoveOutcome, GitHubSkillScanIssue, GitHubSkillScanStatus,
     },
 };
-use hull_store::Store;
 use std::{fs, path::Path};
 use tempfile::TempDir;
-
-fn runtime(root: &Path) -> Runtime {
-    Runtime::new(
-        Store::open(root.join("hull.sqlite")).unwrap(),
-        root.join("artifacts"),
-        Vec::<Route>::new(),
-        Vec::new(),
-    )
-    .unwrap()
-}
 
 fn write_skill(root: &Path, name: &str, description: &str, body: &str) -> std::path::PathBuf {
     let skill = root.join(name).join("SKILL.md");
@@ -51,7 +39,7 @@ async fn project(runtime: &Runtime, directory: &TempDir) -> ProjectId {
 #[tokio::test]
 async fn disabling_the_winning_definition_promotes_the_shadowed_skill() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let project_skills = scratch.path().join("project-source");
     let user_skills = scratch.path().join("user-source");
@@ -110,7 +98,7 @@ async fn disabling_the_winning_definition_promotes_the_shadowed_skill() {
 #[tokio::test]
 async fn reenabling_the_winner_restores_project_precedence() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let project_skills = scratch.path().join("project-source");
     let user_skills = scratch.path().join("user-source");
@@ -190,7 +178,7 @@ async fn reenabling_the_winner_restores_project_precedence() {
 #[tokio::test]
 async fn disabling_a_lower_priority_definition_reports_its_project_shadow() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let project_skills = scratch.path().join("project-source");
     let user_skills = scratch.path().join("user-source");
@@ -250,7 +238,7 @@ async fn disabling_a_lower_priority_definition_reports_its_project_shadow() {
 #[tokio::test]
 async fn fixed_skill_roots_and_builtins_are_not_mutable() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let snapshot = runtime
         .skill_management_snapshot(Some(project))
@@ -276,7 +264,7 @@ async fn fixed_skill_roots_and_builtins_are_not_mutable() {
 #[tokio::test]
 async fn orphaned_install_staging_directory_is_excluded_from_skill_discovery() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let source = scratch.path().join("custom-skills");
 
     let orphan_file = write_skill(
@@ -327,7 +315,7 @@ async fn reserved_install_directory_does_not_consume_discovery_limit() {
     // Match the Runtime's existing MAX_DISCOVERED_DIRECTORIES bound.
     const DIRECTORY_LIMIT: usize = 512;
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let source = scratch.path().join("custom-skills");
     for index in 0..DIRECTORY_LIMIT {
         write_skill(
@@ -381,7 +369,7 @@ async fn excessive_staging_directories_mark_discovery_incomplete_at_raw_scan_cap
     // 512 skill slots, one staging allowance, then one overflow probe.
     const STAGING_DIRECTORY_COUNT: usize = 514;
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let source = scratch.path().join("custom-skills");
     for index in 0..STAGING_DIRECTORY_COUNT {
         let orphan_file = write_skill(
@@ -413,7 +401,7 @@ async fn excessive_staging_directories_mark_discovery_incomplete_at_raw_scan_cap
 #[tokio::test]
 async fn exact_definition_read_uses_identity_for_shadowed_and_disabled_files() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let fixed_root = scratch.path().join("project/.agents/skills");
     let user_root = scratch.path().join("user-skills");
@@ -475,7 +463,7 @@ async fn exact_definition_read_uses_identity_for_shadowed_and_disabled_files() {
 #[tokio::test]
 async fn fixed_root_reveal_requires_the_current_definition_revision() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let fixed_root = scratch.path().join("project/.agents/skills");
     let file = write_skill(&fixed_root, "review", "Fixed review", "body");
@@ -513,7 +501,7 @@ async fn fixed_root_reveal_requires_the_current_definition_revision() {
 #[tokio::test]
 async fn unregister_preserves_files_and_delete_removes_only_the_confirmed_definition() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let source = scratch.path().join("custom-skills");
     let file = write_skill(&source, "review", "Review", "body");
@@ -568,7 +556,7 @@ async fn unregister_preserves_files_and_delete_removes_only_the_confirmed_defini
 #[tokio::test]
 async fn duplicate_source_registration_is_a_no_change_conflict() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let source = scratch.path().join("custom-skills");
     let file = write_skill(&source, "review", "Review", "body");
@@ -605,7 +593,7 @@ async fn symlinked_skill_target_rejects_read_and_reveal() {
     use std::os::unix::fs::symlink;
 
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let source = scratch.path().join("custom-skills");
     let file = write_skill(&source, "review", "Review", "body");
@@ -649,7 +637,7 @@ async fn symlinked_skill_target_rejects_delete_and_preserves_target() {
     use std::os::unix::fs::symlink;
 
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let source = scratch.path().join("custom-skills");
     let file = write_skill(&source, "review", "Review", "body");
@@ -697,7 +685,7 @@ async fn symlinked_skill_target_rejects_delete_and_preserves_target() {
 #[tokio::test]
 async fn incomplete_discovery_does_not_claim_an_effective_definition() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let project_root = scratch.path().join("project");
     let fixed_skills = project_root.join(".agents/skills");
@@ -729,7 +717,7 @@ async fn incomplete_discovery_does_not_claim_an_effective_definition() {
 #[tokio::test]
 async fn skill_sources_and_disabled_definitions_survive_runtime_reopen() {
     let scratch = TempDir::new().unwrap();
-    let first = runtime(scratch.path());
+    let first = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&first, &scratch).await;
     let source = scratch.path().join("custom-skills");
     write_skill(&source, "review", "Review", "body");
@@ -757,7 +745,7 @@ async fn skill_sources_and_disabled_definitions_survive_runtime_reopen() {
     first.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(first);
 
-    let second = runtime(scratch.path());
+    let second = Runtime::open_local(scratch.path()).await.unwrap();
     let snapshot = second
         .skill_management_snapshot(Some(project))
         .await
@@ -777,7 +765,7 @@ async fn skill_sources_and_disabled_definitions_survive_runtime_reopen() {
 #[tokio::test]
 async fn changed_definition_rejects_delete_without_changing_file_or_registration() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let project = project(&runtime, &scratch).await;
     let source = scratch.path().join("custom-skills");
     let file = write_skill(&source, "review", "Review", "first body");
@@ -825,7 +813,7 @@ async fn changed_definition_rejects_delete_without_changing_file_or_registration
 #[tokio::test]
 async fn github_repositories_must_be_explicitly_added_and_normalize_input() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let initial = runtime.github_skill_repositories().await.unwrap();
     assert!(initial.sources.is_empty());
     assert_eq!(initial.suggestions.len(), 2);
@@ -870,7 +858,7 @@ async fn github_repositories_must_be_explicitly_added_and_normalize_input() {
 #[tokio::test]
 async fn removing_a_github_repository_persists_and_preserves_user_files() {
     let scratch = TempDir::new().unwrap();
-    let first = runtime(scratch.path());
+    let first = Runtime::open_local(scratch.path()).await.unwrap();
     let local_root = scratch.path().join("local-skills");
     let installed_file = write_skill(&local_root, "local", "Local skill", "keep me");
     first
@@ -891,7 +879,7 @@ async fn removing_a_github_repository_persists_and_preserves_user_files() {
     first.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(first);
 
-    let second = runtime(scratch.path());
+    let second = Runtime::open_local(scratch.path()).await.unwrap();
     let persisted = second.github_skill_repositories().await.unwrap();
     assert_eq!(persisted.sources.len(), 1);
     assert_eq!(persisted.sources[0].id, repository);
@@ -935,7 +923,7 @@ async fn removing_a_github_repository_persists_and_preserves_user_files() {
 #[tokio::test]
 async fn install_preview_reports_existing_target_without_changing_it() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let source = scratch.path().join("user-skills");
     let destination = github_install_destination(&runtime, &source).await;
     let target = source.join("demo-skill");
@@ -961,7 +949,7 @@ async fn install_preview_reports_existing_target_without_changing_it() {
 #[tokio::test]
 async fn install_rejects_a_target_that_appears_after_preview_without_overwriting_it() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let source = scratch.path().join("user-skills");
     let destination = github_install_destination(&runtime, &source).await;
     let preview = match runtime
@@ -993,7 +981,7 @@ async fn install_rejects_a_target_that_appears_after_preview_without_overwriting
 #[tokio::test]
 async fn install_rejects_a_replaced_preview_root_before_fetching_or_writing() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let source = scratch.path().join("user-skills");
     let destination = github_install_destination(&runtime, &source).await;
     let preview = match runtime
@@ -1024,7 +1012,7 @@ async fn install_rejects_a_replaced_preview_root_before_fetching_or_writing() {
 #[ignore = "one explicitly authorized unauthenticated public GitHub fixture run; destination is scratch-only"]
 async fn selected_public_fixture_scans_and_installs_one_pinned_skill() {
     let scratch = TempDir::new().unwrap();
-    let runtime = runtime(scratch.path());
+    let runtime = Runtime::open_local(scratch.path()).await.unwrap();
     let repository = GitHubSkillRepositoryId {
         owner: "anthropics".into(),
         repo: "skills".into(),
