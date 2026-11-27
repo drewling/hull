@@ -84,7 +84,7 @@ fn persist_declaration(
             declaration.task.to_string(),
             declaration.run.to_string(),
             declaration.attempt.get(),
-            i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            i64::try_from(revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
             declaration.result,
             serde_json::to_string(&Actor::Seat(declaration.owner))?,
             timestamp_text(declared_at),

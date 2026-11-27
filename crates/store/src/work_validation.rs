@@ -88,7 +88,12 @@ pub(super) fn work_scope(transaction: &Transaction<'_>, task: TaskId) -> Result<
         mission.map(|value| parse_id(&value)).transpose()?,
         slice.map(|value| parse_id(&value)).transpose()?,
     )
-    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+    .map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })
 }
 
 pub(super) fn validate_work_not_cancelled(
@@ -145,8 +150,12 @@ pub(super) fn increment_work_revision(
         [task.to_string()],
         |row| row.get(0),
     )?;
-    u64::try_from(revision)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+    u64::try_from(revision).map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })
 }
 
 pub(super) fn parse_task_state(value: &str) -> Result<TaskState, StoreError> {
@@ -154,7 +163,9 @@ pub(super) fn parse_task_state(value: &str) -> Result<TaskState, StoreError> {
         "pending" => Ok(TaskState::Pending),
         "completed" => Ok(TaskState::Completed),
         "cancelled" => Ok(TaskState::Cancelled),
-        _ => Err(StoreError::MalformedRecord),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }
 

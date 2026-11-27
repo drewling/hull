@@ -297,8 +297,10 @@ fn sync_seat_model(
     if pending.as_ref().or(current.as_ref()) == Some(target) {
         return Ok(());
     }
-    let revision = u64::try_from(revision.checked_add(1).ok_or(StoreError::MalformedRecord)?)
-        .map_err(|_| StoreError::MalformedRecord)?;
+    let revision = u64::try_from(revision.checked_add(1).ok_or(StoreError::Persistence(
+        crate::PersistenceError::MalformedRecord,
+    ))?)
+    .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
     let (current, pending) =
         if super::seat_model::seat_has_active_work(transaction, Some(project), seat.id)? {
             (current.as_ref(), Some(target))

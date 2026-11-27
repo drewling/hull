@@ -191,23 +191,35 @@ fn declaration_identity(
     let (kind, revision) = match (completion, cancellation) {
         (false, false) => {
             if header.completion_flags.has_fields || header.cancellation_flags.has_fields {
-                return Err(StoreError::MalformedRecord);
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
             }
             return Ok(None);
         }
         (true, false) if header.cancellation_flags.has_fields => {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         }
         (true, false) => (WorkOutcomeKind::Completion, header.completion_revision),
         (false, true) if header.completion_flags.has_fields => {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         }
         (false, true) => (WorkOutcomeKind::Cancellation, header.cancellation_revision),
-        (true, true) => return Err(StoreError::MalformedRecord),
+        (true, true) => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     let revision = nonnegative_count(revision)?;
     if revision == 0 {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     Ok(Some((kind, revision)))
 }
@@ -247,18 +259,27 @@ fn declaration_for(
         ),
     };
     if !complete {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     let revision = nonnegative_count(revision)?;
     if revision == 0 {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
-    let source_task = source
-        .map(crate::parse_id::<TaskId>)
-        .transpose()?
-        .ok_or(StoreError::MalformedRecord)?;
+    let source_task =
+        source
+            .map(crate::parse_id::<TaskId>)
+            .transpose()?
+            .ok_or(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))?;
     if source_task != task {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     let text_bytes = nonnegative_count(text_bytes)?;
     let (evidence, total_evidence) =
@@ -334,7 +355,9 @@ fn load_text_page(
     let mut bytes = vec![0; length];
     blob.read_at_exact(&mut bytes, start)?;
     if bytes.is_empty() {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     if bytes
         .first()
@@ -350,38 +373,65 @@ pub(crate) fn decode_text_page(
     offset: u64,
     total_bytes: u64,
 ) -> Result<(String, u64), StoreError> {
-    let bytes_length = u64::try_from(bytes.len())
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let bytes_length = u64::try_from(bytes.len()).map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
     let page_end = offset
         .checked_add(bytes_length)
-        .ok_or(StoreError::MalformedRecord)?;
+        .ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
     if page_end > total_bytes {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     match std::str::from_utf8(bytes) {
         Ok(text) => Ok((text.to_owned(), bytes_length)),
         Err(error) if error.error_len().is_none() => {
             if page_end >= total_bytes {
-                return Err(StoreError::MalformedRecord);
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
             }
             let valid = bytes
                 .get(..error.valid_up_to())
-                .ok_or(StoreError::MalformedRecord)?;
-            let text = std::str::from_utf8(valid)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-            let length = u64::try_from(valid.len())
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+                .ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?;
+            let text = std::str::from_utf8(valid).map_err(|source| {
+                StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source,
+                )
+            })?;
+            let length = u64::try_from(valid.len()).map_err(|source| {
+                StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source,
+                )
+            })?;
             if length == 0 {
-                return Err(StoreError::MalformedRecord);
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
             }
             Ok((text.to_owned(), length))
         }
-        Err(error) => Err(StoreError::caused(StoreError::MalformedRecord, error)),
+        Err(error) => Err(StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            error,
+        )),
     }
 }
 
 fn nonnegative_count(value: Option<i64>) -> Result<u64, StoreError> {
     value
         .and_then(|value| u64::try_from(value).ok())
-        .ok_or(StoreError::MalformedRecord)
+        .ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))
 }

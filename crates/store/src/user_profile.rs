@@ -89,7 +89,7 @@ impl Store {
                 [],
                 |row| row.get(0),
             )?;
-            if u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)? != expected_revision {
+            if u64::try_from(revision).map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))? != expected_revision {
                 return Err(StoreError::RevisionConflict);
             }
             if transaction.execute(
@@ -249,10 +249,11 @@ fn read_profile(transaction: &Transaction<'_>) -> Result<UserProfileSnapshot, St
         evidence,
         learning_enabled,
         new_evidence_count: u64::try_from(new_evidence_count)
-            .map_err(|_| StoreError::MalformedRecord)?,
+            .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?,
         forget_rebuild_required,
         rewrite_required,
-        revision: u64::try_from(revision).map_err(|_| StoreError::MalformedRecord)?,
+        revision: u64::try_from(revision)
+            .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?,
     })
 }
 

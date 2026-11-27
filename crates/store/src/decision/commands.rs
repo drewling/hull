@@ -419,7 +419,7 @@ impl Store {
                     "selected_option": &option.label,
                     "response": &answer.payload,
                     "note": &answer.note,
-                })).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+                })).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?;
                 transaction.execute(
                     "INSERT INTO wake_intents(id,project_id,task_id,target_seat,decision_id,source_run_id,state,continuation_context) VALUES(?1,?2,?3,?4,?5,?6,'pending',?7)",
                     params![wake.to_string(), project, task, owner.to_string(), decision, source_run, context],

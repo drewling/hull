@@ -45,7 +45,11 @@ pub(crate) fn parse_run(raw: RawRun) -> Result<RunRecord, StoreError> {
             task: parse_id(&task)?,
         },
         (None, None) => RunTarget::Host,
-        _ => return Err(StoreError::MalformedRecord),
+        _ => {
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
+        }
     };
     Ok(RunRecord {
         context: RunContext {
@@ -57,7 +61,9 @@ pub(crate) fn parse_run(raw: RawRun) -> Result<RunRecord, StoreError> {
         attempt: u32::try_from(attempt)
             .ok()
             .and_then(AttemptId::from_number)
-            .ok_or(StoreError::MalformedRecord)?,
+            .ok_or(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))?,
         route_id,
         model,
         error,
@@ -94,7 +100,9 @@ pub(crate) fn parse_run_state(value: &str) -> Result<RunState, StoreError> {
         "completed" => Ok(RunState::Completed),
         "failed" => Ok(RunState::Failed),
         "cancelled" => Ok(RunState::Cancelled),
-        _ => Err(StoreError::MalformedRecord),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }
 
@@ -402,7 +410,9 @@ pub(crate) fn execution_source_task_id(
         "pending" if blocked_reason.is_some() => Err(StoreError::WorkBlocked),
         "pending" => Ok(Some(task)),
         "completed" | "cancelled" => Ok(None),
-        _ => Err(StoreError::MalformedRecord),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }
 

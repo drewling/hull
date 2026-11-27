@@ -278,7 +278,9 @@ fn malformed_requested_seat_source_is_not_silently_ignored() {
     let error = store
         .portable_seat_source(input.project, input.seats[0].id)
         .unwrap_err();
-    assert!(error.is_kind(&StoreError::MalformedRecord));
+    assert!(error.is_kind(&StoreError::Persistence(
+        crate::PersistenceError::MalformedRecord
+    )));
 }
 
 #[test]
@@ -420,7 +422,7 @@ fn failed_source_write_rolls_back_the_entire_imported_graph() {
 
     assert!(matches!(
         store.import_project_definition(input.clone()),
-        Err(StoreError::Sqlite(_))
+        Err(StoreError::Persistence(crate::PersistenceError::Sqlite(_)))
     ));
     assert!(matches!(
         store.project_roster(input.project, 10),

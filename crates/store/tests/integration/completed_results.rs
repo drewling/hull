@@ -347,7 +347,9 @@ fn project_home_artifact_pages_reauthorize_the_canonical_reference() {
     let error = store
         .get_work_evidence_artifact_page_for_user(&[project], current, None)
         .unwrap_err();
-    assert!(error.is_kind(&StoreError::MalformedRecord));
+    assert!(error.is_kind(&StoreError::Persistence(
+        hull_store::PersistenceError::MalformedRecord
+    )));
 }
 
 #[test]
@@ -764,7 +766,8 @@ fn completed_result_and_task_title_are_explicitly_paged() {
         .unwrap_err();
     assert_eq!(
         error.to_string(),
-        hull_store::StoreError::MalformedRecord.to_string()
+        hull_store::StoreError::Persistence(hull_store::PersistenceError::MalformedRecord)
+            .to_string()
     );
 
     let connection = rusqlite::Connection::open(&database).unwrap();
@@ -878,7 +881,9 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
         .unwrap();
     assert!(matches!(
         store.get_work_outcome_page_for_user(&[project], project, task, None),
-        Err(hull_store::StoreError::MalformedRecord)
+        Err(hull_store::StoreError::Persistence(
+            hull_store::PersistenceError::MalformedRecord
+        ))
     ));
     assert!(matches!(
         store.get_work_outcome_page_for_run_owner(
@@ -894,7 +899,9 @@ fn outcome_page_rejects_a_declaration_for_a_different_source_task() {
             task,
             None,
         ),
-        Err(hull_store::StoreError::MalformedRecord)
+        Err(hull_store::StoreError::Persistence(
+            hull_store::PersistenceError::MalformedRecord
+        ))
     ));
 }
 

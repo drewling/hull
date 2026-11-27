@@ -28,12 +28,19 @@ impl<'connection> JsonReader<'connection> {
             row_id,
             true,
         )?;
-        let total = u64::try_from(blob.len()).map_err(|_| StoreError::MalformedRecord)?;
+        let total = u64::try_from(blob.len())
+            .map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
         if total != expected_length || offset > total {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         }
-        blob.seek(SeekFrom::Start(offset))
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        blob.seek(SeekFrom::Start(offset)).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?;
         Ok(Self {
             blob,
             total,
@@ -71,16 +78,22 @@ impl<'connection> JsonReader<'connection> {
     }
 
     fn required_byte(&mut self) -> Result<u8, StoreError> {
-        self.take_byte()?.ok_or(StoreError::MalformedRecord)
+        self.take_byte()?.ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))
     }
 
     fn refill(&mut self) -> Result<(), StoreError> {
-        let count = self
-            .blob
-            .read(&mut self.buffer)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        let count = self.blob.read(&mut self.buffer).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?;
         if count == 0 {
-            return Err(StoreError::MalformedRecord);
+            return Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ));
         }
         self.buffer_len = count;
         self.buffer_index = 0;
@@ -91,9 +104,12 @@ impl<'connection> JsonReader<'connection> {
         if offset > self.total {
             return Err(StoreError::InvalidCursor);
         }
-        self.blob
-            .seek(SeekFrom::Start(offset))
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        self.blob.seek(SeekFrom::Start(offset)).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?;
         self.buffer_len = 0;
         self.buffer_index = 0;
         self.position = offset;
@@ -113,7 +129,9 @@ impl<'connection> JsonReader<'connection> {
             let character_start = self.position;
             let first = self.required_byte()?;
             if first == b'"' {
-                return Err(StoreError::MalformedRecord);
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
             }
             let character = self.decode_string_character(first)?;
             if text
@@ -132,19 +150,25 @@ impl<'connection> JsonReader<'connection> {
     pub(super) fn decode_string_character(&mut self, first: u8) -> Result<char, StoreError> {
         match first {
             b'\\' => self.decode_escape(),
-            0..=0x1f | b'"' => Err(StoreError::MalformedRecord),
+            0..=0x1f | b'"' => Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            )),
             0..=0x7f => Ok(char::from(first)),
             0xc2..=0xdf => self.decode_two_byte_character(first),
             0xe0..=0xef => self.decode_three_byte_character(first),
             0xf0..=0xf4 => self.decode_four_byte_character(first),
-            _ => Err(StoreError::MalformedRecord),
+            _ => Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            )),
         }
     }
 
     fn decode_two_byte_character(&mut self, first: u8) -> Result<char, StoreError> {
         let second = self.continuation_byte(0x80, 0xbf)?;
         let codepoint = (u32::from(first & 0x1f) << 6) | u32::from(second & 0x3f);
-        char::from_u32(codepoint).ok_or(StoreError::MalformedRecord)
+        char::from_u32(codepoint).ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))
     }
 
     fn decode_three_byte_character(&mut self, first: u8) -> Result<char, StoreError> {
@@ -158,7 +182,9 @@ impl<'connection> JsonReader<'connection> {
         let codepoint = (u32::from(first & 0x0f) << 12)
             | (u32::from(second & 0x3f) << 6)
             | u32::from(third & 0x3f);
-        char::from_u32(codepoint).ok_or(StoreError::MalformedRecord)
+        char::from_u32(codepoint).ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))
     }
 
     fn decode_four_byte_character(&mut self, first: u8) -> Result<char, StoreError> {
@@ -174,7 +200,9 @@ impl<'connection> JsonReader<'connection> {
             | (u32::from(second & 0x3f) << 12)
             | (u32::from(third & 0x3f) << 6)
             | u32::from(fourth & 0x3f);
-        char::from_u32(codepoint).ok_or(StoreError::MalformedRecord)
+        char::from_u32(codepoint).ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))
     }
 
     fn continuation_byte(&mut self, minimum: u8, maximum: u8) -> Result<u8, StoreError> {
@@ -182,7 +210,9 @@ impl<'connection> JsonReader<'connection> {
         if (minimum..=maximum).contains(&byte) {
             Ok(byte)
         } else {
-            Err(StoreError::MalformedRecord)
+            Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))
         }
     }
 
@@ -197,7 +227,9 @@ impl<'connection> JsonReader<'connection> {
             b'r' => Ok('\r'),
             b't' => Ok('\t'),
             b'u' => self.decode_unicode_escape(),
-            _ => Err(StoreError::MalformedRecord),
+            _ => Err(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            )),
         }
     }
 
@@ -206,18 +238,28 @@ impl<'connection> JsonReader<'connection> {
         let codepoint = match first {
             0xd800..=0xdbff => {
                 if self.required_byte()? != b'\\' || self.required_byte()? != b'u' {
-                    return Err(StoreError::MalformedRecord);
+                    return Err(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ));
                 }
                 let second = u32::from(self.read_hex_quad()?);
                 if !(0xdc00..=0xdfff).contains(&second) {
-                    return Err(StoreError::MalformedRecord);
+                    return Err(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ));
                 }
                 0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00)
             }
-            0xdc00..=0xdfff => return Err(StoreError::MalformedRecord),
+            0xdc00..=0xdfff => {
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
+            }
             _ => first,
         };
-        char::from_u32(codepoint).ok_or(StoreError::MalformedRecord)
+        char::from_u32(codepoint).ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))
     }
 
     fn read_hex_quad(&mut self) -> Result<u16, StoreError> {
@@ -228,12 +270,18 @@ impl<'connection> JsonReader<'connection> {
                 b'0'..=b'9' => u16::from(byte - b'0'),
                 b'a'..=b'f' => 10 + u16::from(byte - b'a'),
                 b'A'..=b'F' => 10 + u16::from(byte - b'A'),
-                _ => return Err(StoreError::MalformedRecord),
+                _ => {
+                    return Err(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ));
+                }
             };
             value = value
                 .checked_mul(16)
                 .and_then(|value| value.checked_add(digit))
-                .ok_or(StoreError::MalformedRecord)?;
+                .ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?;
         }
         Ok(value)
     }

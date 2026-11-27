@@ -324,7 +324,9 @@ fn corrupt_todo_plan_is_not_overwritten_by_a_stale_edit() {
 
     assert!(matches!(
         store.replace_seat_todo_plan(host_plan_write(seat, seat, run, "Replacement")),
-        Err(StoreError::Serialization(_))
+        Err(StoreError::Persistence(
+            hull_store::PersistenceError::Serialization(_)
+        ))
     ));
     let wrong_scope = hull_core::TodoPlanCursor {
         project: None,

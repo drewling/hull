@@ -93,9 +93,16 @@ impl Store {
                 .map(|rounds| match rounds {
                     rounds if rounds > 0 => usize::try_from(rounds)
                         .map(SeatTurnLimit::Limited)
-                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source)),
+                        .map_err(|source| {
+                            StoreError::caused(
+                                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                                source,
+                            )
+                        }),
                     0 => Ok(SeatTurnLimit::Unlimited),
-                    _ => Err(StoreError::MalformedRecord),
+                    _ => Err(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    )),
                 })
                 .transpose()
         })

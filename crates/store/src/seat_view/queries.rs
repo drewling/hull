@@ -196,7 +196,7 @@ impl Store {
                     }
                     None | Some(_) => {}
                 }
-                let length = usize::try_from(length).map_err(|_| StoreError::MalformedRecord)?;
+                let length = usize::try_from(length).map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
                 // Reserve page/cursor metadata and per-record framing as well as the raw message.
                 let next_size = serialized_bytes.checked_add(length).and_then(|size| size.checked_add(256)).ok_or(StoreError::LimitExceeded)?;
                 let position = after.and_then(TranscriptCursor::fragment);
@@ -205,7 +205,7 @@ impl Store {
                         has_more = true;
                         break;
                     }
-                    let sequence = u64::try_from(sequence).map_err(|_| StoreError::MalformedRecord)?;
+                    let sequence = u64::try_from(sequence).map_err(|_| StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
                     let message = parse_id(&message_id)?;
                     let total_bytes = u64::try_from(length).map_err(|_| StoreError::LimitExceeded)?;
                     let position = position.unwrap_or(hull_core::TranscriptFragmentCursor {
@@ -219,13 +219,13 @@ impl Store {
                     )?);
                     break;
                 }
-                let message_json = message_json.ok_or(StoreError::MalformedRecord)?;
+                let message_json = message_json.ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
                 serialized_bytes = next_size;
                 expected_sequence = Some(sequence.checked_add(1).ok_or(StoreError::TranscriptGap)?);
                 records.push(TranscriptRecord {
                     run,
                     sequence: u64::try_from(sequence).map_err(|source| {
-                        StoreError::caused(StoreError::MalformedRecord, source)
+                        StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source)
                     })?,
                     message: serde_json::from_str(&message_json)?,
                     committed_at: Some(crate::parse_timestamp(&committed_at)?),
@@ -235,7 +235,7 @@ impl Store {
                 .last()
                 .map(|record| {
                     i64::try_from(record.sequence)
-                        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+                        .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))
                 })
                 .transpose()?;
             let already_at_high_water = after_sequence == Some(high_water);
@@ -266,12 +266,12 @@ impl Store {
                     last_sequence
                         .map(|sequence| {
                             u64::try_from(sequence).map_err(|source| {
-                                StoreError::caused(StoreError::MalformedRecord, source)
+                                StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source)
                             })
                         })
                         .transpose()?,
                     u64::try_from(high_water).map_err(|source| {
-                        StoreError::caused(StoreError::MalformedRecord, source)
+                        StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source)
                     })?,
                 ))
             } else {
@@ -283,7 +283,7 @@ impl Store {
                 run,
                 high_water_sequence: Some(
                     u64::try_from(high_water).map_err(|source| {
-                        StoreError::caused(StoreError::MalformedRecord, source)
+                        StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source)
                     })?,
                 ),
                 records,

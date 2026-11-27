@@ -51,7 +51,9 @@ pub(super) fn parse_role(role: &str) -> Result<Role, StoreError> {
         "user" => Ok(Role::User),
         "assistant" => Ok(Role::Assistant),
         "tool" => Ok(Role::Tool),
-        _ => Err(StoreError::MalformedRecord),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }
 
@@ -68,7 +70,9 @@ pub(crate) fn task_text_chunk(
     let mut reader = JsonReader::open(transaction, row_id, serialized_length, cursor.raw_offset)?;
     let text = reader.read_text_chunk(cursor.string_end, max_bytes)?;
     if text.is_empty() && cursor.raw_offset < cursor.string_end {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     cursor.raw_offset = reader.position();
     if cursor.raw_offset == cursor.string_end {

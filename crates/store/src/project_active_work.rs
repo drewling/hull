@@ -175,8 +175,12 @@ fn load_scope(
     };
     let mission = mission_text.map(|value| parse_id(&value)).transpose()?;
     let slice = slice_text.map(|value| parse_id(&value)).transpose()?;
-    let scope = Scope::new(project, mission, slice)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let scope = Scope::new(project, mission, slice).map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
     Ok(Some(scope))
 }
 
@@ -197,8 +201,12 @@ fn load_pending_obligations(
         .map(|row| parse_id::<SeatId>(&row?))
         .collect::<Result<Vec<SeatId>, StoreError>>()?;
     Ok(PendingWorkObligations {
-        count: usize::try_from(count)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        count: usize::try_from(count).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?,
         owner_seat_ids,
     })
 }

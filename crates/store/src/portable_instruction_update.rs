@@ -95,8 +95,8 @@ fn map_project_file_write_error(error: ProjectFileWriteError) -> StoreError {
         ProjectFileWriteError::InvalidPath => {
             StoreError::ProjectSourceFile(crate::ProjectSourceFileErrorKind::InvalidPath)
         }
-        ProjectFileWriteError::Io => StoreError::Io(io::Error::other(
-            "portable instruction atomic replacement failed",
+        ProjectFileWriteError::Io => StoreError::Persistence(crate::PersistenceError::Io(
+            io::Error::other("portable instruction atomic replacement failed"),
         )),
     }
 }
@@ -405,8 +405,10 @@ impl Store {
                 Some(std::io::Cursor::new(input.before_bytes.as_slice())),
             );
             if !matches!(restored, Ok(Some(ref hash)) if hash == &source.content_hash) {
-                return Err(StoreError::Io(std::io::Error::other(
-                    "portable instruction metadata failed and the file could not be safely restored",
+                return Err(StoreError::Persistence(crate::PersistenceError::Io(
+                    std::io::Error::other(
+                        "portable instruction metadata failed and the file could not be safely restored",
+                    ),
                 )));
             }
             return Err(error);

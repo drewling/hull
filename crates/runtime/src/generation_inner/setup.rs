@@ -63,11 +63,10 @@ pub(super) async fn host_mcp_tools(
         return Ok(Vec::new());
     };
     runtime.bound_project_root(project).await?;
-    let contexts = runtime
-        .inner
-        .project_host_contexts
-        .read()
-        .map_err(|_| hull_store::StoreError::Poisoned)?;
+    let contexts =
+        runtime.inner.project_host_contexts.read().map_err(|_| {
+            hull_store::StoreError::Persistence(hull_store::PersistenceError::Poisoned)
+        })?;
     Ok(contexts.get(&project).into_iter().flat_map(|context| context.tools.values()).filter(|registration| {
         matches!(&registration.backend, crate::ToolBackend::Mcp { project: bound, .. } if *bound == project)
     }).cloned().collect())

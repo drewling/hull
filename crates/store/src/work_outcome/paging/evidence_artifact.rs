@@ -37,7 +37,9 @@ pub(super) fn authorize_evidence_artifact_page(
         ));
     }
     if commitment.chunk_size_bytes != WORK_EVIDENCE_ARTIFACT_CHUNK_SIZE_BYTES {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     let byte_offset = validate_evidence_artifact_cursor(cursor, selection, &artifact, commitment)?;
     let remaining = commitment
@@ -46,7 +48,9 @@ pub(super) fn authorize_evidence_artifact_page(
         .ok_or(StoreError::InvalidCursor)?;
     let next_offset = byte_offset
         .checked_add(u64::from(commitment.chunk_size_bytes).min(remaining))
-        .ok_or(StoreError::MalformedRecord)?;
+        .ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
     let next_cursor = if next_offset < commitment.total_bytes {
         Some(WorkEvidenceArtifactCursor {
             version: WORK_EVIDENCE_ARTIFACT_CURSOR_VERSION,

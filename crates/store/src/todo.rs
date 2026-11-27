@@ -126,7 +126,9 @@ impl Store {
             let revision = current
                 .revision
                 .checked_add(1)
-                .ok_or(StoreError::MalformedRecord)?;
+                .ok_or(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ))?;
             let plan = TodoPlan {
                 project: current.project,
                 seat: input.seat,
@@ -138,7 +140,7 @@ impl Store {
                 params![
                     input.seat.to_string(),
                     i64::try_from(revision).map_err(|source| StoreError::caused(
-                        StoreError::MalformedRecord,
+                        StoreError::Persistence(crate::PersistenceError::MalformedRecord),
                         source
                     ))?,
                     serde_json::to_string(&plan.items)?,
@@ -194,8 +196,12 @@ fn todo_plan_page(
     plan: &TodoPlan,
     cursor: Option<&TodoPlanCursor>,
 ) -> Result<TodoPlanPage, StoreError> {
-    let total_items = u64::try_from(plan.items.len())
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let total_items = u64::try_from(plan.items.len()).map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
     let offset = if let Some(cursor) = cursor {
         if cursor.revision != plan.revision {
             return Err(StoreError::RevisionConflict);
@@ -216,8 +222,12 @@ fn todo_plan_page(
             project: plan.project,
             seat: plan.seat,
             revision: plan.revision,
-            offset: u64::try_from(end)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            offset: u64::try_from(end).map_err(|source| {
+                StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source,
+                )
+            })?,
         })
     } else {
         None
@@ -226,8 +236,12 @@ fn todo_plan_page(
         project: plan.project,
         seat: plan.seat,
         revision: plan.revision,
-        offset: u64::try_from(offset)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        offset: u64::try_from(offset).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?,
         items: plan
             .items
             .get(offset..end)
@@ -257,14 +271,21 @@ fn decode_plan(
 ) -> Result<TodoPlan, StoreError> {
     let revision: i64 = row.get(0)?;
     let items_json: String = row.get(1)?;
-    let revision = u64::try_from(revision)
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    let revision = u64::try_from(revision).map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
     let content = TodoPlanContent {
         items: serde_json::from_str(&items_json)?,
     };
-    content
-        .validate()
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+    content.validate().map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
     Ok(TodoPlan {
         project,
         seat,
