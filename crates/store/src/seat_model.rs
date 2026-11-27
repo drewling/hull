@@ -202,20 +202,17 @@ pub(super) fn validate_and_apply_admission(
         )?;
         return Ok(());
     }
-    let selected = selection.pending.as_ref().or(selection.current.as_ref());
-    if selected.is_some_and(|route| route != &admission.route) {
-        return Err(StoreError::RevisionConflict);
-    }
-    let selected = match (selection.pending, selection.current) {
-        (Some(pending), _) => pending,
-        (None, None) => admission.route.clone(),
-        (None, Some(_)) => return Ok(()),
+    let selected = match (&selection.pending, &selection.current) {
+        (Some(pending), _) if pending == &admission.route => pending,
+        (None, None) => &admission.route,
+        (None, Some(current)) if current == &admission.route => return Ok(()),
+        _ => return Err(StoreError::RevisionConflict),
     };
     let revision = selection
         .revision
         .checked_add(1)
         .ok_or(StoreError::MalformedRecord)?;
-    persist_selection(transaction, seat, revision, Some(&selected), None)?;
+    persist_selection(transaction, seat, revision, Some(selected), None)?;
     Ok(())
 }
 
