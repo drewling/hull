@@ -1,4 +1,4 @@
-use super::{AdvanceDecisionRouteInput, AnswerDecisionInput, latest_decision, save_snapshot};
+use super::{AdvanceDecisionRouteInput, AnswerDecisionInput, insert_snapshot, latest_decision};
 use crate::{Store, StoreError};
 use hull_core::{
     Actor, AnswerOrigin, DecisionHopState, DecisionQuestionKind, DecisionRevision, DecisionScope,
@@ -87,7 +87,7 @@ impl Store {
                 away_triage: None,
                 ambiguous_triage_messages: Vec::new(),
             };
-            save_snapshot(&transaction, &snapshot)?;
+            insert_snapshot(&transaction, &snapshot)?;
             super::append_decision_activity(
                 &transaction,
                 &snapshot,

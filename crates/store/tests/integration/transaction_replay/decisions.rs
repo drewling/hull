@@ -336,6 +336,23 @@ fn duplicate_run_question_preserves_the_original_decision_and_blocker() {
         owner,
         request,
     };
+    let connection = super::reject_decision_activity(&directory);
+    let unblocked = store.work_snapshot(project, task, 10).unwrap();
+    assert!(matches!(
+        store.create_decision_for_run(input.clone()),
+        Err(StoreError::Sqlite(_))
+    ));
+    assert_eq!(store.work_snapshot(project, task, 10).unwrap(), unblocked);
+    assert!(matches!(
+        store.get_decision(
+            hull_store::DecisionReadScope::new(&[project], false, Some(project)),
+            decision
+        ),
+        Err(StoreError::DecisionNotFound)
+    ));
+    connection
+        .execute_batch("DROP TRIGGER reject_decision_activity")
+        .unwrap();
     store.create_decision_for_run(input.clone()).unwrap();
     let before = store.work_snapshot(project, task, 10).unwrap();
     let history = store
