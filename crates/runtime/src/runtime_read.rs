@@ -108,6 +108,19 @@ impl Runtime {
         self.store_call(move |store| store.usage_totals(project, by))
             .await
     }
+    /// Reads recorded usage for just the selected project and mission.
+    ///
+    /// # Errors
+    /// Returns an error if the Store cannot read usage.
+    pub async fn mission_usage_totals(
+        &self,
+        project: ProjectId,
+        mission: hull_core::MissionId,
+    ) -> Result<hull_core::UsageTotals, RuntimeError> {
+        self.store_call(move |store| store.mission_usage_totals(project, mission))
+            .await
+    }
+
     /// Reads one run by its exact ID without loading project history.
     ///
     /// # Errors
