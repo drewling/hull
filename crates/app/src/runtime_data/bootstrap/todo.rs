@@ -12,25 +12,17 @@ impl RuntimeHostData {
         seat: SeatId,
         cursor: Option<TodoPlanCursor>,
     ) -> Result<TodoPlanPage, ProjectLoadError> {
-        let Some(guard) = self.tracker.begin_when_available().await else {
-            return Err(ProjectLoadError::ExecutorStopped);
-        };
         let runtime = self.runtime.clone();
-        self.executor
-            .spawn(async move {
-                let _guard = guard;
-                let context = match project {
-                    Some(project) => DecisionReadContext::for_local_user(vec![project])
-                        .map_err(ProjectLoadError::from)?,
-                    None => DecisionReadContext::for_local_user_including_host(vec![]),
-                };
-                runtime
-                    .seat_todo_plan_page_for_user(&context, project, seat, cursor)
-                    .await
-                    .map_err(ProjectLoadError::from)
-            })
-            .await
-            .map_err(super::map_join_error)?
+        self.run_tracked_read(async move {
+            let context = match project {
+                Some(project) => DecisionReadContext::for_local_user(vec![project])?,
+                None => DecisionReadContext::for_local_user_including_host(vec![]),
+            };
+            runtime
+                .seat_todo_plan_page_for_user(&context, project, seat, cursor)
+                .await
+        })
+        .await
     }
 }
 
