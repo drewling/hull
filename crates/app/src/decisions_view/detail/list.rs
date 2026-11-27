@@ -1,4 +1,7 @@
 use super::*;
+use crate::theme::{
+    INBOX_ROW_META_LINE_HEIGHT, INBOX_ROW_MIN_HEIGHT, INBOX_ROW_QUESTION_LINE_HEIGHT,
+};
 use gpui_component::ElementExt as _;
 
 impl DecisionsView {
@@ -60,8 +63,9 @@ impl DecisionsView {
                 inbox_keyboard_hint_for(cx.try_global::<crate::keymap::KeymapState>()),
             ))
             .w_full()
+            .min_h(px(INBOX_ROW_MIN_HEIGHT))
             .px(px(spacing::SM + spacing::XXXS))
-            .py(px(LABEL_SIZE - spacing::XXXS))
+            .py(px(spacing::XS + spacing::XXXS))
             .flex()
             .flex_col()
             .gap(px(spacing::XXS))
@@ -83,12 +87,14 @@ impl DecisionsView {
                             .min_w_0()
                             .truncate()
                             .text_size(px(LABEL_SIZE))
+                            .line_height(px(INBOX_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child(format!("{requester} · {project}")),
                     )
                     .child(
                         div()
                             .text_size(px(LABEL_SIZE))
+                            .line_height(px(INBOX_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_faint)
                             .child(age),
                     ),
@@ -97,9 +103,11 @@ impl DecisionsView {
                 div()
                     .w_full()
                     .min_w_0()
+                    .mt(px(spacing::XXS))
                     .pl(px(ICON_SIZE + spacing::XS))
                     .truncate()
                     .text_size(px(BODY_SIZE))
+                    .line_height(px(INBOX_ROW_QUESTION_LINE_HEIGHT))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(if answered {
                         theme.text_muted
