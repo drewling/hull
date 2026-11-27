@@ -111,7 +111,8 @@ fn begin_seat_run(store: &Store, project: ProjectId, seat: SeatId) -> Result<Run
 #[test]
 fn seat_execution_is_derived_from_its_runs() -> Result<(), StoreError> {
     use hull_core::{ExecutionState, LastActivity, RunState};
-    let directory = TempDir::new().map_err(|_| StoreError::MalformedRecord)?;
+    let directory = TempDir::new()
+        .map_err(|_| StoreError::Persistence(hull_store::PersistenceError::MalformedRecord))?;
     let store = Store::open(directory.path().join("hull.sqlite3"))?;
     let project = ProjectId::new();
     let seat = SeatId::new();

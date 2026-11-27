@@ -457,7 +457,10 @@ impl Runtime {
                     Err(error) => return Err(error),
                 };
                 let scope = hull_core::Scope::new(project, None, None).map_err(|source| {
-                    RuntimeError::from(StoreError::caused(StoreError::MalformedRecord, source))
+                    RuntimeError::from(StoreError::caused(
+                        StoreError::Persistence(hull_store::PersistenceError::MalformedRecord),
+                        source,
+                    ))
                 })?;
                 (scope, pin, None)
             }

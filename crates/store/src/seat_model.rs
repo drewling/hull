@@ -60,10 +60,13 @@ impl Store {
                 selection.current = Some(target);
                 selection.pending = None;
             }
-            selection.revision = selection
-                .revision
-                .checked_add(1)
-                .ok_or(StoreError::MalformedRecord)?;
+            selection.revision =
+                selection
+                    .revision
+                    .checked_add(1)
+                    .ok_or(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ))?;
             selection.pending_failed = false;
             persist_selection(
                 &transaction,
@@ -105,17 +108,20 @@ impl Store {
                 transaction.commit()?;
                 return Ok(None);
             }
-            selection.revision = selection
-                .revision
-                .checked_add(1)
-                .ok_or(StoreError::MalformedRecord)?;
+            selection.revision =
+                selection
+                    .revision
+                    .checked_add(1)
+                    .ok_or(StoreError::Persistence(
+                        crate::PersistenceError::MalformedRecord,
+                    ))?;
             selection.pending_failed = true;
             transaction.execute(
                 "UPDATE seats SET model_route_revision=?2,model_route_outcome='failed' WHERE id=?1",
                 params![
                     seat.to_string(),
                     i64::try_from(selection.revision).map_err(|source| StoreError::caused(
-                        StoreError::MalformedRecord,
+                        StoreError::Persistence(crate::PersistenceError::MalformedRecord),
                         source
                     ))?,
                 ],
@@ -157,14 +163,22 @@ fn load_selection(
     Ok(SeatModelSelection {
         project,
         seat,
-        revision: u64::try_from(revision)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+        revision: u64::try_from(revision).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?,
         current,
         pending,
         pending_failed: match outcome.as_deref() {
             None | Some("applied" | "pending" | "superseded" | "cleared") => false,
             Some("failed") => true,
-            Some(_) => return Err(StoreError::MalformedRecord),
+            Some(_) => {
+                return Err(StoreError::Persistence(
+                    crate::PersistenceError::MalformedRecord,
+                ));
+            }
         },
     })
 }
@@ -190,14 +204,18 @@ pub(super) fn validate_and_apply_admission(
         let revision = selection
             .revision
             .checked_add(1)
-            .ok_or(StoreError::MalformedRecord)?;
+            .ok_or(StoreError::Persistence(
+                crate::PersistenceError::MalformedRecord,
+            ))?;
         transaction.execute(
             "UPDATE seats SET model_route_current_json=?2,model_route_revision=?3 WHERE id=?1",
             params![
                 seat.to_string(),
                 serde_json::to_string(&admission.route)?,
-                i64::try_from(revision)
-                    .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                i64::try_from(revision).map_err(|source| StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source
+                ))?,
             ],
         )?;
         return Ok(());
@@ -211,7 +229,9 @@ pub(super) fn validate_and_apply_admission(
     let revision = selection
         .revision
         .checked_add(1)
-        .ok_or(StoreError::MalformedRecord)?;
+        .ok_or(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ))?;
     persist_selection(transaction, seat, revision, Some(selected), None)?;
     Ok(())
 }
@@ -254,8 +274,10 @@ pub(super) fn persist_selection(
             seat.to_string(),
             current_json,
             pending_json,
-            i64::try_from(revision)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+            i64::try_from(revision).map_err(|source| StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source
+            ))?,
         ],
     )?;
     Ok(())

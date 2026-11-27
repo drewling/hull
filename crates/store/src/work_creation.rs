@@ -298,10 +298,10 @@ impl Store {
             }
             artifact
                 .map(|artifact| {
-                    let revision = revision.ok_or(StoreError::MalformedRecord)?;
+                    let revision = revision.ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
                     Ok(hull_core::WorkExecutionInputPin {
                         revision: u64::try_from(revision)
-                            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                            .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
                         artifact: serde_json::from_str(&artifact)?,
                     })
                 })

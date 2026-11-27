@@ -171,7 +171,9 @@ fn project_mission_slice_work_snapshot_survives_reopen() {
     duplicate.title = "Must not replace original work".to_owned();
     assert!(matches!(
         store.create_work(duplicate),
-        Err(StoreError::Sqlite(_))
+        Err(StoreError::Persistence(
+            hull_store::PersistenceError::Sqlite(_)
+        ))
     ));
     assert_eq!(store.work_snapshot(project, task, 10).unwrap(), snapshot);
     assert_eq!(snapshot.scope.mission(), Some(mission));

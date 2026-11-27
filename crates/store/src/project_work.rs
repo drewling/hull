@@ -239,8 +239,12 @@ impl Store {
             let id = parse_id(&row.get::<_, String>(0)?)?;
             let root = PathBuf::from(row.get::<_, String>(2)?);
             let created_at = parse_timestamp(&row.get::<_, String>(3)?)?;
-            let order = u64::try_from(row.get::<_, i64>(4)?)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let order = u64::try_from(row.get::<_, i64>(4)?).map_err(|source| {
+                StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source,
+                )
+            })?;
             let archived_at = row
                 .get::<_, Option<String>>(5)?
                 .as_deref()
@@ -302,8 +306,12 @@ impl Store {
             let id = parse_id(&row.get::<_, String>(0)?)?;
             let root = PathBuf::from(row.get::<_, String>(2)?);
             let created_at = parse_timestamp(&row.get::<_, String>(3)?)?;
-            let order = u64::try_from(row.get::<_, i64>(4)?)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+            let order = u64::try_from(row.get::<_, i64>(4)?).map_err(|source| {
+                StoreError::caused(
+                    StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                    source,
+                )
+            })?;
             let archived_at = row
                 .get::<_, Option<String>>(5)?
                 .as_deref()

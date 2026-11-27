@@ -335,7 +335,9 @@ fn max_turns_stop_atomically_interrupts_run_and_creates_one_user_inbox_item() {
     let connection = reject_decision_activity(&directory);
     assert!(matches!(
         store.stop_run_with_decision(input.clone()),
-        Err(StoreError::Sqlite(_))
+        Err(StoreError::Persistence(
+            hull_store::PersistenceError::Sqlite(_)
+        ))
     ));
     assert_eq!(
         store.run_record(Some(project), run).unwrap().unwrap().state,

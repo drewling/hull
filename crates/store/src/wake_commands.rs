@@ -44,21 +44,21 @@ impl Store {
                 return Err(StoreError::WrongOwner);
             }
             if u64::try_from(stored_revision)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
+                .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?
                 != expected_revision
             {
                 return Err(StoreError::RevisionConflict);
             }
             let next_revision = expected_revision
                 .checked_add(1)
-                .ok_or(StoreError::MalformedRecord)?;
+                .ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
             transaction.execute(
                 "UPDATE wake_intents SET attempts=attempts+1,next_attempt_at=?2,last_failure=?3,revision=?4 WHERE id=?1",
                 params![
                     wake.to_string(),
                     next_attempt_at.to_string(),
                     wake_failure_text(failure),
-                    i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
                 ],
             )?;
             transaction.commit()?;
@@ -106,7 +106,7 @@ impl Store {
                 return Err(StoreError::WrongOwner);
             }
             if u64::try_from(stored_revision)
-                .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?
+                .map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?
                 != expected_revision
             {
                 return Err(StoreError::RevisionConflict);
@@ -116,13 +116,13 @@ impl Store {
             }
             let next_revision = expected_revision
                 .checked_add(1)
-                .ok_or(StoreError::MalformedRecord)?;
+                .ok_or(StoreError::Persistence(crate::PersistenceError::MalformedRecord))?;
             transaction.execute(
                 "UPDATE wake_intents SET stop_reason=?2,revision=?3 WHERE id=?1",
                 params![
                     wake.to_string(),
                     wake_stop_reason_text(reason),
-                    i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    i64::try_from(next_revision).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
                 ],
             )?;
             transaction.commit()?;
@@ -145,8 +145,12 @@ impl Store {
             hull_core::WakeTarget::Project { .. } => return Err(StoreError::WakeNotEligible),
         };
         let decision = wake.decision.ok_or(StoreError::WakeNotEligible)?;
-        let revision = i64::try_from(wake.revision)
-            .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
+        let revision = i64::try_from(wake.revision).map_err(|source| {
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+                source,
+            )
+        })?;
         self.with_connection(|connection| {
             let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let changed = transaction.execute(
@@ -178,7 +182,9 @@ pub(super) fn parse_wake_stop_reason(value: &str) -> Result<WakeStopReason, Stor
     match value {
         "attempts_exhausted" => Ok(WakeStopReason::AttemptsExhausted),
         "source_interrupted" => Ok(WakeStopReason::SourceInterrupted),
-        _ => Err(StoreError::MalformedRecord),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }
 
@@ -197,6 +203,8 @@ pub(super) fn parse_wake_failure(value: &str) -> Result<WakeFailure, StoreError>
         "target_unavailable" => Ok(WakeFailure::TargetUnavailable),
         "stale_owner" => Ok(WakeFailure::StaleOwner),
         "cancelled" => Ok(WakeFailure::Cancelled),
-        _ => Err(StoreError::MalformedRecord),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }

@@ -127,5 +127,10 @@ fn to_sql(count: u64) -> Result<i64, StoreError> {
 }
 
 fn from_sql(count: i64) -> Result<u64, StoreError> {
-    u64::try_from(count).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))
+    u64::try_from(count).map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })
 }

@@ -74,6 +74,7 @@ use hull_core::{
 pub use hull_core::{DueWakePage, WakeIntent, WakeState};
 /// Complete project-scoped Active-work candidates and their durable read cursor.
 pub use pending_messages::PendingMessage;
+pub use persistence::PersistenceError;
 pub use portable_instruction_update::ReplaceLeadSeatInstruction;
 pub use project_active_work::ProjectToolActiveWorkPage;
 pub use project_definition::{
@@ -140,20 +141,8 @@ pub enum StoreError {
         "This Hull data folder is already in use. Close the other Hull window or choose another data folder."
     )]
     CoordinatorAlreadyRunning,
-    #[error(
-        "Hull could not access its local data. Check that the data folder is available, then try again."
-    )]
-    Sqlite(#[from] rusqlite::Error),
-    #[error("Hull could not access a local file. Check that it is available, then try again.")]
-    Io(#[from] std::io::Error),
-    #[error(
-        "Hull could not read or save local data. Check that the data folder is available, then try again."
-    )]
-    Serialization(#[from] serde_json::Error),
-    #[error(
-        "Hull could not access its local data. Check that the data folder is available, then try again."
-    )]
-    Poisoned,
+    #[error(transparent)]
+    Persistence(PersistenceError),
     #[error("command ID was previously used with a different payload")]
     CommandPayloadConflict,
     #[error("project does not exist")]
@@ -208,10 +197,6 @@ pub enum StoreError {
     OwnerBusy,
     #[error("snapshot or event query exceeded the configured limit")]
     LimitExceeded,
-    #[error(
-        "Hull could not read some saved project data. Check that the data folder is available, then try again."
-    )]
-    MalformedRecord,
     #[error("{context}")]
     Caused {
         context: Box<StoreError>,
@@ -479,6 +464,9 @@ impl StoreError {
         }
 
         match (base(self), base(expected)) {
+            (Self::Persistence(actual), Self::Persistence(expected)) => {
+                std::mem::discriminant(actual) == std::mem::discriminant(expected)
+            }
             (Self::AwayBriefing(actual), Self::AwayBriefing(expected)) => actual == expected,
             (Self::ProjectLead(actual), Self::ProjectLead(expected)) => actual == expected,
             (Self::WorkParentNotFound(actual), Self::WorkParentNotFound(expected)) => {
@@ -550,7 +538,10 @@ impl Store {
         operation: impl FnOnce(&mut MutexGuard<'_, Connection>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         let mut connection = self.inner.connection.lock().map_err(|source| {
-            StoreError::caused(StoreError::Poisoned, PoisonedStoreMutex(source.to_string()))
+            StoreError::caused(
+                StoreError::Persistence(crate::PersistenceError::Poisoned),
+                PoisonedStoreMutex(source.to_string()),
+            )
         })?;
         let hold_started = Instant::now();
         let result = operation(&mut connection);
@@ -611,15 +602,22 @@ fn parse_wake_state(value: &str) -> Result<WakeState, StoreError> {
     match value {
         "pending" => Ok(WakeState::Pending),
         "delivered" => Ok(WakeState::Delivered),
-        _ => Err(StoreError::MalformedRecord),
+        _ => Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        )),
     }
 }
 
 fn parse_timestamp(value: &str) -> Result<Timestamp, StoreError> {
-    let parsed = value
-        .parse::<jiff::Timestamp>()
-        .map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?;
-    Timestamp::from_utc(parsed).ok_or(StoreError::MalformedRecord)
+    let parsed = value.parse::<jiff::Timestamp>().map_err(|source| {
+        StoreError::caused(
+            StoreError::Persistence(crate::PersistenceError::MalformedRecord),
+            source,
+        )
+    })?;
+    Timestamp::from_utc(parsed).ok_or(StoreError::Persistence(
+        crate::PersistenceError::MalformedRecord,
+    ))
 }
 
 fn parse_id<T: for<'de> Deserialize<'de>>(value: &str) -> Result<T, StoreError> {

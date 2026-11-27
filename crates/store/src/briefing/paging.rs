@@ -179,7 +179,9 @@ fn page_bounds(
         }
     };
     if start < 0 || high_water < start {
-        return Err(StoreError::MalformedRecord);
+        return Err(StoreError::Persistence(
+            crate::PersistenceError::MalformedRecord,
+        ));
     }
     Ok((start, high_water))
 }

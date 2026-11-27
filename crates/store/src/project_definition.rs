@@ -110,9 +110,9 @@ impl Store {
             ) {
                 // Other constraints and triggers are not evidence of an imported ID collision.
                 return Err(match error {
-                    StoreError::Sqlite(rusqlite::Error::SqliteFailure(ref cause, _))
-                        if cause.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY =>
-                    {
+                    StoreError::Persistence(crate::PersistenceError::Sqlite(
+                        rusqlite::Error::SqliteFailure(ref cause, _),
+                    )) if cause.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY => {
                         StoreError::ProjectDefinitionConflict
                     }
                     error => error,
@@ -143,8 +143,8 @@ impl Store {
                 .optional()?;
             row.map(|(path, hash)| {
                 Ok(super::SourceRevision::new(
-                    ProjectRelativePath::new(path).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
-                    ContentHash::new(hash).map_err(|source| StoreError::caused(StoreError::MalformedRecord, source))?,
+                    ProjectRelativePath::new(path).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
+                    ContentHash::new(hash).map_err(|source| StoreError::caused(StoreError::Persistence(crate::PersistenceError::MalformedRecord), source))?,
                 ))
             }).transpose()
         })
