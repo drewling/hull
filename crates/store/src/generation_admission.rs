@@ -217,17 +217,16 @@ fn admit_chat_wake(
     let expected = format!(
         "The user answered your earlier question for this task. Use this structured response to continue the same work:\n{context}"
     );
-    if initial_user_turn.is_none_or(|message| {
-        message.role() != hull_core::Role::User
-            || message.display_text().is_some()
-            || message.sender_label().is_some()
-            || message.covered_up_to().is_some()
-            || !matches!(message.content(), [hull_core::ContentBlock::Text { text }] if text == &expected)
-    }) {
+    let message = initial_user_turn.ok_or(StoreError::WakeNotEligible)?;
+    if message.role() != hull_core::Role::User
+        || message.display_text().is_some()
+        || message.sender_label().is_some()
+        || message.covered_up_to().is_some()
+        || !matches!(message.content(), [hull_core::ContentBlock::Text { text }] if text == &expected)
+    {
         return Err(StoreError::WakeNotEligible);
     }
     seat_view::validate_seat_scope(transaction, project, owner)?;
-    let message = initial_user_turn.ok_or(StoreError::WakeNotEligible)?;
     let valid: bool = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM wake_intents w JOIN decisions d ON d.decision_id=w.decision_id
          WHERE w.id=?1 AND w.project_id IS ?7 AND w.task_id IS NULL AND w.target_seat=?2
