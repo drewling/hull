@@ -327,7 +327,7 @@ pub(crate) fn validate_run_owner(
 ) -> Result<(), StoreError> {
     let record = load_run(transaction, run)?;
     if record.context.project() != Some(project) {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     validate_live_run(transaction, &record, owner)
 }
@@ -342,7 +342,7 @@ pub(crate) fn validate_run_attempt_owner(
     let project = record
         .context
         .project()
-        .ok_or(StoreError::ProjectNotFound)?;
+        .ok_or(StoreError::Project(crate::ProjectErrorKind::NotFound))?;
     validate_live_run(transaction, &record, owner)?;
     if record.attempt != attempt {
         return Err(StoreError::WrongOwner);
@@ -397,7 +397,7 @@ pub(crate) fn execution_source_task_id(
     if let Some(project) = project {
         let task_project: String = row.get(0)?;
         if parse_id::<ProjectId>(&task_project)? != project {
-            return Err(StoreError::ProjectNotFound);
+            return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
         }
     }
     let task_owner: String = row.get(1)?;

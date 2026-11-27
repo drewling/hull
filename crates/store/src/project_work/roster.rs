@@ -196,8 +196,8 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::ProjectNotFound`] when the project is absent or
-    /// [`StoreError::Read(crate::ReadErrorKind::LimitExceeded)`] when `limit` is zero or exceeds 500.
+    /// Returns [`crate::ProjectErrorKind::NotFound`] when the project is absent or
+    /// [`crate::ReadErrorKind::LimitExceeded`] when `limit` is zero or exceeds 500.
     pub fn project_roster(
         &self,
         project: ProjectId,
@@ -217,7 +217,7 @@ impl Store {
                 )
                 .optional()?;
             let Some((name, created_at, root)) = project_row else {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             };
             let project_record = ProjectRecord {
                 id: project,
@@ -338,7 +338,7 @@ impl Store {
                     |row| row.get(0),
                 )?;
                 if !active {
-                    return Err(StoreError::ProjectNotFound);
+                    return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
                 }
             } else {
                 validate_project_exists(&transaction, project)?;

@@ -111,7 +111,7 @@ impl ProjectFolderImportError {
         matches!(
             self,
             Self::Runtime(RuntimeError::Store(RuntimeStoreFailure(
-                hull_store::StoreError::ProjectDefinitionConflict
+                hull_store::StoreError::Project(hull_store::ProjectErrorKind::DefinitionConflict)
             )))
         )
     }

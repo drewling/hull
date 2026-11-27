@@ -110,7 +110,7 @@ fn validate_active_declaration(
         declaration.owner,
     )?;
     if project != run_project {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     let (completed, cancelled) =
         validate_evidence_obligation(transaction, declaration.task, declaration.owner)?;

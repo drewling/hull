@@ -142,7 +142,7 @@ fn live_run_cannot_create_seats_or_pods_in_an_archived_target() {
     ));
     assert!(matches!(
         f.store.create_pod_for_run_owner(pod_input, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     assert!(matches!(
         f.store.create_seat_for_run(
@@ -150,7 +150,7 @@ fn live_run_cannot_create_seats_or_pods_in_an_archived_target() {
             None,
             &first_work(f.target, seat, f.run, f.owner)
         ),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     f.store
         .with_connection(|connection| {
@@ -190,12 +190,12 @@ fn live_run_cannot_create_missions_or_slices_in_an_archived_target() {
     assert!(matches!(
         f.store
             .create_mission_for_run_owner(mission_input, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     assert!(matches!(
         f.store
             .create_slice_for_run_owner(slice_input, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     f.store
         .with_connection(|connection| {
@@ -243,16 +243,16 @@ fn live_run_cannot_change_roster_in_an_archived_target() {
     ));
     assert!(matches!(
         f.store.rename_seat_for_run_owner(seat, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     assert!(matches!(
         f.store.rename_pod_for_run_owner(pod, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     assert!(matches!(
         f.store
             .set_seat_pod_for_run_owner(assignment, f.run, f.owner),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     let roster = f.store.project_roster(f.target, 10).unwrap();
     assert_eq!(roster.seats[0].name, "Worker");
@@ -279,7 +279,7 @@ fn live_run_cannot_delegate_work_to_an_archived_target() {
     };
     assert!(matches!(
         f.store.create_seat_for_run(input, None, &work),
-        Err(StoreError::ProjectArchived)
+        Err(StoreError::Project(crate::ProjectErrorKind::Archived))
     ));
     f.store
         .with_connection(|connection| {

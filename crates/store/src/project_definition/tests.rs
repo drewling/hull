@@ -166,7 +166,9 @@ fn reimport_is_order_independent_and_changed_graphs_do_not_overwrite() {
     for changed in changed_graphs(&input) {
         assert!(matches!(
             store.import_project_definition(changed),
-            Err(StoreError::ProjectDefinitionConflict)
+            Err(StoreError::Project(
+                crate::ProjectErrorKind::DefinitionConflict
+            ))
         ));
     }
     drop(store);
@@ -190,7 +192,9 @@ fn reimport_rejects_an_unexpected_existing_seat_without_deleting_it() {
         .unwrap();
     assert!(matches!(
         store.import_project_definition(input.clone()),
-        Err(StoreError::ProjectDefinitionConflict)
+        Err(StoreError::Project(
+            crate::ProjectErrorKind::DefinitionConflict
+        ))
     ));
     drop(store);
     let reopened = Store::open(root.path().join("store.sqlite")).unwrap();
@@ -297,7 +301,9 @@ fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
     changed_source.seats[0].instructions = source("roles/lead.md", b"changed instructions");
     assert!(matches!(
         store.import_project_definition(changed_source),
-        Err(StoreError::ProjectDefinitionConflict)
+        Err(StoreError::Project(
+            crate::ProjectErrorKind::DefinitionConflict
+        ))
     ));
 
     for kind in ["mission", "slice"] {
@@ -310,7 +316,9 @@ fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
         }
         assert!(matches!(
             store.import_project_definition(changed),
-            Err(StoreError::ProjectDefinitionConflict)
+            Err(StoreError::Project(
+                crate::ProjectErrorKind::DefinitionConflict
+            ))
         ));
     }
 
@@ -318,7 +326,9 @@ fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
     changed_root.root = root.path().join("other-root");
     assert!(matches!(
         store.import_project_definition(changed_root),
-        Err(StoreError::ProjectDefinitionConflict)
+        Err(StoreError::Project(
+            crate::ProjectErrorKind::DefinitionConflict
+        ))
     ));
     assert_eq!(
         store.project_roster(input.project, 10).unwrap(),
@@ -331,7 +341,9 @@ fn changed_pinned_source_or_local_root_conflicts_without_overwriting() {
         .expect("simulate an independent local graph edit");
     assert!(matches!(
         store.import_project_definition(input.clone()),
-        Err(StoreError::ProjectDefinitionConflict)
+        Err(StoreError::Project(
+            crate::ProjectErrorKind::DefinitionConflict
+        ))
     ));
 
     assert_eq!(
@@ -370,8 +382,8 @@ fn malformed_definition_is_rejected_before_existing_project_conflict() {
         invalid.root = root.path().join("different-root");
         assert!(matches!(
             store.import_project_definition(invalid),
-            Err(StoreError::InvalidProjectInput(
-                crate::ProjectInputKind::Definition
+            Err(StoreError::Project(
+                crate::ProjectErrorKind::InvalidDefinition
             ))
         ));
     }
@@ -395,8 +407,8 @@ fn malformed_definition_is_rejected_before_existing_project_conflict() {
         duplicate.root = root.path().join("different-root");
         assert!(matches!(
             store.import_project_definition(duplicate),
-            Err(StoreError::InvalidProjectInput(
-                crate::ProjectInputKind::Definition
+            Err(StoreError::Project(
+                crate::ProjectErrorKind::InvalidDefinition
             ))
         ));
     }
@@ -426,7 +438,7 @@ fn failed_source_write_rolls_back_the_entire_imported_graph() {
     ));
     assert!(matches!(
         store.project_roster(input.project, 10),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
     ));
     assert!(source_rows(&store, input.project).is_empty());
 }
@@ -451,11 +463,13 @@ fn graph_id_collisions_roll_back_the_whole_import() {
         }
         assert!(matches!(
             store.import_project_definition(input.clone()),
-            Err(StoreError::ProjectDefinitionConflict)
+            Err(StoreError::Project(
+                crate::ProjectErrorKind::DefinitionConflict
+            ))
         ));
         assert!(matches!(
             store.project_roster(input.project, 10),
-            Err(StoreError::ProjectNotFound)
+            Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
         ));
         assert!(source_rows(&store, input.project).is_empty());
         assert_eq!(store.project_roster(original.project, 10).unwrap(), before);
@@ -483,10 +497,12 @@ fn imported_ids_colliding_with_another_project_are_rejected_atomically() {
     input.seats[0].id = colliding_seat;
     assert!(matches!(
         store.import_project_definition(input.clone()),
-        Err(StoreError::ProjectDefinitionConflict)
+        Err(StoreError::Project(
+            crate::ProjectErrorKind::DefinitionConflict
+        ))
     ));
     assert!(matches!(
         store.project_roster(input.project, 10),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
     ));
 }

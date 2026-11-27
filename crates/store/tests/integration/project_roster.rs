@@ -68,7 +68,7 @@ fn roster_rejects_invalid_role_and_missing_project_without_seats() {
     ));
     assert!(matches!(
         store.create_seat(ProjectId::new(), SeatId::new(), "Orphan", "implementer"),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
     let other_project = ProjectId::new();
     let other_root = directory.path().join(format!("project-{other_project}"));
@@ -119,7 +119,7 @@ fn roster_read_is_bounded_and_has_deterministic_order() {
     assert!(store.project_roster(project, 501).is_err());
     assert!(matches!(
         store.project_roster(ProjectId::new(), 1),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
 }
 
@@ -190,8 +190,8 @@ fn project_list_persists_roots_and_mutations() {
     store.rename_project(first, "\n  Renamed  \t").unwrap();
     assert!(matches!(
         store.rename_project(first, "bad\nname"),
-        Err(StoreError::InvalidProjectInput(
-            hull_store::ProjectInputKind::Name
+        Err(StoreError::Project(
+            hull_store::ProjectErrorKind::InvalidName
         ))
     ));
     store.set_project_archived(second, true).unwrap();
@@ -348,6 +348,6 @@ fn host_run_can_list_projects_and_read_an_explicit_project_roster() {
     store.set_project_archived(project, true).unwrap();
     assert!(matches!(
         store.active_project_seat_page_for_run_owner((run, owner), project, None, 10),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
 }

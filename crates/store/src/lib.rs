@@ -118,21 +118,6 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const COORDINATOR_LOCK_WAIT: Duration = Duration::from_millis(500);
 const COORDINATOR_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProjectSourceFileErrorKind {
-    InvalidPath,
-    RevisionChanged,
-}
-
-impl ProjectSourceFileErrorKind {
-    fn message(self) -> &'static str {
-        match self {
-            Self::InvalidPath => "project file path or root is invalid",
-            Self::RevisionChanged => "portable source reference changed since it was read",
-        }
-    }
-}
-
 #[derive(Debug, Error)]
 pub enum StoreError {
     #[error(transparent)]
@@ -145,16 +130,8 @@ pub enum StoreError {
     Persistence(PersistenceError),
     #[error("{}", .0.message())]
     Command(CommandErrorKind),
-    #[error("project does not exist")]
-    ProjectNotFound,
     #[error("{}", .0.message())]
-    InvalidProjectInput(ProjectInputKind),
-    #[error("portable project definition conflicts with the local project or existing IDs")]
-    ProjectDefinitionConflict,
-    #[error("{}", .0.message())]
-    ProjectSourceFile(ProjectSourceFileErrorKind),
-    #[error("project is archived")]
-    ProjectArchived,
+    Project(ProjectErrorKind),
     #[error("{}", .0.message())]
     Team(TeamErrorKind),
     #[error("{}", .0.message())]
@@ -377,22 +354,34 @@ impl ProjectLeadErrorKind {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProjectInputKind {
-    Name,
-    Root,
-    Definition,
+pub enum ProjectErrorKind {
+    InvalidName,
+    InvalidRoot,
+    InvalidDefinition,
+    DefinitionConflict,
+    InvalidSourcePath,
+    SourceRevisionChanged,
+    NotFound,
+    Archived,
 }
 
-impl ProjectInputKind {
+impl ProjectErrorKind {
     fn message(self) -> &'static str {
         match self {
-            Self::Name => {
+            Self::InvalidName => {
                 "project name must be non-empty, contain no control characters, and be at most 128 characters"
             }
-            Self::Root => "project root must be an absolute UTF-8 path",
-            Self::Definition => {
+            Self::InvalidRoot => "project root must be an absolute UTF-8 path",
+            Self::InvalidDefinition => {
                 "portable project definition contains invalid or duplicate graph data"
             }
+            Self::DefinitionConflict => {
+                "portable project definition conflicts with the local project or existing IDs"
+            }
+            Self::InvalidSourcePath => "project file path or root is invalid",
+            Self::SourceRevisionChanged => "portable source reference changed since it was read",
+            Self::NotFound => "project does not exist",
+            Self::Archived => "project is archived",
         }
     }
 }
@@ -538,17 +527,12 @@ impl StoreError {
             (Self::Decision(actual), Self::Decision(expected)) => actual == expected,
             (Self::Routine(actual), Self::Routine(expected)) => actual == expected,
             (Self::Run(actual), Self::Run(expected)) => actual == expected,
-            (Self::InvalidProjectInput(actual), Self::InvalidProjectInput(expected)) => {
-                actual == expected
-            }
+            (Self::Project(actual), Self::Project(expected)) => actual == expected,
             (Self::InvalidWorkInput(actual), Self::InvalidWorkInput(expected)) => {
                 actual == expected
             }
             (Self::Open(actual), Self::Open(expected)) => {
                 std::mem::discriminant(actual) == std::mem::discriminant(expected)
-            }
-            (Self::ProjectSourceFile(actual), Self::ProjectSourceFile(expected)) => {
-                actual == expected
             }
             (actual, expected) => {
                 std::mem::discriminant(actual) == std::mem::discriminant(expected)
@@ -635,7 +619,7 @@ fn validate_project_exists(
     if exists {
         Ok(())
     } else {
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
     }
 }
 
@@ -646,9 +630,7 @@ fn valid_team_text(text: &str) -> bool {
 fn normalize_project_name(name: &str) -> Result<String, StoreError> {
     let name = name.trim();
     if !valid_team_text(name) {
-        return Err(StoreError::InvalidProjectInput(
-            crate::ProjectInputKind::Name,
-        ));
+        return Err(StoreError::Project(crate::ProjectErrorKind::InvalidName));
     }
     Ok(name.to_owned())
 }

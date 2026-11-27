@@ -607,7 +607,7 @@ fn host_wake_defer_checks_scope_and_revision() {
             retry_at,
             hull_store::WakeFailure::Transient,
         ),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
 }
 

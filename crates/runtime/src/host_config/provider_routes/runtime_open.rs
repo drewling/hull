@@ -111,7 +111,9 @@ pub async fn open_host_runtime(
         let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
         let project_root = match store.project_roster(project, 1) {
             Ok(roster) => Ok((roster.project.root, true)),
-            Err(hull_store::StoreError::ProjectNotFound) => Ok((fallback_project_root, false)),
+            Err(hull_store::StoreError::Project(hull_store::ProjectErrorKind::NotFound)) => {
+                Ok((fallback_project_root, false))
+            }
             Err(error) => Err(OpenHostRuntimeError::data_open(error)),
         };
         Ok::<_, OpenHostRuntimeError>((store, project_root))

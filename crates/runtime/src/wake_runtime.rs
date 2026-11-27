@@ -451,7 +451,8 @@ impl Runtime {
                     Ok(Some(pin)) => pin,
                     Ok(None)
                     | Err(RuntimeError::Store(RuntimeStoreFailure(
-                        StoreError::TaskNotFound | StoreError::ProjectNotFound,
+                        StoreError::TaskNotFound
+                        | StoreError::Project(hull_store::ProjectErrorKind::NotFound),
                     ))) => {
                         return Ok(WakeDispatchExecution::Finished(
                             WakeDispatchOutcome::Unavailable {

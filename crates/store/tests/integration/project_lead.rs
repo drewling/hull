@@ -120,7 +120,7 @@ fn active_run_cannot_provision_a_lead_in_an_archived_project() {
     store.set_project_archived(project, true).unwrap();
     assert!(matches!(
         store.ensure_project_lead_for_run_owner(project, SeatId::new(), None, (run, owner)),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(hull_store::ProjectErrorKind::NotFound))
     ));
     assert_eq!(
         store.project_lead_designation(project).unwrap().state,

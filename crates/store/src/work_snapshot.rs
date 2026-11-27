@@ -95,7 +95,7 @@ fn load_header(
         return Err(StoreError::WorkNotFound);
     };
     if parse_id::<ProjectId>(&project_text)? != project {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     let mission = mission_text
         .map(|value| parse_id::<MissionId>(&value))

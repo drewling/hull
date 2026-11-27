@@ -52,7 +52,7 @@ impl Store {
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let record = crate::load_run(&transaction, input.run)?;
             if record.context.project() != Some(input.project) {
-                return Err(StoreError::ProjectNotFound);
+                return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             }
             crate::runs::validate_live_run(&transaction, &record, input.owner)?;
             if record.attempt != input.attempt {
@@ -184,7 +184,7 @@ mod tests {
         };
         assert!(matches!(
             store.set_seat_working_directory_for_run(wrong_project_replay),
-            Err(StoreError::ProjectNotFound)
+            Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
         ));
         let wrong_owner_replay = SetSeatWorkingDirectoryForRunInput {
             owner: SeatId::new(),

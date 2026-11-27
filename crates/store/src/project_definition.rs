@@ -77,9 +77,10 @@ impl Store {
         input: ImportProjectDefinition,
     ) -> Result<ProjectDefinitionImportOutcome, StoreError> {
         validate_definition(&input)?;
-        let root_text = input.root.to_str().ok_or(StoreError::InvalidProjectInput(
-            crate::ProjectInputKind::Root,
-        ))?;
+        let root_text = input
+            .root
+            .to_str()
+            .ok_or(StoreError::Project(crate::ProjectErrorKind::InvalidRoot))?;
         let normalized_name = normalize_project_name(&input.name)?;
         let created_at = Timestamp::now();
         let outcome = self.with_connection(|connection| {
@@ -90,7 +91,11 @@ impl Store {
                     transaction.commit()?;
                     return Ok(ProjectDefinitionImportOutcome::Unchanged);
                 }
-                Some(false) => return Err(StoreError::ProjectDefinitionConflict),
+                Some(false) => {
+                    return Err(StoreError::Project(
+                        crate::ProjectErrorKind::DefinitionConflict,
+                    ));
+                }
                 None => {}
             }
             let root_in_use: bool = transaction.query_row(
@@ -99,7 +104,9 @@ impl Store {
                 |row| row.get(0),
             )?;
             if root_in_use {
-                return Err(StoreError::ProjectDefinitionConflict);
+                return Err(StoreError::Project(
+                    crate::ProjectErrorKind::DefinitionConflict,
+                ));
             }
             if let Err(error) = insert_definition(
                 &transaction,
@@ -113,7 +120,7 @@ impl Store {
                     StoreError::Persistence(crate::PersistenceError::Sqlite(
                         rusqlite::Error::SqliteFailure(ref cause, _),
                     )) if cause.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY => {
-                        StoreError::ProjectDefinitionConflict
+                        StoreError::Project(crate::ProjectErrorKind::DefinitionConflict)
                     }
                     error => error,
                 });
@@ -153,22 +160,20 @@ impl Store {
 
 fn validate_definition(input: &ImportProjectDefinition) -> Result<(), StoreError> {
     if !input.root.is_absolute() || input.root.to_str().is_none() {
-        return Err(StoreError::InvalidProjectInput(
-            crate::ProjectInputKind::Root,
-        ));
+        return Err(StoreError::Project(crate::ProjectErrorKind::InvalidRoot));
     }
     let mut seat_ids = HashSet::new();
     for seat in &input.seats {
         if !seat_ids.insert(seat.id) || !valid_team_text(&seat.name) || !valid_team_text(&seat.role)
         {
-            return Err(StoreError::InvalidProjectInput(
-                crate::ProjectInputKind::Definition,
+            return Err(StoreError::Project(
+                crate::ProjectErrorKind::InvalidDefinition,
             ));
         }
     }
     if input.seats.is_empty() || !seat_ids.contains(&input.project_lead_seat_id) {
-        return Err(StoreError::InvalidProjectInput(
-            crate::ProjectInputKind::Definition,
+        return Err(StoreError::Project(
+            crate::ProjectErrorKind::InvalidDefinition,
         ));
     }
     let mut pod_ids = HashSet::new();
@@ -179,14 +184,14 @@ fn validate_definition(input: &ImportProjectDefinition) -> Result<(), StoreError
             || !pod_names.insert(pod.name.as_str())
             || !valid_team_text(&pod.name)
         {
-            return Err(StoreError::InvalidProjectInput(
-                crate::ProjectInputKind::Definition,
+            return Err(StoreError::Project(
+                crate::ProjectErrorKind::InvalidDefinition,
             ));
         }
         for seat in &pod.members {
             if !seat_ids.contains(seat) || !assigned_seats.insert(*seat) {
-                return Err(StoreError::InvalidProjectInput(
-                    crate::ProjectInputKind::Definition,
+                return Err(StoreError::Project(
+                    crate::ProjectErrorKind::InvalidDefinition,
                 ));
             }
         }
@@ -195,14 +200,14 @@ fn validate_definition(input: &ImportProjectDefinition) -> Result<(), StoreError
     let mut slice_ids = HashSet::new();
     for mission in &input.missions {
         if !mission_ids.insert(mission.id) || !valid_team_text(&mission.name) {
-            return Err(StoreError::InvalidProjectInput(
-                crate::ProjectInputKind::Definition,
+            return Err(StoreError::Project(
+                crate::ProjectErrorKind::InvalidDefinition,
             ));
         }
         for slice in &mission.slices {
             if !slice_ids.insert(slice.id) || !valid_team_text(&slice.name) {
-                return Err(StoreError::InvalidProjectInput(
-                    crate::ProjectInputKind::Definition,
+                return Err(StoreError::Project(
+                    crate::ProjectErrorKind::InvalidDefinition,
                 ));
             }
         }

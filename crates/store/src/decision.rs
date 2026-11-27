@@ -101,7 +101,7 @@ fn validate_read_context(
         )
     })?;
     if found != projects.len() {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     Ok(project_ids)
 }

@@ -99,7 +99,7 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
     ));
     assert!(matches!(
         validate(ProjectId::new(), fixture.caller()),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
     ));
     let connection = rusqlite::Connection::open(fixture.root.path().join("store.sqlite")).unwrap();
     connection
@@ -110,7 +110,7 @@ fn targeted_project_requires_current_source_owner_and_active_project() {
         .unwrap();
     assert!(matches!(
         validate(fixture.target, fixture.caller()),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
     ));
     connection
         .execute(
@@ -181,7 +181,7 @@ fn active_work_requires_a_live_source_owner_and_active_target() {
         fixture
             .store
             .active_project_work_page(ProjectId::new(), None, 1, fixture.caller()),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
     ));
     assert!(matches!(
         fixture
@@ -263,7 +263,7 @@ fn active_work_rejects_archived_target_even_for_a_live_owner() {
         fixture
             .store
             .active_project_work_page(fixture.target, None, 1, fixture.caller()),
-        Err(StoreError::ProjectNotFound)
+        Err(StoreError::Project(crate::ProjectErrorKind::NotFound))
     ));
 }
 

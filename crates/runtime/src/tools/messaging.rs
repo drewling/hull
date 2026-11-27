@@ -114,7 +114,7 @@ pub(crate) async fn send_message(
                     StoreError::Team(hull_store::TeamErrorKind::ProjectLead(
                         hull_store::ProjectLeadErrorKind::Unavailable,
                     ))
-                    | StoreError::ProjectNotFound,
+                    | StoreError::Project(hull_store::ProjectErrorKind::NotFound),
                 ))) => {
                     return tool_error("unknown_recipient", "The project's lead is unavailable.");
                 }

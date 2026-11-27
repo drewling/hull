@@ -43,7 +43,7 @@ pub(super) fn load_page(
     validate_cursor_scope(cursor, project, task)?;
     let header = load_header(transaction, task)?;
     if crate::parse_id::<ProjectId>(&header.project)? != project {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     let Some((kind, revision)) = declaration_identity(&header)? else {
         return Ok(None);
@@ -69,7 +69,7 @@ pub(super) fn selected_evidence_artifact(
 ) -> Result<ArtifactRef, StoreError> {
     let header = load_header(transaction, selection.task)?;
     if crate::parse_id::<ProjectId>(&header.project)? != selection.project {
-        return Err(StoreError::ProjectNotFound);
+        return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
     }
     let Some((kind, revision)) = declaration_identity(&header)? else {
         return Err(StoreError::WorkEvidenceMismatch);
