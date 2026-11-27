@@ -1,6 +1,6 @@
 use hull_core::{Actor, AwayBriefing, AwayInterval, AwayIntervalId, AwayPolicy, SetPresenceInput};
 
-use crate::{DecisionReadContext, Runtime, RuntimeError};
+use crate::{Runtime, RuntimeError};
 
 impl Runtime {
     /// Reads the latest ended Away interval from the validated durable owner journal.
@@ -49,29 +49,15 @@ impl Runtime {
         Ok(())
     }
 
-    /// Reads the briefing for the host-authorized local-user project scope.
-    ///
-    /// Store remains responsible for interval lookup, project authorization,
-    /// and evidence boundaries.
+    /// Reads the local user's briefing across Hull chat and projects.
     ///
     /// # Errors
-    /// Returns [`RuntimeError::ShuttingDown`] if Runtime is shutting down, or [`RuntimeError::Store`]
-    /// if Store rejects the interval or cannot read the briefing.
+    /// Returns an error when the Store read cannot be admitted or the briefing cannot be read.
     pub async fn away_briefing(
         &self,
-        context: &DecisionReadContext,
         interval: AwayIntervalId,
     ) -> Result<AwayBriefing, RuntimeError> {
-        let projects = context.authorized_projects.clone();
-        let include_host = context.include_host;
-        self.store_call(move |store| {
-            store.away_briefing(hull_core::AwayBriefingInput {
-                interval,
-
-                authorized_projects: projects,
-                include_host,
-            })
-        })
-        .await
+        self.store_call(move |store| store.local_user_away_briefing(interval))
+            .await
     }
 }

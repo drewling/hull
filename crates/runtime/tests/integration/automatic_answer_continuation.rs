@@ -1415,7 +1415,7 @@ async fn away_lead_answers_a_waiting_decision_and_continuation_reaches_briefing(
         })
         .await
         .unwrap();
-    let briefing = runtime.away_briefing(&context, interval).await.unwrap();
+    let briefing = runtime.away_briefing(interval).await.unwrap();
     assert!(
         briefing
             .items

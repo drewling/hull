@@ -6,10 +6,8 @@ use hull_core::{Actor, AwayBriefing, SetPresenceInput};
 pub(super) enum Stage {
     Policy,
     Interval,
-    Briefing(AwayIntervalId, Option<DecisionReadContext>),
+    Briefing(AwayIntervalId),
 }
-
-type BriefingRead = Option<(DecisionReadContext, AwayBriefing)>;
 
 impl AwayView {
     pub(super) fn start(&mut self, stage: Stage, cx: &mut Context<Self>) {
@@ -93,7 +91,7 @@ impl AwayView {
         self.briefing_failed = self.data.is_none();
         if self.data.is_some() {
             if let Some(interval) = self.interval.as_ref().map(|interval| interval.id) {
-                self.start(Stage::Briefing(interval, self.context.clone()), cx);
+                self.start(Stage::Briefing(interval), cx);
                 self.briefing_loading = true;
             } else {
                 self.returned = Returned::Loading;
@@ -128,8 +126,12 @@ impl AwayView {
                         .map_err(|_| ());
                     Self::apply(&this, &data, cx, |view, cx| view.apply_interval(latest, cx))
                 }
-                Stage::Briefing(interval, context) => {
-                    let briefing = Self::read_briefing(&data, interval, context).await;
+                Stage::Briefing(interval) => {
+                    let briefing = data
+                        .load_away_briefing(interval)
+                        .await
+                        .inspect_err(|error| tracing::warn!(%error, "could not load Away briefing"))
+                        .ok();
                     Self::apply(&this, &data, cx, |view, cx| {
                         view.apply_briefing(briefing, cx);
                         None
@@ -155,27 +157,6 @@ impl AwayView {
         })
         .ok()
         .flatten()
-    }
-
-    async fn read_briefing(
-        data: &RuntimeHostData,
-        interval: AwayIntervalId,
-        context: Option<DecisionReadContext>,
-    ) -> BriefingRead {
-        let read = async {
-            let context = match context {
-                Some(context) => context,
-                None => data.load_away_decision_context().await.map_err(|_| ())?,
-            };
-            let briefing = data
-                .load_away_briefing(context.clone(), interval)
-                .await
-                .map_err(|_| ())?;
-            Ok::<_, ()>((context, briefing))
-        };
-        read.await
-            .inspect_err(|_| tracing::warn!("could not load Away briefing"))
-            .ok()
     }
 
     fn apply_policy(
@@ -222,7 +203,7 @@ impl AwayView {
                 let id = interval.id;
                 self.interval = Some(interval);
                 self.briefing_loading = true;
-                Some(Stage::Briefing(id, self.context.clone()))
+                Some(Stage::Briefing(id))
             }
             Ok(None) => {
                 self.clear_loaded();
@@ -239,15 +220,15 @@ impl AwayView {
         }
     }
 
-    fn apply_briefing(&mut self, briefing: BriefingRead, cx: &mut Context<Self>) {
+    fn apply_briefing(&mut self, briefing: Option<AwayBriefing>, cx: &mut Context<Self>) {
         self.briefing_loading = false;
-        let Some((context, briefing)) = briefing else {
+        let Some(briefing) = briefing else {
             self.cancel_return();
             self.briefing_failed = true;
             cx.emit(AwayEvent::BriefingFailed);
             return;
         };
-        self.context = Some(context);
+        self.briefing_loaded = true;
         self.items = briefing.items;
         self.briefing_failed = false;
         #[cfg(feature = "offscreen-capture")]
