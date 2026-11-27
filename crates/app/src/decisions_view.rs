@@ -55,8 +55,8 @@ use crate::{
     notices::Notices,
     runtime_data::{AnswerSubmissionError, ProjectLoadError, ProjectSelection, RuntimeHostData},
     theme::{
-        ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE,
-        PAGE_TITLE_LINE, TITLE_SIZE, spacing,
+        BODY_SIZE, CONTROL_HEIGHT_SM, LIST_ROW_HEIGHT, META_SIZE, PAGE_TITLE_LINE, TITLE_SIZE,
+        spacing,
     },
 };
 
