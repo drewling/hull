@@ -222,7 +222,12 @@ fn stale_store_source_cannot_replace_pinned_instructions() {
         .store
         .replace_lead_seat_instruction(request(&fixture, fixture.owner));
 
-    assert!(matches!(result, Err(StoreError::SourceRevisionChanged)));
+    assert!(matches!(
+        result,
+        Err(StoreError::ProjectSourceFile(
+            crate::ProjectSourceFileErrorKind::RevisionChanged
+        ))
+    ));
     assert_eq!(std::fs::read(&fixture.file_path).unwrap(), BEFORE);
 }
 
@@ -236,7 +241,12 @@ fn external_file_edit_survives_source_conflict() {
         .store
         .replace_lead_seat_instruction(request(&fixture, fixture.owner));
 
-    assert!(matches!(result, Err(StoreError::SourceRevisionChanged)));
+    assert!(matches!(
+        result,
+        Err(StoreError::ProjectSourceFile(
+            crate::ProjectSourceFileErrorKind::RevisionChanged
+        ))
+    ));
     assert_eq!(std::fs::read(&fixture.file_path).unwrap(), external);
     assert_source_unchanged(&fixture);
 }

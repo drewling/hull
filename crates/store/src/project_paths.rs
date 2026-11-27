@@ -24,10 +24,16 @@ pub fn validate_project_root(root: &Path) -> Result<(), StoreError> {
 }
 
 pub(super) fn canonical_project_root(path: &Path) -> Result<PathBuf, StoreError> {
-    let root = fs::canonicalize(path)
-        .map_err(|source| StoreError::caused(StoreError::InvalidProjectFilePath, source))?;
+    let root = fs::canonicalize(path).map_err(|source| {
+        StoreError::caused(
+            StoreError::ProjectSourceFile(crate::ProjectSourceFileErrorKind::InvalidPath),
+            source,
+        )
+    })?;
     if !root.is_dir() {
-        return Err(StoreError::InvalidProjectFilePath);
+        return Err(StoreError::ProjectSourceFile(
+            crate::ProjectSourceFileErrorKind::InvalidPath,
+        ));
     }
     Ok(root)
 }
@@ -46,26 +52,36 @@ pub(super) fn checked_target_path(
     let mut current = root.to_path_buf();
     let root_metadata = fs::symlink_metadata(root)?;
     if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
-        return Err(StoreError::InvalidProjectFilePath);
+        return Err(StoreError::ProjectSourceFile(
+            crate::ProjectSourceFileErrorKind::InvalidPath,
+        ));
     }
     let mut parent_device = root_metadata.dev();
     let mut parent_inode = root_metadata.ino();
     let components: Vec<_> = Path::new(relative.as_str()).components().collect();
     if components.is_empty() {
-        return Err(StoreError::InvalidProjectFilePath);
+        return Err(StoreError::ProjectSourceFile(
+            crate::ProjectSourceFileErrorKind::InvalidPath,
+        ));
     }
     for (index, component) in components.iter().enumerate() {
         let std::path::Component::Normal(name) = component else {
-            return Err(StoreError::InvalidProjectFilePath);
+            return Err(StoreError::ProjectSourceFile(
+                crate::ProjectSourceFileErrorKind::InvalidPath,
+            ));
         };
         current.push(name);
         let is_target = index + 1 == components.len();
         match fs::symlink_metadata(&current) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(StoreError::InvalidProjectFilePath);
+                return Err(StoreError::ProjectSourceFile(
+                    crate::ProjectSourceFileErrorKind::InvalidPath,
+                ));
             }
             Ok(metadata) if !is_target && !metadata.is_dir() => {
-                return Err(StoreError::InvalidProjectFilePath);
+                return Err(StoreError::ProjectSourceFile(
+                    crate::ProjectSourceFileErrorKind::InvalidPath,
+                ));
             }
             Ok(metadata) if !is_target => {
                 parent_device = metadata.dev();
@@ -83,13 +99,17 @@ pub(super) fn checked_target_path(
                 }
                 let metadata = fs::symlink_metadata(&current)?;
                 if metadata.file_type().is_symlink() || !metadata.is_dir() {
-                    return Err(StoreError::InvalidProjectFilePath);
+                    return Err(StoreError::ProjectSourceFile(
+                        crate::ProjectSourceFileErrorKind::InvalidPath,
+                    ));
                 }
                 parent_device = metadata.dev();
                 parent_inode = metadata.ino();
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && !is_target => {
-                return Err(StoreError::InvalidProjectFilePath);
+                return Err(StoreError::ProjectSourceFile(
+                    crate::ProjectSourceFileErrorKind::InvalidPath,
+                ));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
