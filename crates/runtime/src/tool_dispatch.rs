@@ -80,7 +80,6 @@ impl Runtime {
     ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
         let context = &execution_context.run;
         let attempt = execution_context.attempt;
-        let call_id = call.id();
         let targetable_tool = matches!(
             call.name(),
             "project.read_file"
