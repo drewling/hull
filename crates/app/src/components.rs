@@ -19,6 +19,24 @@ pub(crate) use list_state::{
     empty_state, empty_state_note, error_state, error_state_with_button, loading_state,
 };
 
+pub(crate) fn composer_menu_shell(
+    id: &'static str,
+    max_height: gpui::Pixels,
+    cx: &gpui::App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.hull_theme();
+    div()
+        .id(id)
+        .max_h(max_height)
+        .p(px(crate::theme::spacing::XXS))
+        .flex()
+        .flex_col()
+        .rounded(px(crate::theme::MENU_RADIUS))
+        .bg(theme.raised)
+        .border_1()
+        .border_color(theme.border)
+}
+
 pub(crate) fn primary_action(id: &'static str) -> Button {
     use crate::theme::{CONTROL_HEIGHT, spacing};
 
