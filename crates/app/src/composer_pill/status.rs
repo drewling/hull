@@ -294,52 +294,36 @@ impl Composer {
                     .rounded(px(CONTROL_RADIUS))
                     .border_1()
                     .when(notice.inline && self.status.show_open_folder, |button| {
-                        button
-                            .h(px(crate::theme::WELCOME_CARD_HEIGHT))
-                            .flex_1()
-                            .max_w(px(crate::theme::WELCOME_CARD_WIDTH))
-                            .justify_start()
-                            .px(px(crate::theme::WELCOME_CARD_PADDING))
-                            .border_color(theme.border)
-                            .rounded(px(SURFACE_RADIUS))
-                            .bg(theme.bg)
-                            .text_color(theme.text)
-                            .text_size(px(crate::theme::BODY_SIZE))
-                            .focus_visible(|style| style.border_2().border_color(theme.focus))
-                            .active(|style| style.bg(theme.selected))
-                            .hover(|style| style.bg(theme.hover))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(spacing::SM))
-                                    .child(
-                                        gpui_component::Icon::new(
-                                            gpui_kit::assets::IconName::Sparkles,
-                                        )
+                        super::surface::first_run_card(button, theme).child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(spacing::SM))
+                                .child(
+                                    gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
                                         .with_size(px(crate::theme::INLINE_ICON_SIZE)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .items_start()
-                                            .gap(px(spacing::ICON_GAP))
-                                            .child(
-                                                div()
-                                                    .line_height(px(spacing::MD))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .child("Connect a provider"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(META_SIZE))
-                                                    .line_height(px(spacing::MD))
-                                                    .text_color(theme.text_muted)
-                                                    .child("Sign in to start chatting."),
-                                            ),
-                                    ),
-                            )
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .items_start()
+                                        .gap(px(spacing::ICON_GAP))
+                                        .child(
+                                            div()
+                                                .line_height(px(spacing::MD))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .child("Connect a provider"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(META_SIZE))
+                                                .line_height(px(spacing::MD))
+                                                .text_color(theme.text_muted)
+                                                .child("Sign in to start chatting."),
+                                        ),
+                                ),
+                        )
                     })
                     .when(!(notice.inline && self.status.show_open_folder), |button| {
                         button
