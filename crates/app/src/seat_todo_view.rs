@@ -64,12 +64,6 @@ impl SeatTodoView {
     ) -> Self {
         let continuation_focus = cx.focus_handle();
         cx.on_focus_in(&continuation_focus, window, |view, _, cx| {
-            #[cfg(test)]
-            eprintln!(
-                "continuation focus-in: offset={:?}, max={:?}",
-                view.plan_scroll.offset(),
-                view.plan_scroll.max_offset()
-            );
             view.plan_scroll.scroll_to_bottom();
             cx.notify();
         })
