@@ -26,11 +26,14 @@ case "$TARGET" in
   *) TARGET="$ROOT/$TARGET" ;;
 esac
 printf 'CARGO_TARGET_DIR=%s\n' "$TARGET"
-# Captures read the signed copies, never Cargo's mutable release output, which other release
-# builds in the same target (Main download) overwrite.
-BIN="$TARGET/signed/hull-app"
-CLI_BIN="$TARGET/signed/hull"
-STAMP="$TARGET/signed/hull-app.sha"
+# Captures read one signed generation, never Cargo's mutable release output, which other release
+# builds in the same target (Main download) overwrite. `signed` is a symlink swapped atomically to
+# a complete generation; resolve it once so the app, CLI and stamp all come from the same build.
+SIGNED="$TARGET/signed"
+[ ! -d "$SIGNED" ] || SIGNED=$(cd "$SIGNED" && pwd -P)
+BIN="$SIGNED/hull-app"
+CLI_BIN="$SIGNED/hull"
+STAMP="$SIGNED/hull-app.sha"
 
 make_scratch() {
   python3 - "$1" <<'PYTHON'
@@ -91,15 +94,26 @@ build)
     cargo build -j4 --release -p hull-cli -p hull-app \
       --features hull-app/offscreen-capture
   CARGO_TARGET_DIR="$TARGET" cargo build -p hull-runtime --example capture_seed
-  staging="$TARGET/signed-staging"
-  rm -rf "$staging"
-  mkdir -p "$staging" "$TARGET/signed"
-  cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$staging/"
-  "$ROOT/scripts/sign-dev" "$staging/hull-app" "$staging/hull"
-  git rev-parse --short HEAD >"$staging/hull-app.sha"
-  mv -f "$staging/hull-app" "$BIN"
-  mv -f "$staging/hull" "$CLI_BIN"
-  mv -f "$staging/hull-app.sha" "$STAMP"
+  generation=$(mktemp -d "$TARGET/signed-$(git rev-parse --short HEAD).XXXXXX")
+  cp "$TARGET/release/hull-app" "$TARGET/release/hull" "$generation/"
+  "$ROOT/scripts/sign-dev" "$generation/hull-app" "$generation/hull"
+  git rev-parse --short HEAD >"$generation/hull-app.sha"
+  python3 - "$generation" "$TARGET/signed" <<'PYTHON'
+import os, shutil, sys
+from pathlib import Path
+generation, link = Path(sys.argv[1]), Path(sys.argv[2])
+previous = link.resolve() if link.is_symlink() else None
+staging = link.with_name("signed.link")
+staging.unlink(missing_ok=True)
+staging.symlink_to(generation.name)
+os.replace(staging, link)
+for old in link.parent.glob("signed-*"):
+    if old not in (generation, previous) and old.is_dir():
+        shutil.rmtree(old)
+PYTHON
+  BIN="$generation/hull-app"
+  CLI_BIN="$generation/hull"
+  STAMP="$generation/hull-app.sha"
   echo "built $(cat "$STAMP") app $(stat -f %Sm "$BIN") CLI $(stat -f %Sm "$CLI_BIN")"
   ;;
 shot|recording)
