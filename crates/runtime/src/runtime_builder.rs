@@ -110,7 +110,8 @@ impl Runtime {
     ) -> Result<Self, RuntimeError> {
         let data_dir = data_dir.to_path_buf();
         tokio::task::spawn_blocking(move || {
-            let store = Store::open(data_dir.join("hull.sqlite"))?;
+            let store =
+                Store::open(data_dir.join("hull.sqlite")).map_err(RuntimeError::from_store)?;
             Self::new_with_tools(
                 store,
                 data_dir.join("artifacts"),
@@ -133,7 +134,8 @@ impl Runtime {
     ///
     /// Returns [`RuntimeError::UnknownRoute`] when route or provider registrations contain
     /// duplicate IDs.
-    pub fn new(
+    #[cfg(test)]
+    pub(crate) fn new(
         store: Store,
         artifact_root: impl Into<PathBuf>,
         routes: Vec<Route>,
@@ -155,7 +157,7 @@ impl Runtime {
     ///
     /// Returns an error when routes, providers, or tool registrations contain duplicate or invalid
     /// identities, or when a registered tool schema uses constraints Runtime cannot enforce.
-    pub fn new_with_tools(
+    pub(crate) fn new_with_tools(
         store: Store,
         artifact_root: impl Into<PathBuf>,
         routes: Vec<Route>,
@@ -194,7 +196,8 @@ impl Runtime {
         let store_path = data_dir.join("hull.sqlite");
         let store = tokio::task::spawn_blocking(move || Store::open(store_path))
             .await
-            .map_err(RuntimeError::StoreWorkerFailedCause)??;
+            .map_err(RuntimeError::StoreWorkerFailedCause)?
+            .map_err(RuntimeError::from_store)?;
         Self::new_with_mcp_servers_and_hooks(
             store,
             data_dir.join("artifacts"),

@@ -173,7 +173,7 @@ impl Runtime {
         let artifact = self
             .store_call(move |store| store.task_execution_input(project, task))
             .await?
-            .ok_or(RuntimeError::from(crate::StoreError::Work(
+            .ok_or(RuntimeError::from_store(crate::StoreError::Work(
                 hull_store::WorkErrorKind::ExecutionInputNotFound,
             )))?;
         let artifact_root = self.inner.artifact_root.clone();
