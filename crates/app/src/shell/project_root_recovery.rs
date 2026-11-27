@@ -1,7 +1,7 @@
 use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::{Colorize, Sizable, button::ButtonCustomVariant};
+use gpui_component::Sizable;
 use std::path::Path;
 
 impl AppShell {
@@ -296,30 +296,20 @@ fn project_root_recovery_retry_button(
 ) -> AnyElement {
     Button::new("retry-project-root-recovery")
         .debug_selector(|| "retry-project-root-recovery".to_owned())
-        .label(match (checking, unavailable) {
-            (true, _) => "Checking…",
-            (false, true) => "Retry",
-            (false, false) => "Try again",
-        })
-        .small()
         .when(unavailable, |button| {
-            let theme = cx.hull_theme();
-            let accent: gpui::Hsla = theme.accent.into();
-            button
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .color(accent)
-                        .foreground(theme.on_accent.into())
-                        .hover(accent.mix_oklab(theme.text.into(), 0.08))
-                        .active(accent.mix_oklab(theme.text.into(), 0.16)),
-                )
-                // The custom variant's resting fill is blended with transparency.
-                .when(!checking, |button| button.bg(theme.accent))
-                .w(px(crate::theme::PROJECT_FOLDER_RETRY_WIDTH))
-                .h(px(CONTROL_HEIGHT))
-                .rounded(px(CONTROL_HEIGHT / 2.0))
+            crate::components::primary_inline_retry(
+                button,
+                checking,
+                crate::theme::PROJECT_FOLDER_RETRY_WIDTH,
+                cx,
+            )
         })
-        .when(!unavailable, |button| button.secondary())
+        .when(!unavailable, |button| {
+            button
+                .label(if checking { "Checking…" } else { "Try again" })
+                .small()
+                .secondary()
+        })
         .tab_stop(true)
         .disabled(checking)
         .children(checking.then(|| {
