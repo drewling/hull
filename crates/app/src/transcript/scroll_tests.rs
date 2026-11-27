@@ -183,6 +183,7 @@ fn mount_turn_page(
         };
         let mut view = TranscriptView::new(host, unavailable, "Hull".into(), None, window, cx);
         view.target.project = None;
+        view.error = None;
         view.insert_loaded_run(
             SeatTranscriptRun {
                 run,
