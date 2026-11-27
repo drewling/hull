@@ -15,7 +15,6 @@ use gpui::{
     App, AppContext as _, Context, Entity, KeyDownEvent, KeyUpEvent, Subscription, Task, Window,
 };
 use gpui_component::{
-    WindowExt as _,
     input::TextareaState,
     speech::{SpeechError, SpeechEvent, SpeechState, SpeechStatus},
 };
@@ -23,7 +22,7 @@ use gpui_component::{
 use crate::{
     keymap::{self, ActionId, KeymapState},
     runtime_data::RuntimeHostData,
-    theme::ActiveHullTheme as _,
+    toast_stack::{Notice, ToastWindowExt as _},
     voice_controls::{
         DictateKeyPhase, HOLD_TO_TALK_THRESHOLD, MODEL_MISSING_MESSAGE, VoiceControlState,
     },
@@ -361,11 +360,10 @@ impl Dictation {
             VoiceControlState::Recording | VoiceControlState::Transcribing => {
                 self.cancel(cx);
                 struct DictationDiscarded;
-                window.push_notification(
-                    crate::theme::toast(false)
+                window.push_toast(
+                    Notice::default()
                         .id::<DictationDiscarded>()
-                        .message("Dictation discarded")
-                        .bg(cx.hull_theme().bg),
+                        .message("Dictation discarded"),
                     cx,
                 );
             }

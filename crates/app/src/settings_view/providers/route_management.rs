@@ -1,8 +1,5 @@
 use gpui::{AnyElement, AppContext, Context, Entity, Task, Window};
-use gpui_component::{
-    WindowExt as _,
-    input::{InputEvent, InputState},
-};
+use gpui_component::input::{InputEvent, InputState};
 use hull_runtime::{
     ModelListCompleteness, ProviderConnectionError, ProviderRouteDraftHandle,
     ProviderRouteModelPreview, ProviderRoutePreviewOutcome, ProviderRouteSetupInput,
@@ -13,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     runtime_data::RuntimeHostData,
     settings_view::{SettingsEvent, SettingsView},
-    theme::ActiveHullTheme as _,
+    toast_stack::{Notice, ToastWindowExt as _},
 };
 
 mod dialog;
@@ -460,11 +457,10 @@ impl RouteManagement {
                 self.retry_add = None;
                 self.notice = None;
                 struct ProviderAdded;
-                window.push_notification(
-                    crate::theme::toast(false)
+                window.push_toast(
+                    Notice::default()
                         .id::<ProviderAdded>()
-                        .message("Provider added. Availability is checked when a request runs.")
-                        .bg(cx.hull_theme().bg),
+                        .message("Provider added. Availability is checked when a request runs."),
                     cx,
                 );
                 cx.emit(SettingsEvent::ProviderChanged);
