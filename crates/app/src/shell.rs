@@ -481,6 +481,10 @@ impl AppShell {
             }
             shell.sync_sidebar(cx);
             shell.ensure_hull_view(window, cx);
+            if let Some(view) = &shell.seat_view {
+                let active = shell.active_seat_view(cx) == Some(view);
+                view.update(cx, |view, cx| view.set_active(active, cx));
+            }
             shell.persist_current_destination();
             let away = shell.away.read(cx).is_away();
             if let Some(chat) = &shell.hull_conversation {

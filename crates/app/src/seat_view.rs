@@ -168,6 +168,7 @@ pub(crate) struct SeatView {
     composer_error: Option<String>,
     provider_recovery: Option<provider_recovery::Feedback>,
     provider_recovery_busy: bool,
+    provider_toast: Option<(provider_recovery::Feedback, bool)>,
     provider_recovery_task: Option<Task<()>>,
     composer_notice: Option<String>,
     active: bool,
@@ -476,6 +477,7 @@ impl SeatView {
             composer_error: initial_draft_error,
             provider_recovery,
             provider_recovery_busy: false,
+            provider_toast: None,
             provider_recovery_task: None,
             composer_notice: None,
             active: true,
@@ -549,6 +551,7 @@ impl SeatView {
             self.latest_submitted_run = None;
             self.pending_sent_drafts.clear();
             self.failed_sent_drafts.clear();
+            self.dismiss_provider_recovery_toast(cx);
             self.target = target;
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
@@ -718,11 +721,14 @@ impl SeatView {
     }
 
     pub(crate) fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.active == active {
+            return;
+        }
         self.active = active;
         if active {
             self.unread = false;
         } else {
-            self.dismiss_provider_check_toast(cx);
+            self.dismiss_provider_recovery_toast(cx);
             self.transcript
                 .update(cx, |transcript, cx| transcript.hide_question_answers(cx));
         }
@@ -925,10 +931,10 @@ impl SeatView {
             .as_ref()
             .filter(|feedback| feedback.actions == [provider_recovery::Action::Recheck])
             .cloned();
-        if failed_check.is_none() {
+        if failed_check.is_none() && (!restore_focus || self.provider_recovery.is_none()) {
             self.provider_recovery = Some(provider_recovery::Feedback {
                 message: "Refreshing provider settings…".to_owned(),
-                action_label: String::new(),
+                action_label: "Working…".to_owned(),
                 actions: Vec::new(),
                 blocks_send: true,
             });
@@ -953,7 +959,7 @@ impl SeatView {
                     }
                 });
                 cx.notify();
-                true
+                this.active
             });
             if restore_focus && updated.unwrap_or(false) {
                 // The view or window may already be closed.

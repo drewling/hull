@@ -159,9 +159,10 @@ impl SeatView {
                 picker.set_target(data, Some(self.target.seat), window, cx)
             });
         }
-        self.sync_provider_check_toast(window, cx);
+        self.sync_provider_recovery_toast(window, cx);
         let recovery_notice = self.recovery_notice(cx);
-        let has_recovery_notice = recovery_notice.is_some();
+        let has_recovery_notice =
+            self.provider_recovery.is_some() && self.provider_feedback_visible(cx);
         let provider_recovery_primary = self.provider_recovery_blocks_send_now(cx);
         self.sync_send_blocked_placeholder(window, cx);
         let picker = self.model_picker.as_ref().map(|picker| picker.read(cx));
@@ -283,7 +284,10 @@ impl SeatView {
                     self.stop_run(self.target, run, cx);
                 }
             }
-            ComposerEvent::RecoveryAction(index) => self.run_recovery_action(*index, window, cx),
+            ComposerEvent::RecoveryAction(index) => {
+                let restore_focus = self.composer.read(cx).recovery_action_focused(window);
+                self.run_recovery_action(*index, restore_focus, window, cx);
+            }
             _ => {}
         }
     }
@@ -360,14 +364,18 @@ impl SeatView {
                 .is_some_and(|recovery| recovery.blocks_send || self.provider_recovery_busy)
     }
 
+    pub(super) fn provider_feedback_visible(&self, cx: &Context<Self>) -> bool {
+        self.model_picker
+            .as_ref()
+            .is_none_or(|picker| super::provider_recovery::ready(&self.data, picker.read(cx)))
+    }
+
     fn recovery_notice(&self, cx: &Context<Self>) -> Option<ComposerRecoveryNotice> {
         self.provider_recovery
             .as_ref()
-            .filter(|recovery| recovery.actions != [super::provider_recovery::Action::Recheck])
-            .filter(|_| {
-                self.model_picker.as_ref().is_none_or(|picker| {
-                    super::provider_recovery::ready(&self.data, picker.read(cx))
-                })
+            .filter(|feedback| {
+                feedback.actions == [super::provider_recovery::Action::ConnectNoRoute]
+                    && self.provider_feedback_visible(cx)
             })
             .map(|recovery| ComposerRecoveryNotice {
                 message: recovery.message.clone(),
@@ -376,20 +384,9 @@ impl SeatView {
                 } else {
                     recovery.action_label.clone()
                 },
-                actions: recovery
-                    .actions
-                    .iter()
-                    .map(|action| match action {
-                        super::provider_recovery::Action::OpenProviders => "Connect".to_owned(),
-                        super::provider_recovery::Action::Refresh => "Refresh settings".to_owned(),
-                        super::provider_recovery::Action::Recheck => "Try again".to_owned(),
-                    })
-                    .collect(),
+                actions: vec![recovery.action_label.clone()],
                 busy: self.provider_recovery_busy,
-                inline: matches!(
-                    self.data.provider_recovery_status(),
-                    hull_runtime::ProviderRecoveryStatus::NoRoute
-                ) && recovery.actions == [super::provider_recovery::Action::OpenProviders],
+                inline: true,
             })
     }
 }

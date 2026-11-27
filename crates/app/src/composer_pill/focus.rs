@@ -103,13 +103,6 @@ impl Composer {
     ) -> Vec<FocusHandle> {
         let (config, status, handles) = (&self.config, &self.status, &self.focus);
         let mut order = Vec::new();
-        if status
-            .recovery_notice
-            .as_ref()
-            .is_some_and(|notice| !notice.busy && !notice.inline)
-        {
-            order.extend(handles.recovery_actions.iter().cloned());
-        }
         order.push(self.editor.read(cx).focus_handle(cx));
         if status.attachment_name.is_some() && !status.attachment_busy && !status.sending {
             order.push(handles.remove_attachment.clone());
@@ -228,13 +221,14 @@ impl Composer {
                         weak.update(cx, |this, cx| {
                             if folder && this.status.show_open_folder {
                                 cx.emit(ComposerEvent::OpenFolder);
-                            } else if recovery && let Some(notice) = &this.status.recovery_notice {
-                                if !notice.busy && notice.actions.len() == 1 {
-                                    cx.emit(ComposerEvent::RecoveryAction(0));
-                                } else if !notice.busy && notice.actions.len() > 1 {
-                                    this.recovery_menu_open = !this.recovery_menu_open;
-                                    cx.notify();
-                                }
+                            } else if recovery
+                                && this
+                                    .status
+                                    .recovery_notice
+                                    .as_ref()
+                                    .is_some_and(|notice| !notice.busy && notice.actions.len() == 1)
+                            {
+                                cx.emit(ComposerEvent::RecoveryAction(0));
                             }
                         })
                         .ok();

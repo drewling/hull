@@ -3,12 +3,7 @@ use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner;
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, spacing};
 use gpui::AnyElement;
-use gpui_component::{
-    Disableable, Sizable,
-    button::Button,
-    menu::{PopupMenu, PopupMenuItem},
-    popover::Popover,
-};
+use gpui_component::{Disableable, Sizable, button::Button};
 use gpui_kit::TestSupportExt;
 
 const FAILURE_MESSAGE_MAX_WIDTH: f32 = 480.0;
@@ -21,35 +16,6 @@ fn shade(color: gpui::Rgba, factor: f32) -> gpui::Rgba {
         b: color.b * factor,
         a: color.a,
     }
-}
-
-fn recovery_popup(
-    items: Vec<(String, Listener)>,
-    trigger_focus: FocusHandle,
-    window: &mut Window,
-    cx: &mut Context<gpui_component::popover::PopoverState>,
-) -> Entity<PopupMenu> {
-    let menu = PopupMenu::build(window, cx, move |menu, _, _| {
-        items.iter().fold(menu, |menu, (label, listener)| {
-            let listener = listener.clone();
-            menu.item(
-                PopupMenuItem::new(label.clone())
-                    .on_click(move |event, window, cx| listener(event, window, cx)),
-            )
-        })
-    });
-    let menu_focus = menu.clone();
-    window.on_next_frame(move |window, cx| menu_focus.focus_handle(cx).focus(window, cx));
-    let popover = cx.entity().downgrade();
-    window
-        .subscribe(&menu, cx, move |_, _: &gpui::DismissEvent, window, cx| {
-            trigger_focus.focus(window, cx);
-            if let Some(popover) = popover.upgrade() {
-                popover.update(cx, |state, cx| state.dismiss(window, cx));
-            }
-        })
-        .detach();
-    menu
 }
 
 #[cfg(test)]
@@ -394,119 +360,8 @@ impl Composer {
                     })
                     .into_any_element(),
             )
-        } else if let Some(focus) = focus {
-            self.recovery_action_menu(notice, focus, cx)
         } else {
             None
         }
-    }
-
-    fn recovery_menu_button(
-        &self,
-        notice: &ComposerRecoveryNotice,
-        focus: &FocusHandle,
-        cx: &App,
-    ) -> gpui_kit::base::Button {
-        let theme = cx.hull_theme();
-        gpui_kit::base::Button::new(format!("{}.recovery-action-menu", self.config.id_prefix))
-            .accessibility_label(notice.action_label.clone())
-            .track_focus(focus)
-            .tab_stop(true)
-            .px(px(spacing::SM))
-            .py(px(spacing::XS))
-            .rounded(px(CONTROL_RADIUS))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.surface)
-            .text_size(px(META_SIZE))
-            .text_color(theme.text)
-            .hover(|style| style.bg(theme.hover))
-            .active(|style| style.bg(theme.selected))
-            .focus_visible(|style| style.border_2().border_color(theme.focus))
-            .child(notice.action_label.clone())
-    }
-
-    fn recovery_action_menu(
-        &self,
-        notice: &ComposerRecoveryNotice,
-        focus: &FocusHandle,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let id_prefix = self.config.id_prefix;
-        let items: Vec<_> = notice
-            .actions
-            .iter()
-            .enumerate()
-            .map(|(index, label)| {
-                (
-                    label.clone(),
-                    Self::emit(cx, ComposerEvent::RecoveryAction(index)),
-                )
-            })
-            .collect();
-        let button = self.recovery_menu_button(notice, focus, cx);
-        let content_menu = self.recovery_menu.clone();
-        let open_menu = self.recovery_menu.clone();
-        let weak = cx.weak_entity();
-        let trigger_focus = focus.clone();
-        Some(
-            Popover::new(format!("{id_prefix}.recovery-popover"))
-                .appearance(false)
-                .overlay_closable(false)
-                .trigger(button)
-                .open(self.recovery_menu_open)
-                .content(move |_, window, cx| {
-                    if let Some(menu) = content_menu.borrow().clone() {
-                        return menu;
-                    }
-                    let menu = recovery_popup(items.clone(), trigger_focus.clone(), window, cx);
-                    *content_menu.borrow_mut() = Some(menu.clone());
-                    menu
-                })
-                .on_open_change(move |open, _, cx| {
-                    if !open {
-                        *open_menu.borrow_mut() = None;
-                    }
-                    drop(weak.update(cx, |this, cx| {
-                        this.recovery_menu_open = *open;
-                        cx.notify();
-                    }));
-                })
-                .into_any_element(),
-        )
-    }
-
-    pub(super) fn recovery_notice_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let theme = cx.hull_theme();
-        let notice = self.status.recovery_notice.clone()?;
-        if notice.inline {
-            return None;
-        }
-        let action = self.recovery_action(&notice, cx);
-        let id_prefix = self.config.id_prefix;
-        Some(
-            div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(spacing::SM))
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .children(action)
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .id(format!("{id_prefix}.recovery-status"))
-                        .role(gpui::Role::Status)
-                        .aria_label(notice.message.clone())
-                        .text_color(theme.status_waiting)
-                        .child(notice.message)
-                        .test_support(),
-                )
-                .into_any_element(),
-        )
     }
 }
