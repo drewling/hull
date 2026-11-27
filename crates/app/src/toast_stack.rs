@@ -96,6 +96,14 @@ impl Render for Notice {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let theme = cx.hull_theme();
         let action = self.action.as_ref().map(|build| build(window, cx));
+        let has_action = action.is_some();
+        let close = div().absolute().top_1();
+        // Retry keeps its full hit area; Close fits inside the 20 pt leading inset.
+        let close = if has_action {
+            close.left_0()
+        } else {
+            close.right_1()
+        };
         let content = self.content.as_ref().map(|build| build(window, cx));
         let mut card = Toast::new("hull-toast");
         if let Some(status) = self.status {
@@ -130,10 +138,7 @@ impl Render for Notice {
                 )
                 .children(action)
                 .child(
-                    div()
-                        .absolute()
-                        .top_1()
-                        .right_1()
+                    close
                         .invisible()
                         .group_hover("toast", |this| this.visible())
                         .child(
@@ -141,6 +146,8 @@ impl Render for Notice {
                                 .icon(gpui_component::IconName::Close)
                                 .ghost()
                                 .xsmall()
+                                .size(px(20.))
+                                .tooltip("Dismiss notification")
                                 .on_click(
                                     cx.listener(|notice, _, window, cx| notice.dismiss(window, cx)),
                                 ),
