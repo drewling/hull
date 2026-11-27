@@ -16,13 +16,15 @@ fn create_project_and_seat_at_root(
     root: std::path::PathBuf,
 ) {
     std::fs::create_dir_all(&root).unwrap();
-    runtime
-        .create_project(project, "W3b decision acceptance".into(), root)
-        .await
+    store
+        .create_project(
+            project,
+            "W3b decision acceptance",
+            &root.canonicalize().unwrap(),
+        )
         .unwrap();
-    runtime
-        .create_seat(project, seat, "Requester".into(), "worker".into())
-        .await
+    store
+        .create_seat(project, seat, "Requester", "worker")
         .unwrap();
 }
 
