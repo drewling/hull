@@ -398,24 +398,24 @@ fn project_list_lead(
     seat_project: Option<&str>,
     seat_name: Option<String>,
 ) -> Result<(Option<SeatId>, Option<String>), StoreError> {
+    const INVALID_DESIGNATION: StoreError =
+        StoreError::ProjectLead(crate::ProjectLeadErrorKind::InvalidDesignation);
     let state = match state_text {
         "uninitialized" => ProjectLeadState::Uninitialized,
         "designated" => ProjectLeadState::Designated,
-        _ => return Err(StoreError::InvalidProjectLeadDesignation),
+        _ => {
+            return Err(INVALID_DESIGNATION);
+        }
     };
     match (state, seat_text) {
         (ProjectLeadState::Uninitialized, None) => Ok((None, None)),
         (ProjectLeadState::Designated, Some(seat_text)) => {
-            let seat =
-                parse_id(&seat_text).map_err(|_| StoreError::InvalidProjectLeadDesignation)?;
+            let seat = parse_id(&seat_text).map_err(|_| INVALID_DESIGNATION)?;
             if seat_project != Some(project.to_string().as_str()) {
-                return Err(StoreError::InvalidProjectLeadDesignation);
+                return Err(INVALID_DESIGNATION);
             }
-            Ok((
-                Some(seat),
-                Some(seat_name.ok_or(StoreError::InvalidProjectLeadDesignation)?),
-            ))
+            Ok((Some(seat), Some(seat_name.ok_or(INVALID_DESIGNATION)?)))
         }
-        _ => Err(StoreError::InvalidProjectLeadDesignation),
+        _ => Err(INVALID_DESIGNATION),
     }
 }
