@@ -136,6 +136,7 @@ impl Composer {
         let id = format!("{}.attachment-remove", self.config.id_prefix);
         let listener = Self::emit(cx, ComposerEvent::RemoveAttachment);
         let click_handler = listener.clone();
+        let disabled = self.status.attachment_busy || self.status.sending;
         let button = Button::new(id.clone())
             .accessibility_id(id)
             .accessibility_label("Remove attachment")
@@ -144,20 +145,22 @@ impl Composer {
             .size(px(CONTROL_HEIGHT))
             .rounded_full()
             .ghost()
-            .disabled(self.status.attachment_busy || self.status.sending)
+            .disabled(disabled)
             .tab_stop(false)
             .on_click(move |event, window, cx| click_handler(event, window, cx))
             .into_any_element();
-        let remove_control = Self::focusable_control(
-            crate::theme::round_focus_ring(
-                button,
-                &self.focus.remove_attachment,
-                window,
-                cx,
-                CONTROL_HEIGHT,
-            ),
-            &listener,
+        let remove_control = crate::theme::round_focus_ring(
+            button,
+            &self.focus.remove_attachment,
+            window,
+            cx,
+            CONTROL_HEIGHT,
         );
+        let remove_control = if disabled {
+            remove_control
+        } else {
+            Self::focusable_control(remove_control, &listener)
+        };
         let remove_selector = format!("{}.attachment-remove", self.config.id_prefix);
         let remove = div()
             .debug_selector(move || remove_selector.clone())
