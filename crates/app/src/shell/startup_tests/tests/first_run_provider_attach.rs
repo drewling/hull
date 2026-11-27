@@ -62,15 +62,16 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
             shell.snapshot.seats.iter().any(|item| item.seat == seat)
         })
         .await;
-    let chat = window.update(|window, cx| {
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            let sidebar = shell.sidebar.clone();
-            shell.on_sidebar_event(
-                &sidebar,
-                &crate::sidebar::SidebarEvent::OpenSeat(seat),
-                window,
-                cx,
-            );
+            assert!(matches!(
+                shell
+                    .host_runtime_data()
+                    .unwrap()
+                    .provider_recovery_status(),
+                hull_runtime::ProviderRecoveryStatus::NoRoute
+            ));
             shell.open_settings(window, cx);
             shell
                 .settings_view
@@ -79,10 +80,35 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
                 .update(cx, |view, cx| {
                     view.select_page(crate::settings_view::SettingsPage::Shortcuts, cx);
                 });
+        });
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Open keymap file"))
+        },
+    )
+    .await;
+    let chat = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
             assert!(shell.return_from_settings(window, cx));
+            let sidebar = shell.sidebar.clone();
+            shell.on_sidebar_event(
+                &sidebar,
+                &crate::sidebar::SidebarEvent::OpenSeat(seat),
+                window,
+                cx,
+            );
             shell.seat_view.clone().unwrap()
         })
     });
+    let (_subscription, sends) =
+        window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
+    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
+    window.simulate_input("Keep this draft");
     let connect = crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
@@ -93,10 +119,6 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
         },
     )
     .await;
-    let (_subscription, sends) =
-        window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
-    window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
-    window.simulate_input("Keep this draft");
     let button = connect
         .iter()
         .find(|item| item.label() == Some("Connect") && item.visible())
