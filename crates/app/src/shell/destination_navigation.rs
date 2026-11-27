@@ -119,8 +119,7 @@ impl AppShell {
         }
         self.hull_conversation_subscription = Some(cx.observe(&view, |shell, view, cx| {
             let unread = view.read(cx).has_unread();
-            if shell.hull_conversation_unread != unread {
-                shell.hull_conversation_unread = unread;
+            if shell.sidebar.read(cx).projected_hull_unread() != unread {
                 cx.notify();
             }
         }));

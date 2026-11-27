@@ -211,7 +211,10 @@ impl AppShell {
             root_issue: home.and_then(root_issue_copy),
             needs_you: home.and_then(ProjectHomeModel::exact_visible_needs_you_count),
             inbox: self.inbox_count,
-            chat_unread: self.hull_conversation_unread,
+            chat_unread: self
+                .hull_conversation
+                .as_ref()
+                .is_some_and(|view| view.read(cx).has_unread()),
             away: self.away.read(cx).footer_state(),
             command_busy: self.project_command_task.is_some(),
             notice: self.project_notice.clone(),

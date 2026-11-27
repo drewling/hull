@@ -123,6 +123,7 @@ fn hull_chat_button(
 fn unread_chat_dot(compact: bool, cx: &gpui::App) -> impl IntoElement {
     let theme = cx.hull_theme();
     div()
+        .debug_selector(|| "hull-unread-dot".to_owned())
         .size(px(crate::theme::STATUS_DOT_SIZE))
         .rounded_full()
         .bg(theme.accent)
