@@ -110,7 +110,8 @@ pub(crate) async fn send_message(
                     (Some((project, seat)), None)
                 }
                 Err(RuntimeError::Store(
-                    StoreError::ProjectLeadUnavailable | StoreError::ProjectNotFound,
+                    StoreError::ProjectLead(hull_store::ProjectLeadErrorKind::Unavailable)
+                    | StoreError::ProjectNotFound,
                 )) => {
                     return tool_error("unknown_recipient", "The project's lead is unavailable.");
                 }
