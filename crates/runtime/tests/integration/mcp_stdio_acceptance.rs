@@ -13,7 +13,6 @@ use hull_runtime::{
     McpServerRegistration, ProviderRegistration, Runtime, RuntimeError, ShutdownMode,
     testing::{RecordedRequest, ScriptedProvider, text_turn, tool_turn, with_usage},
 };
-use hull_store::Store;
 use std::{
     ffi::OsString,
     fs,
@@ -541,14 +540,14 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     .unwrap();
 
     let project = ProjectId::new();
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         Vec::new(),
         Vec::new(),
         Vec::new(),
         Some(shell_environment(root.path()).await),
     )
+    .await
     .unwrap();
     runtime
         .create_project(

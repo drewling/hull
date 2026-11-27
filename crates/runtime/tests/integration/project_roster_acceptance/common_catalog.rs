@@ -319,9 +319,8 @@ async fn hull_lead_and_worker_load_the_same_user_skill() {
     .unwrap();
     let mut tools = hull_runtime::host_tool_registrations(project, &project_root, root.path());
     tools.push(ToolRegistration::skill(&user_root));
-    let runtime = Runtime::new_with_tools(
-        Store::open(root.path().join("store.sqlite")).unwrap(),
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -337,6 +336,7 @@ async fn hull_lead_and_worker_load_the_same_user_skill() {
         tools,
         Some(environment),
     )
+    .await
     .unwrap();
     runtime
         .create_project(project, "Project".into(), project_root)
