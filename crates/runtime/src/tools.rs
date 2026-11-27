@@ -155,6 +155,13 @@ pub(crate) fn tool_error(code: &str, message: impl Into<String>) -> ToolOutcome 
     }
 }
 
+pub(crate) fn invalid_tool_arguments() -> ToolOutcome {
+    tool_error(
+        "invalid_tool_arguments",
+        "tool arguments are invalid; correct them and try again",
+    )
+}
+
 pub(crate) fn no_project() -> ToolOutcome {
     tool_error("project_required", "This tool needs a project run.")
 }
@@ -913,10 +920,7 @@ impl RuntimeTool for PatchTool {
         Box::pin(async move {
             let root = context.project_root.clone().ok_or(ToolFailure)?;
             if !root.is_dir() {
-                return Ok(tool_error(
-                    "invalid_tool_arguments",
-                    "tool arguments are invalid; correct them and try again",
-                ));
+                return Ok(invalid_tool_arguments());
             }
             Ok(context
                 .runtime
