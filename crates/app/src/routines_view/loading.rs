@@ -201,10 +201,17 @@ impl RoutinesView {
         };
         let selection = self.selection;
         let data = self.data.clone();
+        #[cfg(test)]
+        let routine_load_gate = self.routine_load_gate.take();
         cx.notify();
 
         cx.spawn(async move |this, cx| {
             let outcome = data.load_routines(selection, request, offset).await;
+            #[cfg(test)]
+            if let Some(gate) = &routine_load_gate {
+                gate.0.notify_one();
+                gate.1.notified().await;
+            }
             // The view or window may already be closed.
             this.update(cx, |view, cx| {
                 if view.state.apply_more(outcome) {
@@ -212,6 +219,10 @@ impl RoutinesView {
                 }
             })
             .ok();
+            #[cfg(test)]
+            if let Some(gate) = routine_load_gate {
+                gate.0.notify_one();
+            }
         })
         .detach();
     }
