@@ -22,6 +22,24 @@ use crate::theme::{
     ICON_SIZE_SM, INLINE_ICON_SIZE, spacing,
 };
 
+#[derive(Clone, Copy, PartialEq, gpui::Action)]
+#[action(namespace = hull_file_tree, no_json)]
+enum NavigateFileTree {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+pub(crate) fn file_tree_bindings() -> [gpui::KeyBinding; 4] {
+    [
+        gpui::KeyBinding::new("up", NavigateFileTree::Up, Some("ProjectFileTree")),
+        gpui::KeyBinding::new("down", NavigateFileTree::Down, Some("ProjectFileTree")),
+        gpui::KeyBinding::new("left", NavigateFileTree::Left, Some("ProjectFileTree")),
+        gpui::KeyBinding::new("right", NavigateFileTree::Right, Some("ProjectFileTree")),
+    ]
+}
+
 pub(super) struct FileTree {
     root: PathBuf,
     expanded: BTreeSet<PathBuf>,
@@ -194,7 +212,7 @@ impl SeatView {
 
     fn navigate_file_tree(
         &mut self,
-        key: &str,
+        direction: NavigateFileTree,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<()> {
@@ -209,35 +227,34 @@ impl SeatView {
         let (path, directory, depth) = rows.get(index)?;
         let expanded = tree.expanded.contains(path);
         let focusable = |(path, _, _): &(PathBuf, bool, usize)| tree.row_focus.contains_key(path);
-        let next = match key {
-            "up" => rows.get(..index)?.iter().rposition(focusable),
-            "down" => rows
+        let next = match direction {
+            NavigateFileTree::Up => rows.get(..index)?.iter().rposition(focusable),
+            NavigateFileTree::Down => rows
                 .iter()
                 .enumerate()
                 .skip(index + 1)
                 .find(|(_, row)| focusable(row))
                 .map(|(next, _)| next),
-            "right" if *directory && !expanded => {
+            NavigateFileTree::Right if *directory && !expanded => {
                 self.toggle_directory(path.clone(), window, cx);
                 return Some(());
             }
-            "right" if *directory => rows
+            NavigateFileTree::Right if *directory => rows
                 .iter()
                 .enumerate()
                 .skip(index + 1)
                 .take_while(|(_, (_, _, child_depth))| child_depth > depth)
                 .find(|(_, row)| row.2 == depth + 1 && focusable(row))
                 .map(|(next, _)| next),
-            "left" if *directory && expanded => {
+            NavigateFileTree::Left if *directory && expanded => {
                 self.toggle_directory(path.clone(), window, cx);
                 return Some(());
             }
-            "left" => path.parent().and_then(|parent| {
+            NavigateFileTree::Left => path.parent().and_then(|parent| {
                 rows.iter()
                     .position(|(path, _, _)| path.as_path() == parent)
             }),
-            "right" => None,
-            _ => return None,
+            NavigateFileTree::Right => None,
         };
         if let Some(next) = next
             && let Some((path, _, _)) = rows.get(next)
@@ -282,25 +299,22 @@ impl SeatView {
             );
         let mut list = div()
             .id("project-file-tree-list")
+            .key_context("ProjectFileTree")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&tree.scroll)
             .flex()
             .flex_col()
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if matches!(
-                    event.keystroke.key.as_str(),
-                    "up" | "down" | "left" | "right"
-                ) && !event.keystroke.modifiers.modified()
-                    && this
-                        .navigate_file_tree(&event.keystroke.key, window, cx)
-                        .is_some()
-                {
-                    cx.stop_propagation();
-                    window.prevent_default();
-                }
-            }));
+            .on_action(
+                cx.listener(|this, direction: &NavigateFileTree, window, cx| {
+                    if this.navigate_file_tree(*direction, window, cx).is_some() {
+                        window.prevent_default();
+                    } else {
+                        cx.propagate();
+                    }
+                }),
+            );
         let mut reachable = rows
             .iter()
             .filter_map(|(path, _, _)| tree.row_focus.get(path));
