@@ -95,7 +95,7 @@ build)
   ;;
 shot|recording)
   MODE=$1
-  trap '[[ -z ${SEED_DIR:-} ]] || rm -rf -- "$SEED_DIR"; [[ -z ${HOME_DIR:-} ]] || rm -rf -- "$HOME_DIR"' EXIT
+  trap 'if [[ -n ${DISCOVERY_PORT_PID:-} ]]; then kill "$DISCOVERY_PORT_PID" 2>/dev/null || true; wait "$DISCOVERY_PORT_PID" 2>/dev/null || true; fi; [[ -z ${SEED_DIR:-} ]] || rm -rf -- "$SEED_DIR"; [[ -z ${HOME_DIR:-} ]] || rm -rf -- "$HOME_DIR"' EXIT
   OUT=${2:?out dir} SCEN=${3:?scenario file}
   shift 3
   THEME=light SIZE=1280x900
@@ -194,8 +194,23 @@ PYTHON
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 2 ]]; then
       printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"first","provider":"chat_completions","preset":"lmstudio","model":"claude-haiku-4-5"},{"id":"second","provider_id":"second","provider":"chat_completions","preset":"lmstudio","model":"gpt-5-1"}]}' > "$DATA/provider-routes.json"
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == discovery-error ]]; then
-      # TCP port zero cannot have a listening server; discovery fails without external I/O.
-      printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"capture","provider":"chat_completions","preset":"lmstudio","endpoint":"http://127.0.0.1:0/v1","model":"claude-haiku-4-5"}]}' > "$DATA/provider-routes.json"
+      # Reserve a valid loopback port without listening, so discovery gets a local connection error.
+      python3 - "$DATA/discovery-port" <<'PYTHON' &
+import signal, socket, sys
+from pathlib import Path
+with socket.socket() as reserved:
+    reserved.bind(("127.0.0.1", 0))
+    Path(sys.argv[1]).write_text(str(reserved.getsockname()[1]))
+    signal.pause()
+PYTHON
+      DISCOVERY_PORT_PID=$!
+      for attempt in {1..40}; do
+        [[ ! -s "$DATA/discovery-port" ]] || break
+        sleep .05
+      done
+      port=$(< "$DATA/discovery-port")
+      [[ $port =~ ^[0-9]+$ ]] || { echo 'capture: missing reserved discovery port' >&2; exit 1; }
+      printf '{"default_route":"capture","routes":[{"id":"capture","provider_id":"capture","provider":"chat_completions","preset":"lmstudio","endpoint":"http://127.0.0.1:%s/v1","model":"claude-haiku-4-5"}]}\n' "$port" > "$DATA/provider-routes.json"
     fi
     : > "$DATA/.hull-capture-scratch"
     set -- --data-dir "$DATA" "${APP_ARGS[@]}"
