@@ -6,6 +6,7 @@ use hull_runtime::{ConfiguredRouteSummary, HostProviderRouteSettings, SeatModelS
 use crate::composer_pill::{ModelChoiceTarget, ModelPickerChoice, ModelTag};
 
 type ModelIdentity = (String, String);
+type ProviderGroups = BTreeMap<(bool, &'static str), Vec<ModelPickerChoice>>;
 
 pub(super) fn choices(
     settings: &HostProviderRouteSettings,
@@ -13,21 +14,16 @@ pub(super) fn choices(
     include_catalog: bool,
     discovered_models: &[(hull_runtime::RouteId, String)],
 ) -> Vec<ModelPickerChoice> {
-    let failed = selection.and_then(|view| {
-        view.selection
-            .pending_failed
-            .then_some(view.selection.pending.as_ref())
-            .flatten()
-    });
-    let selected = selection.and_then(|view| {
-        if failed.is_some() {
-            view.selection.current.as_ref()
-        } else {
-            view.selection
-                .pending
-                .as_ref()
-                .or(view.selection.current.as_ref())
-        }
+    let saved = selection.map(|view| &view.selection);
+    let failed = saved
+        .filter(|saved| saved.pending_failed)
+        .and_then(|saved| saved.pending.as_ref());
+    let selected = saved.and_then(|saved| {
+        saved
+            .pending
+            .as_ref()
+            .filter(|_| failed.is_none())
+            .or(saved.current.as_ref())
     });
     let selected_discovered = selected.and_then(|selected| {
         settings
@@ -47,50 +43,28 @@ pub(super) fn choices(
     } else {
         (Vec::new(), HashSet::new())
     };
-    let mut choices = provider_choices(
-        settings,
-        (
-            selected,
-            selection.and_then(|view| view.selection.current.as_ref()),
-        ),
-        include_catalog,
-        &mut seen_models,
-        &route_display_names,
-    );
-    if include_catalog {
-        let mut groups: BTreeMap<String, Vec<ModelPickerChoice>> = BTreeMap::new();
-        let mut ungrouped = Vec::new();
-        for source in [choices, discovered] {
-            let mut provider = None;
-            for mut choice in source {
-                if let Some(heading) = choice.heading.take() {
-                    provider = Some(heading);
-                }
-                if let Some(provider) = &provider {
-                    groups.entry(provider.clone()).or_default().push(choice);
-                } else {
-                    ungrouped.push(choice);
-                }
-            }
-        }
-        let mut groups = groups.into_iter().collect::<Vec<_>>();
-        groups.sort_by_key(|(provider, _)| {
-            let disconnected = settings
-                .route_summaries
-                .iter()
-                .filter(|route| route.provider_name == provider)
-                .all(is_disconnected_route);
-            (disconnected, provider.clone())
-        });
-        choices = ungrouped;
-        for (provider, mut group) in groups {
-            if let Some(first) = group.first_mut() {
-                first.heading = Some(provider);
-            }
-            choices.extend(group);
-        }
+    let mut choices = disconnected_action(settings, selected, include_catalog)
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut groups = if choices.is_empty() {
+        provider_choices(
+            settings,
+            (selected, saved.and_then(|saved| saved.current.as_ref())),
+            include_catalog,
+            &mut seen_models,
+            &route_display_names,
+        )
     } else {
-        choices.extend(discovered);
+        ProviderGroups::new()
+    };
+    for (provider, choice) in discovered {
+        groups.entry((false, provider)).or_default().push(choice);
+    }
+    for ((_, provider), mut group) in groups {
+        if include_catalog && let Some(first) = group.first_mut() {
+            first.heading = Some(provider.to_owned());
+        }
+        choices.extend(group);
     }
     annotate_choices(&mut choices, settings, selection, selected, failed);
     if include_catalog {
@@ -302,24 +276,16 @@ fn provider_choices(
     include_catalog: bool,
     seen_models: &mut HashSet<ModelIdentity>,
     route_display_names: &HashMap<String, String>,
-) -> Vec<ModelPickerChoice> {
-    if let Some(choice) = disconnected_action(settings, selected, include_catalog) {
-        return vec![choice];
-    }
-    let mut groups: std::collections::BTreeMap<&str, Vec<&ConfiguredRouteSummary>> =
-        std::collections::BTreeMap::new();
+) -> ProviderGroups {
+    let mut groups: BTreeMap<&'static str, Vec<&ConfiguredRouteSummary>> = BTreeMap::new();
     for route in &settings.route_summaries {
         groups.entry(route.provider_name).or_default().push(route);
     }
-    let mut groups = groups.into_iter().collect::<Vec<_>>();
-    let signed_out = |routes: &[&ConfiguredRouteSummary]| {
-        routes.iter().all(|route| is_disconnected_route(route))
-    };
-    groups.sort_by_key(|(name, routes)| (signed_out(routes), *name));
-    let mut choices = Vec::new();
+    let mut choices = ProviderGroups::new();
     for (provider_name, routes) in groups {
-        let disconnected = include_catalog && signed_out(&routes);
-        let mut group_index = 0;
+        let signed_out = routes.iter().copied().all(is_disconnected_route);
+        let disconnected = include_catalog && signed_out;
+        let group = choices.entry((signed_out, provider_name)).or_default();
         for route in routes {
             let saved = selected.is_some_and(|selected| selected.route_id == route.id.as_str());
             let current = current.is_some_and(|current| current.route_id == route.id.as_str());
@@ -336,8 +302,7 @@ fn provider_choices(
             let target = SeatModelRoute {
                 route_id: route.id.as_str().to_owned(),
             };
-            choices.push(ModelPickerChoice {
-                heading: (include_catalog && group_index == 0).then(|| provider_name.to_owned()),
+            group.push(ModelPickerChoice {
                 label: crate::model_display::name(&route.model),
                 route_label: route_display_names.get(route.id.as_str()).cloned(),
                 selected: if disconnected {
@@ -350,7 +315,6 @@ fn provider_choices(
                     || (route.oauth_provider.is_some() && !route.has_credential_metadata),
                 ..Default::default()
             });
-            group_index += 1;
         }
     }
     choices
@@ -361,10 +325,12 @@ fn discovered_choices(
     models: &[(hull_runtime::RouteId, String)],
     selected_discovered: Option<&ModelIdentity>,
     route_display_names: &HashMap<String, String>,
-) -> (Vec<ModelPickerChoice>, HashSet<ModelIdentity>) {
+) -> (
+    Vec<(&'static str, ModelPickerChoice)>,
+    HashSet<ModelIdentity>,
+) {
     let mut seen = HashSet::new();
     let mut choices = Vec::new();
-    let mut previous_provider = None;
     for (route_id, model) in models {
         let Some(route) = settings
             .route_summaries
@@ -387,21 +353,19 @@ fn discovered_choices(
             .credential_route
             .clone()
             .unwrap_or_else(|| route.id.clone());
-        let heading = (previous_provider != Some(route.provider_name))
-            .then(|| route.provider_name.to_owned());
-        previous_provider = Some(route.provider_name);
-        choices.push(ModelPickerChoice {
-            heading,
-            label: crate::model_display::name(model),
-            route_label: route_display_names.get(route.id.as_str()).cloned(),
-            target: Some(ModelChoiceTarget::Catalog {
-                source_route,
-                model: model.clone(),
-            }),
-            selected: Some(&identity) == selected_discovered,
-            disabled_reason: None,
-            ..Default::default()
-        });
+        choices.push((
+            route.provider_name,
+            ModelPickerChoice {
+                label: crate::model_display::name(model),
+                route_label: route_display_names.get(route.id.as_str()).cloned(),
+                target: Some(ModelChoiceTarget::Catalog {
+                    source_route,
+                    model: model.clone(),
+                }),
+                selected: Some(&identity) == selected_discovered,
+                ..Default::default()
+            },
+        ));
     }
     (choices, seen)
 }
