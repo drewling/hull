@@ -56,7 +56,7 @@ pub(crate) fn focus_ring(
         .child(child)
 }
 
-/// Inset focus ring for circular composer controls.
+/// Inset keyboard-focus ring for circular composer controls.
 pub(crate) fn round_focus_ring(
     child: impl IntoElement,
     focus: &FocusHandle,
@@ -69,16 +69,19 @@ pub(crate) fn round_focus_ring(
         .rounded_full()
         .border_0()
         .relative()
-        .when(focus.is_focused(window), |ring| {
-            ring.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded_full()
-                    .border_2()
-                    .border_color(cx.hull_theme().focus),
-            )
-        })
+        .when(
+            focus.is_focused(window) && window.last_input_was_keyboard(),
+            |ring| {
+                ring.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_full()
+                        .border_2()
+                        .border_color(cx.hull_theme().focus),
+                )
+            },
+        )
 }
 
 /// Inset keyboard-focus ring for sidebar rows that are buttons.
