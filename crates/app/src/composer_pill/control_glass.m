@@ -42,12 +42,13 @@ void *hull_control_glass_create(void *native_view, float radius) {
     return NULL;
 }
 
-void hull_control_glass_frame(void *handle, void *native_view, float x, float y, float width, float height, bool visible) {
+void hull_control_glass_frame(void *handle, void *native_view, float x, float y, float width, float height, bool visible, float opacity) {
     NSView *glass = (__bridge NSView *)handle;
     NSView *view = (__bridge NSView *)native_view;
     if (glass.superview == nil || glass.superview != view.superview) return;
-    glass.hidden = !visible;
-    if (!visible) return;
+    glass.hidden = !visible || opacity <= 0;
+    if (glass.hidden) return;
+    glass.alphaValue = opacity;
     NSRect bounds = view.bounds;
     NSRect rect = NSMakeRect(NSMinX(bounds) + x,
         view.isFlipped ? NSMinY(bounds) + y : NSMaxY(bounds) - y - height,
