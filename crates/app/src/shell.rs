@@ -137,7 +137,6 @@ pub struct AppShell {
     pending_lead_command: Option<String>,
     destination: AppDestination,
     settings_return: Option<SettingsReturnState>,
-    window_title_is_settings: bool,
     snapshot: SeatRoster,
     #[cfg(test)]
     capture_mode: bool,
@@ -417,7 +416,6 @@ impl AppShell {
             pending_lead_command: None,
             destination,
             settings_return: None,
-            window_title_is_settings: false,
             snapshot,
             #[cfg(test)]
             capture_mode,
@@ -510,10 +508,13 @@ impl AppShell {
         shell.start_runtime_host(cx);
         cx.observe_in(&cx.entity(), window, |shell, _, window, cx| {
             // Runs after every shell state change and before render, so `render` only reads.
-            let settings_title = shell.destination == AppDestination::Settings;
-            if shell.window_title_is_settings != settings_title {
-                window.set_window_title(if settings_title { "Settings" } else { "Hull" });
-                shell.window_title_is_settings = settings_title;
+            let title = if shell.destination == AppDestination::Settings {
+                "Settings"
+            } else {
+                "Hull"
+            };
+            if window.window_title() != title {
+                window.set_window_title(title);
             }
             shell.sync_sidebar(cx);
             shell.ensure_hull_view(window, cx);
