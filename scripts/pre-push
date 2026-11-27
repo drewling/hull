@@ -1,14 +1,9 @@
 #!/usr/bin/env bash
-# Fast pre-push: fmt + cargo check for only the crates your branch changed. Clippy, nextest and the full test
-# compile run once on the merge train's CI, so seats don't duplicate them (the shared Mac is the bottleneck).
-# Run a single test you care about yourself: cargo nextest run -p hull-<crate> <filter>
-# Usage: scripts/pre-push   (set CARGO_TARGET_DIR to your seat's target dir first)
+# Pre-push: formatting and whitespace only. The merge train compiles and runs Clippy, nextest and
+# scripts/check on the exact candidate, which must pass before landing; a local compile here made every
+# seat wait on one shared Cargo lock before publishing. Run a focused check yourself when it helps:
+# cargo nextest run -p hull-<crate> <filter>
 set -euo pipefail
 cd "$(dirname "$0")/.."
-base=$(git merge-base origin/main HEAD)
-crates=$(git diff --name-only "$base" HEAD | sed -n 's#^crates/\([^/]*\)/.*#\1#p' | sort -u)
 cargo fmt --all -- --check
-[ -z "$crates" ] && { echo "no crate changes"; exit 0; }
-pkgs=(); for c in $crates; do pkgs+=(-p "hull-$c"); done
-echo "checking: $crates"
-nice -n 10 cargo check --locked "${pkgs[@]}" --all-targets
+git diff --check "$(git merge-base origin/main HEAD)" HEAD
