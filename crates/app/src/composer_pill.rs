@@ -23,7 +23,6 @@ mod model_chip;
 mod model_menu;
 mod model_warning;
 mod outline;
-mod project_chip;
 mod status;
 mod surface;
 
@@ -164,7 +163,6 @@ pub(crate) enum ComposerEvent {
     Retry,
     ModelMenuOpen(bool),
     ModelChanged(ModelChoiceTarget),
-    ProjectScopeChanged(Option<hull_core::ProjectId>),
     EffortChanged(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>),
     RecoveryAction(usize),
 }
@@ -232,15 +230,8 @@ pub(crate) struct ComposerStatus {
     pub progress: Option<String>,
     pub sending: bool,
     pub context_usage: Option<hull_runtime::ContextUsageState>,
-    pub project_scope: Option<ProjectScopeChooser>,
     pub effort: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,
     pub effort_saving: bool,
-}
-
-#[derive(Clone)]
-pub(crate) struct ProjectScopeChooser {
-    pub projects: Vec<(hull_core::ProjectId, String)>,
-    pub selected: Option<hull_core::ProjectId>,
 }
 
 /// A single-surface, multiline composer. It owns no project, seat, or runtime state.
