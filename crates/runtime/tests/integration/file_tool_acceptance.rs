@@ -239,16 +239,18 @@ async fn unregistered_project_root_does_not_bind_on_first_tool_call() {
     fs::create_dir(&root).unwrap();
     fs::write(root.join("file.txt"), "must not read").unwrap();
     let provider = Arc::new(file_read_provider());
-    let store = Store::open(scratch.path().join("store.sqlite")).unwrap();
-    let observer = store.clone();
     let project = ProjectId::new();
+    let store = Store::open(scratch.path().join("hull.sqlite")).unwrap();
+    store
+        .create_project(project, "external", &fs::canonicalize(&root).unwrap())
+        .unwrap();
+    drop(store);
     let seat = SeatId::new();
     let task = TaskId::new();
     let route = RouteId::from("unregistered-root");
     let provider_id = ProviderId::from("unregistered-root");
-    let runtime = Runtime::new_with_tools(
-        store,
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_tools(
+        scratch.path(),
         vec![file_route(&route, &provider_id)],
         vec![ProviderRegistration {
             id: provider_id,
@@ -258,10 +260,8 @@ async fn unregistered_project_root_does_not_bind_on_first_tool_call() {
         vec![ToolRegistration::project_file_read(project, &root)],
         None,
     )
+    .await
     .unwrap();
-    observer
-        .create_project(project, "external", &fs::canonicalize(&root).unwrap())
-        .unwrap();
     runtime
         .create_seat(project, seat, "worker".into(), "worker".into())
         .await
