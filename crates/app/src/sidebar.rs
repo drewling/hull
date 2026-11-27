@@ -215,6 +215,10 @@ impl Sidebar {
         )
     }
 
+    pub(crate) fn projected_hull_unread(&self) -> bool {
+        self.props.as_ref().is_some_and(|props| props.chat_unread)
+    }
+
     pub(crate) fn set_props(&mut self, props: SidebarProps) {
         self.props = Some(props);
     }
