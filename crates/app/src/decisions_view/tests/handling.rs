@@ -183,13 +183,12 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
 )]
 async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpui::TestAppContext) {
     use hull_core::{Actor, Scope};
-    use hull_runtime::{CreateDecisionInput, Runtime, Store};
+    use hull_runtime::{Runtime, testing::seed_inbox_questions};
 
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
     let root = tempfile::tempdir().expect("scratch data");
-    let store = Store::open(root.path().join("hull.sqlite")).expect("scratch store");
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -198,42 +197,39 @@ async fn later_handling_page_loads_requester_names_for_new_projects(cx: &mut gpu
     let later_project = ProjectId::new();
     let first_seat = SeatId::new();
     let later_seat = SeatId::new();
-    for (project, seat, name) in [
-        (first_project, first_seat, "First worker"),
-        (later_project, later_seat, "Later worker"),
-    ] {
-        let project_root = root.path().join(project.as_uuid().to_string());
-        std::fs::create_dir_all(&project_root).expect("project root exists");
-        store
-            .create_project(
-                project,
-                name,
-                &project_root.canonicalize().expect("scratch root"),
-            )
-            .expect("project");
-        store
-            .create_seat(project, seat, name, "worker")
-            .expect("seat");
-    }
-    for (project, seat, count) in [
+    let project_roots = [first_project, later_project].map(|project| {
+        let path = root.path().join(project.as_uuid().to_string());
+        std::fs::create_dir_all(&path).expect("project root exists");
+        path.canonicalize().expect("scratch root")
+    });
+    let requests = [
         (first_project, first_seat, 100),
         (later_project, later_seat, 1),
-    ] {
-        for _ in 0..count {
+    ]
+    .into_iter()
+    .flat_map(|(project, seat, count)| {
+        (0..count).map(move |_| {
             let (mut snapshot, _) = crate::decisions::test_support::fixture();
             snapshot.request.scope = hull_core::DecisionScope::Project(Scope::of_project(project));
             snapshot.request.origin.requester = seat;
             snapshot.request.route[0].holder = Actor::Seat(seat);
-            store
-                .create_decision(CreateDecisionInput {
-                    actor: Actor::Seat(seat),
-                    owner: seat,
-                    request: snapshot.request,
-                })
-                .expect("decision");
-        }
-    }
-    drop(store);
+            snapshot.request
+        })
+    });
+    seed_inbox_questions(
+        &root,
+        &[
+            (first_project, "First worker", &project_roots[0]),
+            (later_project, "Later worker", &project_roots[1]),
+        ],
+        &[
+            (first_project, first_seat, "First worker"),
+            (later_project, later_seat, "Later worker"),
+        ],
+        requests,
+        false,
+    )
+    .expect("seed seat-held questions");
     let runtime = executor
         .block_on(Runtime::open_local(root.path()))
         .expect("runtime");
