@@ -1121,7 +1121,7 @@ fn configured_tools_cannot_shadow_common_cross_project_tools() {
 #[tokio::test]
 async fn project_listing_includes_projects_after_the_first_page() {
     let root = TempDir::new().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
+    let store = Store::open(root.path().join("hull.sqlite")).unwrap();
     let project = ProjectId::new();
     std::fs::create_dir(root.path().join("first")).unwrap();
     store
@@ -1142,15 +1142,15 @@ async fn project_listing_includes_projects_after_the_first_page() {
             )
             .unwrap();
     }
+    drop(store);
     let provider = Arc::new(ScriptedProvider::new(vec![
         tool_turn("projects", "list_projects", serde_json::json!({})),
         text_turn("listed"),
     ]));
     let provider_id = ProviderId::from("projects-provider");
     let route = RouteId::from("projects-route");
-    let runtime = Runtime::new(
-        store,
-        root.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        root.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -1164,6 +1164,7 @@ async fn project_listing_includes_projects_after_the_first_page() {
             adapter: provider.clone(),
         }],
     )
+    .await
     .unwrap();
     runtime.pin_project_roots().await.unwrap();
     let worker = SeatId::new();
@@ -1839,17 +1840,10 @@ async fn run_team_request(runtime: &Runtime, project: ProjectId, seat: SeatId, r
 #[tokio::test]
 async fn public_runtime_creates_and_reads_project_roster_across_reopen() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
     let project = ProjectId::new();
     let seat = SeatId::new();
 
-    let runtime = Runtime::new(
-        Store::open(&database).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
     runtime
         .create_project(project, "Runtime project".into(), std::env::temp_dir())
         .await
@@ -1866,13 +1860,7 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen() {
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     drop(runtime);
 
-    let reopened = Runtime::new(
-        Store::open(&database).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let reopened = Runtime::open_local(directory.path()).await.unwrap();
     assert_eq!(
         reopened.project_roster(project, 10).await.unwrap(),
         before_restart
@@ -1883,16 +1871,9 @@ async fn public_runtime_creates_and_reads_project_roster_across_reopen() {
 #[tokio::test]
 async fn public_runtime_rejects_invalid_project_roots_without_committing() {
     let directory = TempDir::new().unwrap();
-    let database = directory.path().join("hull.sqlite3");
     let file_root = directory.path().join("not-a-directory");
     std::fs::write(&file_root, "file").unwrap();
-    let runtime = Runtime::new(
-        Store::open(&database).unwrap(),
-        directory.path().join("artifacts"),
-        vec![],
-        vec![],
-    )
-    .unwrap();
+    let runtime = Runtime::open_local(directory.path()).await.unwrap();
 
     for root in [directory.path().join("missing"), file_root] {
         assert!(matches!(

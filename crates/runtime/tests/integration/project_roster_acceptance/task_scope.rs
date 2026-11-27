@@ -3,8 +3,7 @@ use super::*;
 #[tokio::test]
 async fn creating_a_task_requires_a_project_member_and_keeps_existing_work() {
     let root = TempDir::new().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
     let (project, seat, task) = (ProjectId::new(), SeatId::new(), TaskId::new());
     runtime
         .create_project(project, "Project".into(), root.path().to_path_buf())
@@ -36,8 +35,7 @@ async fn creating_a_task_requires_a_project_member_and_keeps_existing_work() {
 #[tokio::test]
 async fn creating_a_task_reports_a_missing_project_before_missing_membership() {
     let root = TempDir::new().unwrap();
-    let store = Store::open(root.path().join("store.sqlite")).unwrap();
-    let runtime = Runtime::new(store, root.path().join("artifacts"), vec![], vec![]).unwrap();
+    let runtime = Runtime::open_local(root.path()).await.unwrap();
     let result = runtime
         .create_task(
             ProjectId::new(),

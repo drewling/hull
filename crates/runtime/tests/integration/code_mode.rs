@@ -6,7 +6,6 @@ use hull_runtime::{
     DeliverSeatMessageInput, ProviderRegistration, Runtime, SeatMessageExecution, ShutdownMode,
     testing::{ScriptedProvider, text_turn, tool_turn},
 };
-use hull_store::Store;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
@@ -30,9 +29,8 @@ async fn code_mode_dispatches_available_tools_and_rejects_terminal_calls() {
         ),
         text_turn("Done"),
     ]));
-    let runtime = Runtime::new_with_tools(
-        Store::open(scratch.path().join("hull.sqlite")).unwrap(),
-        scratch.path().join("artifacts"),
+    let runtime = Runtime::open_with_providers(
+        scratch.path(),
         vec![Route::new(
             route.clone(),
             provider_id.clone(),
@@ -45,9 +43,8 @@ async fn code_mode_dispatches_available_tools_and_rejects_terminal_calls() {
             name: "scripted".into(),
             adapter: provider.clone(),
         }],
-        vec![],
-        None,
     )
+    .await
     .unwrap();
     for _ in 0..2 {
         runtime
