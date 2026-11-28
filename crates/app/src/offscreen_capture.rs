@@ -64,6 +64,7 @@ enum Step {
         dy: f32,
     },
     Sleep(Duration),
+    LogFocus,
     WaitForControl {
         label: String,
         focused: bool,
@@ -172,6 +173,30 @@ impl OffscreenCapture {
         for step in &self.steps {
             match step {
                 Step::Sleep(duration) => advance_frames_for(window, cx, *duration).await?,
+                Step::LogFocus => {
+                    cx.update_window(window, |_, window, cx| {
+                        next_frame(window, cx);
+                        let focused: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+                            .into_iter()
+                            .filter(|item| item.tracked_focus() == Some(true))
+                            .take(32)
+                            .map(|item| {
+                                (
+                                    item.role(),
+                                    item.label()
+                                        .map(|label| label.chars().take(256).collect::<String>()),
+                                    item.visible(),
+                                    item.bounds(),
+                                )
+                            })
+                            .collect();
+                        eprintln!(
+                            "offscreen focus: handle={:?} tracked={focused:?}",
+                            window.focused(cx)
+                        );
+                    })
+                    .map_err(|error| error.to_string())?;
+                }
                 Step::WaitForControl {
                     label,
                     focused,
@@ -345,7 +370,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 window.dispatch_keystroke(char_keystroke(ch), cx);
             }
         }
-        Step::Sleep(_) | Step::WaitForControl { .. } | Step::Shot(_) => {}
+        Step::Sleep(_) | Step::LogFocus | Step::WaitForControl { .. } | Step::Shot(_) => {}
     }
 }
 
@@ -440,6 +465,9 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
 }
 
 fn parse_token(token: &str) -> Result<Step, String> {
+    if token == "log-focus" {
+        return Ok(Step::LogFocus);
+    }
     if let Some(text) = token.strip_prefix("text:") {
         return Ok(Step::Text(text.replace('_', " ")));
     }
