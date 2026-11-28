@@ -591,6 +591,10 @@ async fn scheduled_draft_keeps_intent_across_remount_and_clears_with_text(
     });
     window.simulate_click(schedule.center(), gpui::Modifiers::default());
     window.update(|_, cx| assert!(first.read(cx).schedule_selected));
+    window.simulate_click(schedule.center(), gpui::Modifiers::default());
+    window.update(|_, cx| assert!(!first.read(cx).schedule_selected));
+    window.simulate_click(schedule.center(), gpui::Modifiers::default());
+    window.update(|_, cx| assert!(first.read(cx).schedule_selected));
     window.update(|window, cx| first.update(cx, |view, cx| view.focus_composer(window, cx)));
     window.simulate_input("Run this tomorrow");
     let saved = crate::voice_preferences::load_seat_composer_draft(
