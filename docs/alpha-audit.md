@@ -23,14 +23,38 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 - **P7-01 · Runtime + App:** Provider model catalogs are complete (user-observed: Claude shows about five models, OpenAI shows none, OpenRouter must list its whole catalog). Discovery returns each route's full available catalog, following pagination where the API requires it; OpenAI never appears empty because of a discovery, auth, parse or filter failure; Claude reflects the actual API response, not a fixed shortlist; OpenRouter and OpenAI-compatible routes list everything they return. Curated defaults stay a small starting selection, separate from catalog membership. In the existing model picker users search, select a subset, save and reopen it; saved IDs stay visible across discovery failures and catalog changes. Loading, empty, error and auth or endpoint incompatibility are distinct, with the existing Retry pattern; any capability limit is stated, never silent truncation. Delete the static or duplicate catalog paths this replaces. Done: tests with full, paginated, empty and failing responses plus saved selections pass on main; live account runs belong to P5-07.
 - **P7-02 · Cleanup:** Keyboard focus follows control shape everywhere (user-observed: square rings around the rounded composer Model and Effort pickers, and the two pickers look different although they are the same kind of control). Model and Effort use the same shared trigger, menu shell and rows; accidental shape, padding, type and state differences go, intentional content and selection behavior stays. The shared focus treatment follows rounded, pill and circle geometry without clipping, so every caller benefits; the bespoke paths are deleted. Done: both pickers captured with real keyboard focus in light and dark on a signed scratch build, and the other control families in the reuse sweep checked for the same mismatch.
+- **P7-03 · Design:** The data-backup notice uses the shared durable toast (user-observed: the old full-width "Previous Hull data is preserved … hull.sqlite.vNN.bak" strip with Dismiss). Replace the bespoke strip (`shell/widgets.rs` data_reset_strip and its two render paths) with one centred durable notice that keeps the truthful backup message and an explicit Dismiss with a keyboard path; it never auto-hides. Delete the strip, its extra render paths and tests that only pin its layout. Done: the shared notice is captured on a signed scratch build with a synthetic backup state; exceptional and recovery notices are part of the control-family review.
 - **P5-07 · QA:** Configured-provider journeys with the existing authorized accounts (no new credentials): Settings catalog save and reopen for OpenAI, Anthropic and an OpenAI-compatible route with an older selected model still visible, and image sends (Hull JPEG, seat-chat PNG and JPEG). Fix any defect found. Done: each journey observed working on a current build, or the PR records which journey had no authorized account available.
 
-- **P6 · page parity.** One item per live FigCraft page (`15 · References` holds specimens only). The owner compares the page with source on the current main, links an existing item for each gap or adds a new one here, and keeps one maintained status comment on the FigCraft page itself. Every page or component review ends with a short plain-language finding (what matches, what still differs, and whether it was checked in code or seen in the running app) sent to `dev-figcraft`, which updates that existing comment in place; the review stays open until FigCraft confirms the save. This never gates publication, CI or merge. The comment is labelled source-checked, rendered or interaction-observed, or open/unobserved, with frame refs. Shared components are checked once on `00`; screen pages check composition and flow. A page stays partial while any linked fix is unlanded; it is done when its fixes have landed, the affected composition has been rechecked, and every other frame matches landed source or is reference-only with a source or ruling basis.
-  - **P6-01 · Design:** Shell & navigation (`1`).
-  - **P6-01a · FigCraft:** Project home (`90194326061`).
-  - **P6-04 · App:** Composer (`68719480652`).
-  - **P6-05 · App:** Models & skill commands (`64424514012`).
-  - **P6-06 · FigCraft:** Settings / Providers (`64424514013`).
-  - **P6-07 · Runtime:** Settings / Provider forms (`77309420719`).
+- **P6 · page coverage.** Every page of the live FigCraft "Hull · Product design" document stays listed here with its comparison status; rows are never removed. Status words: *visually compared* (every product state on the page seen in a signed scratch build), *partly compared* (the named states seen, the rest still needed), *differences being fixed* (linked item), *needs visual comparison*, *difference recorded* (a known mismatch that is neither fixed nor accepted by the user), *reference-only* (no product UI). Code-checked is not visually compared. The page owner keeps one plain-language status comment on the FigCraft page; reviews end with a finding sent to `dev-figcraft`, which updates that comment.
+
+| Page | FigCraft id | Owner | Status |
+| --- | --- | --- | --- |
+| 00 Design system | `64424514014` | Cleanup | difference recorded: Select hover/pressed border (toolkit) |
+| 01 Shell & navigation | `1` | Design | differences being fixed: P7-03 |
+| 01a Project home | `90194326061` | FigCraft | partly compared: loaded page, muted team-file notice (`3f4ce8f60`), Message lead (`f28fb72c2`); needs: loading state, folder-loss recovery |
+| 01b Project lifecycle | `90194326062` | Store | needs visual comparison |
+| 01c Away & briefing | `90194326063` | FigCraft | partly compared: loaded briefing, Done/Open (`51f8babc2`); needs: failure with Retry |
+| 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice (`3bd6d11ad`), composer at rest; needs: provider-check failure with Retry, transcript states |
+| 02a File viewer | `128849023456` | Review | difference recorded: editor gutter and code-block inset (toolkit) |
+| 03 Seat header & work plan | `77309427660` | Review | partly compared: open plan Working/Done/Next (`3bd6d11ad`); needs: Loading, narrow view |
+| 04 Composer | `68719480652` | App | differences being fixed: P7-02 |
+| 05 Models & skill commands | `64424514012` | App | differences being fixed: P7-01, P7-02 |
+| 06 Settings / Providers | `64424514013` | FigCraft | differences being fixed: P7-01 |
+| 07 Settings / Provider forms | `77309420719` | Runtime | differences being fixed: P7-01 |
+| 09 Settings / Learned | `68719480614` | QA | partly compared: empty and populated, Reset (`d8ec2923d`); needs: Reset/Forget keyboard focus |
+| 10 Settings / Skills | `68719480617` | QA | partly compared: library, dark switch (`51079f1ff`); needs: Discover/Manage after pill fix, loading, partial-scan Retry |
+| 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: Tools (`06c88fa08`), Appearance select at rest and focused (`d8ec2923d`); needs: open select menu |
+| 11 Settings / MCP targets | `68719480618` | Runtime | difference recorded: rows 2 pt low, 2 pt taller pitch |
+| 12 Settings / Voice & shortcuts | `68719480619` | App | partly compared: Voice card, key chips (`d8ec2923d`); needs: Shortcuts error notice, row focus |
+| 13 Inbox | `55834574999` | FigCraft | difference recorded: lone trailing "?" wraps to its own line |
+| 13a Routines | `85899390739` | Store | difference recorded: menu Delete is neutral, not red (toolkit) |
+| 14 Onboarding | `55834574910` | FigCraft | partly compared: first-run cards at rest (`51f8babc2`); needs: card hover/focus, startup failure with Retry |
+| 15 References | `64424514015` | — | reference-only (learn-only references) |
+
+- **P7-04 · fix the recorded differences** (fix is the default; a toolkit limit or team ruling is not user acceptance). Use existing seams first; where the toolkit lacks one, make one small pinned and reviewed `gpui-component` patch for all toolkit items together, not copied controls or per-screen overlays. A page row moves off *difference recorded* only after fix and recheck.
+  - **P7-04a · Cleanup (toolkit patch):** Select hover/pressed border (00), named destructive menu item so Routines Delete is red and keeps its accessible name (13a), editor gutter and code-block inset (02a).
+  - **P7-04b · Runtime:** MCP rows match the frame's first-row position and pitch (11).
+  - **P7-04c · FigCraft:** Inbox titles never leave trailing punctuation alone on a line (13).
 
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
