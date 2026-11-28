@@ -65,11 +65,14 @@ impl Composer {
                     .small()
                     .outline()
                     .toggled(available && selected)
-                    .icon(if available && selected {
-                        Icon::new(IconName::Check)
-                    } else {
-                        Icon::new(gpui_kit::assets::IconName::CalendarClock)
-                    })
+                    .icon(
+                        if available && selected {
+                            Icon::new(IconName::Check)
+                        } else {
+                            Icon::new(gpui_kit::assets::IconName::CalendarClock)
+                        }
+                        .text_color(theme.text_muted),
+                    )
                     .when(available && selected, |button| {
                         button.border_color(theme.accent).bg(theme.selected)
                     })
