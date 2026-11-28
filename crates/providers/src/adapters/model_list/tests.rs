@@ -5,15 +5,24 @@ use std::{
     thread,
 };
 
+fn read_request(socket: &mut std::net::TcpStream) -> String {
+    let mut bytes = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    while !bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+        let count = socket.read(&mut chunk).unwrap();
+        assert!(count > 0, "request ended before headers");
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    String::from_utf8(bytes).unwrap()
+}
+
 fn fixture(pages: Vec<(&'static str, &'static str)>) -> (String, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let server = thread::spawn(move || {
         for (path, body) in pages {
             let (mut socket, _) = listener.accept().unwrap();
-            let mut bytes = [0_u8; 4096];
-            let size = socket.read(&mut bytes).unwrap();
-            let request = String::from_utf8_lossy(&bytes[..size]);
+            let request = read_request(&mut socket);
             assert!(request.starts_with(path), "unexpected request: {request}");
             write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
@@ -99,8 +108,7 @@ async fn interrupted_catalog_reports_the_failed_page_instead_of_partial_success(
             ("401 Unauthorized", ""),
         ] {
             let (mut socket, _) = listener.accept().unwrap();
-            let mut request = [0_u8; 4096];
-            socket.read(&mut request).unwrap();
+            read_request(&mut socket);
             write!(socket, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
     });
@@ -156,8 +164,7 @@ async fn oversized_catalog_fails_with_an_explicit_limit_instead_of_partial_model
         let id = "a".repeat(1_000_000);
         for page in 1..=17 {
             let (mut socket, _) = listener.accept().unwrap();
-            let mut request = [0_u8; 4096];
-            socket.read(&mut request).unwrap();
+            read_request(&mut socket);
             let body = format!(
                 r#"{{"data":[{{"id":"{id}"}}],"links":{{"next":"/v1/models?offset={page}"}}}}"#
             );
