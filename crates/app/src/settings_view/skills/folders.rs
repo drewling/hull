@@ -41,12 +41,13 @@ pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsVie
     };
     gpui_component::dialog::Dialog::new(cx)
         .trigger(
-            Button::new("manage-skill-folders")
-                .label("Manage skill folders…")
-                .outline()
-                .small()
-                .w(px(SKILL_FOLDER_BUTTON_WIDTH))
-                .h(px(crate::theme::CONTROL_HEIGHT)),
+            crate::components::pill_button(
+                Button::new("manage-skill-folders")
+                    .label("Manage skill folders…")
+                    .outline()
+                    .small(),
+            )
+            .w(px(SKILL_FOLDER_BUTTON_WIDTH)),
         )
         .title("Skill folders")
         .width(px(crate::components::DIALOG_WIDTH))
