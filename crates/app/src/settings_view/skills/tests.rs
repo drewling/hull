@@ -281,7 +281,7 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
     let mut reached_done = false;
     for _ in 0..30 {
         window.simulate_keystrokes("tab");
-        let (focused, footer_top) = window.update(|window, cx| {
+        let (focused, footer_top, viewport) = window.update(|window, cx| {
             window.draw(cx).clear(cx);
             window.simulate_next_frame(cx);
             window.draw(cx).clear(cx);
@@ -299,10 +299,16 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
                     None
                 }
             });
-            (focused, footer)
+            (focused, footer, skills.read(cx).folder_scroll.bounds())
         });
         if let Some((label, bounds)) = focused {
             if label == "Remove Project skill folder" {
+                let ring_right = bounds.right() + gpui::px(crate::theme::spacing::XXS);
+                let track_left = viewport.right() - gpui_component::scroll::Scrollbar::width();
+                assert!(
+                    ring_right <= track_left,
+                    "focused Remove ring intersects scrollbar track: {bounds:?}, {viewport:?}"
+                );
                 assert!(
                     bounds.bottom() <= footer_top,
                     "focused folder action {bounds:?} is under the footer"
@@ -334,6 +340,11 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         });
         if let Some((bounds, viewport)) = found {
             let inset = gpui::px(crate::theme::spacing::XXS);
+            let track_left = viewport.right() - gpui_component::scroll::Scrollbar::width();
+            assert!(
+                bounds.right() + inset <= track_left,
+                "focused Add folder ring intersects scrollbar track: {bounds:?}, {viewport:?}"
+            );
             assert!(
                 bounds.top() >= viewport.top() + inset
                     && bounds.bottom() <= viewport.bottom() - inset,
@@ -344,6 +355,15 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         }
     }
     assert!(wrapped_to_add, "Tab wraps from Done to Add folder");
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Done") && item.focused() == Some(true))
+        );
+    });
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))

@@ -181,9 +181,12 @@ where
             .flex()
             .track_scroll(&scroll_handle)
             .map(|this| match self.axis {
-                ScrollbarAxis::Vertical => this.flex_col().overflow_y_scroll(),
+                ScrollbarAxis::Vertical => this
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .pr(Scrollbar::width()),
                 ScrollbarAxis::Horizontal => this.flex_row().overflow_x_scroll(),
-                ScrollbarAxis::Both => this.overflow_scroll(),
+                ScrollbarAxis::Both => this.overflow_scroll().pr(Scrollbar::width()),
             })
             // On a single-axis area gpui otherwise remaps the other axis' delta
             // onto ours, so a purely horizontal swipe scrolls this vertically.
