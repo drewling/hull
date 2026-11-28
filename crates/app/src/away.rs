@@ -92,6 +92,7 @@ pub(crate) struct AwayView {
     returning: bool,
     open_on_return: Option<AwayIntervalId>,
     pub(crate) focus_done_pending: bool,
+    scroll: gpui::ScrollHandle,
     task: Option<Task<()>>,
 }
 
