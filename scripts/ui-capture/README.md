@@ -34,6 +34,8 @@ When changing offscreen-capture Rust code or fixtures, compile with `cargo check
 
 For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`, `partial`, `loading`, and `failed`.
 
+For a read-only Work Plan with more steps than fit in the compact panel, set `HULL_CAPTURE_WORK_PLAN=long` and use `work-plan-overflow.scn` at 760×480. It scrolls the first page without loading more steps. This scratch fixture does not hold or demonstrate the transient Loading state.
+
 For completed-result evidence, set `HULL_CAPTURE_COMPLETED_RESULTS=1` and use `completed-results-evidence.scn` at 1280x1000. It restores scratch Project Home, opens the completed result, expands its conversation evidence and selects an unsupported ZIP.
 
 For the unsupported Sign in with ChatGPT model catalog, set `HULL_CAPTURE_CONFIGURED_MODEL=siwc-catalog` and use `model-picker-siwc-catalog.scn` at 1280×800. Scratch metadata names a nonexistent session in the isolated capture Keychain namespace; no token is written. The SIWC adapter rejects model listing before credential lookup or network access. Do not send a model request or attempt sign-in with this fixture. The Retry gate confirms a rendered error action, not its activation or a real account state.

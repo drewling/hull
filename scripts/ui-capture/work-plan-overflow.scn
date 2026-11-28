@@ -1,0 +1,9 @@
+# 760x480, HULL_CAPTURE_WORK_PLAN=long. The plan stays read-only.
+click:23,133
+wait-for-button Show work plan
+click:686,62
+wait-for-button Hide work plan
+shot work-plan-top
+hover:600,250
+scroll 0 -600
+shot work-plan-lower
