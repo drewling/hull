@@ -74,7 +74,13 @@ impl RoutinesView {
                                 .child(error),
                         )
                     })
-                    .child(self.render_editor_actions(cx)),
+                    .child(
+                        div()
+                            .border_t_1()
+                            .border_color(theme.border)
+                            .pt(px(spacing::SM))
+                            .child(self.render_editor_actions(cx)),
+                    ),
             )
             .into_any_element()
     }
@@ -169,28 +175,73 @@ impl RoutinesView {
             )
             .child(Input::new(&self.outcome_input).w_full())
             .child(self.render_instruction(cx))
+            .child(self.render_target_picker(target_name, cx))
             .child(self.render_editor_schedule(cx))
+    }
+
+    fn render_target_picker(&self, target_name: &str, cx: &mut Context<Self>) -> gpui::Div {
+        let theme = cx.hull_theme();
+        let mut targets = self.seat_names.iter().collect::<Vec<_>>();
+        targets.sort_by(|(left_id, (left, _)), (right_id, (right, _))| {
+            left.cmp(right).then_with(|| left_id.cmp(right_id))
+        });
+        let targets = targets
+            .into_iter()
+            .map(|(id, (name, _))| (*id, name.clone()))
+            .collect::<Vec<_>>();
+        let selected = self.selected_target;
+        let weak = cx.weak_entity();
+        let mut button = Button::new("routine-target")
+            .accessibility_label("Seat")
+            .dropdown_caret(true)
+            .small()
+            .outline()
+            .disabled(targets.is_empty());
+        if let Some(id) = selected {
+            let icon = self
+                .seat_names
+                .get(&id)
+                .and_then(|(_, icon)| icon.as_deref());
+            let (path, tone) = crate::seat_symbol::seat_icon(id, icon);
+            button = button.child(
+                gpui::svg()
+                    .path(path)
+                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                    .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
+            );
+        }
+        button = button.child(target_name.to_owned());
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(spacing::XS))
             .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(spacing::XS))
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Seat"),
-                    )
-                    .child(
-                        Button::new("routine-target")
-                            .label(target_name.to_owned())
-                            .small()
-                            .outline()
-                            .disabled(self.seat_names.is_empty())
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.cycle_target(window, cx)),
-                            ),
-                    ),
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Seat"),
             )
+            .child(button.dropdown_menu(move |menu, _, _| {
+                targets.iter().fold(menu, |menu, (id, name)| {
+                    let id = *id;
+                    let weak = weak.clone();
+                    menu.item(
+                        PopupMenuItem::new(name.clone())
+                            .checked(selected == Some(id))
+                            .on_click(move |_, window, cx| {
+                                weak.update(cx, |view, cx| {
+                                    if view.selected_target != Some(id) {
+                                        view.discard_failed_save(window, cx);
+                                        view.selected_target = Some(id);
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                            }),
+                    )
+                })
+            }))
     }
 
     fn render_instruction(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -288,16 +339,17 @@ impl RoutinesView {
         let weak = cx.weak_entity();
         let selected = self.frequency;
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(spacing::XS))
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .items_end()
+            .gap(px(spacing::SM))
             .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .items_center()
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
                     .gap(px(spacing::XS))
                     .child(
                         div()
@@ -326,40 +378,37 @@ impl RoutinesView {
                                     )
                                 })
                             }),
-                    )
-                    .when(self.frequency == Frequency::Once, |row| {
-                        row.child(DatePicker::new(&self.date_picker).placeholder("Choose date"))
-                    })
-                    .when(
-                        matches!(self.frequency, Frequency::Weekly(_) | Frequency::Monthly(_)),
-                        |row| row.child(self.render_recurrence_day(cx)),
-                    )
+                    ),
+            )
+            .when(self.frequency == Frequency::Once, |row| {
+                row.child(DatePicker::new(&self.date_picker).placeholder("Choose date"))
+            })
+            .when(
+                matches!(self.frequency, Frequency::Weekly(_) | Frequency::Monthly(_)),
+                |row| row.child(self.render_recurrence_day(cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
                     .child(
                         div()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
                             .child("Time"),
                     )
-                    .child(Input::new(&self.time_input).aria_label("Time").w(px(110.)))
-                    .when(zone_name.is_none(), |row| {
-                        row.child(
-                            div()
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("local time"),
-                        )
-                    }),
+                    .child(Input::new(&self.time_input).aria_label("Time").w(px(110.))),
             )
-            .when_some(zone_name, |panel, zone| {
-                panel.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(format!("Time zone: {zone}")),
-                )
-            })
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(zone_name.map_or_else(
+                        || "local time".to_owned(),
+                        |zone| format!("Time zone: {zone}"),
+                    )),
+            )
     }
 
     fn render_recurrence_day(&self, cx: &mut Context<Self>) -> impl IntoElement {
