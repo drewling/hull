@@ -329,6 +329,14 @@ impl AppShell {
         true
     }
 
+    pub(super) fn sync_routines_roster(&self, cx: &mut Context<Self>) {
+        if let (Some(data), Some(view)) = (&self.runtime_data, &self.routines_view) {
+            view.update(cx, |view, cx| {
+                view.set_roster(data.project(), &self.snapshot, cx)
+            });
+        }
+    }
+
     pub(super) fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.snapshot.project_name.is_none() {
             self.show_project_home(cx);
@@ -339,16 +347,20 @@ impl AppShell {
             cx.notify();
             return;
         };
-        let seat_names = self
-            .snapshot
-            .seats
-            .iter()
-            .map(|seat| (seat.seat, (seat.display_name.clone(), seat.icon.clone())))
-            .collect();
+        let seat_names = (self.snapshot.availability
+            == crate::view_model::RosterAvailability::Available)
+            .then(|| {
+                self.snapshot
+                    .seats
+                    .iter()
+                    .map(|seat| (seat.seat, (seat.display_name.clone(), seat.icon.clone())))
+                    .collect()
+            });
         if let Some(view) = &self.routines_view {
             view.update(cx, |view, cx| view.set_target(data, seat_names, window, cx));
         } else {
-            let view = cx.new(|cx| RoutinesView::new(data, seat_names, window, cx));
+            let view =
+                cx.new(|cx| RoutinesView::new(data, seat_names.unwrap_or_default(), window, cx));
             self.routines_subscription =
                 Some(cx.subscribe(&view, |shell, _, event, cx| match event {
                     crate::routines_view::RoutinesEvent::ShowProjectHome => {
@@ -357,6 +369,7 @@ impl AppShell {
                 }));
             self.routines_view = Some(view);
         }
+        self.sync_routines_roster(cx);
         self.set_destination(AppDestination::Routines, cx);
         self.selected_index = None;
         cx.notify();

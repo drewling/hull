@@ -5,6 +5,83 @@ use super::{
 use hull_core::{Recurrence, Timestamp};
 
 #[gpui::test]
+async fn no_seats_disables_routine_creation(test_cx: &mut gpui::TestAppContext) {
+    use crate::view_model::{RosterAvailability, SeatRoster};
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let project = data.project();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root_view, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| super::RoutinesView::new(data, HashMap::new(), window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    for availability in [
+        RosterAvailability::Loading,
+        RosterAvailability::Unavailable,
+        RosterAvailability::Available,
+    ] {
+        let roster = SeatRoster {
+            project_name: Some("Scratch".into()),
+            availability,
+            seats: Vec::new(),
+        };
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| view.set_roster(project, &roster, cx));
+            window.draw(cx).clear(cx);
+        });
+        let bounds = window.update(|window, _| {
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            let create = snapshots
+                .iter()
+                .find(|item| item.label() == Some("New routine"))
+                .expect("create control");
+            assert_eq!(
+                create.disabled(),
+                Some(true),
+                "creation disabled for {availability:?}"
+            );
+            create.bounds()
+        });
+        window.simulate_click(bounds.center(), gpui::Modifiers::default());
+        window.update(|_, cx| assert!(!view.read(cx).editor_open));
+    }
+    let roster = crate::view_model::fixture_snapshot(crate::view_model::CaptureState::Populated);
+    let bounds = window.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_roster(project, &roster, cx));
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let create = snapshots
+            .iter()
+            .find(|item| item.label() == Some("New routine"))
+            .unwrap();
+        assert_ne!(
+            create.disabled(),
+            Some(true),
+            "creation enabled after seats load"
+        );
+        create.bounds()
+    });
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.editor_open);
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Keep draft", window, cx));
+            view.set_roster(project, &SeatRoster::load_error("Scratch".into()), cx);
+            assert!(view.editor_open);
+            assert_eq!(view.outcome_input.read(cx).value(), "Keep draft");
+        });
+    });
+}
+
+#[gpui::test]
 async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext as _, Focusable as _};
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -655,7 +732,7 @@ async fn failed_routine_save_allows_editing_but_does_not_survive_a_project_switc
     for target in [other_project, original] {
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.set_target(target, HashMap::new(), window, cx)
+                view.set_target(target, Some(HashMap::new()), window, cx)
             });
             assert!(!view.read(cx).editor_open);
         });
@@ -770,7 +847,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
             );
             assert!(view.mutation_busy && view.editor_open);
             // Switch before yielding to the submitted command's detached task.
-            view.set_target(other_data, HashMap::new(), window, cx);
+            view.set_target(other_data, Some(HashMap::new()), window, cx);
             assert!(!view.editor_open);
         });
     });
@@ -791,7 +868,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
         view.update(cx, |view, cx| {
             assert!(view.state.rows.is_empty());
             assert!(!view.editor_open);
-            view.set_target(original, seats, window, cx);
+            view.set_target(original, Some(seats), window, cx);
         });
     });
     wait_for_routine_rows(window, &view, 1, Duration::from_secs(5)).await;
