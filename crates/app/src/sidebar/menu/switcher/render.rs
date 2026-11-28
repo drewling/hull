@@ -9,7 +9,7 @@ use gpui_kit::TestSupportExt;
 use super::{Activate, AddState, Choice, Next, Previous, ProjectStatus, SwitcherMenu};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, META_SIZE, spacing};
 
-const MENU_WIDTH: f32 = 240.0;
+const MENU_WIDTH: f32 = 259.0;
 const ROW_HEIGHT: f32 = 30.0;
 const CHECK_WIDTH: f32 = 22.0;
 

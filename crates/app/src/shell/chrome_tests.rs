@@ -999,7 +999,7 @@ async fn project_switcher_menu_fits_and_omits_appearance_choices(
         (menu_bounds, window_width)
     };
     let assert_fits = |bounds: gpui::Bounds<gpui::Pixels>, window_width: gpui::Pixels| {
-        assert_eq!(bounds.size.width, px(240.));
+        assert_eq!(bounds.size.width, px(259.));
         assert!(bounds.origin.x >= px(0.));
         assert!(bounds.origin.x + bounds.size.width <= window_width);
     };
