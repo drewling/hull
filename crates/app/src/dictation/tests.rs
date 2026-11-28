@@ -18,6 +18,20 @@ mod key_release;
 mod missing_model;
 use crate::voice_controls::VoiceControlState;
 
+#[test]
+fn only_permission_denial_directs_the_user_to_system_settings() {
+    let denied = super::error_message(&SpeechError::PermissionDenied);
+    assert_eq!(
+        denied,
+        "Microphone access is off for Hull. Allow access in System Settings, then try again."
+    );
+    let missing = super::error_message(&SpeechError::NoInputDevice);
+    assert!(missing.contains("Connect or select an input device"));
+    let input_error = super::error_message(&SpeechError::input(std::io::Error::other("fixture")));
+    assert!(input_error.contains("Check your input device"));
+    assert!(!input_error.contains("System Settings"));
+}
+
 /// Recognizes any recording as "fix".
 struct FakeRecognizer;
 struct FakeSession(SpeechSink);
