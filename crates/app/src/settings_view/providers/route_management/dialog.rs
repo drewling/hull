@@ -1,7 +1,7 @@
 use crate::components::focus_reveal_region;
 use gpui::{
-    AnyElement, App, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable, Sizable,
