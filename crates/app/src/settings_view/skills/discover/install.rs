@@ -352,27 +352,38 @@ fn render_destination_picker(
         .iter()
         .find(|source| Some(&source.id) == selected_id);
     let label = selected.map_or_else(|| "No destination".to_owned(), destination_label);
+    let selected_id = selected_id.cloned();
     Button::new("github-skill-destination")
         .label(label)
         .outline()
         .w_full()
         .disabled(sources.is_empty() || busy)
         .dropdown_menu(move |menu, _, _| {
-            sources.iter().cloned().fold(menu, |menu, source| {
-                let candidate = candidate.clone();
-                let weak = weak.clone();
-                menu.item(
-                    PopupMenuItem::new(destination_label(&source))
-                        .disabled(busy)
-                        .on_click(move |_, window, app| {
-                            weak.update(app, |view, cx| {
-                                view.preview_install(candidate.clone(), source.clone(), cx)
-                            })
-                            .ok();
-                            window.close_dialog(app);
-                        }),
+            sources
+                .iter()
+                .cloned()
+                .fold(
+                    menu.check_side(gpui_component::Side::Right)
+                        .scrollable(true),
+                    |menu, source| {
+                        let candidate = candidate.clone();
+                        let weak = weak.clone();
+                        let checked = selected_id.as_ref() == Some(&source.id);
+                        menu.item(
+                            PopupMenuItem::new(destination_label(&source))
+                                .checked(checked)
+                                .disabled(busy)
+                                .on_click(move |_, window, app| {
+                                    weak.update(app, |view, cx| {
+                                        view.preview_install(candidate.clone(), source.clone(), cx)
+                                    })
+                                    .ok();
+                                    window.close_dialog(app);
+                                }),
+                        )
+                    },
                 )
-            })
+                .scroll_to_checked()
         })
         .into_any_element()
 }
