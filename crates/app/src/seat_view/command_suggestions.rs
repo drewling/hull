@@ -65,9 +65,8 @@ impl SeatView {
     pub(super) fn update_command_suggestions(&mut self, cx: &mut Context<Self>) {
         let text = self.editor.read(cx).value();
         let Some(query) = command_query(&text) else {
-            if self.command_registry.as_ref().is_some_and(Result::is_err) {
-                self.command_registry = None;
-            }
+            self.command_task = None;
+            self.command_registry = None;
             return;
         };
         if self.command_task.is_some()
