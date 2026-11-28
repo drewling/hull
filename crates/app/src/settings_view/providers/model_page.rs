@@ -141,7 +141,7 @@ pub(super) struct ModelPage {
     pub(super) default_model: Option<String>,
     search: Entity<InputState>,
     pub(super) loading: bool,
-    load_error: bool,
+    load_error: Option<String>,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
 }
@@ -229,7 +229,7 @@ impl ProviderProfiles {
                     .map(|item| item.model.clone()),
                 search,
                 loading: false,
-                load_error: false,
+                load_error: None,
                 cancellation: CancellationToken::new(),
                 task: None,
             },
@@ -249,7 +249,7 @@ impl ProviderProfiles {
         page.cancellation.cancel();
         page.cancellation = CancellationToken::new();
         page.loading = true;
-        page.load_error = false;
+        page.load_error = None;
         let route = page.route.clone();
         let cancellation = page.cancellation.clone();
         let window_handle = window.window_handle();
@@ -274,7 +274,12 @@ impl ProviderProfiles {
                                 }
                             }
                         }
-                        _ => page.load_error = true,
+                        Ok(RouteModelDiscovery::Failed { reason }) => {
+                            page.load_error = Some(reason)
+                        }
+                        Err(_) => {
+                            page.load_error = Some(format!("Couldn’t load {} models.", page.name));
+                        }
                     }
                     view.provider_profiles.refresh_model_toast(window, cx);
                     cx.notify();
@@ -304,7 +309,7 @@ impl ProviderProfiles {
             self.model_page
                 .as_ref()
                 .and_then(|route| self.model_drafts.get_key_value(route))
-                .filter(|(_, page)| page.load_error)
+                .filter(|(_, page)| page.load_error.is_some())
                 .map(|(route, page)| (route, page, false))
         });
         let Some((route, page, save)) = failed else {
@@ -315,7 +320,7 @@ impl ProviderProfiles {
         let message = if save {
             format!("Couldn’t save {} models.", page.name)
         } else {
-            format!("Couldn’t load {} models.", page.name)
+            page.load_error.clone().unwrap_or_default()
         };
         let weak = cx.weak_entity();
         window.push_toast(
@@ -575,7 +580,7 @@ impl ModelPage {
                         )
                     })
                     .when(
-                        !self.loading && (!self.load_error || has_save_error),
+                        !self.loading && (self.load_error.is_none() || has_save_error),
                         |row| {
                             row.child(
                                 Button::new("find-provider-models")
@@ -596,7 +601,7 @@ impl ModelPage {
                 .child(crate::components::loading_state("Loading models…", cx))
                 .into_any_element();
         }
-        if count == 0 && (self.load_error || has_save_error) {
+        if count == 0 && (self.load_error.is_some() || has_save_error) {
             return page.into_any_element();
         }
         if count == 0 {
