@@ -325,7 +325,11 @@ impl Render for SeatView {
             }))
             .when(!narrow || !viewer_open, |view| view.child(chat))
             .when(viewer_open && !narrow, |view| {
-                view.child(self.file_divider(super::file_resize::FileDivider::Viewer, window, cx))
+                view.child(self.file_resize_handle(
+                    super::file_resize::FileDivider::Viewer,
+                    window,
+                    cx,
+                ))
             })
             .when(viewer_open, |view| {
                 view.child(self.render_file_viewer(narrow, window, cx))
