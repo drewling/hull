@@ -15,7 +15,7 @@ pub(crate) mod voice;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, BorrowAppContext as _, KeyUpEvent, Keystroke,
     Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    Size, Window, point, px, size,
+    ScrollDelta, ScrollWheelEvent, Size, Window, point, px, size,
 };
 
 /// Time for the first frame and Runtime load before the first step, as `capture.sh` waits.
@@ -57,6 +57,10 @@ enum Step {
         x: f32,
         y: f32,
         click: bool,
+    },
+    Scroll {
+        dx: f32,
+        dy: f32,
     },
     Sleep(Duration),
     WaitForControl {
@@ -307,6 +311,16 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 cx,
             );
         }
+        Step::Scroll { dx, dy } => {
+            window.dispatch_event(
+                PlatformInput::ScrollWheel(ScrollWheelEvent {
+                    position: window.mouse_position(),
+                    delta: ScrollDelta::Pixels(point(px(*dx), px(*dy))),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        }
         Step::Text(text) => {
             for ch in text.chars() {
                 window.dispatch_keystroke(char_keystroke(ch), cx);
@@ -369,6 +383,25 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
                 focused: false,
                 value: Some(value.to_owned()),
             });
+            continue;
+        }
+        let (command, arguments) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        if command == "scroll" {
+            let invalid = || at("expected scroll <dx> <dy> with finite pixel deltas".to_owned());
+            let mut parts = arguments.split_whitespace();
+            let mut next_delta = || {
+                parts
+                    .next()?
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+            };
+            let dx = next_delta().ok_or_else(invalid)?;
+            let dy = next_delta().ok_or_else(invalid)?;
+            if parts.next().is_some() {
+                return Err(invalid());
+            }
+            steps.push(Step::Scroll { dx, dy });
             continue;
         }
         if let Some(name) = line.strip_prefix("shot ") {
