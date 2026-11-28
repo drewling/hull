@@ -4,12 +4,16 @@ mod host_tests;
 #[cfg(test)]
 mod tests;
 use super::{CommandId, Context, DecisionId, DecisionsView};
-use crate::{runtime_data::ProjectLoadError, theme::spacing};
+use crate::{
+    runtime_data::ProjectLoadError,
+    theme::{ActiveHullTheme as _, META_SIZE, spacing},
+};
 use gpui::{div, prelude::*, px};
 use gpui_component::{Disableable, Sizable, button::Button};
 use hull_core::{Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, MessageId};
 
 const TRIAGE_ERROR: &str = "Couldn’t ask Hull.";
+const TRIAGE_WARNING: &str = "An earlier attempt may still be running or may already have acted.";
 
 impl DecisionsView {
     pub(super) fn render_triage_retry(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -35,8 +39,16 @@ impl DecisionsView {
                 .items_start()
                 .gap(px(spacing::SM))
                 .child(
+                    div()
+                        .debug_selector(|| "ask-hull-again-warning".to_owned())
+                        .text_size(px(META_SIZE))
+                        .text_color(cx.hull_theme().text_muted)
+                        .child(TRIAGE_WARNING),
+                )
+                .child(
                     Button::new("ask-hull-again")
                         .label(label)
+                        .accessibility_label(format!("{label}. {TRIAGE_WARNING}"))
                         .small()
                         .outline()
                         .disabled(self.triage_retry_task.is_some() || self.state.answer_in_flight)
