@@ -1,6 +1,6 @@
 use super::*;
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::Sizable;
+use gpui_component::{ElementExt as _, Sizable};
 use gpui_kit::TestSupportExt;
 
 mod credential_redaction;
@@ -369,6 +369,7 @@ impl TranscriptView {
         let weak = weak.clone();
         let copied_target = self.copied_target;
         let code_scroll_controls = self.code_scroll_controls.clone();
+        let list_state = self.list.clone();
         let expanded_message_details = self.expanded_message_details.clone();
         let expanded_tool_calls = self.expanded_tool_calls.clone();
         let tool_pairs = transcript_tool_pairs(&rows);
@@ -407,10 +408,30 @@ impl TranscriptView {
                 .child(
                     chat_column().h_full().child(
                         list(self.list.clone(), move |index, window, cx| {
+                            let focus_key = rows
+                                .get(index)
+                                .map(|row| row.key().suffix())
+                                .unwrap_or_default();
+                            let (copy_focus, copy_was_focused) = window
+                                .use_keyed_state(
+                                    format!("transcript-copy-focus-{focus_key}"),
+                                    cx,
+                                    |_, cx| {
+                                        (
+                                            cx.focus_handle(),
+                                            std::rc::Rc::<std::cell::Cell<bool>>::default(),
+                                        )
+                                    },
+                                )
+                                .read(cx)
+                                .clone();
                             let render_context = TranscriptRenderContext {
                                 cx,
                                 weak: &weak,
                                 copied_target,
+                                list: &list_state,
+                                copy_focus: &copy_focus,
+                                copy_was_focused: &copy_was_focused,
                                 code_scroll_controls: &code_scroll_controls,
                                 expanded_message_details: &expanded_message_details,
                                 expanded_tool_calls: &expanded_tool_calls,
@@ -841,7 +862,16 @@ fn render_plain_message_row(
                 inbox_question.as_ref(),
                 render_context,
             ))
-            .child(message_copy),
+            .child(
+                div()
+                    .track_focus(render_context.copy_focus)
+                    .on_prepaint(crate::components::reveal_focused(
+                        render_context.list.clone(),
+                        render_context.copy_focus.clone(),
+                        render_context.copy_was_focused.clone(),
+                    ))
+                    .child(message_copy),
+            ),
     )
     .child(rendered_message)
 }
