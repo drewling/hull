@@ -17,6 +17,7 @@ pub struct ProjectHomeSnapshot {
     pub completed_work: Result<ProjectCompletedWorkPage, RuntimeError>,
     pub lead_designation: Result<ProjectLeadDesignation, RuntimeError>,
     pub needs_you: Result<usize, RuntimeError>,
+    pub archived: Result<bool, RuntimeError>,
     pub folder_health: Result<(), RootHealth>,
     pub suppress_folder_issues: bool,
     pub team_file_rejected: Option<bool>,
@@ -52,13 +53,22 @@ impl Runtime {
         };
         let completed_work = self.project_completed_work_page(project, 0);
         let lead_designation = self.project_lead_designation(project);
-        let (roster, mission_tree, active_work, completed_work, lead_designation, needs_you) = tokio::join!(
+        let (
             roster,
             mission_tree,
             active_work,
             completed_work,
             lead_designation,
-            needs_you
+            needs_you,
+            archived,
+        ) = tokio::join!(
+            roster,
+            mission_tree,
+            active_work,
+            completed_work,
+            lead_designation,
+            needs_you,
+            self.project_is_archived(project)
         );
         let team_file_rejected = roster
             .as_ref()
@@ -78,7 +88,7 @@ impl Runtime {
             folder_health,
             Err(RootHealth::Missing | RootHealth::Unavailable)
         ) || has_cached_recovery_issue)
-            && matches!(self.project_is_archived(project).await, Ok(true));
+            && matches!(&archived, Ok(true));
         ProjectHomeSnapshot {
             seat_view,
             roster,
@@ -87,6 +97,7 @@ impl Runtime {
             completed_work,
             lead_designation,
             needs_you,
+            archived,
             folder_health,
             suppress_folder_issues,
             team_file_rejected,
