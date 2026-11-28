@@ -582,16 +582,21 @@ impl TranscriptView {
                 {
                     continue;
                 }
+                let code = block.code();
+                let large = code.len() > super::MAX_HIGHLIGHTED_CODE_BYTES;
                 let mut numbers = String::new();
-                for number in 1..=block.code().split('\n').count() {
-                    if number > 1 {
-                        numbers.push('\n');
+                if !large {
+                    for number in 1..=code.split('\n').count() {
+                        if number > 1 {
+                            numbers.push('\n');
+                        }
+                        numbers.push_str(&number.to_string());
                     }
-                    numbers.push_str(&number.to_string());
                 }
                 if let Some(control) = self.code_scroll_controls.get_mut(&target) {
                     control.block = block;
                     control.line_numbers = numbers.into();
+                    control.large = large;
                 } else {
                     self.code_scroll_controls.insert(
                         target,
@@ -600,6 +605,7 @@ impl TranscriptView {
                             focus: cx.focus_handle().tab_stop(true),
                             block,
                             line_numbers: numbers.into(),
+                            large,
                         },
                     );
                 }

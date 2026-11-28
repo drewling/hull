@@ -80,8 +80,57 @@ fn code_fences_number_lines_and_highlight_supported_languages(test_cx: &mut gpui
             .find(|control| control.block.lang().as_deref() == Some("unknown_hull_language"))
             .unwrap();
         assert_eq!(unknown.line_numbers.as_ref(), "1");
-        assert!(unknown.block.highlighted_styles(&highlighter).is_empty());
+        assert!(
+            unknown
+                .block
+                .highlighted_styles(&highlighter)
+                .iter()
+                .all(|(_, style)| *style == gpui::HighlightStyle::default())
+        );
         assert_eq!(unknown.block.code().as_ref(), "plain text");
+    });
+}
+
+#[gpui::test]
+fn large_code_stays_complete_and_has_a_plain_text_notice(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let code = "let value = 42; ".repeat(1100);
+    let body = format!("```rust\n{code}\n```");
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text { text: body }],
+    );
+    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), vec![message]);
+    let copy = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let control = view.read(cx).code_scroll_controls.values().next().unwrap();
+        assert!(control.large);
+        assert!(control.line_numbers.is_empty());
+        assert_eq!(control.block.code().as_ref(), code);
+        assert!(control.scroll.max_offset().x > gpui::px(0.));
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Large block shown as plain text"))
+        );
+        snapshots
+            .into_iter()
+            .find(|item| item.label() == Some("Copy code block 1 from Hull"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(copy.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(code.as_str())
+        )
     });
 }
 
