@@ -360,9 +360,37 @@ async fn hidden_slash_menu_does_not_capture_enter_while_history_loads(
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let host = ScriptedHost::new();
-    let (_observed, release) =
-        crate::transcript::tests::hold_descriptor_read((None, host.data.hull_seat_id()));
+    let target = SeatViewTarget {
+        project: None,
+        seat: host.data.hull_seat_id(),
+    };
+    host.executor.block_on(async {
+        let crate::runtime_data::SeatMessageResult::Started(started) = host
+            .data
+            .send_seat_message(
+                target,
+                None,
+                "Earlier prompt".into(),
+                hull_core::RunId::new(),
+                None,
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("host history seed should start");
+        };
+        started.completion.await.unwrap().unwrap();
+    });
+    let (observed, release) = crate::transcript::tests::hold_descriptor_read((None, target.seat));
     let (view, window) = mount_chat(cx, &host.data);
+    let timeout = window.executor().timer(Duration::from_secs(5));
+    assert!(
+        matches!(
+            futures_util::future::select(Box::pin(observed), Box::pin(timeout)).await,
+            futures_util::future::Either::Left((Ok(()), _))
+        ),
+        "history descriptor should reach the held read"
+    );
     window.simulate_input("/definitely-no-match");
     window
         .condition(&view, |view, _| {
