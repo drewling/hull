@@ -59,6 +59,7 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
     use std::time::Duration;
 
     let clock = test_cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
@@ -91,7 +92,14 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
                 .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
         })
     }));
-    window.simulate_keystrokes("space");
+    // Toolkit buttons activate on release; simulate_keystrokes only sends key-down.
+    let keystroke = gpui::Keystroke::parse("space").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
     window.run_until_parked();
     clock.advance_clock(Duration::from_secs(1));
     window.run_until_parked();
