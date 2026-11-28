@@ -123,6 +123,7 @@ async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppCon
             .focus_handle(cx)
             .focus(window, cx);
     });
+    let mut found_row = false;
     let mut found_folders = false;
     let mut found_install = false;
     for _ in 0..30 {
@@ -136,7 +137,8 @@ async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppCon
                 .find(|item| {
                     item.focused() == Some(true)
                         && item.label().is_some_and(|label| {
-                            label.starts_with("Manage skill folders")
+                            label.starts_with("View ") && label.ends_with(" skill details")
+                                || label.starts_with("Manage skill folders")
                                 || label == "Allow Hull and teammates to install skills"
                         })
                 })
@@ -147,7 +149,9 @@ async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppCon
                 bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
                 "focused {label} at {bounds:?} outside {viewport:?}"
             );
-            if label.starts_with("Manage skill folders") {
+            if label.starts_with("View ") {
+                found_row = true;
+            } else if label.starts_with("Manage skill folders") {
                 found_folders = true;
             } else {
                 found_install = true;
@@ -155,6 +159,7 @@ async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppCon
             }
         }
     }
+    assert!(found_row, "Tab reaches a skill row");
     assert!(found_folders, "Tab reaches Manage skill folders");
     assert!(found_install, "Tab reaches the install switch");
     fixture
