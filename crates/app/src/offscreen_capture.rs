@@ -206,15 +206,24 @@ async fn wait_for_button(
         let found = cx
             .update_window(window, |_, window, cx| {
                 next_frame(window, cx);
-                gpui_kit::base::test_support::snapshots(window)
-                    .iter()
-                    .any(|item| {
-                        item.role() == Some(gpui::Role::Button)
-                            && item.visible()
-                            && item.label() == Some(label)
-                            && item.disabled() != Some(true)
-                            && (!focused || item.focused() == Some(true))
-                    })
+                let snapshots = gpui_kit::base::test_support::snapshots(window);
+                snapshots.iter().any(|item| {
+                    item.role() == Some(gpui::Role::Button)
+                        && item.visible()
+                        && item.label() == Some(label)
+                        && item.disabled() != Some(true)
+                        && (!focused
+                            || item.focused() == Some(true)
+                            || snapshots.iter().any(|wrapper| {
+                                // Composer buttons can delegate Tab focus to an observed wrapper.
+                                let scope = wrapper.path();
+                                wrapper.visible()
+                                    && wrapper.focused() == Some(true)
+                                    && matches!(scope.last(), Some(gpui::ElementId::FocusHandle(_)))
+                                    && item.path().len() > scope.len()
+                                    && item.path().starts_with(scope)
+                            }))
+                })
             })
             .map_err(|error| error.to_string())?;
         if found {
