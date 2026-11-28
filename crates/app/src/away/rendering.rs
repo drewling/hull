@@ -1,7 +1,7 @@
 use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
-    components::{empty_state, empty_state_note, loading_state, page_title},
+    components::{empty_state, empty_state_note, loading_state, page_title, pill_button},
     theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, Window, div, px};
@@ -70,10 +70,10 @@ impl AwayView {
                 .child(
                     Button::new("away-briefing-dismiss")
                         .label("Done")
-                        .h(px(crate::theme::CONTROL_HEIGHT))
                         .w(px(BRIEFING_ACTION_WIDTH))
                         .small()
                         .outline()
+                        .map(pill_button)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(AwayEvent::Dismissed))),
                 ),
         );
@@ -325,12 +325,12 @@ fn briefing_item_actions(
         let item_id = &item.id;
         actions = actions.child(
             Button::new(format!("away-open-decision-{item_id}"))
-                .h(px(crate::theme::CONTROL_HEIGHT))
                 .label("Open")
                 .accessibility_label("Open decision")
                 .w(px(BRIEFING_ACTION_WIDTH))
                 .small()
                 .outline()
+                .map(pill_button)
                 .bg(theme.bg)
                 .on_click(move |_, _, cx| {
                     view.update(cx, |_, cx| {
@@ -350,11 +350,11 @@ fn briefing_item_actions(
         let item_id = &item.id;
         actions = actions.child(
             Button::new(format!("away-open-project-{item_id}"))
-                .h(px(crate::theme::CONTROL_HEIGHT))
                 .label("Open")
                 .w(px(BRIEFING_ACTION_WIDTH))
                 .small()
                 .outline()
+                .map(pill_button)
                 .bg(theme.bg)
                 .accessibility_label(project_context.clone())
                 .tooltip(project_context)
