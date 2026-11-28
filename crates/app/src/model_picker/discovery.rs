@@ -306,6 +306,7 @@ fn update_discovered_models(
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id::<DiscoveryToast>()
+                .top()
                 .content(|| {
                     div()
                         .id("model-picker-discovery-error")
