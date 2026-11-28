@@ -53,24 +53,9 @@ pub(super) fn render_candidate_install_dialog(
             .join("")
     );
     let weak = cx.weak_entity();
-    let keyboard_weak = weak.clone();
-    let keyboard_candidate = candidate.clone();
-    let keyboard_key = candidate_key.clone();
-    let trigger =
-        render_install_trigger(&display, &candidate_key).on_click(move |event, window, app| {
-            if matches!(event, gpui::ClickEvent::Keyboard(_)) && !window.has_active_dialog(app) {
-                open_install_dialog(
-                    window,
-                    app,
-                    keyboard_weak.clone(),
-                    keyboard_candidate.clone(),
-                    keyboard_key.clone(),
-                );
-            }
-        });
     let candidate = candidate.clone();
-    gpui_kit::base::DialogTrigger::new(trigger)
-        .on_open(move |window, app| {
+    render_install_trigger(&display, &candidate_key)
+        .on_click(move |_, window, app| {
             open_install_dialog(
                 window,
                 app,

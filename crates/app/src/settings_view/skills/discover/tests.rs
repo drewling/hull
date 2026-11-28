@@ -68,6 +68,54 @@ async fn discover_lists_registered_sources_and_removes_only_the_selected_registr
         },
     )
     .await;
+    let add_repository = rendered
+        .iter()
+        .find(|item| item.label() == Some("Add repository"))
+        .expect("Add repository action")
+        .bounds()
+        .center();
+    window.simulate_click(add_repository, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items.iter().any(|item| {
+                item.label() == Some("Add and scan") && item.disabled() == Some(true)
+            }),
+            "empty repository input must keep Add and scan disabled"
+        );
+    });
+    window.update(|window, cx| {
+        use gpui::Focusable as _;
+        view.read(cx)
+            .repository_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    window.simulate_input("example-org/another");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items.iter().any(|item| {
+                item.label() == Some("Add and scan") && item.disabled() != Some(true)
+            }),
+            "typing a repository enables Add and scan"
+        );
+    });
+    window.simulate_keystrokes("escape");
+    let rendered = crate::notification_test_support::wait_for_rendered_view(
+        &mut window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Manage repositories"))
+        },
+    )
+    .await;
     window.simulate_click(
         rendered
             .iter()

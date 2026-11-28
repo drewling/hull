@@ -47,24 +47,15 @@ pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsVie
         add_focus: view.folder_add_focus.clone(),
         source_focus: view.folder_source_focus.clone(),
     };
-    let keyboard_state = state.clone();
-    let trigger = crate::components::pill_button(
+    crate::components::pill_button(
         Button::new("manage-skill-folders")
             .label("Manage skill folders…")
             .outline()
             .small(),
     )
     .w(px(SKILL_FOLDER_BUTTON_WIDTH))
-    .on_click(move |event, window, app| {
-        if matches!(event, gpui::ClickEvent::Keyboard(_))
-            && !gpui_component::WindowExt::has_active_dialog(window, app)
-        {
-            open_folder_dialog(window, app, keyboard_state.clone());
-        }
-    });
-    gpui_kit::base::DialogTrigger::new(trigger)
-        .on_open(move |window, app| open_folder_dialog(window, app, state.clone()))
-        .into_any_element()
+    .on_click(move |_, window, app| open_folder_dialog(window, app, state.clone()))
+    .into_any_element()
 }
 
 fn open_folder_dialog(window: &mut Window, app: &mut App, state: FolderDialogState) {

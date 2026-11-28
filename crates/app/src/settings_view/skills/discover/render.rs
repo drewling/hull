@@ -9,7 +9,7 @@ use gpui::{
 use gpui_component::{
     Disableable, WindowExt as _,
     button::{Button, ButtonVariants},
-    dialog::{Dialog, DialogAction, DialogClose, DialogFooter},
+    dialog::{DialogAction, DialogClose, DialogFooter},
     h_flex,
     input::Input,
 };
@@ -140,7 +140,7 @@ fn render_toolbar(
                 .flex_wrap()
                 .gap(px(spacing::SM))
                 .child(render_manage_button(can_manage, cx))
-                .child(render_add_dialog(view, can_add, cx)),
+                .child(render_add_dialog(can_add, cx)),
         )
 }
 
@@ -407,73 +407,76 @@ fn render_candidate(
         .into_any_element()
 }
 
-fn render_add_dialog(
-    view: &DiscoverSkillsView,
-    enabled: bool,
-    cx: &mut Context<DiscoverSkillsView>,
-) -> impl IntoElement {
-    let input = view.repository_input.clone();
-    let button_input = input.clone();
-    let weak = cx.weak_entity();
+fn render_add_dialog(enabled: bool, cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
     let border = cx.hull_theme().border;
-    Dialog::new(cx)
-        .trigger(
-            Button::new("add-github-repository")
-                .label("Add repository")
-                .ghost()
-                .outline()
-                .map(crate::components::pill_button)
-                .when(enabled, |button| button.border_color(border))
-                .disabled(!enabled),
-        )
-        .title("Add repository")
-        .width(px(crate::components::DIALOG_WIDTH))
-        .content(move |content, _, cx| {
-            content.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::MD))
-                    .child(
-                        div()
-                            .text_color(cx.hull_theme().text_muted)
-                            .child("Add a public GitHub repository to scan for skills."),
-                    )
-                    .child(div().text_size(px(BODY_SIZE)).child("Repository"))
-                    .child(Input::new(&input).w_full())
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(cx.hull_theme().text_muted)
-                            .child("For example, anthropics/skills"),
-                    ),
-            )
-        })
-        .footer(
-            DialogFooter::new()
+    crate::components::pill_button(
+        Button::new("add-github-repository")
+            .label("Add repository")
+            .ghost()
+            .outline(),
+    )
+    .when(enabled, |button| button.border_color(border))
+    .disabled(!enabled)
+    .on_click(cx.listener(|view, _, window, cx| view.open_add_repository_dialog(window, cx)))
+}
+
+impl DiscoverSkillsView {
+    fn open_add_repository_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let weak = cx.weak_entity();
+        let input = self.repository_input.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let enabled = weak.upgrade().is_some_and(|view| {
+                let view = view.read(cx);
+                view.data.is_some() && !view.loading && view.repositories.is_some() && !view.busy
+            });
+            let can_add = enabled && !input.read(cx).value().trim().is_empty();
+            let action_input = input.clone();
+            let action_weak = weak.clone();
+            let content = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::MD))
                 .child(
-                    DialogClose::new()
-                        .trigger(|button| crate::components::pill_button(button.label("Cancel"))),
+                    div()
+                        .text_color(cx.hull_theme().text_muted)
+                        .child("Add a public GitHub repository to scan for skills."),
                 )
+                .child(div().text_size(px(BODY_SIZE)).child("Repository"))
+                .child(Input::new(&input).w_full())
                 .child(
-                    DialogAction::new().child(
-                        Button::new("confirm-add-github-repository")
-                            .label("Add and scan")
-                            .map(crate::components::pill_button)
-                            .disabled(!enabled || button_input.read(cx).value().trim().is_empty()),
-                    ),
-                ),
-        )
-        .on_ok(move |_, window, cx| {
-            let repository = button_input.read(cx).value().trim().to_owned();
-            if repository.is_empty() || !enabled {
-                return false;
-            }
-            weak.update(cx, |view, cx| view.add_and_scan(repository, window, cx))
-                .ok();
-            true
-        })
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(cx.hull_theme().text_muted)
+                        .child("For example, anthropics/skills"),
+                );
+            let cancel = DialogClose::new()
+                .trigger(|button| crate::components::pill_button(button.label("Cancel")));
+            let add = crate::components::pill_button(
+                Button::new("confirm-add-github-repository").label("Add and scan"),
+            )
+            .disabled(!can_add);
+            dialog
+                .title("Add repository")
+                .width(px(crate::components::DIALOG_WIDTH))
+                .child(content)
+                .footer(
+                    DialogFooter::new()
+                        .child(cancel)
+                        .child(DialogAction::new().child(add)),
+                )
+                .on_ok(move |_, window, cx| {
+                    let repository = action_input.read(cx).value().trim().to_owned();
+                    if repository.is_empty() || !enabled {
+                        return false;
+                    }
+                    action_weak
+                        .update(cx, |view, cx| view.add_and_scan(repository, window, cx))
+                        .ok();
+                    true
+                })
+        });
+    }
 }
 
 fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl IntoElement {
