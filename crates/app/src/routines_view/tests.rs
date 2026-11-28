@@ -5,6 +5,71 @@ use super::{
 use hull_core::{Recurrence, Timestamp};
 
 #[gpui::test]
+async fn no_seats_disables_routine_creation(test_cx: &mut gpui::TestAppContext) {
+    use crate::view_model::{RosterAvailability, SeatRoster};
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let project = data.project();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root_view, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| super::RoutinesView::new(data, HashMap::new(), window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    for availability in [
+        RosterAvailability::Loading,
+        RosterAvailability::Unavailable,
+        RosterAvailability::Available,
+    ] {
+        let roster = SeatRoster {
+            project_name: Some("Scratch".into()),
+            availability,
+            seats: Vec::new(),
+        };
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| view.set_roster(project, &roster, cx));
+            window.draw(cx).clear(cx);
+        });
+        let bounds = window.update(|window, _| {
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            let create = snapshots
+                .iter()
+                .find(|item| item.label() == Some("New routine"))
+                .expect("create control");
+            assert_eq!(
+                create.disabled(),
+                Some(true),
+                "creation disabled for {availability:?}"
+            );
+            create.bounds()
+        });
+        window.simulate_click(bounds.center(), gpui::Modifiers::default());
+        window.update(|_, cx| assert!(!view.read(cx).editor_open));
+    }
+    let roster = crate::view_model::fixture_snapshot(crate::view_model::CaptureState::Populated);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.set_roster(project, &roster, cx));
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let create = snapshots
+            .iter()
+            .find(|item| item.label() == Some("New routine"))
+            .unwrap();
+        assert_ne!(
+            create.disabled(),
+            Some(true),
+            "creation enabled after seats load"
+        );
+    });
+}
+
+#[gpui::test]
 async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext as _, Focusable as _};
     use std::{cell::RefCell, collections::HashMap, rc::Rc};

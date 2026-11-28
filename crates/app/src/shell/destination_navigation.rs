@@ -329,6 +329,14 @@ impl AppShell {
         true
     }
 
+    pub(super) fn sync_routines_roster(&self, cx: &mut Context<Self>) {
+        if let (Some(data), Some(view)) = (&self.runtime_data, &self.routines_view) {
+            view.update(cx, |view, cx| {
+                view.set_roster(data.project(), &self.snapshot, cx)
+            });
+        }
+    }
+
     pub(super) fn open_routines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.snapshot.project_name.is_none() {
             self.show_project_home(cx);
@@ -357,6 +365,7 @@ impl AppShell {
                 }));
             self.routines_view = Some(view);
         }
+        self.sync_routines_roster(cx);
         self.set_destination(AppDestination::Routines, cx);
         self.selected_index = None;
         cx.notify();
