@@ -3,18 +3,21 @@
 Use the shared dev app for screenshots of main. For an unmerged branch, build it in your own target (`--features hull-app/offscreen-capture`, plus `cargo build -p hull-runtime --example capture_seed`), sign it with `scripts/sign-dev`, and run `HULL_DEV_TARGET=<your target> scripts/ui-capture/dev.sh shot ...`. Capture uses scratch data, scratch HOME and a fixed capture-<pid> Keychain suffix.
 
 ```sh
-scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark
+scripts/ui-capture/dev.sh shot ~/.jcode/scratch/frames/mine scripts/ui-capture/workbench.scn dark 1280x1000
 ```
 
 `shot` prints the configured app binary SHA and build time, creates and seeds a private scratch data directory through the shared Runtime example, then writes PNGs to the output directory. Set `HULL_CAPTURE_WORK_PLAN=working` for a working step with a long title, or `error` for a malformed scratch plan. `workbench.scn` is the standard offscreen scenario. The scratch directory is intentionally not caller-selectable: `shot` rejects app-supplied `--data-dir` arguments, and the internal `capture.sh` worker accepts only a directory created by `dev.sh`. This prevents a capture from reading or modifying normal Hull data. For a real no-project scratch store, use `HULL_CAPTURE_EMPTY_HULL=1` with `scripts/ui-capture/empty-hull.scn`; do not combine it with an Away fixture. For collapsed-success transcript tool rows, use `HULL_CAPTURE_TOOL_ROWS=1` with `workbench.scn`; it seeds a message action and an authoritative project-list count in the scratch transcript. This selector cannot be combined with Code Block, Empty Hull, or Away fixtures. For the local Markdown viewer, use `HULL_CAPTURE_VIEWER=1` with `file-viewer.scn` on a build containing the viewer; the link and file exist only in the invocation's scratch directory. This selector requires the seeded Builder transcript, so do not combine it with Empty Hull or delegation fixtures. Use `HULL_CAPTURE_VIEWER=unsupported` to seed a local ZIP instead, or `HULL_CAPTURE_VIEWER=read-error` to link to an absent Markdown file in the scratch project and show the read error. At 760x480 use `file-viewer-narrow.scn`, which selects Builder from the compact rail.
 
-For a Project Home error preview, the named scenario is paired with the explicit one-run state override:
+Use `1280x1000` for the checked page scenarios below. Each waits for a button specific to the target view before saving its image.
 
-```sh
-HULL_CAPTURE_PROJECT_HOME_STATE=error scripts/ui-capture/dev.sh shot "$HOME/.jcode/scratch/frames/project-home-error" scripts/ui-capture/project-home-state.scn dark 1280x800
-```
+| Target | Scenario | Scratch fixture |
+| --- | --- | --- |
+| Project Home | `project-home-state.scn` | `HULL_CAPTURE_PROJECT_HOME_FIXTURE=1` |
+| Away briefing | `away-briefing.scn` | `HULL_AWAY_CAPTURE=rows` |
+| Open Work Plan | `work-plan.scn` | `HULL_CAPTURE_WORK_PLAN=working` |
+| Markdown preview and project tree | `file-viewer-browser.scn` | `HULL_CAPTURE_VIEWER=1` |
 
-The command still seeds a fresh scratch project; the override places the visible error state in the real Project Home component. Seed scratch data only through `dev.sh shot`, never the normal Hull data directory.
+`HULL_CAPTURE_PROJECT_HOME_STATE=loading` or `error` previews those states in the real Project Home component on scratch data. Seed scratch data only through `dev.sh shot`, never the normal Hull data directory.
 For a simulated recording in the real New Work composer, use `dev.sh recording <out-dir> <scenario> [light|dark] [WxH]`. It creates and seeds its own scratch directory and opens New Work before playing the scenario. App arguments are rejected. Voice previews never open the microphone. Loading/error previews are initialized once on connected view state; Retry uses the normal Runtime path.
 
 The busy project-folder notice can be captured deterministically with the real shell notice component:
@@ -27,7 +30,7 @@ HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE=1 scripts/ui-capture/dev.sh shot "$HOME/.j
 
 When changing offscreen-capture Rust code or fixtures, compile with `cargo check -p hull-app --features offscreen-capture`; the default app check does not include that code.
 
-For the Away briefing, set `HULL_AWAY_CAPTURE=rows|long|empty|partial|loading|failed` and use `away-briefing.scn`; it clicks the sidebar Briefing row.
+For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`, `partial`, `loading`, and `failed`.
 
 For completed-result evidence, set `HULL_CAPTURE_COMPLETED_RESULTS=1` and use `completed-results-evidence.scn` at 1280x1000. It restores scratch Project Home, opens the completed result, expands its conversation evidence and selects an unsupported ZIP.
 
