@@ -554,7 +554,16 @@ impl RenderOnce for ToastStack {
         let measured_width = self.state.width.clone();
         self.base
             .relative()
-            .h(stack_height)
+            // A scrolling top host must fit measured cards while the spring catches up.
+            .h(if anchored_bottom {
+                stack_height
+            } else {
+                stack_height.max(if expanded {
+                    expanded_height
+                } else {
+                    collapsed_height
+                })
+            })
             .when_some(self.focus_handle, |this, handle| this.track_focus(&handle))
             .child(
                 canvas(
