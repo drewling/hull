@@ -231,7 +231,7 @@ impl ProviderProfiles {
                     .find(|item| Some(&item.id) == settings.default_route.as_ref())
                     .map(|item| item.model.clone()),
                 search,
-                save_focus: cx.focus_handle().tab_stop(true),
+                save_focus: cx.focus_handle(),
                 save_was_focused: std::rc::Rc::default(),
                 loading: false,
                 load_error: None,
@@ -624,7 +624,6 @@ impl ModelPage {
         let radius = crate::theme::CONTROL_HEIGHT / 2.;
         let save = crate::components::primary_action("save-provider-models")
             .label("Save")
-            .track_focus(&self.save_focus)
             .disabled(self.saving)
             .bg(theme.accent)
             .text_color(theme.on_accent)
@@ -661,6 +660,7 @@ impl ModelPage {
                 h_flex()
                     .w_full()
                     .justify_between()
+                    .track_focus(&self.save_focus)
                     .on_prepaint(crate::components::reveal_focused(
                         scroll.clone(),
                         self.save_focus.clone(),
