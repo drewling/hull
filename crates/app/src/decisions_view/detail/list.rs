@@ -36,6 +36,15 @@ impl DecisionsView {
                 .get(&project)
                 .map_or("Unknown project", String::as_str)
         });
+        let mut question = request
+            .question
+            .replace("\r\n", " ")
+            .replace(['\r', '\n'], " ");
+        if question.ends_with(['?', '!', '.', ':', ';']) {
+            let punctuation = question.pop();
+            question.push('\u{2060}');
+            question.extend(punctuation);
+        }
         let answered = self.state.filter == InboxTab::Answered;
         let age = crate::format::relative_age_since(request.created_at);
         let selected = self.state.selected == Some(id);
@@ -113,12 +122,7 @@ impl DecisionsView {
                     } else {
                         theme.text
                     })
-                    .child(
-                        request
-                            .question
-                            .replace("\r\n", " ")
-                            .replace(['\r', '\n'], " "),
-                    ),
+                    .child(question),
             )
             .when(handling, |row| {
                 row.child(
