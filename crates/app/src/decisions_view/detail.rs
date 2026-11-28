@@ -134,6 +134,7 @@ impl DecisionsView {
         } else if no_decision_selected
             && self.state.status == InboxStatus::Ready
             && !has_visible_rows
+            && self.state.filter == super::InboxTab::NeedsYou
         {
             Some("When a question needs your attention, its details will appear here.")
         } else {
@@ -389,7 +390,11 @@ impl DecisionsView {
                 content = content.child(
                     div().mt(px(spacing::MD)).flex().child(
                         Button::new("open-requesting-seat")
-                            .label("Open seat")
+                            .label(if project_id.is_some() {
+                                "Open seat"
+                            } else {
+                                "Open Hull"
+                            })
                             .w(px(INBOX_RETRY_BUTTON_WIDTH))
                             .small()
                             .outline()
