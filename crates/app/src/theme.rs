@@ -15,15 +15,12 @@ pub(crate) const WIDE_RETRY_WIDTH: f32 = 144.0;
 use crate::view_model::AppSeatStatus;
 
 pub(crate) fn focus_outline(radius: f32, inset: f32, color: Rgba) -> gpui::Div {
-    div()
-        .absolute()
-        .top(px(inset))
-        .bottom(px(inset))
-        .left(px(inset))
-        .right(px(inset))
-        .rounded(px(radius))
-        .border_2()
-        .border_color(color)
+    gpui_component::focus_ring_outline(
+        gpui::Edges::all(px(inset)),
+        gpui::Corners::all(px(radius)),
+        px(2.),
+        color.into(),
+    )
 }
 
 pub(crate) fn focus_ring(
@@ -77,15 +74,14 @@ pub(crate) fn outer_focus_shadow(focus: Rgba, surface: Rgba) -> Vec<gpui::BoxSha
 pub(crate) fn inset_focus_ring(
     cx: &gpui::App,
 ) -> impl FnOnce(gpui::StyleRefinement) -> gpui::StyleRefinement + 'static {
-    let theme = cx.hull_theme();
-    let color = theme.focus;
-    move |style| {
-        style.shadow(vec![
-            gpui::BoxShadow::new(px(0.), px(0.), color.into())
-                .spread_radius(px(1.))
-                .inset(),
-        ])
-    }
+    let ring = inset_focus_shadow(cx, px(1.));
+    move |style| style.shadow(vec![ring])
+}
+
+pub(crate) fn inset_focus_shadow(cx: &gpui::App, width: gpui::Pixels) -> gpui::BoxShadow {
+    gpui::BoxShadow::new(px(0.), px(0.), cx.hull_theme().focus.into())
+        .spread_radius(width)
+        .inset()
 }
 
 #[derive(Clone, Copy)]
