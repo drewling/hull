@@ -3,8 +3,8 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Selectable, Sizable,
-    button::Button,
+    Disableable, Sizable,
+    button::{Button, ButtonVariants as _},
     dialog::{Confirm, Dialog, DialogClose, DialogContent, DialogFooter},
     h_flex,
     input::{Input, InputContentType},
@@ -486,8 +486,8 @@ fn render_model_list(
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::XS))
-            .child(div().text_size(px(BODY_SIZE)).child("Model"))
+            .gap(px(spacing::XXXS))
+            .child(div().text_size(px(BODY_SIZE)).child("Available models"))
             .children(rows)
             .into_any_element(),
     )
@@ -517,12 +517,30 @@ fn render_model_choice(
 ) -> AnyElement {
     let selected = display.selected_model_id.as_deref() == Some(model);
     let model_id = model.to_owned();
+    let name = crate::model_display::name(model);
     Button::new(format!("provider-model-{index}"))
         .w_full()
-        .outline()
-        .selected(selected)
+        .small()
+        .ghost()
+        .toggled(selected)
         .disabled(display.previewing)
-        .label(crate::model_display::name(model))
+        .accessibility_label(name.clone())
+        .child(
+            h_flex()
+                .w_full()
+                .justify_between()
+                .child(div().min_w_0().flex_1().truncate().child(name))
+                .child(
+                    div()
+                        .size(px(crate::theme::INLINE_ICON_SIZE))
+                        .when(selected, |slot| {
+                            slot.child(
+                                gpui_component::Icon::new(gpui_kit::assets::IconName::Check)
+                                    .size(px(crate::theme::INLINE_ICON_SIZE)),
+                            )
+                        }),
+                ),
+        )
         .on_click(move |_, _, app| {
             weak.update(app, |view, cx| {
                 view.provider_profiles
