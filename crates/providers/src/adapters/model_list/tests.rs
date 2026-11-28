@@ -87,6 +87,39 @@ async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
 }
 
 #[tokio::test]
+async fn interrupted_catalog_reports_the_failed_page_instead_of_partial_success() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for (status, body) in [
+            (
+                "200 OK",
+                r#"{"data":[{"id":"a"}],"links":{"next":"/v1/models?offset=1"},"total_count":2}"#,
+            ),
+            ("401 Unauthorized", ""),
+        ] {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4096];
+            socket.read(&mut request).unwrap();
+            write!(socket, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await;
+    server.join().unwrap();
+    assert!(matches!(
+        result,
+        Err(ProviderError::HttpResponse { status: 401, .. })
+    ));
+}
+
+#[tokio::test]
 async fn malformed_or_unsafe_model_pages_fail_instead_of_hiding_models() {
     for body in [
         r#"{"data":[{"id":"valid"},{}]}"#,
