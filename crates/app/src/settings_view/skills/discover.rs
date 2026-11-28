@@ -56,9 +56,13 @@ enum CandidateInstallState {
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "offscreen-capture")]
+mod capture;
 mod install;
 mod render;
 mod scan_feedback;
+
+use scan_feedback::scan_source;
 
 pub(super) struct DiscoverSkillsView {
     data: Option<RuntimeHostData>,
@@ -182,6 +186,11 @@ impl DiscoverSkillsView {
             return;
         };
         self.loading = true;
+        #[cfg(feature = "offscreen-capture")]
+        if capture::source(&data, cx).is_some() {
+            capture::refresh(self, data, cx);
+            return;
+        }
         let project = self.project;
         let task = cx.spawn(async move |this, cx| {
             let repositories = data
@@ -238,6 +247,7 @@ impl DiscoverSkillsView {
         };
         self.busy = true;
         self.error = None;
+        let scan = scan_source(&data, cx);
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
@@ -248,11 +258,7 @@ impl DiscoverSkillsView {
                 Ok(GitHubSkillRepositoryAddOutcome::Added(repository))
                 | Ok(GitHubSkillRepositoryAddOutcome::AlreadyAdded(repository)) => {
                     let id = repository.id.clone();
-                    let scan = data
-                        .submit_project_command(move |runtime| async move {
-                            runtime.scan_github_skill_repository(id).await
-                        })
-                        .await;
+                    let scan = scan.run(&data, id).await;
                     (Some(repository), Some(scan), None)
                 }
                 Ok(GitHubSkillRepositoryAddOutcome::InvalidInput) => (
@@ -350,12 +356,9 @@ impl DiscoverSkillsView {
         };
         self.busy = true;
         self.error = None;
+        let scan = scan_source(&data, cx);
         let task = cx.spawn_in(window, async move |this, cx| {
-            let result = data
-                .submit_project_command(move |runtime| async move {
-                    runtime.scan_github_skill_repository(repository).await
-                })
-                .await;
+            let result = scan.run(&data, repository).await;
             this.update_in(cx, |view, window, cx| {
                 view.busy = false;
                 view.task = None;
