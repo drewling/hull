@@ -343,7 +343,13 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
                 .constraints
                 .clear();
         });
+        window.draw(cx).clear(cx);
     });
+    assert!(
+        window
+            .debug_bounds("Your note is kept. Answer sends the selected choice.")
+            .is_some()
+    );
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -363,6 +369,12 @@ fn answer_choice_requires_explicit_selection_and_preserves_custom_draft(
     assert!(edited.0.contains('y'));
     assert!(edited.1.is_none());
     assert!(edited.2.is_none());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        window
+            .debug_bounds("Your note is kept. Answer sends the selected choice.")
+            .is_none()
+    );
 
     window.update(|window, cx| {
         view.update(cx, |view, cx| {

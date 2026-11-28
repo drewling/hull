@@ -538,8 +538,33 @@ impl DecisionsView {
                     .child("Or add your own"),
             );
         }
-        content = content.child(self.render_custom_answer_field(window, cx));
+        let note = self.selected_answer_choice().and_then(|(option, payload)| {
+            if self.state.draft.trim().is_empty() || self.state.answer_in_flight {
+                return None;
+            }
+            match &self.state.pending_answer {
+                Some(pending)
+                    if self.state.can_retry_answer()
+                        && pending.answer.selected_option == option
+                        && pending.answer.payload == payload =>
+                {
+                    Some("Your note is kept. If the question is still open and unchanged, Retry sends the selected choice.")
+                }
+                None if self.state.can_answer() => {
+                    Some("Your note is kept. Answer sends the selected choice.")
+                }
+                _ => None,
+            }
+        });
         content
+            .child(self.render_custom_answer_field(window, cx))
+            .children(note.map(|note| {
+                div()
+                    .debug_selector(move || note.to_owned())
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(note)
+            }))
     }
 
     fn render_custom_answer_field(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
