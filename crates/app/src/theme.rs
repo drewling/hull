@@ -328,7 +328,12 @@ impl Theme {
             colors.skeleton = self.hover.into();
             colors.success = self.status_running.into();
             colors.warning = self.status_waiting.into();
-            colors.danger = self.status_error.into();
+            let danger: gpui::Hsla = self.status_error.into();
+            colors.danger = danger;
+            colors.button_danger = danger.opacity(0.85);
+            colors.button_danger_foreground = self.on_accent.into();
+            colors.button_danger_hover = danger.mix_oklab(self.text.into(), 0.08);
+            colors.button_danger_active = danger.mix_oklab(self.text.into(), 0.16);
             kit.disabled_primary_surface = Some(self.disabled_surface.into());
             kit.disabled_primary_foreground = Some(self.disabled_text.into());
             let gutter = Some(self.surface.into());
