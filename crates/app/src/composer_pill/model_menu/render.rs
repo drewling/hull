@@ -23,7 +23,7 @@ impl Render for ModelMenu {
                 "Search models. Highlighted: {}",
                 choice_accessible_label(choice, self.route_suffix(self.selected).as_deref())
             )
-        } else if self.selected == settings_index {
+        } else if self.show_settings && self.selected == settings_index {
             "Search models. Highlighted: Manage providers…".to_owned()
         } else {
             "Search models. No model highlighted".to_owned()
@@ -279,49 +279,51 @@ impl Render for ModelMenu {
                                 })
                         })
                     }))
-                    .child(
-                        div()
-                            .id("model-menu-divider")
-                            .h(px(MODEL_DIVIDER_HEIGHT))
-                            .w_full()
-                            .mb(px(MODEL_ROW_GAP))
-                            .bg(cx.hull_theme().border),
-                    )
-                    .child(
-                        div()
-                            .id("model-settings")
-                            .role(gpui::Role::MenuItem)
-                            .aria_label("Manage providers…")
-                            .h(px(CONTROL_HEIGHT))
-                            .flex()
-                            .items_center()
-                            .gap(px(spacing::ICON_GAP))
-                            .menu_row_style(cx)
-                            .text_size(px(crate::theme::BODY_SIZE))
-                            .when(self.selected == settings_index && keyboard, |row| {
-                                row.bg(cx.hull_theme().hover).shadow(vec![
-                                    gpui::BoxShadow::new(
-                                        gpui::Pixels::ZERO,
-                                        gpui::Pixels::ZERO,
-                                        cx.hull_theme().focus.into(),
-                                    )
-                                    .spread_radius(px(spacing::XXXS))
-                                    .inset(),
-                                ])
-                            })
-                            .hover(|row| row.bg(cx.hull_theme().hover))
-                            .cursor_pointer()
-                            .child(
-                                Icon::new(gpui_kit::assets::IconName::Settings2)
-                                    .size(px(crate::theme::ICON_SIZE))
-                                    .text_color(cx.hull_theme().text_muted),
-                            )
-                            .child("Manage providers…")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.activate(settings_index, window, cx);
-                            }))
-                            .test_support(),
-                    ),
+                    .when(self.show_settings, |menu| {
+                        menu.child(
+                            div()
+                                .id("model-menu-divider")
+                                .h(px(MODEL_DIVIDER_HEIGHT))
+                                .w_full()
+                                .mb(px(MODEL_ROW_GAP))
+                                .bg(cx.hull_theme().border),
+                        )
+                        .child(
+                            div()
+                                .id("model-settings")
+                                .role(gpui::Role::MenuItem)
+                                .aria_label("Manage providers…")
+                                .h(px(CONTROL_HEIGHT))
+                                .flex()
+                                .items_center()
+                                .gap(px(spacing::ICON_GAP))
+                                .menu_row_style(cx)
+                                .text_size(px(crate::theme::BODY_SIZE))
+                                .when(self.selected == settings_index && keyboard, |row| {
+                                    row.bg(cx.hull_theme().hover).shadow(vec![
+                                        gpui::BoxShadow::new(
+                                            gpui::Pixels::ZERO,
+                                            gpui::Pixels::ZERO,
+                                            cx.hull_theme().focus.into(),
+                                        )
+                                        .spread_radius(px(spacing::XXXS))
+                                        .inset(),
+                                    ])
+                                })
+                                .hover(|row| row.bg(cx.hull_theme().hover))
+                                .cursor_pointer()
+                                .child(
+                                    Icon::new(gpui_kit::assets::IconName::Settings2)
+                                        .size(px(crate::theme::ICON_SIZE))
+                                        .text_color(cx.hull_theme().text_muted),
+                                )
+                                .child("Manage providers…")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.activate(settings_index, window, cx);
+                                }))
+                                .test_support(),
+                        )
+                    }),
             )
     }
 }

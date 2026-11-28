@@ -140,6 +140,14 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
     })
     .await;
     click_label(&mut window, "Model A");
+    let labels = rendered_labels(&mut window);
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.starts_with("Search models")),
+        "default-model menu offers search: {labels:?}"
+    );
+    assert!(!labels.iter().any(|label| label == "Manage providers…"));
     click_label(&mut window, "Model B");
     wait_for_route_management_state(&mut window, &settings, "default model saves", |view| {
         !view.provider_profiles.default_saving

@@ -36,12 +36,13 @@ pub(crate) struct ModelMenu {
     return_focus: FocusHandle,
     selected: usize,
     settings_highlighted: bool,
+    show_settings: bool,
     scroll: ScrollHandle,
 }
 
 impl ModelMenu {
-    pub(super) fn new(
-        (choices, status): (Vec<ModelPickerChoice>, Option<ModelMenuNotice>),
+    pub(crate) fn new(
+        (choices, status, show_settings): (Vec<ModelPickerChoice>, Option<ModelMenuNotice>, bool),
         handler: Option<ModelChoiceListener>,
         return_focus: FocusHandle,
         window: &mut Window,
@@ -71,6 +72,7 @@ impl ModelMenu {
             return_focus,
             selected,
             settings_highlighted: false,
+            show_settings,
             scroll: ScrollHandle::new(),
         };
         menu.reveal_selected(cx);
@@ -175,7 +177,7 @@ impl ModelMenu {
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let settings_index = Some(self.choices.len());
+        let settings_index = self.show_settings.then_some(self.choices.len());
         let indices: Vec<_> = self
             .choices
             .iter()
@@ -223,7 +225,7 @@ impl ModelMenu {
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index == self.choices.len() {
+        if self.show_settings && index == self.choices.len() {
             self.return_focus.focus(window, cx);
             cx.emit(DismissEvent);
             window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);

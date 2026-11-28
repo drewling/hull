@@ -374,7 +374,7 @@ impl Composer {
                 }
                 let menu = cx.new(|cx| {
                     model_menu::ModelMenu::new(
-                        (choices.clone(), status.clone()),
+                        (choices.clone(), status.clone(), true),
                         Some(handler.clone()),
                         return_focus.clone(),
                         window,
