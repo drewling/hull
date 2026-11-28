@@ -1,0 +1,270 @@
+use super::render::render_skill_toggle;
+use super::*;
+use crate::theme::ActiveHullTheme as _;
+use crate::theme::{BODY_SIZE, META_SIZE, spacing};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+};
+use gpui_component::{Disableable, button::Button, h_flex, tooltip::Tooltip};
+use gpui_kit::TestSupportExt as _;
+
+impl SkillsView {
+    pub(super) fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(detail) = &self.detail else {
+            return div().into_any_element();
+        };
+        let theme = cx.hull_theme();
+        let reveal_enabled = matches!(detail.identity, SkillDefinitionIdentity::File { .. });
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::MD))
+            .child(
+                div()
+                    .text_size(px(crate::theme::PAGE_TITLE_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(detail.name.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .child(detail.description.clone()),
+            )
+            .child(self.render_detail_metadata(detail, cx))
+            .child(self.render_detail_actions(reveal_enabled, cx))
+            .when(detail.mode == SkillDetailMode::Expanded, |page| {
+                page.child(
+                    div()
+                        .w_full()
+                        .border_1()
+                        .border_color(theme.border)
+                        .rounded(px(crate::theme::CONTROL_RADIUS))
+                        .p(px(spacing::MD))
+                        .child(detail.body.clone()),
+                )
+            })
+            .when(
+                detail.can_delete && detail.mode != SkillDetailMode::ConfirmDelete,
+                |page| {
+                    page.child(
+                        Button::new("delete-skill-definition")
+                            .label("Delete definition…")
+                            .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
+                    )
+                },
+            )
+            .when(detail.mode == SkillDetailMode::ConfirmDelete, |page| {
+                page.child(render_delete_confirmation(&detail.identity, self.busy, cx))
+            })
+            .child(
+                Button::new("skills-detail-back")
+                    .label("Done")
+                    .map(crate::components::pill_button)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.detail = None;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn render_detail_metadata(
+        &self,
+        detail: &SkillDetail,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.hull_theme();
+        let definition = self.snapshot.as_ref().and_then(|snapshot| {
+            snapshot.definitions.iter().find(|definition| {
+                definition.identity == detail.identity && definition.revision == detail.revision
+            })
+        });
+        let status = definition.map_or(SkillDefinitionStatus::Indeterminate, |item| item.status);
+        let enabled = definition.map(|item| {
+            render_skill_toggle(item, self.busy, cx.weak_entity(), cx).into_any_element()
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child("Enabled")
+                    .child(enabled.unwrap_or_else(|| {
+                        crate::components::toggle("skill-detail-unavailable", false, true, cx)
+                            .accessibility_label("Enabled status unavailable")
+                            .into_any_element()
+                    })),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child("Status")
+                    .child(skill_status_text(status)),
+            )
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(skill_status_explanation(status)),
+            )
+            .child(self.render_detail_source(detail))
+    }
+
+    fn render_detail_source(&self, detail: &SkillDetail) -> impl IntoElement {
+        let scope = match &detail.identity {
+            SkillDefinitionIdentity::BuiltIn { .. } => "Built in".to_owned(),
+            SkillDefinitionIdentity::File { source_id, .. } => self
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| {
+                    snapshot
+                        .sources
+                        .iter()
+                        .find(|source| &source.id == source_id)
+                })
+                .and_then(|source| source.scope)
+                .map_or("Unavailable", |scope| match scope {
+                    SkillSourceScope::User => "User",
+                    SkillSourceScope::Project(_) => "Project",
+                })
+                .to_owned(),
+        };
+        let (source, full_source) = detail_source_label(&detail.identity);
+        let source_label = format!("{scope} · {full_source}");
+        let tooltip = source_label.clone();
+        h_flex()
+            .justify_between()
+            .gap(px(spacing::SM))
+            .child("Source")
+            .child(
+                div()
+                    .id("skill-detail-source")
+                    .min_w_0()
+                    .truncate()
+                    .role(gpui::Role::Label)
+                    .aria_label(source_label)
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                    .child(format!("{scope} · {source}"))
+                    .test_support(),
+            )
+    }
+
+    fn render_detail_actions(
+        &self,
+        reveal_enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        h_flex()
+            .gap(px(spacing::XS))
+            .child(
+                Button::new("view-skill-definition")
+                    .label("View definition")
+                    .outline()
+                    .map(crate::components::pill_button)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(detail) = &mut this.detail {
+                            detail.mode = SkillDetailMode::Expanded;
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("reveal-skill-definition")
+                    .label("Reveal in Finder")
+                    .outline()
+                    .map(crate::components::pill_button)
+                    .disabled(!reveal_enabled || self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(detail) = &this.detail {
+                            this.reveal_definition(
+                                detail.identity.clone(),
+                                detail.revision.clone(),
+                                cx,
+                            );
+                        }
+                    })),
+            )
+    }
+}
+
+fn skill_status_text(status: SkillDefinitionStatus) -> &'static str {
+    match status {
+        SkillDefinitionStatus::Active => "Active",
+        SkillDefinitionStatus::Shadowed => "Shadowed",
+        SkillDefinitionStatus::Disabled => "Disabled",
+        SkillDefinitionStatus::Indeterminate => "Status unknown",
+    }
+}
+
+fn skill_status_explanation(status: SkillDefinitionStatus) -> &'static str {
+    match status {
+        SkillDefinitionStatus::Active => "This definition is used for this skill.",
+        SkillDefinitionStatus::Shadowed => "Another definition is used for this skill.",
+        SkillDefinitionStatus::Disabled => "This definition is disabled.",
+        SkillDefinitionStatus::Indeterminate => {
+            "The status of this definition could not be determined."
+        }
+    }
+}
+
+fn detail_source_label(identity: &SkillDefinitionIdentity) -> (String, String) {
+    match identity {
+        SkillDefinitionIdentity::File { canonical_path, .. } => {
+            let full = discover::safe_path_text(canonical_path);
+            let tail = folders::display_folder_path(std::path::Path::new(&full), false);
+            (format!("…/{tail}"), full)
+        }
+        SkillDefinitionIdentity::BuiltIn { key } => {
+            (discover::safe_text(key), discover::safe_text(key))
+        }
+    }
+}
+
+fn render_delete_confirmation(
+    identity: &SkillDefinitionIdentity,
+    busy: bool,
+    cx: &mut Context<SkillsView>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::SM))
+        .child(
+            "Delete only this SKILL.md definition? Other files in the folder will stay in place.",
+        )
+        .child({
+            let path = detail_source_label(identity).1;
+            div()
+                .id("skill-delete-path")
+                .role(gpui::Role::Label)
+                .aria_label(path.clone())
+                .child(path)
+                .test_support()
+        })
+        .child(
+            h_flex()
+                .gap(px(spacing::XS))
+                .child(
+                    Button::new("confirm-delete-skill")
+                        .label("Delete definition")
+                        .map(crate::components::pill_button)
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
+                )
+                .child(
+                    Button::new("cancel-delete-skill")
+                        .label("Cancel")
+                        .map(crate::components::pill_button)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(detail) = &mut this.detail {
+                                detail.mode = SkillDetailMode::Summary;
+                            }
+                            cx.notify();
+                        })),
+                ),
+        )
+}
