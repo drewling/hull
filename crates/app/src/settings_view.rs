@@ -154,7 +154,11 @@ impl SettingsView {
             runtime_starting: false,
             runtime_data: None,
             learned: None,
-            skills: Some(cx.new(|cx| skills::SkillsView::new(None, None, window, cx))),
+            skills: Some(cx.new(|cx| {
+                let mut view = skills::SkillsView::new(None, None, window, cx);
+                view.scroll = scroll.clone();
+                view
+            })),
             mcp: cx.new(|cx| mcp::McpSettingsView::new(None, None, false, window, cx)),
             selected_project: None,
             builtin_tools: Vec::new(),

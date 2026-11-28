@@ -91,6 +91,63 @@ fn loaded_source(view: &SkillsView, source_id: &SkillSourceId) -> SkillSourceVie
 }
 
 #[gpui::test]
+async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::default());
+    });
+    let fixture = skills_test_fixture();
+    let (settings, window) = cx.add_window_view(super::super::SettingsView::new);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        settings.update(cx, |settings, cx| {
+            settings.set_project_context(Some(fixture.project_a), cx);
+            settings.set_runtime_state(Some(fixture.data.clone()), false, cx);
+            settings.select_page(super::super::SettingsPage::Skills, cx);
+            settings.focus_page_entry(window, cx);
+        })
+    });
+    let skills = window.update(|_, cx| settings.read(cx).skills.clone().unwrap());
+    window
+        .real_condition(&skills, "skills loaded", |skills, _| {
+            !skills.loading && skills.snapshot.is_some()
+        })
+        .await;
+    let mut found = false;
+    for _ in 0..30 {
+        window.simulate_keystrokes("tab");
+        let result = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            let viewport = settings.read(cx).scroll.bounds();
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| {
+                    item.focused() == Some(true)
+                        && item
+                            .label()
+                            .is_some_and(|label| label.starts_with("Manage skill folders"))
+                })
+                .map(|item| (viewport, item.bounds()))
+        });
+        if let Some((viewport, bounds)) = result {
+            assert!(
+                bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+                "focused folder control {bounds:?} outside {viewport:?}"
+            );
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "Tab reaches Manage skill folders");
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn project_switch_clears_old_sources_before_refresh_and_rejects_stale_removal(
     cx: &mut gpui::TestAppContext,
 ) {
