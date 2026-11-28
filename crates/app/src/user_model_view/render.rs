@@ -47,7 +47,17 @@ impl Render for UserModelView {
                 (None, Some(reload)) => Some(reload.clone()),
                 (None, None) => None,
             };
-            if let Some(error) = error {
+            let retry_change = self.retry_change.filter(|change| {
+                self.profile.as_ref().is_some_and(|profile| match change {
+                    ProfileChange::Learning { revision, .. }
+                    | ProfileChange::Forget { revision, .. }
+                    | ProfileChange::Reset { revision } => profile.revision == *revision,
+                    ProfileChange::Rewrite => false,
+                })
+            });
+            if let Some(error) =
+                error.filter(|_| self.reload_error.is_some() || retry_change.is_some())
+            {
                 content = content.child(crate::components::error_state(
                     "profile-retry",
                     error,
@@ -74,6 +84,13 @@ impl Render for UserModelView {
                             this.reload(None, cx);
                         }
                     }),
+                    cx,
+                ));
+            } else if let Some(error) = self.notice.as_ref().filter(|_| self.reload_error.is_none())
+            {
+                content = content.child(crate::components::error_message(
+                    "profile-error",
+                    error.clone(),
                     cx,
                 ));
             }

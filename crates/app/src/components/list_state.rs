@@ -100,20 +100,25 @@ pub(crate) fn error_state_with_button(
     retry_button: Button,
     cx: &App,
 ) -> gpui::Div {
-    let message = message.into();
-    let theme = cx.hull_theme();
     let message_id = ElementId::NamedChild(std::sync::Arc::new(retry_id), "message".into());
     h_flex()
         .items_center()
         .gap(px(spacing::SM))
-        .child(
-            div()
-                .id(message_id)
-                .role(gpui::Role::Label)
-                .aria_label(message.clone())
-                .text_color(theme.status_error)
-                .child(message)
-                .test_support(),
-        )
+        .child(error_message(message_id, message, cx))
         .child(retry_button)
+}
+
+pub(crate) fn error_message(
+    id: impl Into<ElementId>,
+    message: impl Into<gpui::SharedString>,
+    cx: &App,
+) -> impl IntoElement {
+    let message = message.into();
+    div()
+        .id(id)
+        .role(gpui::Role::Label)
+        .aria_label(message.clone())
+        .text_color(cx.hull_theme().status_error)
+        .child(message)
+        .test_support()
 }
