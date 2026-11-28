@@ -203,7 +203,6 @@ pub(super) fn project_actions_menu(
                 archived: active,
             },
         ))
-        .min_w(px(160.))
 }
 
 fn switcher_button(
