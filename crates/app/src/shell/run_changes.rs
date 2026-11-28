@@ -125,6 +125,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         drop(self.project_home_task.take());
+        #[cfg(feature = "offscreen-capture")]
+        if crate::offscreen_capture::CaptureScenario::hold_project_home_loading(cx) {
+            return;
+        }
         let project = data.project();
         let selection = ProjectSelection::new(project, CommandId::new());
         let window_handle = window;
