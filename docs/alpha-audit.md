@@ -29,6 +29,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P6-01a · FigCraft:** Project home (`90194326061`).
   - **P6-01c · FigCraft:** Away & briefing (`90194326063`).
   - **P6-02 · Store:** Chat & transcript (`68719480651`).
+  - **P6-02a · Runtime:** File viewer (`128849023456`): its edge (and the file tree's) uses the main sidebar's divider and hover handle; the bespoke `file_divider` goes.
   - **P6-04 · App:** Composer (`68719480652`).
   - **P6-05 · App:** Models & skill commands (`64424514012`).
   - **P6-06 · FigCraft:** Settings / Providers (`64424514013`).
