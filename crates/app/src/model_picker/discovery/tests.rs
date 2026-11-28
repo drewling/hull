@@ -93,6 +93,33 @@ fn completed_and_failed_routes_keep_successes_and_hide_failure_details() {
 }
 
 #[test]
+fn unsupported_sign_in_reports_capability_without_losing_other_models() {
+    let routes = [route("a"), route("b")];
+    let (found, status) = run(
+        &routes,
+        |id| {
+            if id.as_str() == "a" {
+                models(&["m1"])
+            } else {
+                Box::pin(async {
+                    Ok(RouteModelDiscovery::Failed {
+                        reason: hull_runtime::MODEL_DISCOVERY_UNSUPPORTED.to_owned(),
+                    })
+                })
+            }
+        },
+        budget_never,
+        false,
+    );
+    assert_eq!(found, vec![(route("a"), "m1".to_owned())]);
+    assert_eq!(status, Ok(DiscoveryStatus::Unsupported));
+    assert_eq!(
+        discovery_status(status),
+        Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED)
+    );
+}
+
+#[test]
 fn incomplete_route_keeps_returned_models_and_reports_missing_models() {
     let routes = [route("a")];
     let (found, status) = run(&routes, |_| incomplete_models(&["m1"]), budget_never, false);
@@ -242,7 +269,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 picker,
                 &request,
                 vec![(route("a"), "partial".to_owned())],
-                Some(window),
+                Some((window, super::super::MODEL_DISCOVERY_FAILED)),
                 cx,
             );
             assert_eq!(
