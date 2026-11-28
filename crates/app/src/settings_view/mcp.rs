@@ -130,7 +130,7 @@ impl McpSettingsView {
                 }
                 if snapshot.servers.is_empty() {
                     content = content.child(empty_state_note(
-                        "No MCP servers were configured at the last project open.",
+                        "No MCP servers were configured at the last project open. Add servers in .mcp.json in your project folder, then quit and reopen Hull to refresh this list.",
                         cx,
                     ));
                 } else {
