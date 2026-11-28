@@ -227,7 +227,14 @@ impl super::RuntimeHostData {
             };
             let result = delivery.await;
             // The mounted stream owns the receiver and observes provider or queue failure.
-            drop(completion_tx.send(result.map(|()| hull_core::RunState::Completed)));
+            let result = match result {
+                Ok(()) => Ok(hull_core::RunState::Completed),
+                Err(hull_runtime::RuntimeError::Provider(
+                    hull_runtime::ProviderError::Cancelled,
+                )) => Ok(hull_core::RunState::Cancelled),
+                Err(error) => Err(error),
+            };
+            drop(completion_tx.send(result));
         });
     }
 
