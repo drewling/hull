@@ -20,7 +20,7 @@ impl SettingsView {
             Some(WindowAppearance::Dark | WindowAppearance::VibrantDark) => "Dark",
         };
         let weak = cx.weak_entity();
-        Button::new("settings-appearance-select")
+        crate::components::settings_select(Button::new("settings-appearance-select"), false, cx)
             .label(label)
             .dropdown_caret(true)
             .small()
