@@ -9,6 +9,7 @@ use super::{
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
+use gpui_component::ActiveTheme as _;
 
 /// FigCraft bounds for a collapsed-success transcript tool row.
 const COLLAPSED_TOOL_ROW_MAX_WIDTH: f32 = 672.0;
@@ -292,7 +293,7 @@ fn render_tool_result_block(
     if failed_or_denied || message {
         content = content.font_family(".AppleSystemUIFont");
     } else {
-        content = content.font_family("Menlo");
+        content = content.font_family(cx.theme().mono_font_family.clone());
     }
     #[cfg(test)]
     let content = {
