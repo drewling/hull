@@ -1,6 +1,6 @@
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Disableable, Sizable, h_flex};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants};
+use gpui_component::{Colorize as _, Disableable, Sizable, h_flex};
 use hull_core::UserProfileSnapshot;
 
 use super::{ProfileChange, UserModelView};
@@ -351,8 +351,19 @@ impl UserModelView {
         let reset = if reset_disabled {
             reset.outline().into_any_element()
         } else {
-            crate::theme::focus_ring(reset.danger(), &self.reset_focus, window, cx)
-                .into_any_element()
+            let fill = theme.status_error.opacity(0.85);
+            let color: gpui::Hsla = theme.status_error.into();
+            let text = theme.text.into();
+            let reset = reset
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(color)
+                        .foreground(theme.on_accent.into())
+                        .hover(color.mix_oklab(text, 0.08))
+                        .active(color.mix_oklab(text, 0.16)),
+                )
+                .bg(fill);
+            crate::theme::focus_ring(reset, &self.reset_focus, window, cx).into_any_element()
         };
         h_flex()
             .w_full()
