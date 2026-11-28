@@ -105,6 +105,36 @@ fn toast_timeout_starts_when_shown_and_replacement_gets_its_own_deadline(
 }
 
 #[gpui::test]
+fn repeated_keyed_errors_replace_the_notice_in_the_single_top_host(cx: &mut gpui::TestAppContext) {
+    struct Discovery;
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let content = cx.new(|_| Empty);
+        gpui_kit::base::Root::new(content, window, cx)
+    });
+    window.simulate_resize(size(px(600.), px(400.)));
+    window.update(|window, cx| {
+        for _ in 0..2 {
+            window.push_toast(
+                Notice::error()
+                    .id::<Discovery>()
+                    .message("Could not load models")
+                    .with_dismiss("dismiss-discovery"),
+                cx,
+            );
+        }
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        assert_eq!(window.toasts(cx).len(), 1);
+    });
+    let pill = window.debug_bounds("hull-toast-pill").unwrap();
+    assert!(
+        pill.center().y < px(200.),
+        "toast must be in the upper half: {pill:?}"
+    );
+}
+
+#[gpui::test]
 fn one_and_two_line_toasts_keep_fixed_height_and_action_insets(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (_, window) = cx.add_window_view(|window, cx| {
