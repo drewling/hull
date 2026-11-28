@@ -167,20 +167,22 @@ fn project_home_active_work_rows(
             format!("Show all {}", snapshot.items.len())
         };
         content = content.child(
-            Button::new("project-home-active-work-show-all")
-                .label(label)
-                .small()
-                .ghost()
-                .on_click(move |_, _, cx| {
-                    // The view or window may already be closed.
-                    weak.update(cx, |shell, cx| {
-                        if let Some(home) = shell.project_home.as_mut() {
-                            home.active_work_expanded = !home.active_work_expanded;
-                        }
-                        cx.notify();
-                    })
-                    .ok();
-                }),
+            crate::components::action_button(
+                "project-home-active-work-show-all",
+                crate::components::ActionVariant::Ghost,
+                crate::components::ActionSize::Small,
+            )
+            .label(label)
+            .on_click(move |_, _, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |shell, cx| {
+                    if let Some(home) = shell.project_home.as_mut() {
+                        home.active_work_expanded = !home.active_work_expanded;
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }),
         );
     }
     content
