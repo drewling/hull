@@ -24,6 +24,7 @@ struct FolderDialogState {
     busy: bool,
     weak: WeakEntity<SkillsView>,
     scroll: gpui::ScrollHandle,
+    add_focus: (gpui::FocusHandle, Rc<Cell<bool>>),
     source_focus: HashMap<SkillSourceId, (gpui::FocusHandle, Rc<Cell<bool>>)>,
 }
 
@@ -42,6 +43,7 @@ pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsVie
         busy: view.busy,
         weak: cx.weak_entity(),
         scroll: view.folder_scroll.clone(),
+        add_focus: view.folder_add_focus.clone(),
         source_focus: view.folder_source_focus.clone(),
     };
     let keyboard_state = state.clone();
@@ -110,7 +112,18 @@ fn folder_dialog_content(
                             .text_color(theme.text_muted)
                             .child("Hull discovers skills in these folders."),
                     )
-                    .child(h_flex().w_full().justify_end().child(add))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_end()
+                            .track_focus(&state.add_focus.0)
+                            .on_prepaint(crate::components::reveal_focused(
+                                state.scroll.clone(),
+                                state.add_focus.0.clone(),
+                                state.add_focus.1.clone(),
+                            ))
+                            .child(add),
+                    )
                     .children(rows)
                     .child(
                         div()
