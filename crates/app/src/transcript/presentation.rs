@@ -583,7 +583,7 @@ impl TranscriptView {
                     continue;
                 }
                 let code = block.code();
-                let large = code.len() > super::MAX_HIGHLIGHTED_CODE_BYTES;
+                let large = code.len() > gpui_component::text::MAX_CODE_BLOCK_HIGHLIGHT_BYTES;
                 let mut numbers = String::new();
                 if !large {
                     for number in 1..=code.split('\n').count() {

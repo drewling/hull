@@ -244,7 +244,7 @@ fn render_code_block(
         context.cx,
     );
     let scroll = context.code_scroll_controls.get(&target);
-    let large = code.len() > super::super::MAX_HIGHLIGHTED_CODE_BYTES;
+    let large = code.len() > gpui_component::text::MAX_CODE_BLOCK_HIGHLIGHT_BYTES;
     let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
 
     div()
