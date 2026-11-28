@@ -172,7 +172,7 @@ pub(crate) fn primary_inline_retry(
             ButtonCustomVariant::new(cx)
                 .color(accent)
                 .foreground(theme.on_accent.into())
-                .hover(cx.theme().tokens.button_primary_hover)
+                .hover(cx.theme().tokens.button_primary_hover.into())
                 .active(
                     accent.mix_oklab(theme.text.into(), crate::theme::BUTTON_ACTIVE_BASE_WEIGHT),
                 ),
