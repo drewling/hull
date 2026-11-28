@@ -468,7 +468,7 @@ fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl
                 let empty = rows.is_empty();
                 dialog
                     .title("Repositories")
-                    .width(px(crate::components::DIALOG_WIDTH))
+                    .width(px(crate::components::STANDARD_DIALOG_WIDTH))
                     .close_button(false)
                     .child(
                         div()
