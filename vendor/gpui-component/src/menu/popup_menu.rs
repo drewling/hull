@@ -1242,19 +1242,15 @@ impl PopupMenu {
 
         let selected = self.selected_index == Some(ix);
         const EDGE_PADDING: Pixels = px(4.);
-        const INNER_PADDING: Pixels = px(8.);
-
         let is_submenu = matches!(item, PopupMenuItem::Submenu { .. });
 
         let item_height = px(30.);
-        let radius = options.radius;
 
         let this = MenuItemElement::new(ix)
             .relative()
             .text_sm()
             .py_0()
-            .px(INNER_PADDING)
-            .rounded(radius)
+            .menu_row_style(cx)
             .items_center()
             .selected(selected)
             .on_hover(cx.listener(move |this, hovered, window, cx| {
@@ -1464,7 +1460,6 @@ impl Focusable for PopupMenu {
 struct RenderOptions {
     has_left_icon: bool,
     check_side: Side,
-    radius: Pixels,
 }
 
 impl Render for PopupMenu {
@@ -1506,7 +1501,6 @@ impl Render for PopupMenu {
         let options = RenderOptions {
             has_left_icon,
             check_side: self.check_side,
-            radius: cx.theme().radius.min(px(8.)),
         };
 
         v_flex()
@@ -1522,18 +1516,14 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
-            .popover_style(cx)
-            .rounded(cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius))
+            .menu_surface_style(cx)
             .text_color(cx.theme().popover_foreground)
             .relative()
             .occlude()
             .child(
                 v_flex()
                     .id("items")
-                    .pt_1()
-                    .pb_1p5()
-                    .pl_1()
-                    .pr_1p5()
+                    .menu_content_style()
                     .gap_y_1()
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))

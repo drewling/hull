@@ -2,12 +2,12 @@ use gpui::{
     Context, DismissEvent, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
     div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, Sizable, tooltip::Tooltip};
+use gpui_component::{Icon, IconName, Sizable, ThemeStyled as _, tooltip::Tooltip};
 
 use gpui_kit::TestSupportExt;
 
 use super::{Activate, AddState, Choice, Next, Previous, ProjectStatus, SwitcherMenu};
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 const MENU_WIDTH: f32 = 259.0;
 const ROW_HEIGHT: f32 = 30.0;
@@ -56,8 +56,7 @@ impl SwitcherMenu {
             .tab_stop(false)
             .w_full()
             .h(px(ROW_HEIGHT))
-            .px(px(spacing::XS))
-            .rounded(px(CONTROL_RADIUS))
+            .menu_row_style(cx)
             .items_center()
             .text_size(px(BODY_SIZE))
             .text_color(if enabled {

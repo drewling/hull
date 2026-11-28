@@ -339,6 +339,7 @@ impl Theme {
             }
             kit.font_size = gpui::px(BODY_SIZE);
             kit.radius = gpui::px(CONTROL_RADIUS);
+            kit.input_radius = Some(gpui::px(INPUT_RADIUS));
             kit.radius_lg = gpui::px(SURFACE_RADIUS);
             kit.popup_menu_radius = Some(gpui::px(MENU_RADIUS));
             kit.list.active_highlight = true;
@@ -395,6 +396,7 @@ pub const PAGE_TITLE_SIZE: f32 = 22.0;
 pub const PAGE_TITLE_LINE: f32 = 28.0;
 
 pub const CONTROL_RADIUS: f32 = 6.0;
+pub(crate) const INPUT_RADIUS: f32 = 11.0;
 pub const SURFACE_RADIUS: f32 = 8.0;
 pub(crate) const MENU_RADIUS: f32 = 14.0;
 pub const COMPOSER_RADIUS: f32 = 12.0;

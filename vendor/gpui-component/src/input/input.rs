@@ -806,7 +806,11 @@ impl RenderOnce for Input {
             })
             .when(self.appearance, |this| {
                 this.bg(bg)
-                    .rounded(cx.theme().radius)
+                    .rounded(if is_multi_line {
+                        cx.theme().radius
+                    } else {
+                        cx.theme().input_radius.unwrap_or(cx.theme().radius)
+                    })
                     .when(self.bordered, |this| {
                         this.border_1().border_color(cx.theme().input)
                     })

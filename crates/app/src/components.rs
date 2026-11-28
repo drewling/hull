@@ -1,7 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::{
-    Colorize, FocusableExt as _, Sizable,
+    Colorize, FocusableExt as _, Sizable, ThemeStyled as _,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
     input::Input,
@@ -139,7 +139,7 @@ pub(crate) fn composer_menu_row(keyboard_highlight: bool, cx: &gpui::App) -> gpu
         .w_full()
         .flex()
         .items_center()
-        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .menu_row_style(cx)
         .text_size(px(crate::theme::BODY_SIZE))
         .text_color(cx.hull_theme().text)
         .when(keyboard_highlight, |row| {
@@ -160,18 +160,13 @@ pub(crate) fn composer_menu_shell(
     max_height: gpui::Pixels,
     cx: &gpui::App,
 ) -> gpui::Stateful<gpui::Div> {
-    let theme = cx.hull_theme();
     div()
         .id(id)
         .max_h(max_height)
-        .p(px(crate::theme::spacing::XXS))
+        .menu_content_style()
         .flex()
         .flex_col()
-        .rounded(px(crate::theme::MENU_RADIUS))
-        .shadow(vec![crate::theme::menu_shadow()])
-        .bg(theme.raised)
-        .border_1()
-        .border_color(theme.border)
+        .menu_surface_style(cx)
 }
 
 pub(crate) fn page_title(text: impl IntoElement) -> gpui::Div {
