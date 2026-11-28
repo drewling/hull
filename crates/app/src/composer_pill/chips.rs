@@ -253,7 +253,7 @@ impl Composer {
             &self.focus.attach_file,
             window,
             cx,
-            CONTROL_HEIGHT_SM,
+            (CONTROL_HEIGHT_SM, CONTROL_HEIGHT_SM),
         );
         let control = Self::focusable_control(ring, &listener);
         let selector = format!("{}.attach-file", self.config.id_prefix);
@@ -350,7 +350,13 @@ impl Composer {
             let ring = if status.stop_active || status.sending {
                 crate::theme::focus_ring(send_button, focus, window, cx)
             } else {
-                crate::theme::round_focus_ring(send_button, focus, window, cx, CONTROL_HEIGHT)
+                crate::theme::round_focus_ring(
+                    send_button,
+                    focus,
+                    window,
+                    cx,
+                    (CONTROL_HEIGHT, CONTROL_HEIGHT),
+                )
             };
             Self::focusable_control(ring, &handler).into_any_element()
         };
