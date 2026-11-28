@@ -143,7 +143,8 @@ impl RoutinesView {
             return;
         };
         let Some((hour, minute)) = parse_clock(&time_text) else {
-            self.editor_error = Some("Enter a valid local time, such as 09:00.");
+            self.time_error_visible = true;
+            self.editor_error = None;
             cx.notify();
             return;
         };
