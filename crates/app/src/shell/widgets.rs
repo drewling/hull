@@ -6,7 +6,6 @@ use gpui::StatefulInteractiveElement;
 use gpui_kit::TestSupportExt;
 use hull_core::SeatView;
 
-gpui::actions!(hull_data_reset, [DismissNotice]);
 gpui::actions!(hull_sidebar_overlay, [CloseOverlay]);
 gpui::actions!(hull_open_folder, [OpenFolder]);
 
@@ -16,13 +15,6 @@ pub(crate) fn overlay_bindings() -> [gpui::KeyBinding; 1] {
         CloseOverlay,
         Some("SidebarOverlay"),
     )]
-}
-
-pub(crate) fn reset_notice_bindings() -> [gpui::KeyBinding; 2] {
-    [
-        gpui::KeyBinding::new("enter", DismissNotice, Some("DataResetNotice")),
-        gpui::KeyBinding::new("space", DismissNotice, Some("DataResetNotice")),
-    ]
 }
 
 pub(crate) fn open_folder_bindings() -> [gpui::KeyBinding; 2] {
@@ -97,58 +89,6 @@ pub(super) fn new_work_started_notice(
             element.child(notice.to_owned())
         })
         .test_support()
-}
-
-pub(super) fn data_reset_strip(
-    notice: &str,
-    shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    let shell = shell.clone();
-    let keyboard_shell = shell.clone();
-    div()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(spacing::SM))
-        .px(px(spacing::MD))
-        .py(px(spacing::SM))
-        .rounded(px(SURFACE_RADIUS))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.raised)
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(LABEL_SIZE))
-                .child(notice.to_owned()),
-        )
-        .child(
-            Button::new("data-reset-dismiss")
-                .key_context("DataResetNotice")
-                .label("Dismiss")
-                .ghost()
-                .small()
-                .on_action(move |_: &DismissNotice, _, cx| {
-                    // The window may close before the action is delivered.
-                    keyboard_shell
-                        .update(cx, |shell, cx| {
-                            shell.data_reset_notice = None;
-                            cx.notify();
-                        })
-                        .ok();
-                })
-                .on_click(move |_, _, cx| {
-                    // The window may close before the click is delivered.
-                    shell
-                        .update(cx, |shell, cx| {
-                            shell.data_reset_notice = None;
-                            cx.notify();
-                        })
-                        .ok();
-                }),
-        )
 }
 
 pub(super) fn sidebar_overlay(

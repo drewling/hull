@@ -62,7 +62,7 @@ use helpers::{
     sidebar_is_visible, step_roster_index, step_wide_focus_target, toggle_sidebar_state,
     watch_contrast_preference,
 };
-pub(crate) use widgets::{open_folder_bindings, overlay_bindings, reset_notice_bindings};
+pub(crate) use widgets::{open_folder_bindings, overlay_bindings};
 mod completed_results;
 mod destination_navigation;
 mod destination_persistence;
@@ -131,7 +131,7 @@ pub struct AppShell {
     settings_subscription: Option<gpui::Subscription>,
     new_work_notice: Option<String>,
     preserved_screen_backup: Option<String>,
-    data_reset_notice: Option<String>,
+    pending_data_reset_notice: Option<String>,
     pending_lead_chat: Option<(ProjectId, AppDestination)>,
     pending_lead_command: Option<String>,
     destination: AppDestination,
@@ -267,7 +267,7 @@ impl AppShell {
         self.start_destination_restore(provider_data.clone(), cx);
         if let Some(backup) = host.data_reset() {
             let notice = format!("Previous Hull data is preserved in the data folder as {backup}.");
-            self.data_reset_notice = Some(notice);
+            self.pending_data_reset_notice = Some(notice);
         }
         self.runtime_host = Some(host);
         self.start_run_change_consumer(&provider_data, cx);
@@ -383,7 +383,7 @@ impl AppShell {
             settings_subscription: None,
             new_work_notice: None,
             preserved_screen_backup: None,
-            data_reset_notice: None,
+            pending_data_reset_notice: None,
             pending_lead_chat: None,
             pending_lead_command: None,
             destination,
