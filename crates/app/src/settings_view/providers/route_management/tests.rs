@@ -429,9 +429,9 @@ async fn failed_model_discovery_shows_new_models_after_retry(test_cx: &mut TestA
         &mut window,
         Duration::from_secs(3),
         |snapshots| {
-            snapshots.iter().any(|snapshot| {
-                snapshot.label() == Some("Couldn’t load OpenAI-compatible 1 models.")
-            })
+            snapshots
+                .iter()
+                .any(|snapshot| snapshot.label() == Some("Couldn’t load this provider’s models."))
         },
     )
     .await;
@@ -458,7 +458,7 @@ async fn failed_model_discovery_shows_new_models_after_retry(test_cx: &mut TestA
                 .any(|row| row.label() == Some("Model Haiku 5.5"))
                 && !snapshots
                     .iter()
-                    .any(|row| row.label() == Some("Couldn’t load OpenAI-compatible 1 models."))
+                    .any(|row| row.label() == Some("Couldn’t load this provider’s models."))
         },
     )
     .await;
