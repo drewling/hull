@@ -75,7 +75,7 @@ fn mission_rows(
             .use_keyed_state(
                 format!("project-home-mission-focus-{}", mission.id),
                 cx,
-                |_, cx| cx.focus_handle(),
+                |_, cx| cx.focus_handle().tab_stop(true),
             )
             .read(cx)
             .clone();
