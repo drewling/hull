@@ -1183,26 +1183,18 @@ impl PopupMenu {
         has_icon: bool,
         checked: bool,
         icon: Option<Icon>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
+        size: crate::Size,
     ) -> Option<impl IntoElement> {
         if !has_icon {
             return None;
         }
 
-        let icon = if let Some(icon) = icon {
-            icon.clone()
-        } else if checked {
-            Icon::new(IconName::Check)
-        } else {
-            Icon::empty()
+        let icon = match icon {
+            Some(icon) => icon,
+            None if checked => Icon::new(IconName::Check),
+            None => Icon::empty(),
         };
-
-        Some(icon.with_size(if cx.theme().popup_menu_radius.is_some() {
-            crate::Size::Size(px(14.))
-        } else {
-            crate::Size::Small
-        }))
+        Some(icon.with_size(size))
     }
 
     #[inline]
@@ -1238,17 +1230,13 @@ impl PopupMenu {
     ) -> MenuItemElement {
         let has_left_icon = options.has_left_icon;
         let is_left_check = options.check_side.is_left() && item.is_checked();
-        let right_check_icon = if options.check_side.is_right() && item.is_checked() {
-            Some(
-                Icon::new(IconName::Check).with_size(if cx.theme().popup_menu_radius.is_some() {
-                    crate::Size::Size(px(14.))
-                } else {
-                    crate::Size::Small
-                }),
-            )
+        let icon_size = if cx.theme().popup_menu_radius.is_some() {
+            crate::Size::Size(px(14.))
         } else {
-            None
+            crate::Size::Small
         };
+        let right_check_icon = (options.check_side.is_right() && item.is_checked())
+            .then(|| Icon::new(IconName::Check).with_size(icon_size));
 
         let selected = self.selected_index == Some(ix);
         const EDGE_PADDING: Pixels = px(4.);
@@ -1303,7 +1291,7 @@ impl PopupMenu {
                     .cursor_default()
                     .items_center()
                     .menu_icon_gap(cx)
-                    .children(Self::render_icon(has_left_icon, false, None, window, cx))
+                    .children(Self::render_icon(has_left_icon, false, None, icon_size))
                     .child(div().flex_1().child(label.clone())),
             ),
             PopupMenuItem::ElementItem {
@@ -1328,8 +1316,7 @@ impl PopupMenu {
                             has_left_icon,
                             is_left_check,
                             icon.clone(),
-                            window,
-                            cx,
+                            icon_size,
                         ))
                         .child((render)(window, cx))
                         .children(right_check_icon.map(|icon| icon.ml_3())),
@@ -1359,8 +1346,7 @@ impl PopupMenu {
                     has_left_icon,
                     is_left_check,
                     icon.clone(),
-                    window,
-                    cx,
+                    icon_size,
                 ))
                 .child(
                     h_flex()
@@ -1414,8 +1400,7 @@ impl PopupMenu {
                             has_left_icon,
                             false,
                             icon.clone(),
-                            window,
-                            cx,
+                            icon_size,
                         ))
                         .child(
                             h_flex()
