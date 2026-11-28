@@ -99,12 +99,13 @@ fn open_add_dialog(
     weak_content: gpui::WeakEntity<SettingsView>,
     weak_close: gpui::WeakEntity<SettingsView>,
 ) {
-    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, _| {
+    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
         configured_add_dialog(
             dialog,
             display.clone(),
             weak_content.clone(),
             weak_close.clone(),
+            app,
         )
     });
 }
@@ -114,25 +115,36 @@ fn configured_add_dialog(
     display: AddDialogDisplay,
     weak_content: gpui::WeakEntity<SettingsView>,
     weak_close: gpui::WeakEntity<SettingsView>,
+    app: &mut App,
 ) -> Dialog {
-    let content_entity = weak_content.clone();
+    let current = weak_content.update(app, |view, _cx| {
+        let route_management = &view.provider_profiles.route_management;
+        (
+            route_management.dialog_display(),
+            route_management.can_add_route(),
+        )
+    });
+    let (display, enabled) = current.unwrap_or((display, false));
+    let title = display.provider.map_or("Add provider", setup_title);
+    let mut footer =
+        DialogFooter::new().child(DialogClose::new().trigger(|button| button.label("Cancel")));
+    if display.provider.is_some() {
+        footer = footer.child(render_submit_action(
+            &display,
+            enabled,
+            weak_content.clone(),
+            app,
+        ));
+    }
     dialog
-        .title("Add provider")
+        .title(title)
         .width(px(crate::components::STANDARD_DIALOG_WIDTH))
         .content(move |content, _window, app| {
-            let current = weak_content.update(app, |view, _cx| {
-                let route_management = &view.provider_profiles.route_management;
-                let enabled = route_management.can_add_route();
-                (route_management.dialog_display(), enabled)
-            });
-            let (display, enabled) = current.unwrap_or_else(|_| (display.clone(), false));
-            render_add_content(content, &display, enabled, content_entity.clone(), app)
+            render_add_content(content, &display, weak_content.clone(), app)
         })
         // Enter activates the focused provider choice; it must not confirm-close this chooser.
         .on_ok(|_, _, _| false)
-        .footer(
-            DialogFooter::new().child(DialogClose::new().trigger(|button| button.label("Cancel"))),
-        )
+        .footer(footer)
         .on_close(move |_, window, app| {
             weak_close
                 .update(app, |view, cx| {
@@ -173,7 +185,6 @@ fn setup_fields_present(display: &AddDialogDisplay, cx: &App) -> bool {
 fn render_add_content(
     content: DialogContent,
     display: &AddDialogDisplay,
-    enabled: bool,
     weak: gpui::WeakEntity<SettingsView>,
     cx: &mut App,
 ) -> DialogContent {
@@ -182,12 +193,7 @@ fn render_add_content(
     } else {
         render_provider_choices(&weak, cx)
     };
-    let content = content.child(div().w_full().flex_1().overflow_y_scrollbar().child(body));
-    if display.provider.is_some() {
-        content.child(render_submit_action(display, enabled, weak, cx))
-    } else {
-        content
-    }
+    content.child(div().w_full().flex_1().overflow_y_scrollbar().child(body))
 }
 
 fn render_submit_action(
@@ -347,8 +353,7 @@ fn render_setup(
         .flex()
         .flex_col()
         .gap(px(spacing::MD))
-        .child(back)
-        .child(render_setup_title(*provider));
+        .child(div().flex().child(back));
     if let Some(server_fields) = render_server_fields(*provider, display, busy, cx) {
         form = form.child(server_fields);
     }
@@ -378,14 +383,6 @@ fn render_back_button(weak: gpui::WeakEntity<SettingsView>, busy: bool) -> Butto
             })
             .ok();
         })
-}
-
-fn render_setup_title(provider: ProviderRouteSetupKind) -> AnyElement {
-    div()
-        .text_size(px(BODY_SIZE))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .child(setup_title(provider))
-        .into_any_element()
 }
 
 fn render_server_fields(
