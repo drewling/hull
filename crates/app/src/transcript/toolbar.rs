@@ -1,6 +1,6 @@
 //! Stable conversation controls and truthful in-flight status.
 
-use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE};
+use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE};
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::{
     Icon, IconName, Sizable,
@@ -38,7 +38,7 @@ impl TranscriptView {
         if let Some(label) = self.page_label() {
             toolbar = toolbar.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(label),
             );
@@ -143,7 +143,7 @@ impl TranscriptView {
             };
             toolbar = toolbar.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
                     .child(label),
             );
@@ -151,7 +151,7 @@ impl TranscriptView {
         if let Some(error) = self.error {
             toolbar = toolbar.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(META_SIZE))
                     .text_color(theme.status_error)
                     .child(error),
             );
