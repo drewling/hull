@@ -1,15 +1,33 @@
-use std::{io::Write, path::Path};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use gpui::{AppContext as _, Context, Window};
 
-use crate::toast_stack::{Notice, ToastWindowExt as _};
-
 use hull_core::{ProjectId, SeatId};
 use serde::{Deserialize, Serialize};
+use tokio::sync::{oneshot, watch};
+
+use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 use super::{AppShell, destination_navigation::AppDestination};
 
 struct ScreenBackupToast;
+struct ScreenPersistenceToast;
+
+const WRITE_ERROR: &str = "The last screen could not be saved.";
+
+fn show_screen_persistence_error(window: &Window, cx: &mut gpui::App, message: String) {
+    window.push_toast(
+        Notice::error()
+            .id::<ScreenPersistenceToast>()
+            .top()
+            .durable()
+            .message(message),
+        cx,
+    );
+}
 
 mod restore;
 use restore::{RestoredDestination, validate_destination};
@@ -26,8 +44,8 @@ pub(super) struct SavedDestination {
 pub(super) const UNSAVED_DURING_STARTUP: &str =
     "Your last screen will not be saved until Hull finishes starting.";
 
-pub(super) type DestinationRead =
-    tokio::sync::oneshot::Receiver<Result<(Option<SavedDestination>, Option<String>), String>>;
+type DestinationReadResult = Result<(Option<SavedDestination>, Option<String>), String>;
+pub(super) type DestinationRead = oneshot::Receiver<DestinationReadResult>;
 
 pub(super) fn read_destination(
     root: &Path,
@@ -50,17 +68,53 @@ pub(super) fn read_destination(
 }
 
 pub(super) fn write_destination(root: &Path, saved: &SavedDestination) -> Result<(), String> {
-    let bytes =
-        serde_json::to_vec(saved).map_err(|_| "The last screen could not be saved.".to_owned())?;
-    let mut temporary = tempfile::NamedTempFile::new_in(root)
-        .map_err(|_| "The last screen could not be saved.".to_owned())?;
+    let bytes = serde_json::to_vec(saved).map_err(|_| WRITE_ERROR.to_owned())?;
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(root).map_err(|_| WRITE_ERROR.to_owned())?;
     temporary
         .write_all(&bytes)
-        .map_err(|_| "The last screen could not be saved.".to_owned())?;
+        .map_err(|_| WRITE_ERROR.to_owned())?;
     temporary
         .persist(root.join("last-destination.json"))
-        .map_err(|_| "The last screen could not be saved.".to_owned())?;
+        .map_err(|_| WRITE_ERROR.to_owned())?;
     Ok(())
+}
+
+async fn persist_destinations(
+    root: PathBuf,
+    mut destinations: watch::Receiver<Option<SavedDestination>>,
+    read_sender: oneshot::Sender<DestinationReadResult>,
+    write_failed: watch::Sender<bool>,
+) {
+    let result = std::fs::create_dir_all(&root)
+        .map_err(|_| "The last screen could not be read.".to_owned())
+        .and_then(|()| read_destination(&root));
+    let can_write = result.is_ok();
+    if read_sender.send(result).is_err() {
+        tracing::debug!("Last-screen reader closed");
+    }
+    if !can_write {
+        return;
+    }
+    let mut last_written = None;
+    while destinations.changed().await.is_ok() {
+        let saved = destinations.borrow_and_update().clone();
+        let Some(saved) = saved.filter(|saved| last_written.as_ref() != Some(saved)) else {
+            continue;
+        };
+        last_written = match write_destination(&root, &saved) {
+            Ok(()) => Some(saved),
+            Err(error) => {
+                tracing::warn!(%error, "could not persist last screen");
+                None
+            }
+        };
+        write_failed.send_if_modified(|failed| {
+            let previous = *failed;
+            *failed = last_written.is_none();
+            previous != *failed
+        });
+    }
 }
 
 impl AppShell {
@@ -72,19 +126,19 @@ impl AppShell {
         if self.destination_restore_task.is_some() || self.destination_restore_finished {
             return;
         }
-        let Some(read) = self.destination_read.take() else {
-            self.new_work_notice = Some("The last screen could not be restored.".to_owned());
-            return;
-        };
+        let read = self.destination_read.take();
         let window = self.window_handle;
         self.destination_restore_task = Some(cx.spawn(async move |this, cx| {
-            let outcome = match read.await {
-                Ok(Ok((Some(saved), notice))) => validate_destination(&host, saved)
-                    .await
-                    .map(|saved| (Some(saved), notice)),
-                Ok(Ok((None, notice))) => Ok((None, notice)),
-                Ok(Err(error)) => Err(error),
-                Err(_) => Err("The last screen could not be restored.".to_owned()),
+            let outcome = match read {
+                Some(read) => match read.await {
+                    Ok(Ok((Some(saved), notice))) => validate_destination(&host, saved)
+                        .await
+                        .map(|saved| (Some(saved), notice)),
+                    Ok(Ok((None, notice))) => Ok((None, notice)),
+                    Ok(Err(error)) => Err(error),
+                    Err(_) => Err("The last screen could not be restored.".to_owned()),
+                },
+                None => Err("The last screen could not be restored.".to_owned()),
             };
             // A closed window no longer needs its restoration result.
             cx.update_window(window, |_, window, app| {
@@ -111,7 +165,7 @@ impl AppShell {
                             shell.persist_current_destination();
                         }
                         Err(error) => {
-                            shell.new_work_notice = Some(error);
+                            show_screen_persistence_error(window, cx, error);
                         }
                     }
                     cx.notify();
@@ -122,39 +176,41 @@ impl AppShell {
         }));
     }
 
-    pub(super) fn start_destination_storage(
-        &mut self,
-        root: std::path::PathBuf,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn start_destination_storage(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if self.destination_writer.is_some() {
             return;
         }
-        let (sender, mut receiver) = tokio::sync::watch::channel(None::<SavedDestination>);
-        let (read_sender, read_receiver) = tokio::sync::oneshot::channel();
+        let (sender, receiver) = watch::channel(None::<SavedDestination>);
+        let (read_sender, read_receiver) = oneshot::channel();
         self.destination_writer = Some(sender);
         self.destination_read = Some(read_receiver);
-        let mut writer = Some(cx.background_spawn(async move {
-            let result = std::fs::create_dir_all(&root)
-                .map_err(|_| "The last screen could not be read.".to_owned())
-                .and_then(|()| read_destination(&root));
-            let can_write = result.is_ok();
-            // A closed shell may no longer need the initial read.
-            if read_sender.send(result).is_err() {
-                tracing::debug!("Last-screen reader closed");
-            }
-            if !can_write {
-                return;
-            }
-            while receiver.changed().await.is_ok() {
-                let saved = receiver.borrow_and_update().clone();
-                if let Some(saved) = saved
-                    && let Err(error) = write_destination(&root, &saved)
+        let (write_failed, mut write_status) = watch::channel(false);
+        let window = self.window_handle;
+        // The quit drain waits on the writer, not on window updates.
+        cx.spawn(async move |_, cx| {
+            while write_status.changed().await.is_ok() {
+                let failed = *write_status.borrow_and_update();
+                if cx
+                    .update_window(window, |_, window, cx| {
+                        if failed {
+                            show_screen_persistence_error(window, cx, WRITE_ERROR.to_owned());
+                        } else {
+                            window.remove_toast::<ScreenPersistenceToast>(cx);
+                        }
+                    })
+                    .is_err()
                 {
-                    tracing::warn!(%error, "could not persist last screen");
+                    break;
                 }
             }
-        }));
+        })
+        .detach();
+        let mut writer = Some(cx.background_spawn(persist_destinations(
+            root,
+            receiver,
+            read_sender,
+            write_failed,
+        )));
         let shell = cx.entity().downgrade();
         gpui::App::on_app_quit(cx, move |cx| {
             // A closed shell has already dropped its sender.
@@ -197,10 +253,8 @@ impl AppShell {
             project,
             seat,
         };
-        let changed = writer.borrow().as_ref() != Some(&saved);
-        if changed {
-            let _previous = writer.send_replace(Some(saved));
-        }
+        // A queued value may have failed to reach disk; only the writer can deduplicate.
+        let _previous = writer.send_replace(Some(saved));
     }
 
     fn apply_restored_destination(

@@ -421,6 +421,53 @@ async fn malformed_destination_is_preserved_and_reported(test_cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+async fn failed_screen_save_warns_until_the_same_screen_is_written(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let (shell, window) = super::super::startup_tests::mount_shell_with_toasts(test_cx, launch);
+    window
+        .condition(&shell, |shell, _| shell.destination_restore_finished)
+        .await;
+    window.run_until_parked();
+
+    // A directory at the destination makes the atomic replace fail even as root.
+    let path = root.path().join("last-destination.json");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(window, cx)));
+    window.run_until_parked();
+    let has_warning = |window: &mut Window, cx: &mut gpui::App| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .any(|item| item.label() == Some(WRITE_ERROR))
+    };
+    assert!(window.update(has_warning));
+    clock.advance_clock(std::time::Duration::from_secs(6));
+    window.run_until_parked();
+    assert!(window.update(has_warning));
+
+    std::fs::remove_dir(&path).unwrap();
+    window.update(|window, cx| shell.update(cx, |shell, cx| shell.open_settings(window, cx)));
+    window.run_until_parked();
+    let saved: SavedDestination = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved.destination, AppDestination::Settings);
+    clock.advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    assert!(!window.update(has_warning));
+}
+
+#[gpui::test]
 async fn palette_open_shortcuts_lands_on_the_shortcuts_page(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     let root = tempfile::tempdir().unwrap();
