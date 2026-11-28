@@ -92,9 +92,12 @@ fn folder_dialog_content(
                         .child("Removing a folder stops discovery; its files stay in place."),
                 ),
         )
-        .child(gpui_component::dialog::DialogFooter::new().child(
-            gpui_component::dialog::DialogClose::new().trigger(|button| button.label("Done")),
-        ))
+        .child(
+            gpui_component::dialog::DialogFooter::new().child(
+                gpui_component::dialog::DialogClose::new()
+                    .trigger(|button| crate::components::pill_button(button.label("Done"))),
+            ),
+        )
 }
 
 fn add_folder_button(
@@ -106,6 +109,7 @@ fn add_folder_button(
         .label("Add folder")
         .small()
         .outline()
+        .map(crate::components::pill_button)
         .dropdown_menu(move |menu, _, _| {
             let project_weak = weak.clone();
             let user_weak = weak.clone();
