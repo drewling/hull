@@ -444,11 +444,14 @@ impl SeatView {
                     .px(px(spacing::SM))
                     .child("Couldn’t load project files.")
                     .child(
-                        Button::new("retry-project-files")
-                            .label("Retry")
-                            .small()
-                            .ghost()
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                        crate::components::pill_button(
+                            Button::new("retry-project-files")
+                                .label("Retry")
+                                .small()
+                                .outline(),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 if retry.as_os_str().is_empty() {
                                     this.file_tree = None;
                                     this.open_project_files(window, cx);
@@ -458,7 +461,8 @@ impl SeatView {
                                     }
                                     this.toggle_directory(retry.clone(), window, cx);
                                 }
-                            })),
+                            },
+                        )),
                     ),
             );
         } else if tree.loading.is_none() && tree.entries.get(&tree.root).is_some_and(Vec::is_empty)
