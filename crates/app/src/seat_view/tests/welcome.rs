@@ -154,6 +154,8 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
         });
         window.draw(cx).clear(cx);
     });
+    window.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(900.0)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
     let second = window
         .debug_bounds("hull-welcome-example-1")
         .expect("examples return after clearing draft");
