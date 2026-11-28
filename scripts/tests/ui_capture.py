@@ -26,7 +26,7 @@ from pathlib import Path
 observed_names = (
     "HOME", "TMPDIR", "HULL_KEYCHAIN_SERVICE_SUFFIX", "HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX",
     "HULL_APPEARANCE", "HULL_OFFSCREEN_SCENARIO", "HULL_OFFSCREEN_OUT", "HULL_OFFSCREEN_SIZE",
-    "HULL_CAPTURE_CODE_BLOCK", "HULL_CAPTURE_TOOL_ROWS", "HULL_CAPTURE_PROJECT_HOME_STATE", "HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE",
+    "HULL_CAPTURE_CODE_BLOCK", "HULL_CAPTURE_TOOL_ROWS", "HULL_CAPTURE_PROJECT_HOME_STATE", "HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE", "HULL_CAPTURE_RENAME_FAILURE",
     "HULL_AWAY_CAPTURE", "HULL_USER_MODEL_CAPTURE_ERROR", "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR",
     "HULL_INBOX_CAPTURE_STALE", "HULL_VOICE_CAPTURE", "HULL_VOICE_CAPTURE_ELAPSED_SECONDS",
     "HULL_INCREASE_CONTRAST", "HULL_DATA_DIR",
@@ -39,6 +39,16 @@ if "--data-dir" in sys.argv:
     tmpdir = Path(os.environ["TMPDIR"]).resolve(strict=True)
     assert tmpdir.is_dir() and tmpdir in data.parents
     assert (data / "seeded").is_file()
+    if os.environ.get("CAPTURE_VERIFY_RENAME_TRIGGER") == "1":
+        import sqlite3
+        with sqlite3.connect(data / "hull.sqlite") as db:
+            try:
+                db.execute("UPDATE projects SET name = 'Changed' WHERE id = 'capture'")
+            except sqlite3.IntegrityError:
+                pass
+            else:
+                raise AssertionError("capture project rename was not rejected")
+            db.execute("UPDATE projects SET name = 'Changed' WHERE id = 'other'")
     if os.environ.get("CAPTURE_REQUIRE_SCRATCH_HOME") == "1":
         assert Path(os.environ["HOME"]).parent == data.parent and Path(os.environ["HOME"]) != data
 sys.exit(int(os.environ.get("CAPTURE_APP_EXIT", "0")))
@@ -59,6 +69,11 @@ assert Path(os.environ["HOME"]).parent == Path(sys.argv[-1]).parent
 assert os.environ["HOME"] != sys.argv[-1]
 assert not any(Path(sys.argv[-1]).iterdir()), "fixture data must start empty"
 Path(sys.argv[-1], "seeded").touch()
+if "--project-home-fixture" in sys.argv:
+    import sqlite3
+    with sqlite3.connect(Path(sys.argv[-1], "hull.sqlite")) as db:
+        db.execute("CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        db.executemany("INSERT INTO projects VALUES (?, ?)", [("capture", "Capture project"), ("other", "Other project")])
 Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:]))
 Path(os.environ["CAPTURE_SEED_ENV_OBSERVATION"]).write_text(json.dumps({
     "TMPDIR": os.environ.get("TMPDIR"),
@@ -269,6 +284,14 @@ elif sys.argv[1] in ("kill", "remove"):
                      {"TMPDIR": str(scratch), switch: "1"})
         assert result.returncode == 0, result.stdout + result.stderr
         assert json.loads((root / "seed-observed").read_text())[0] == fixture
+    result = run("dev.sh", ["shot", root / "rename-error-missing-fixture", scenario],
+                 {"TMPDIR": str(scratch), "HULL_CAPTURE_RENAME_FAILURE": "1"})
+    assert result.returncode == 2 and "requires the Project Home scratch fixture" in result.stderr
+    result = run("dev.sh", ["shot", root / "rename-error", scenario],
+                 {"TMPDIR": str(scratch), "HULL_CAPTURE_PROJECT_HOME_FIXTURE": "1",
+                  "HULL_CAPTURE_RENAME_FAILURE": "1", "CAPTURE_VERIFY_RENAME_TRIGGER": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "HULL_CAPTURE_RENAME_FAILURE" not in json.loads((root / "observed").read_text())
     inherited = {"HULL_VOICE_CAPTURE": "recording", "HULL_AWAY_CAPTURE": "error",
                  "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR": "1", "HULL_DATA_DIR": str(owner),
                  "HULL_CAPTURE_CODE_BLOCK": "1"}

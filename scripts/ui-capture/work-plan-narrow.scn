@@ -1,0 +1,6 @@
+# 760x800, HULL_CAPTURE_WORK_PLAN=working. The compact rail opens Builder.
+click:23,133
+wait-for-button Show work plan
+click:686,62
+wait-for-button Hide work plan
+shot work-plan-narrow
