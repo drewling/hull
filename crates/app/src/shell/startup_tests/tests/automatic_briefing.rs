@@ -48,7 +48,17 @@ fn keyboard_focus_reveals_briefing_decisions(cx: &mut gpui::TestAppContext) {
             window.draw(cx).clear(cx);
             window.draw(cx).clear(cx);
         }
-        let focused = gpui_kit::base::test_support::snapshots(window)
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let row = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Question 7"))
+            .expect("focused decision row");
+        assert!(
+            row.bounds().bottom() <= gpui::px(480.),
+            "focused decision row clipped: {:?}",
+            row.bounds()
+        );
+        let focused = snapshots
             .into_iter()
             .find(|item| item.focused() == Some(true) && item.label() == Some("Open decision"))
             .expect("decision action focused");
