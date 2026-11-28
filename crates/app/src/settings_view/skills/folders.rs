@@ -2,8 +2,8 @@ use super::*;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{META_SIZE, spacing};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Styled,
-    WeakEntity, div, prelude::FluentBuilder, px,
+    AnyElement, App, Context, IntoElement, ParentElement, Styled, WeakEntity, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable, Sizable,
