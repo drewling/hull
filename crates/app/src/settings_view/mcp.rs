@@ -5,8 +5,13 @@ use hull_runtime::{ProjectMcpStartupOutcome, ProjectMcpStartupServer, ProjectMcp
 use crate::{
     components::{empty_state_note, loading_state, settings_section},
     runtime_data::{McpStartupSnapshotState, RuntimeHostData},
-    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
+    theme::{
+        ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE,
+        SETTINGS_ROW_META_LINE_HEIGHT, SETTINGS_ROW_TEXT_GAP, spacing,
+    },
 };
+
+const SNAPSHOT_ROW_MIN_HEIGHT: f32 = 58.0;
 
 pub(super) struct McpSettingsView {
     data: Option<RuntimeHostData>,
@@ -174,8 +179,9 @@ impl McpSettingsView {
         div()
             .w_full()
             .min_w_0()
+            .min_h(px(SNAPSHOT_ROW_MIN_HEIGHT))
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(spacing::MD))
             .py(px(spacing::XS))
             .border_b_1()
@@ -186,12 +192,13 @@ impl McpSettingsView {
                     .flex_1()
                     .flex()
                     .flex_col()
-                    .gap(px(spacing::XXXS))
+                    .gap(px(SETTINGS_ROW_TEXT_GAP))
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
                             .text_size(px(BODY_SIZE))
+                            .line_height(px(BODY_LINE_HEIGHT))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child(name),
@@ -199,6 +206,7 @@ impl McpSettingsView {
                     .child(
                         div()
                             .text_size(px(META_SIZE))
+                            .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
                             .child(transport),
                     ),
@@ -206,7 +214,9 @@ impl McpSettingsView {
             .child(
                 div()
                     .flex_shrink_0()
+                    .self_center()
                     .text_size(px(META_SIZE))
+                    .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                     .text_color(theme.text_muted)
                     .child(outcome),
             )
