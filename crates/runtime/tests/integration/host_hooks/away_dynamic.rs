@@ -168,14 +168,13 @@ async fn assert_answer_and_continuation(
     }));
 }
 
-#[tokio::test]
-async fn failed_post_tool_hook_keeps_away_question_manually_answerable() {
+async fn assert_post_hook_keeps_question_manually_answerable(command: &str) {
     let root = tempfile::tempdir().unwrap();
     let server = dynamic_server(root.path(), 1);
     std::fs::write(
         root.path().join("hooks.json"),
         serde_json::to_vec(&json!({
-            "hooks": {"PostToolUse": [{"matcher":"project.ask_user", "hooks":[{"type":"command", "command":"exit 9"}]}]}
+            "hooks": {"PostToolUse": [{"matcher":"project.ask_user", "hooks":[{"type":"command", "command":command}]}]}
         }))
         .unwrap(),
     )
@@ -258,6 +257,16 @@ async fn failed_post_tool_hook_keeps_away_question_manually_answerable() {
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     server.join().unwrap();
+}
+
+#[tokio::test]
+async fn failed_post_tool_hook_keeps_away_question_manually_answerable() {
+    assert_post_hook_keeps_question_manually_answerable("exit 9").await;
+}
+
+#[tokio::test]
+async fn malformed_post_tool_hook_keeps_away_question_manually_answerable() {
+    assert_post_hook_keeps_question_manually_answerable("printf null").await;
 }
 
 #[tokio::test]

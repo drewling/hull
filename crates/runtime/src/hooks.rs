@@ -458,7 +458,7 @@ fn parse_hook_document(outcome: &ToolOutcome) -> Result<Value, &'static str> {
         .ok_or("hook process returned no output")?;
     let stdout = process_stdout(text)?;
     if stdout.trim().is_empty() {
-        return Ok(Value::Null);
+        return Ok(Value::Object(serde_json::Map::new()));
     }
     serde_json::from_str(stdout.trim()).map_err(|_| "hook process output was not valid JSON")
 }
@@ -467,7 +467,8 @@ fn parse_event_output_value(
     value: &Value,
     expected_event: HookEvent,
 ) -> Result<Option<Value>, &'static str> {
-    let Some(output) = value.get("hookSpecificOutput") else {
+    let document = value.as_object().ok_or("hook output must be an object")?;
+    let Some(output) = document.get("hookSpecificOutput") else {
         return Ok(None);
     };
     if output
