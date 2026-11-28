@@ -5,7 +5,7 @@ use super::{
 use crate::theme::ActiveHullTheme as _;
 use gpui::ScrollHandle;
 use gpui::prelude::*;
-use gpui_component::{ActiveTheme as _, ElementExt as _};
+use gpui_component::ActiveTheme as _;
 use gpui_kit::TestSupportExt;
 use std::collections::{HashMap, HashSet};
 
@@ -247,17 +247,16 @@ fn render_code_block(
         context.cx,
     );
     let scroll = context.code_scroll_controls.get(&target);
-    let copy_action = div()
-        .when_some(scroll, |wrapper, control| {
-            wrapper
-                .track_focus(&control.copy_focus)
-                .on_prepaint(crate::components::reveal_focused(
-                    context.list.clone(),
-                    control.copy_focus.clone(),
-                    control.copy_was_focused.clone(),
-                ))
-        })
-        .child(copy_action);
+    let copy_wrapper = if let Some(control) = scroll {
+        crate::components::focus_reveal_region(
+            context.list.clone(),
+            &control.copy_focus,
+            &control.copy_was_focused,
+        )
+    } else {
+        div()
+    };
+    let copy_action = copy_wrapper.child(copy_action);
     let large = code.len() > gpui_component::text::MAX_CODE_BLOCK_HIGHLIGHT_BYTES;
     let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
 
