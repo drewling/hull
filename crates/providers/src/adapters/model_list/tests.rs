@@ -1,0 +1,109 @@
+use super::*;
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    thread,
+};
+
+fn fixture(pages: Vec<(&'static str, &'static str)>) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for (path, body) in pages {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut bytes = [0_u8; 4096];
+            let size = socket.read(&mut bytes).unwrap();
+            let request = String::from_utf8_lossy(&bytes[..size]);
+            assert!(request.starts_with(path), "unexpected request: {request}");
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    (endpoint, server)
+}
+
+#[tokio::test]
+async fn openrouter_exhausts_pages_without_returning_a_partial_catalog() {
+    let (endpoint, server) = fixture(vec![
+        (
+            "GET /v1/models?limit=100 ",
+            r#"{"data":[{"id":"a/one"}],"total_count":2,"links":{"next":"/v1/models?offset=100&limit=100"}}"#,
+        ),
+        (
+            "GET /v1/models?offset=100&limit=100 ",
+            r#"{"data":[{"id":"b/two"}],"total_count":2,"links":{"next":null}}"#,
+        ),
+    ]);
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        true,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(result.model_ids, ["a/one", "b/two"]);
+    assert_eq!(result.completeness, ModelListCompleteness::Complete);
+}
+
+#[tokio::test]
+async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
+    let (endpoint, server) = fixture(vec![
+        (
+            "GET /v1/models ",
+            r#"{"data":[{"id":"a"},{"id":"b"}],"has_more":true,"last_id":"b"}"#,
+        ),
+        (
+            "GET /v1/models?after=b ",
+            r#"{"data":[{"id":"c"}],"has_more":false}"#,
+        ),
+    ]);
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(result.model_ids, ["a", "b", "c"]);
+    assert_eq!(result.completeness, ModelListCompleteness::Complete);
+    let (endpoint, server) = fixture(vec![("GET /v1/models ", r#"{"data":[]}"#)]);
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert!(result.model_ids.is_empty());
+    assert_eq!(result.completeness, ModelListCompleteness::Incomplete);
+}
+
+#[tokio::test]
+async fn malformed_or_unsafe_model_pages_fail_instead_of_hiding_models() {
+    for body in [
+        r#"{"data":[{"id":"valid"},{}]}"#,
+        r#"{"data":[{"id":" "}]}"#,
+        r#"{"data":[{"id":"a"}],"has_more":true}"#,
+        r#"{"data":[{"id":"a"}],"links":{"next":"https://other.example/v1/models"}}"#,
+    ] {
+        let (endpoint, server) = fixture(vec![("GET /v1/models ", body)]);
+        let result = list_compatible_models(
+            &Client::new(),
+            &endpoint,
+            None,
+            false,
+            &CancellationToken::new(),
+        )
+        .await;
+        server.join().unwrap();
+        assert!(matches!(result, Err(ProviderError::Protocol)));
+    }
+}
