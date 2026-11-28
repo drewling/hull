@@ -123,6 +123,7 @@ pub(crate) struct SeatView {
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     attachment_task: Option<Task<()>>,
+    attachment_retry: bool,
     effort_task: Option<Task<()>>,
     command_task: Option<Task<()>>,
     command_registry: Option<
@@ -436,6 +437,7 @@ impl SeatView {
             overflow_focus,
             message_task: None,
             attachment_task: None,
+            attachment_retry: false,
             effort_task: None,
             command_task: None,
             command_registry: None,
@@ -550,7 +552,8 @@ impl SeatView {
             self.file_tree = None;
             self.file_viewer = None;
             self.file_viewer_focus = None;
-            window.remove_toast1::<Self>("attachment", cx);
+            window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
+            self.attachment_retry = false;
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
             }
