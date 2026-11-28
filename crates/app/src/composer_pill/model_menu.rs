@@ -33,7 +33,7 @@ pub(crate) struct ModelMenu {
     handler: Option<ModelChoiceListener>,
     search: Entity<InputState>,
     menu_focus: FocusHandle,
-    return_focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
     selected: usize,
     settings_highlighted: bool,
     show_settings: bool,
@@ -44,7 +44,7 @@ impl ModelMenu {
     pub(crate) fn new(
         (choices, status, show_settings): (Vec<ModelPickerChoice>, Option<ModelMenuNotice>, bool),
         handler: Option<ModelChoiceListener>,
-        return_focus: FocusHandle,
+        return_focus: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -226,20 +226,26 @@ impl ModelMenu {
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.show_settings && index == self.choices.len() {
-            self.return_focus.focus(window, cx);
+            if let Some(focus) = &self.return_focus {
+                focus.focus(window, cx);
+            }
             cx.emit(DismissEvent);
             window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
         } else if let Some(choice) = self.choices.get(index).filter(|choice| enabled(choice))
             && let Some(target) = &choice.target
         {
             if matches!(target, super::ModelChoiceTarget::OpenSettings) {
-                self.return_focus.focus(window, cx);
+                if let Some(focus) = &self.return_focus {
+                    focus.focus(window, cx);
+                }
                 cx.emit(DismissEvent);
                 window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
             } else if let Some(handler) = &self.handler {
                 handler(target, window, cx);
                 if !matches!(target, super::ModelChoiceTarget::RefreshSelection) {
-                    self.return_focus.focus(window, cx);
+                    if let Some(focus) = &self.return_focus {
+                        focus.focus(window, cx);
+                    }
                     cx.emit(DismissEvent);
                 }
             }

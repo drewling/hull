@@ -161,6 +161,24 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
             .center()
     });
     window.simulate_click(search, gpui::Modifiers::default());
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Model A") && item.focused() == Some(true)),
+            "Escape restores focus to the default model trigger"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    click_label(&mut window, "Search models. Highlighted: Model A");
+    window.simulate_input("zzz");
+    let labels = rendered_labels(&mut window);
+    assert!(labels.iter().any(|label| label == "No models match “zzz”"));
+    assert!(labels.iter().any(|label| label == "Clear search"));
+    assert!(!labels.iter().any(|label| label == "Manage providers…"));
+    window.simulate_keystrokes("cmd-a");
     window.simulate_input("model b");
     let labels = rendered_labels(&mut window);
     assert!(labels.iter().any(|label| label == "Model B"));
