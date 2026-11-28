@@ -236,6 +236,14 @@ PYTHON
         sleep .05
       done
       [[ -s "$DATA/provider-routes.json" ]] || { echo 'capture: agent Stop provider did not start' >&2; exit 1; }
+    elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready ]]; then
+      python3 "$HERE/agent-stop-provider.py" "$DATA" catalog &
+      CAPTURE_PROVIDER_PID=$!
+      for attempt in {1..40}; do
+        [[ ! -s "$DATA/provider-routes.json" ]] || break
+        sleep .05
+      done
+      [[ -s "$DATA/provider-routes.json" ]] || { echo 'capture: catalog provider did not start' >&2; exit 1; }
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 1 ]]; then
       printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"anthropic","provider":"chat_completions","preset":"lmstudio","model":"claude-haiku-4-5","effort":"medium"}]}' > "$DATA/provider-routes.json"
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 2 ]]; then
@@ -299,6 +307,9 @@ PYTHON
     set -- --data-dir "$DATA"
   fi
   ENV_ARGS=("HOME=$HOME_DIR")
+  if [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready ]]; then
+    ENV_ARGS+=("OPENAI_API_KEY=capture-only-dummy")
+  fi
   for name in HULL_CAPTURE_PROJECT_HOME_STATE HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE HULL_AWAY_CAPTURE HULL_INBOX_CAPTURE_STALE HULL_VOICE_CAPTURE HULL_VOICE_CAPTURE_ELAPSED_SECONDS HULL_INCREASE_CONTRAST; do
     if [[ $name == HULL_AWAY_CAPTURE ]]; then
       case "${HULL_AWAY_CAPTURE:-}" in
