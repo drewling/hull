@@ -157,9 +157,11 @@ pub trait ThemeStyled: Styled + Sized {
     /// Apply the shared menu surface and row geometry.
     fn menu_surface_style(self, cx: &App) -> Self;
     /// Apply the shared menu content inset.
-    fn menu_content_style(self) -> Self;
+    fn menu_content_style(self, cx: &App) -> Self;
     /// Apply the shared menu row radius and horizontal inset.
     fn menu_row_style(self, cx: &App) -> Self;
+    /// Apply the shared gap between menu icons and labels.
+    fn menu_icon_gap(self, cx: &App) -> Self;
 
     /// Round this element as far as its size allows — a circle if it is square,
     /// a pill if it is not — unless the theme squares its corners.
@@ -195,8 +197,12 @@ impl<T: Styled + Sized> ThemeStyled for T {
             .rounded(cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius))
     }
 
-    fn menu_content_style(self) -> Self {
-        self.p_1()
+    fn menu_content_style(self, cx: &App) -> Self {
+        if cx.theme().popup_menu_radius.is_some() {
+            self.p(px(4.))
+        } else {
+            self.p_1()
+        }
     }
 
     fn menu_row_style(self, cx: &App) -> Self {
@@ -205,7 +211,20 @@ impl<T: Styled + Sized> ThemeStyled for T {
             .popup_menu_radius
             .map(|radius| (radius - px(4.)).max(px(0.)))
             .unwrap_or_else(|| theme.radius.min(px(8.)));
-        self.rounded(radius).px_2()
+        let row = self.rounded(radius);
+        if theme.popup_menu_radius.is_some() {
+            row.px(px(8.))
+        } else {
+            row.px_2()
+        }
+    }
+
+    fn menu_icon_gap(self, cx: &App) -> Self {
+        if cx.theme().popup_menu_radius.is_some() {
+            self.gap_x(px(8.))
+        } else {
+            self.gap_x_2()
+        }
     }
 
     fn popover_style(self, cx: &App) -> Self {

@@ -163,7 +163,7 @@ pub(crate) fn composer_menu_shell(
     div()
         .id(id)
         .max_h(max_height)
-        .menu_content_style()
+        .menu_content_style(cx)
         .flex()
         .flex_col()
         .menu_surface_style(cx)
