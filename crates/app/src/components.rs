@@ -25,10 +25,11 @@ pub(crate) fn reveal_focused(
             return;
         }
         let viewport = scroll.bounds();
-        let delta = if bounds.top() < viewport.top() {
-            viewport.top() - bounds.top()
-        } else if bounds.bottom() > viewport.bottom() {
-            viewport.bottom() - bounds.bottom()
+        let inset = px(crate::theme::spacing::XXS);
+        let delta = if bounds.top() < viewport.top() + inset {
+            viewport.top() + inset - bounds.top()
+        } else if bounds.bottom() > viewport.bottom() - inset {
+            viewport.bottom() - inset - bounds.bottom()
         } else {
             px(0.)
         };

@@ -50,6 +50,9 @@ pub(crate) struct UserModelView {
     confirmation: bool,
     focus: FocusHandle,
     evidence_focus: HashMap<EventId, FocusHandle>,
+    evidence_was_focused: HashMap<EventId, std::rc::Rc<std::cell::Cell<bool>>>,
+    pub(crate) scroll: gpui::ScrollHandle,
+    reset_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     confirm_focus: FocusHandle,
     cancel_focus: FocusHandle,
     reset_focus: FocusHandle,
@@ -76,6 +79,9 @@ impl UserModelView {
             confirmation: false,
             focus: cx.focus_handle().tab_stop(true),
             evidence_focus: HashMap::new(),
+            evidence_was_focused: HashMap::new(),
+            scroll: gpui::ScrollHandle::new(),
+            reset_was_focused: std::rc::Rc::default(),
             confirm_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
             reset_focus: cx.focus_handle().tab_stop(true),
@@ -121,10 +127,14 @@ impl UserModelView {
                             this.evidence_focus.retain(|id, _| {
                                 profile.evidence.iter().any(|evidence| evidence.id == *id)
                             });
+                            this.evidence_was_focused.retain(|id, _| {
+                                profile.evidence.iter().any(|evidence| evidence.id == *id)
+                            });
                             for evidence in &profile.evidence {
                                 this.evidence_focus
                                     .entry(evidence.id)
                                     .or_insert_with(|| cx.focus_handle().tab_stop(true));
+                                this.evidence_was_focused.entry(evidence.id).or_default();
                             }
                             if let Some(focus_after) = focus_after {
                                 let evidence = match focus_after {

@@ -504,6 +504,102 @@ async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
+async fn tab_reveals_learned_evidence_and_reset_in_a_short_window(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{
+        InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    };
+    struct Host {
+        view: gpui::Entity<UserModelView>,
+        scroll: gpui::ScrollHandle,
+    }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("learned-test-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(self.view.clone())
+        }
+    }
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    for _ in 0..4 {
+        let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+        executor.block_on(runtime.answer_decision(answer)).unwrap();
+    }
+    let evidence = executor.block_on(runtime.user_profile()).unwrap().evidence;
+    let first = evidence.first().unwrap().id;
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let scroll = gpui::ScrollHandle::new();
+        let view = cx.new(|cx| {
+            let mut view = UserModelView::new(data.host_data(), window.window_handle(), cx);
+            view.scroll = scroll.clone();
+            view
+        });
+        *capture.borrow_mut() = Some((view.clone(), scroll.clone()));
+        Host { view, scroll }
+    });
+    let (view, scroll) = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window
+        .condition(&view, |view, _| {
+            view.profile.as_ref().is_some_and(|p| p.evidence.len() == 4)
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).evidence_focus.get(&first).unwrap().clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    let mut saw_next = false;
+    let mut found_reset = false;
+    for _ in 0..8 {
+        window.simulate_keystrokes("tab");
+        let result = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let view = view.read(cx);
+            saw_next |= view
+                .evidence_focus
+                .iter()
+                .any(|(id, focus)| *id != first && focus.is_focused(window));
+            if !view.reset_focus.is_focused(window) {
+                return None;
+            }
+            let bounds = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Reset profile"))
+                .unwrap()
+                .bounds();
+            Some((scroll.bounds(), bounds))
+        });
+        if let Some((viewport, bounds)) = result {
+            assert!(saw_next, "Tab reaches another evidence action first");
+            assert!(
+                bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+                "focused Reset {bounds:?} outside {viewport:?}"
+            );
+            found_reset = true;
+            break;
+        }
+    }
+    assert!(saw_next, "Tab reaches another evidence action");
+    assert!(found_reset, "Tab reaches Reset profile");
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn keyboard_forget_removes_only_the_selected_evidence(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

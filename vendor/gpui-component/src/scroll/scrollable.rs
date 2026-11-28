@@ -69,6 +69,7 @@ pub struct Scrollable<E: InteractiveElement + Styled + ParentElement + Element> 
     element: E,
     axis: ScrollbarAxis,
     scroll_bounce: Option<bool>,
+    scroll_handle: Option<ScrollHandle>,
 }
 
 impl<E> Scrollable<E>
@@ -82,6 +83,7 @@ where
             element,
             axis: axis.into(),
             scroll_bounce: None,
+            scroll_handle: None,
         }
     }
 
@@ -91,6 +93,12 @@ where
     /// otherwise share a single scroll position.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    /// Uses the caller's handle for both content scrolling and the scrollbar.
+    pub fn scroll_handle(mut self, handle: &ScrollHandle) -> Self {
+        self.scroll_handle = Some(handle.clone());
         self
     }
 
@@ -139,7 +147,10 @@ where
     E: InteractiveElement + Styled + ParentElement + Element + 'static,
 {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let scroll_handle = scroll_handle_for(&self.id, window, cx);
+        let scroll_handle = self
+            .scroll_handle
+            .take()
+            .unwrap_or_else(|| scroll_handle_for(&self.id, window, cx));
 
         // Preserve the caller-requested size on the wrapper, while keeping the
         // caller's element as the actual scroll-tracked layout container.

@@ -3,7 +3,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, Sizable,
+    Disableable, ElementExt as _, Sizable,
     button::{Button, ButtonVariants as _},
     dialog::{Confirm, Dialog, DialogClose, DialogContent, DialogFooter},
     h_flex,
@@ -199,7 +199,14 @@ fn render_add_content(
     } else {
         render_provider_choices(&weak, cx)
     };
-    content.child(div().w_full().flex_1().overflow_y_scrollbar().child(body))
+    content.min_h_0().overflow_hidden().child(
+        div()
+            .w_full()
+            .flex_1()
+            .overflow_y_scrollbar()
+            .scroll_handle(&display.scroll)
+            .child(body),
+    )
 }
 
 fn render_submit_action(
@@ -520,7 +527,7 @@ fn render_model_choice(
     let selected = display.selected_model_id.as_deref() == Some(model);
     let model_id = model.to_owned();
     let name = crate::model_display::name(model);
-    Button::new(format!("provider-model-{index}"))
+    let button = Button::new(format!("provider-model-{index}"))
         .w_full()
         .small()
         .ghost()
@@ -551,7 +558,20 @@ fn render_model_choice(
             })
             .ok();
         })
-        .into_any_element()
+        .into_any_element();
+    if let Some((focus, was_focused)) = display.model_focus.get(index) {
+        div()
+            .track_focus(focus)
+            .on_prepaint(crate::components::reveal_focused(
+                display.scroll.clone(),
+                focus.clone(),
+                was_focused.clone(),
+            ))
+            .child(button)
+            .into_any_element()
+    } else {
+        button
+    }
 }
 
 fn provider_key(provider: ProviderRouteSetupKind) -> &'static str {
