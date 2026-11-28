@@ -6,15 +6,15 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable,
+    Disableable, Sizable, WindowExt as _,
     button::{Button, ButtonVariants},
     dialog::{Dialog, DialogAction, DialogClose, DialogFooter},
     h_flex,
     input::Input,
 };
 use hull_runtime::skills::discovery::{
-    GitHubSkillCandidate, GitHubSkillRepositories, GitHubSkillRepository, GitHubSkillRepositoryId,
-    GitHubSkillScan, GitHubSkillScanIssue, GitHubSkillScanStatus,
+    GitHubSkillCandidate, GitHubSkillRepository, GitHubSkillRepositoryId, GitHubSkillScan,
+    GitHubSkillScanIssue, GitHubSkillScanStatus,
 };
 
 impl Render for DiscoverSkillsView {
@@ -107,18 +107,8 @@ fn render_toolbar(
     view: &DiscoverSkillsView,
     cx: &mut Context<DiscoverSkillsView>,
 ) -> impl IntoElement {
-    let repositories = view.repositories.clone();
-    let scans = view.scans.clone();
-    let busy = view.busy;
-    let can_manage = view.data.is_some() && !view.loading && repositories.is_some();
-    let can_add = can_manage && !busy;
-    let manage_state = if !can_manage {
-        RepositoryManagementState::Unavailable
-    } else if busy {
-        RepositoryManagementState::Busy
-    } else {
-        RepositoryManagementState::Ready
-    };
+    let can_manage = view.data.is_some() && !view.loading && view.repositories.is_some();
+    let can_add = can_manage && !view.busy;
     const SEARCH_INLINE_WIDTH: f32 = 320.0;
     h_flex()
         .w_full()
@@ -140,7 +130,7 @@ fn render_toolbar(
                 .max_w_full()
                 .flex_wrap()
                 .gap(px(spacing::SM))
-                .child(render_manage_dialog(repositories, scans, manage_state, cx))
+                .child(render_manage_button(can_manage, cx))
                 .child(render_add_dialog(view, can_add, cx)),
         )
 }
@@ -448,62 +438,60 @@ fn render_add_dialog(
         })
 }
 
-#[derive(Clone, Copy)]
-enum RepositoryManagementState {
-    Unavailable,
-    Busy,
-    Ready,
-}
-
-fn render_manage_dialog(
-    repositories: Option<GitHubSkillRepositories>,
-    scans: Vec<GitHubSkillScan>,
-    state: RepositoryManagementState,
-    cx: &mut Context<DiscoverSkillsView>,
-) -> impl IntoElement {
-    let enabled = !matches!(state, RepositoryManagementState::Unavailable);
-    let busy = !matches!(state, RepositoryManagementState::Ready);
-    let sources = repositories.map_or_else(Vec::new, |repositories| repositories.sources);
-    let no_sources = sources.is_empty();
-    let theme = cx.hull_theme();
+fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl IntoElement {
     let weak = cx.weak_entity();
-    Dialog::new(cx)
-        .trigger(
-            Button::new("manage-github-repositories")
-                .label("Manage repositories")
-                .outline()
-                .map(crate::components::pill_button)
-                .disabled(!enabled),
-        )
-        .title("Manage repositories")
-        .width(px(crate::components::DIALOG_WIDTH))
-        .content(move |content, _, cx| {
-            let rows = sources
-                .iter()
-                .map(|source| render_repository_row(source, &scans, weak.clone(), busy, theme));
-            let text_theme = cx.hull_theme();
-            content.child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::MD))
-                    .when(no_sources, |content| {
-                        content.child("No repositories added yet.")
-                    })
+    Button::new("manage-github-repositories")
+        .label("Manage repositories")
+        .outline()
+        .map(crate::components::pill_button)
+        .disabled(!enabled)
+        .on_click(move |_, window, cx| {
+            let weak = weak.clone();
+            window.open_dialog(cx, move |dialog, _, cx| {
+                let theme = cx.hull_theme();
+                let rows = weak.upgrade().map_or_else(Vec::new, |view| {
+                    let view = view.read(cx);
+                    view.repositories
+                        .iter()
+                        .flat_map(|repositories| &repositories.sources)
+                        .map(|source| {
+                            render_repository_row(
+                                source,
+                                &view.scans,
+                                weak.clone(),
+                                view.busy,
+                                theme,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                });
+                let empty = rows.is_empty();
+                dialog
+                    .title("Repositories")
+                    .width(px(crate::components::DIALOG_WIDTH))
+                    .close_button(false)
+                    .child(
+                        div()
+                            .text_color(theme.text_muted)
+                            .child("Skills are discovered from repositories you add."),
+                    )
+                    .when(empty, |dialog| dialog.child("No repositories added yet."))
                     .children(rows)
                     .child(
                         div()
                             .text_size(px(META_SIZE))
-                            .text_color(text_theme.text_muted)
-                            .child("Removing a repository stops discovery; installed folders are not changed."),
-                    ),
-            )
+                            .text_color(theme.text_muted)
+                            .child(
+                                "Removing a repository stops future scans. Installed skills stay.",
+                            ),
+                    )
+                    .footer(
+                        DialogFooter::new().child(DialogClose::new().trigger(|button| {
+                            crate::components::pill_button(button.label("Done").outline())
+                        })),
+                    )
+            });
         })
-        .footer(DialogFooter::new().child(
-            DialogClose::new()
-                .trigger(|button| crate::components::pill_button(button.label("Done"))),
-        ))
 }
 
 fn render_repository_row(
@@ -542,8 +530,12 @@ fn render_repository_row(
         )
         .child(
             Button::new(format!("scan-github-repository-{}-{}", id.owner, id.repo))
-                .label("Scan")
-                .outline()
+                .icon(gpui_kit::assets::IconName::RefreshCw)
+                .small()
+                .ghost()
+                .rounded_full()
+                .accessibility_label("Scan")
+                .tooltip(format!("Scan {}", repository_label(repository)))
                 .disabled(busy)
                 .on_click(move |_, window, cx| {
                     let id = id.clone();
@@ -557,7 +549,12 @@ fn render_repository_row(
                 "remove-github-repository-{}-{}",
                 remove_id.owner, remove_id.repo
             ))
-            .label("Remove")
+            .icon(gpui_kit::assets::IconName::CircleMinus)
+            .small()
+            .ghost()
+            .rounded_full()
+            .accessibility_label("Remove")
+            .tooltip(format!("Remove {}", repository_label(repository)))
             .disabled(busy)
             .on_click(move |_, _, cx| {
                 let id = remove_id.clone();
