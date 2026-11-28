@@ -237,7 +237,7 @@ PYTHON
       done
       [[ -s "$DATA/provider-routes.json" ]] || { echo 'capture: agent Stop provider did not start' >&2; exit 1; }
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == ready ]]; then
-      python3 "$HERE/agent-stop-provider.py" "$DATA" catalog &
+      python3 "$HERE/agent-stop-provider.py" "$DATA" catalog "${HULL_CAPTURE_MODEL_RESPONSE:-success}" &
       CAPTURE_PROVIDER_PID=$!
       for attempt in {1..40}; do
         [[ ! -s "$DATA/provider-routes.json" ]] || break
