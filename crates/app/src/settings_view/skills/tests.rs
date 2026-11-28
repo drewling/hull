@@ -274,6 +274,45 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
             done.bounds()
         );
     });
+    let mut reached_sources = 0;
+    let mut reached_done = false;
+    for _ in 0..30 {
+        window.simulate_keystrokes("tab");
+        let (focused, footer_top) = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            let footer = snapshots
+                .iter()
+                .find(|item| item.label() == Some("Done"))
+                .unwrap()
+                .bounds()
+                .top();
+            let focused = snapshots
+                .into_iter()
+                .find(|item| item.focused() == Some(true))
+                .and_then(|item| item.label().map(|label| (label.to_owned(), item.bounds())));
+            (focused, footer)
+        });
+        if let Some((label, bounds)) = focused {
+            if label == "Remove Project skill folder" {
+                assert!(
+                    bounds.bottom() <= footer_top,
+                    "focused folder action {bounds:?} is under the footer"
+                );
+                reached_sources += 1;
+            } else if label == "Done" {
+                reached_done = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        reached_sources >= 9,
+        "Tab reaches all nine removable sources"
+    );
+    assert!(reached_done, "Tab reaches Done after the source actions");
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
