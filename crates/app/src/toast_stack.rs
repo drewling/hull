@@ -341,6 +341,7 @@ impl ToastLayer {
         Some(
             div()
                 .id("hull-toasts-flow")
+                .bg(cx.hull_theme().bg)
                 .w_full()
                 .flex_shrink_0()
                 .py(px(spacing::XS))
