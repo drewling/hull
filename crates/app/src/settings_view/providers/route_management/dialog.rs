@@ -118,7 +118,7 @@ fn configured_add_dialog(
     let content_entity = weak_content.clone();
     dialog
         .title("Add provider")
-        .width(px(crate::components::DIALOG_WIDTH))
+        .width(px(crate::components::STANDARD_DIALOG_WIDTH))
         .content(move |content, _window, app| {
             let current = weak_content.update(app, |view, _cx| {
                 let route_management = &view.provider_profiles.route_management;
