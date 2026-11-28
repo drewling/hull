@@ -52,7 +52,6 @@ impl SettingsView {
                     window.push_toast(
                         Notice::error()
                             .id::<KeymapErrorToast>()
-                            .top()
                             .message(format!("Keymap error on line {line}; using defaults."))
                             .with_dismiss("keymap-error-dismiss"),
                         cx,

@@ -194,6 +194,17 @@ impl<I: Clone + Eq, T> ToastManager<I, T> {
         replaced
     }
 
+    /// Start an unarmed toast's timeout when it is first shown.
+    pub fn start_timeout(&mut self, id: &I, timeout: Duration, now: Instant) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| &entry.id == id)
+            && entry.status != ToastTransitionStatus::Ending
+            && entry.timeout_remaining.is_none()
+        {
+            entry.timeout_remaining = Some(timeout);
+            entry.last_advance = now;
+        }
+    }
+
     /// Begin a toast's exit transition, returning whether its state changed.
     pub fn dismiss(&mut self, id: &I, now: Instant) -> bool {
         let Some(entry) = self.entries.iter_mut().find(|entry| &entry.id == id) else {
@@ -230,6 +241,19 @@ impl<I: Clone + Eq, T> ToastManager<I, T> {
         for entry in &mut self.entries {
             let delta = now.saturating_duration_since(entry.last_advance);
             entry.last_advance = now;
+            if entry.status != ToastTransitionStatus::Ending
+                && !paused
+                && let Some(remaining) = &mut entry.timeout_remaining
+            {
+                *remaining = remaining.saturating_sub(delta);
+                if remaining.is_zero() {
+                    entry.status = ToastTransitionStatus::Ending;
+                    entry.transition_elapsed = Duration::ZERO;
+                    ending.push(entry.id.clone());
+                    changed = true;
+                    continue;
+                }
+            }
             match entry.status {
                 ToastTransitionStatus::Starting => {
                     entry.transition_elapsed += delta;
@@ -238,17 +262,6 @@ impl<I: Clone + Eq, T> ToastManager<I, T> {
                         entry.transition_elapsed = Duration::ZERO;
                         presented.push(entry.id.clone());
                         changed = true;
-                    }
-                }
-                ToastTransitionStatus::Present if !paused => {
-                    if let Some(remaining) = &mut entry.timeout_remaining {
-                        *remaining = remaining.saturating_sub(delta);
-                        if remaining.is_zero() {
-                            entry.status = ToastTransitionStatus::Ending;
-                            entry.transition_elapsed = Duration::ZERO;
-                            ending.push(entry.id.clone());
-                            changed = true;
-                        }
                     }
                 }
                 ToastTransitionStatus::Ending => entry.transition_elapsed += delta,

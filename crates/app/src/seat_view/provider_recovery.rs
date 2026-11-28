@@ -61,7 +61,6 @@ impl super::SeatView {
                 Notice::default()
             }
             .id1::<ProviderRecoveryToast>(key)
-            .top()
             .message(feedback.message.clone());
             if busy || !feedback.actions.is_empty() {
                 let weak = cx.weak_entity();

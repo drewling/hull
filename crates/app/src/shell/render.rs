@@ -92,7 +92,6 @@ impl Render for AppShell {
                 window.push_toast(
                     Notice::default()
                         .id::<DataResetToast>()
-                        .top()
                         .message(message)
                         .with_dismiss("data-reset-dismiss"),
                     cx,
@@ -701,7 +700,6 @@ impl AppShell {
             window.push_toast(
                 Notice::error()
                     .id::<RuntimeStartupToast>()
-                    .top()
                     .message("Couldn’t start agents.")
                     .action(move |_, _| {
                         let weak = weak.clone();

@@ -169,7 +169,6 @@ fn durable_toast_does_not_move_the_sidebar(test_cx: &mut gpui::TestAppContext) {
     window.update(|window, cx| {
         window.push_toast(
             Notice::default()
-                .top()
                 .message("Preserved data")
                 .with_dismiss("test-dismiss"),
             cx,
@@ -209,7 +208,6 @@ fn durable_toast_is_not_clipped_during_entry(test_cx: &mut gpui::TestAppContext)
     window.update(|window, cx| {
         window.push_toast(
             Notice::error()
-                .top()
                 .message("This provider sign-in cannot list models. Use a supported connection to browse its catalog.")
                 .action(|_, _| gpui_component::button::Button::new("retry-entry").label("Retry")),
             cx,
@@ -248,7 +246,6 @@ fn durable_toasts_are_listed_and_keyboard_reachable(test_cx: &mut gpui::TestAppC
         for label in ["Dismiss backup", "Dismiss keymap"] {
             window.push_toast(
                 Notice::default()
-                    .top()
                     .message("Notice")
                     .action(move |_, _| gpui_component::button::Button::new(label).label(label)),
                 cx,
@@ -290,7 +287,7 @@ fn durable_toasts_are_listed_and_keyboard_reachable(test_cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
-fn transient_top_toast_stays_below_the_resizing_durable_shelf(test_cx: &mut gpui::TestAppContext) {
+fn notices_share_the_top_shelf_as_it_resizes(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
     use std::time::Duration;
@@ -304,9 +301,9 @@ fn transient_top_toast_stays_below_the_resizing_durable_shelf(test_cx: &mut gpui
     window.simulate_resize(size(px(800.), px(480.)));
     for index in 0..2 {
         window.update(|window, cx| {
-            window.push_toast(Notice::default().top().message("Durable").durable(), cx);
+            window.push_toast(Notice::default().message("Durable"), cx);
             if index == 0 {
-                window.push_toast(Notice::default().top().message("Transient"), cx);
+                window.push_toast(Notice::default().message("Transient"), cx);
             }
             window.draw(cx).clear(cx);
         });
@@ -326,17 +323,17 @@ fn transient_top_toast_stays_below_the_resizing_durable_shelf(test_cx: &mut gpui
                 .bounds()
         });
         assert!(
-            transient.top() >= viewport.bottom(),
-            "{transient:?} overlaps {viewport:?}"
+            transient.top() >= viewport.top() && transient.bottom() <= viewport.bottom(),
+            "{transient:?} is outside {viewport:?}"
         );
         window.simulate_resize(size(px(800.), px(320.)));
     }
 }
 
 #[gpui::test]
-fn tall_durable_toast_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
+fn toast_shelf_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
-    use gpui::{IntoElement as _, ParentElement as _, Styled as _, px, size};
+    use gpui::{px, size};
     use std::time::Duration;
 
     let clock = test_cx.executor();
@@ -348,20 +345,15 @@ fn tall_durable_toast_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppConte
     window.simulate_resize(size(px(800.), px(320.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        for _ in 0..3 {
+            window.push_toast(Notice::default().message("Notice"), cx);
+        }
         window.push_toast(
-            Notice::default()
-                .top()
-                .content(|| {
-                    gpui::div()
-                        .h(px(600.))
-                        .child("Long notice")
-                        .into_any_element()
-                })
-                .action(|_, _| {
-                    gpui_component::button::Button::new("tall-notice-retry")
-                        .label("Retry")
-                        .on_click(|_, _, _| {})
-                }),
+            Notice::default().message("Last notice").action(|_, _| {
+                gpui_component::button::Button::new("tall-notice-retry")
+                    .label("Retry")
+                    .on_click(|_, _, _| {})
+            }),
             cx,
         );
         window.draw(cx).clear(cx);
@@ -373,7 +365,7 @@ fn tall_durable_toast_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppConte
     let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     let toast = window.debug_bounds("hull-toast-content").unwrap();
     assert!(viewport.size.height <= px((320. - super::TITLEBAR_HEIGHT) / 2.));
-    assert!(toast.size.height > viewport.size.height);
+    assert!(toast.size.height <= viewport.size.height);
     let initial_retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
