@@ -355,7 +355,10 @@ impl SeatView {
         let Some(query) = command_query(&text) else {
             return false;
         };
-        if self.command_task.is_some() || self.command_dismissed.as_deref() == Some(text.as_str()) {
+        if self.transcript.read(cx).is_initial_hull_history_pending()
+            || self.command_task.is_some()
+            || self.command_dismissed.as_deref() == Some(text.as_str())
+        {
             return false;
         }
         let indices = self
