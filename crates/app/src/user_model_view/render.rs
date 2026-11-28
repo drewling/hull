@@ -339,8 +339,6 @@ impl UserModelView {
             .w(px(RESET_BUTTON_WIDTH))
             .h(px(crate::theme::CONTROL_HEIGHT_SM))
             .rounded_full()
-            .relative()
-            .top(px(-RESET_BUTTON_Y_SHIFT))
             .tab_stop(false)
             .disabled(reset_disabled)
             .on_click(move |_, window, cx| {
@@ -349,7 +347,11 @@ impl UserModelView {
                     .ok();
             });
         let reset = if reset_disabled {
-            reset.outline().into_any_element()
+            reset
+                .outline()
+                .relative()
+                .top(px(-RESET_BUTTON_Y_SHIFT))
+                .into_any_element()
         } else {
             let fill = theme.status_error.opacity(0.85);
             let color: gpui::Hsla = theme.status_error.into();
@@ -363,7 +365,15 @@ impl UserModelView {
                         .active(color.mix_oklab(text, 0.16)),
                 )
                 .bg(fill);
-            crate::theme::focus_ring(reset, &self.reset_focus, window, cx).into_any_element()
+            crate::components::inset_focus_control(
+                reset,
+                &self.reset_focus,
+                window,
+                cx,
+                crate::theme::CONTROL_HEIGHT_SM / 2.,
+            )
+            .top(px(-RESET_BUTTON_Y_SHIFT))
+            .into_any_element()
         };
         h_flex()
             .w_full()
@@ -507,7 +517,13 @@ impl UserModelView {
                     weak.update(cx, |view, cx| view.forget(evidence_id, window, cx))
                         .ok();
                 });
-            row = row.child(crate::theme::focus_ring(button, focus, window, cx));
+            row = row.child(crate::components::inset_focus_control(
+                button,
+                focus,
+                window,
+                cx,
+                crate::theme::CONTROL_HEIGHT_SM / 2.,
+            ));
         }
         row
     }

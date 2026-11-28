@@ -6,10 +6,7 @@ use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, button::But
 use hull_runtime::{ProviderEffort, RouteId};
 
 use super::{Composer, ComposerEvent};
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE,
-    META_SIZE, spacing,
-};
+use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT_SM, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 const EFFORT_MENU_WIDTH: f32 = 160.0;
 const EFFORT_CHOICES: [(Option<ProviderEffort>, &str); 4] = [
@@ -111,29 +108,32 @@ impl Render for EffortMenu {
                             .focusable(false)
                             .tab_stop(false)
                             .w_full()
-                            .h(px(CONTROL_HEIGHT))
-                            .pl(px(spacing::XS))
-                            .pr(px(spacing::COMPACT))
                             .rounded(px(crate::theme::CONTROL_RADIUS))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(BODY_SIZE))
-                            .text_color(theme.text)
-                            .when(
-                                self.highlighted == Some(index) && window.last_input_was_keyboard(),
-                                |row| row.bg(theme.hover),
-                            )
                             .hover(|row| row.bg(theme.hover))
                             .active(|row| row.bg(theme.selected))
-                            .child(label)
-                            .when(checked, |row| {
-                                row.child(
-                                    Icon::new(IconName::Check)
-                                        .with_size(px(INLINE_ICON_SIZE))
-                                        .text_color(theme.text_muted),
+                            .child(
+                                crate::components::composer_menu_row(
+                                    self.highlighted == Some(index)
+                                        && window.last_input_was_keyboard(),
+                                    cx,
                                 )
-                            })
+                                .pl(px(spacing::XS))
+                                .pr(px(spacing::COMPACT))
+                                .justify_between()
+                                .when(
+                                    self.highlighted == Some(index)
+                                        && window.last_input_was_keyboard(),
+                                    |row| row.bg(theme.hover),
+                                )
+                                .child(label)
+                                .when(checked, |row| {
+                                    row.child(
+                                        Icon::new(IconName::Check)
+                                            .with_size(px(INLINE_ICON_SIZE))
+                                            .text_color(theme.text_muted),
+                                    )
+                                }),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| this.choose(choice, cx)))
                     }),
             )
@@ -175,7 +175,14 @@ impl Composer {
         gpui_kit::base::Popover::new(format!("{id}.popover"))
             .anchor(Anchor::BottomLeft)
             .trigger_with(move |_, window, cx| {
-                crate::theme::focus_ring(trigger, &trigger_focus, window, cx).into_any_element()
+                crate::components::inset_focus_control(
+                    trigger,
+                    &trigger_focus,
+                    window,
+                    cx,
+                    CONTROL_HEIGHT_SM / 2.,
+                )
+                .into_any_element()
             })
             .content(move |_, window, cx| {
                 let popover = cx.entity().downgrade();
