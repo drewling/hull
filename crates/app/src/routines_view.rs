@@ -61,6 +61,7 @@ pub(crate) struct RoutinesView {
     selection: ProjectSelection,
     state: RoutinesViewState,
     seat_names: HashMap<SeatId, (String, Option<String>)>,
+    roster_availability: crate::view_model::RosterAvailability,
     load_task: Option<Task<()>>,
     instruction_load_task: Option<Task<()>>,
     instruction_loaded: bool,
@@ -330,6 +331,26 @@ struct PendingAuthor {
 }
 
 impl RoutinesView {
+    pub(crate) fn set_roster(
+        &mut self,
+        project: ProjectId,
+        roster: &crate::view_model::SeatRoster,
+        cx: &mut Context<Self>,
+    ) {
+        if self.data.project() != project {
+            return;
+        }
+        self.roster_availability = roster.availability;
+        if roster.availability == crate::view_model::RosterAvailability::Available {
+            self.seat_names = roster
+                .seats
+                .iter()
+                .map(|seat| (seat.seat, (seat.display_name.clone(), seat.icon.clone())))
+                .collect();
+        }
+        cx.notify();
+    }
+
     fn commands_blocked(&self) -> bool {
         self.mutation_busy || self.pending_command.is_some() || self.pending_author.is_some()
     }
@@ -390,12 +411,18 @@ impl RoutinesView {
                 }
             });
         let selection = ProjectSelection::new(data.project(), CommandId::new());
+        let roster_availability = if seat_names.is_empty() {
+            crate::view_model::RosterAvailability::Loading
+        } else {
+            crate::view_model::RosterAvailability::Available
+        };
         let view = Self {
             data,
             window_handle: window.window_handle(),
             selection,
             state: RoutinesViewState::default(),
             seat_names,
+            roster_availability,
             load_task: None,
             instruction_load_task: None,
             instruction_loaded: true,
@@ -442,14 +469,19 @@ impl RoutinesView {
     pub(crate) fn set_target(
         &mut self,
         data: RuntimeProjectData,
-        seat_names: HashMap<SeatId, (String, Option<String>)>,
+        seat_names: Option<HashMap<SeatId, (String, Option<String>)>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let changed = self.selection.project() != data.project();
         self.data = data;
-        self.seat_names = seat_names;
         if changed {
+            self.seat_names = seat_names.unwrap_or_default();
+        } else if let Some(seat_names) = seat_names {
+            self.seat_names = seat_names;
+        }
+        if changed {
+            self.roster_availability = crate::view_model::RosterAvailability::Loading;
             use crate::toast_stack::ToastWindowExt as _;
             window.remove_toast::<Self>(cx);
             self.editor_open = false;

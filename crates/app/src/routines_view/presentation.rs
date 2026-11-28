@@ -415,6 +415,9 @@ impl RoutinesView {
 
     fn render_page_header(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
+        let roster_available =
+            self.roster_availability == crate::view_model::RosterAvailability::Available;
+        let no_seats = roster_available && self.seat_names.is_empty();
         div()
             .w_full()
             .min_w_0()
@@ -476,17 +479,32 @@ impl RoutinesView {
                             .bg(theme.accent)
                             .text_color(theme.on_accent)
                             .flex_shrink_0()
-                            .disabled(self.commands_blocked())
+                            .disabled(self.commands_blocked() || !roster_available || no_seats)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_editor(None, window, cx);
                             })),
                     ),
             )
             .child(
-                div()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Work that runs on a schedule"),
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap(px(spacing::XS))
+                    .child(
+                        div()
+                            .text_size(px(BODY_SIZE))
+                            .text_color(theme.text_muted)
+                            .child("Work that runs on a schedule"),
+                    )
+                    .when(no_seats, |row| {
+                        row.child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Add a seat to this project before creating a routine."),
+                        )
+                    }),
             )
             .into_any_element()
     }
