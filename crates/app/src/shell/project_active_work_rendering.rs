@@ -11,11 +11,12 @@ use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Sizable, h_flex};
+use gpui_component::{ElementExt as _, Sizable, h_flex};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
+    scroll: &gpui::ScrollHandle,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) -> gpui::AnyElement {
@@ -27,7 +28,7 @@ pub(super) fn project_home_active_work(
             project_home_error_section("Active work", shell, cx).into_any_element()
         }
         ProjectHomeSection::Ready(snapshot) => {
-            let missions = mission_rows(model, shell, window, cx);
+            let missions = mission_rows(model, shell, scroll, window, cx);
             let content = if snapshot.items.is_empty() && missions.is_none() {
                 empty_state_note("Nothing running here yet", cx).into_any_element()
             } else {
@@ -56,6 +57,7 @@ pub(super) fn project_home_active_work(
 fn mission_rows(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
+    scroll: &gpui::ScrollHandle,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) -> Option<gpui::AnyElement> {
@@ -79,41 +81,58 @@ fn mission_rows(
             )
             .read(cx)
             .clone();
+        let was_focused = window
+            .use_keyed_state(
+                format!("project-home-mission-reveal-{}", mission.id),
+                cx,
+                |_, _| std::rc::Rc::<std::cell::Cell<bool>>::default(),
+            )
+            .read(cx)
+            .clone();
         list = list.child(
-            HullRow::new(format!("project-home-mission-{}", mission.id))
-                .track_focus(&focus)
-                .accessibility_label(format!("Mission: {}", mission.name))
-                .hover_background(theme.hover)
+            div()
                 .w_full()
-                .items_center()
-                .justify_between()
-                .gap(px(spacing::SM))
-                .px(px(spacing::MD))
-                .py(px(spacing::SM))
-                .cursor_pointer()
-                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                .on_prepaint(crate::components::reveal_focused(
+                    scroll.clone(),
+                    focus.clone(),
+                    was_focused,
+                ))
                 .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(BODY_SIZE))
-                        .child(format!("Mission: {}", mission.name)),
-                )
-                .child(
-                    div()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(if waiting == 0 {
-                            "Open".to_owned()
-                        } else {
-                            format!("{waiting} waiting on you")
+                    HullRow::new(format!("project-home-mission-{}", mission.id))
+                        .track_focus(&focus)
+                        .accessibility_label(format!("Mission: {}", mission.name))
+                        .hover_background(theme.hover)
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(spacing::SM))
+                        .px(px(spacing::MD))
+                        .py(px(spacing::SM))
+                        .cursor_pointer()
+                        .when(index > 0, |row| row.border_t_1().border_color(theme.border))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(BODY_SIZE))
+                                .child(format!("Mission: {}", mission.name)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.text_muted)
+                                .child(if waiting == 0 {
+                                    "Open".to_owned()
+                                } else {
+                                    format!("{waiting} waiting on you")
+                                }),
+                        )
+                        .on_click(move |_, _, cx| {
+                            // The view or window may already be closed.
+                            weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx))
+                                .ok();
                         }),
-                )
-                .on_click(move |_, _, cx| {
-                    // The view or window may already be closed.
-                    weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx))
-                        .ok();
-                }),
+                ),
         );
     }
     Some(project_home_raised_group(list, cx).into_any_element())

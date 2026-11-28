@@ -2,12 +2,14 @@ use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{error_state_with_button, page_title, section_heading};
 use crate::theme::ActiveHullTheme as _;
+use gpui_component::ElementExt as _;
 use gpui_kit::TestSupportExt as _;
 
 pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) model: Option<&'a ProjectHomeModel>,
     pub(super) fallback_project_name: Option<&'a str>,
     pub(super) project_id: Option<ProjectId>,
+    pub(super) scroll: &'a gpui::ScrollHandle,
     pub(super) completed_results:
         Option<&'a gpui::Entity<super::completed_results::CompletedResults>>,
 }
@@ -20,11 +22,7 @@ pub(super) fn project_home_view(
     cx: &mut Context<AppShell>,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
-    let ProjectHomeViewInput {
-        model,
-        completed_results,
-        ..
-    } = *input;
+    let ProjectHomeViewInput { model, .. } = *input;
     let mut content = div()
         .flex()
         .flex_col()
@@ -59,7 +57,7 @@ pub(super) fn project_home_view(
             .child(project_home_sections(
                 model,
                 shell,
-                completed_results,
+                input,
                 window,
                 cx,
             ));
@@ -75,6 +73,7 @@ pub(super) fn project_home_view(
         .flex_1()
         .h_full()
         .overflow_y_scroll()
+        .track_scroll(input.scroll)
         .bg(theme.bg)
         .child(
             div().w_full().flex().justify_center().child(
@@ -454,7 +453,7 @@ pub(super) fn seat_state_summary(
 fn project_home_sections(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
-    completed_results: Option<&gpui::Entity<super::completed_results::CompletedResults>>,
+    input: &ProjectHomeViewInput<'_>,
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
@@ -467,11 +466,15 @@ fn project_home_sections(
         .when(!model.shows_unavailable_folder_recovery(), |sections| {
             sections.child(
                 super::project_active_work_rendering::project_home_active_work(
-                    model, shell, window, cx,
+                    model,
+                    shell,
+                    input.scroll,
+                    window,
+                    cx,
                 ),
             )
         })
-        .children(completed_results.cloned());
+        .children(input.completed_results.cloned());
     if let Some(count) = model
         .exact_visible_needs_you_count()
         .filter(|count| *count > 0)
@@ -485,29 +488,44 @@ fn project_home_sections(
             .read(cx)
             .clone();
         let label = format!("{count} waiting in Inbox");
+        let was_focused = window
+            .use_keyed_state("project-home-inbox-reveal", cx, |_, _| {
+                std::rc::Rc::<std::cell::Cell<bool>>::default()
+            })
+            .read(cx)
+            .clone();
         sections = sections.child(
-            Button::new("project-home-inbox")
-                .debug_selector(|| "project-home-inbox".to_owned())
-                .accessibility_label(label.clone())
-                .track_focus(&focus)
-                .ghost()
+            div()
                 .w_full()
-                .px(px(spacing::MD))
+                .on_prepaint(crate::components::reveal_focused(
+                    input.scroll.clone(),
+                    focus.clone(),
+                    was_focused,
+                ))
                 .child(
-                    h_flex()
+                    Button::new("project-home-inbox")
+                        .debug_selector(|| "project-home-inbox".to_owned())
+                        .accessibility_label(label.clone())
+                        .track_focus(&focus)
+                        .ghost()
                         .w_full()
-                        .items_center()
-                        .justify_between()
-                        .child(label)
-                        .child(Icon::new(IconName::ChevronRight).size(px(ICON_SIZE))),
-                )
-                .on_click(move |_, window, cx| {
-                    // The view or window may already be closed.
-                    weak.update(cx, |shell, cx| {
-                        shell.enter_project_inbox(project, window, cx)
-                    })
-                    .ok();
-                }),
+                        .px(px(spacing::MD))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .justify_between()
+                                .child(label)
+                                .child(Icon::new(IconName::ChevronRight).size(px(ICON_SIZE))),
+                        )
+                        .on_click(move |_, window, cx| {
+                            // The view or window may already be closed.
+                            weak.update(cx, |shell, cx| {
+                                shell.enter_project_inbox(project, window, cx)
+                            })
+                            .ok();
+                        }),
+                ),
         );
     }
 

@@ -461,6 +461,7 @@ impl AppShell {
                 model: self.project_home.as_ref(),
                 fallback_project_name: self.snapshot.project_name.as_deref(),
                 completed_results: self.completed_results.as_ref(),
+                scroll: &self.project_home_scroll,
                 project_id: self
                     .runtime_data
                     .as_ref()
