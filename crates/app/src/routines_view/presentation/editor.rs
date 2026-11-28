@@ -30,7 +30,7 @@ impl RoutinesView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::rgba(0x0000_0033))
+            .bg(theme.overlay_scrim)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_editor_key_down(event, window, cx);
             }))
