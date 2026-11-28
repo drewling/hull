@@ -42,15 +42,14 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 09 Settings / Learned | `68719480614` | QA | partly compared: empty and populated, Reset (`d8ec2923d`); needs: Reset/Forget keyboard focus |
 | 10 Settings / Skills | `68719480617` | QA | partly compared: library, dark switch, Discover (`183a93bb4`), Repositories dialog with footer (`aa3976289`); needs: partial-scan Retry after scan, footer inset after #4979 |
 | 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: Tools (`06c88fa08`), Appearance select focus (`d8ec2923d`), outlined trigger and 14 pt-radius menu (`043734959`); needs: menu icon slot and label inset after #4935 |
-| 11 Settings / MCP targets | `68719480618` | Runtime | differences being fixed: P7-04b (#4907 landed; populated row recheck pending) |
+| 11 Settings / MCP targets | `68719480618` | Runtime | partly compared: populated Registered and Skipped rows, name ink at y176 and y234 with 58 pt pitch matching the frame (`806b8dcb6`); needs: Unknown status, row activation |
 | 12 Settings / Voice & shortcuts | `68719480619` | App | partly compared: Voice card, key chips (`d8ec2923d`); needs: Shortcuts error notice, row focus |
-| 13 Inbox | `55834574999` | FigCraft | differences being fixed: P7-04c (#4906 landed; trailing "?" recheck pending) |
+| 13 Inbox | `55834574999` | FigCraft | differences being fixed: P7-04c (#4906 word joiner does not stop the wrap; signed `806b8dcb6` still shows a lone "?"; GPUI wrapper fix in progress) |
 | 13a Routines | `85899390739` | Store | partly compared: editor and Seat dropdown (`d8ec2923d`), red menu Delete (`b46243994`); needs: Seat/Schedule 200 pt menus after #4981, Delete confirmation footer after #4980, routine save failure |
 | 14 Onboarding | `55834574910` | FigCraft | partly compared: first-run cards at rest (`51f8babc2`); needs: card hover/focus, startup failure with Retry |
 | 15 References | `64424514015` | — | reference-only (learn-only references) |
 
 - **P7-04 · fix the recorded differences** (fix is the default; a toolkit limit or team ruling is not user acceptance). Use existing seams first; where the toolkit lacks one, make one small pinned and reviewed `gpui-component` patch for all toolkit items together, not copied controls or per-screen overlays. A page row moves off *difference recorded* only after fix and recheck.
-  - **P7-04b · Runtime:** MCP rows match the frame's first-row position and pitch (11).
-  - **P7-04c · FigCraft:** Inbox titles never leave trailing punctuation alone on a line (13).
+  - **P7-04c · Cleanup:** Inbox titles never leave trailing punctuation alone on a line (13).
 
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
