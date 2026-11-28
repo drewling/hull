@@ -22,14 +22,14 @@ fn tool_event(name: &str, arguments: &Value) -> String {
     )
 }
 
-fn dynamic_server(root: &std::path::Path) -> std::thread::JoinHandle<()> {
+fn dynamic_server(root: &std::path::Path, requests: usize) -> std::thread::JoinHandle<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     std::fs::write(root.join("provider-routes.json"), serde_json::to_vec(&json!({
         "default_route":"local", "routes":[{"id":"local", "provider_id":"local", "provider":"chat_completions", "endpoint":endpoint, "model":"test"}]
     })).unwrap()).unwrap();
     std::thread::spawn(move || {
-        for index in 0..4 {
+        for index in 0..requests {
             let (mut socket, _) = listener.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(10)))
@@ -169,9 +169,134 @@ async fn assert_answer_and_continuation(
 }
 
 #[tokio::test]
+async fn failed_post_tool_hook_keeps_away_question_manually_answerable() {
+    let root = tempfile::tempdir().unwrap();
+    let server = dynamic_server(root.path(), 1);
+    std::fs::write(
+        root.path().join("hooks.json"),
+        serde_json::to_vec(&json!({
+            "hooks": {"PostToolUse": [{"matcher":"project.ask_user", "hooks":[{"type":"command", "command":"exit 9"}]}]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let runtime = open_project_free_host_runtime(root.path(), environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    let decision = ask_while_away(&runtime).await;
+    let read = DecisionReadContext::for_local_user_including_host(Vec::new());
+    let record = runtime
+        .get_decision(&read, None, decision)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(record.answer.is_none());
+    assert!(record.snapshot.away_triage.is_none());
+    assert_eq!(
+        record.snapshot.request.state,
+        hull_core::DecisionState::Open
+    );
+    let run = runtime
+        .latest_run_for_seat(None, runtime.hull_seat_id())
+        .await
+        .unwrap()
+        .unwrap();
+    let transcript = runtime
+        .transcript_content_page(None, run, None, 100, 65536)
+        .await
+        .unwrap();
+    assert!(transcript.blocks.iter().any(|row| {
+        row.message.content().iter().any(|block| matches!(block,
+        ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { .. })
+    ))
+    }));
+    assert!(
+        transcript
+            .blocks
+            .iter()
+            .any(|row| row.message.role() == Role::HookNote)
+    );
+    let option = &record.snapshot.request.response_options[0];
+    runtime
+        .answer_decision(hull_runtime::AnswerDecisionInput {
+            answer: hull_core::DecisionAnswer {
+                decision,
+                command: hull_core::CommandId::new(),
+                actor: Actor::User,
+                origin: hull_core::AnswerOrigin::Manual,
+                selected_option: option.id,
+                payload: hull_core::DecisionResponsePayload::Choose {
+                    value: hull_core::DecisionValue::Text(option.label.clone()),
+                },
+                proposal: None,
+                note: None,
+            },
+            owner: None,
+            continuation_wake: Some(hull_core::WakeId::new()),
+        })
+        .await
+        .unwrap();
+    assert!(
+        runtime
+            .get_decision(&read, None, decision)
+            .await
+            .unwrap()
+            .unwrap()
+            .answer
+            .is_some()
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn successful_post_tool_hook_allows_away_triage() {
+    let root = tempfile::tempdir().unwrap();
+    let server = dynamic_server(root.path(), 4);
+    std::fs::write(
+        root.path().join("hooks.json"),
+        serde_json::to_vec(&json!({
+            "hooks": {"PostToolUse": [{"matcher":"project.ask_user", "hooks":[{"type":"command", "command":"true"}]}]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let runtime = open_project_free_host_runtime(root.path(), environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    let mut changes = runtime.subscribe_changes();
+    let policy = runtime.away_policy().await.unwrap();
+    runtime
+        .set_presence(SetPresenceInput {
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(AwayIntervalId::new()),
+        })
+        .await
+        .unwrap();
+    let decision = ask_while_away(&runtime).await;
+    assert_answer_and_continuation(&runtime, decision, &mut changes).await;
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn question_asked_while_away_is_automatically_answered_and_continued_once() {
     let root = tempfile::tempdir().unwrap();
-    let server = dynamic_server(root.path());
+    let server = dynamic_server(root.path(), 4);
     let runtime = open_project_free_host_runtime(root.path(), environment(root.path()).await)
         .await
         .unwrap()

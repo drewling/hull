@@ -109,9 +109,9 @@ impl Runtime {
         call: &ToolCall,
         tool_outcome: &ToolOutcome,
         cancellation: CancellationToken,
-    ) -> Result<Vec<Message>, RuntimeError> {
+    ) -> Result<(Vec<Message>, bool), RuntimeError> {
         let Some(paths) = self.hook_paths_for_run(context.project()) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let config = self.load_hook_config(&paths, cancellation.clone()).await?;
         let mut visible_messages = self
@@ -126,6 +126,7 @@ impl Runtime {
         });
         let outcome =
             serde_json::to_value(tool_outcome).map_err(|_| RuntimeError::CommandPayloadEncoding)?;
+        let mut succeeded = true;
         for handler in handlers {
             let event_input = serde_json::json!({
                 "tool_name": call.name(),
@@ -163,6 +164,7 @@ impl Runtime {
                 }
                 Ok(None) => {}
                 Err(reason) => {
+                    succeeded = false;
                     self.persist_hook_text(
                         context,
                         attempt,
@@ -173,7 +175,7 @@ impl Runtime {
                 }
             }
         }
-        Ok(visible_messages)
+        Ok((visible_messages, succeeded))
     }
 
     pub(crate) async fn run_stop_hooks(
