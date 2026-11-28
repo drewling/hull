@@ -1526,6 +1526,9 @@ impl Render for PopupMenu {
                     .menu_content_style()
                     .gap_y_1()
                     .min_w(rems(8.))
+                    .when(cx.theme().popup_menu_radius.is_some(), |this| {
+                        this.min_w(px(160.))
+                    })
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
                     .max_w(max_width)
                     .when(self.scrollable, |this| {
