@@ -2,7 +2,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{Anchor, AnyElement, Context, Focusable, Window, div, prelude::*, px};
 use gpui_component::{
-    Icon, IconName, Sizable,
+    FocusableExt as _, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     popover::Popover,
 };
