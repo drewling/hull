@@ -1198,7 +1198,7 @@ impl PopupMenu {
             Icon::empty()
         };
 
-        Some(icon.small())
+        Some(icon.small().flex_shrink_0())
     }
 
     #[inline]
@@ -1235,7 +1235,7 @@ impl PopupMenu {
         let has_left_icon = options.has_left_icon;
         let is_left_check = options.check_side.is_left() && item.is_checked();
         let right_check_icon = if options.check_side.is_right() && item.is_checked() {
-            Some(Icon::new(IconName::Check).small())
+            Some(Icon::new(IconName::Check).small().flex_shrink_0())
         } else {
             None
         };
