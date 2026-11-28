@@ -366,16 +366,13 @@ impl RoutinesView {
             let selection = self.selection;
             let editing = editing.clone();
             let retry_id = gpui::ElementId::from("retry-routine-instruction");
-            let retry = crate::components::primary_inline_retry(
-                action_button(
-                    retry_id.clone(),
-                    ActionVariant::Primary,
-                    ActionSize::Default,
-                ),
-                false,
-                INLINE_RETRY_WIDTH,
-                cx,
+            let retry = action_button(
+                retry_id.clone(),
+                ActionVariant::Primary,
+                ActionSize::Default,
             )
+            .label("Retry")
+            .w(px(INLINE_RETRY_WIDTH))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this.selection == selection {
                     this.load_instruction(editing.clone(), window, cx);

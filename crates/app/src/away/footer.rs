@@ -6,7 +6,7 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 mod tests;
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName, Sizable};
+use gpui_component::{Icon, IconName};
 
 use crate::sidebar::{
     SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X, SIDEBAR_STATUS_GAP as STATUS_GAP,
