@@ -17,6 +17,7 @@ const INBOX_RETRY_BUTTON_WIDTH: f32 = 100.0;
 const INBOX_PENDING_CHOICE_OPACITY: f32 = 0.65;
 
 mod list;
+mod review_links;
 
 fn requester_icon(
     project: Option<ProjectId>,
@@ -366,6 +367,9 @@ impl DecisionsView {
             );
         }
         let mut content = self.render_answers(content, snapshot, window, cx);
+        if !request.review_links.is_empty() {
+            content = content.child(review_links::render(&request.review_links, cx));
+        }
         if !self.inline && answered {
             if let Some(text) = self
                 .recorded_answer

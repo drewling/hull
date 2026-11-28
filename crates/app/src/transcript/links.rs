@@ -22,7 +22,12 @@ fn link_target(value: &str) -> Option<LinkTarget> {
         return None;
     }
     match url::Url::parse(value) {
-        Ok(url) if matches!(url.scheme(), "http" | "https") => {
+        Ok(url)
+            if matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none() =>
+        {
             let decoded = percent_encoding::percent_decode_str(url.as_str()).decode_utf8_lossy();
             (without_control_and_bidi(&decoded) == decoded).then(|| LinkTarget::Web(url.into()))
         }
@@ -102,6 +107,17 @@ pub(crate) fn confirm_link(
         }
         LinkTarget::Web(url) => url,
     };
+    confirm_browser_open(url, window, cx);
+}
+
+pub(crate) fn review_web_destination(value: &str) -> Option<String> {
+    match link_target(value)? {
+        LinkTarget::Web(destination) => Some(destination),
+        LinkTarget::File(_) => None,
+    }
+}
+
+pub(crate) fn confirm_browser_open(url: String, window: &mut Window, cx: &mut App) {
     confirm_open("Open this link in your browser?", &url, window, cx, {
         let url = url.clone();
         move |cx| cx.open_url(&url)
@@ -174,6 +190,23 @@ mod tests {
         );
         assert_eq!(link_target("javascript:alert(1)"), None);
         assert_eq!(link_target("#section"), None);
+    }
+
+    #[test]
+    fn review_web_links_never_turn_paths_or_hidden_destinations_into_browser_actions() {
+        use super::review_web_destination;
+        assert_eq!(
+            review_web_destination("https://example.invalid/release"),
+            Some("https://example.invalid/release".into()),
+        );
+        for rejected in [
+            "docs/release.md",
+            "file:///tmp/release.md",
+            "https://example.invalid/%0Ahidden",
+            "https://user:password@example.invalid/release",
+        ] {
+            assert_eq!(review_web_destination(rejected), None);
+        }
     }
 
     #[test]
