@@ -194,7 +194,10 @@ impl AppShell {
                 .is_some_and(|view| view.read(cx).has_unread()),
             away: self.away.read(cx).footer_state(),
             command_busy: self.project_command_task.is_some(),
-            notice: self.project_notice.clone(),
+            notice: self
+                .project_notice
+                .clone()
+                .filter(|_| self.rename_project.is_none()),
             switcher_active: destination == AppDestination::Seats && self.selected_index.is_none(),
         };
         self.sidebar
