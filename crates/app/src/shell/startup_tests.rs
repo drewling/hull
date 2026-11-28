@@ -30,7 +30,7 @@ fn initialized_scratch_launch(
     scratch_launch(root, shell)
 }
 
-fn mount_shell_with_toasts(
+pub(super) fn mount_shell_with_toasts(
     test_cx: &mut gpui::TestAppContext,
     launch: crate::launch::AppLaunch,
 ) -> (gpui::Entity<AppShell>, &mut gpui::VisualTestContext) {
