@@ -428,12 +428,14 @@ impl ToastLayer {
                         .flex()
                         .flex_col()
                         .gap(px(spacing::XS))
-                        .children(layer.top.notices.iter().filter_map(|(_, notice, _)| {
-                            notice
-                                .read(cx)
-                                .durable
-                                .then(|| div().flex_shrink_0().child(notice.clone()))
-                        })),
+                        .children(
+                            layer
+                                .top
+                                .notices
+                                .iter()
+                                .filter(|(_, notice, _)| notice.read(cx).durable)
+                                .map(|(_, notice, _)| div().flex_shrink_0().child(notice.clone())),
+                        ),
                 ),
         )
     }
