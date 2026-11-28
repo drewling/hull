@@ -61,7 +61,7 @@ pub(super) fn project_home_view(
                 content.child(
                     div()
                         .text_size(px(META_SIZE))
-                        .text_color(theme.status_waiting)
+                        .text_color(theme.text_muted)
                         .child(".hull/team.toml is invalid. Hull is using the saved team. Fix the file to update it."),
                 )
             })
