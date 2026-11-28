@@ -265,27 +265,33 @@ fn render_code_block(
                 .justify_between()
                 .child(
                     div()
-                        .id(format!("transcript-code-language-{suffix}-{code_index}"))
-                        .role(gpui::Role::Label)
-                        .aria_label(language.clone())
-                        .text_size(px(crate::theme::META_SIZE))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(context.cx.hull_theme().text_muted)
-                        .child(language)
-                        .test_support(),
+                        .flex()
+                        .items_center()
+                        .gap(px(crate::theme::spacing::SM))
+                        .child(
+                            div()
+                                .id(format!("transcript-code-language-{suffix}-{code_index}"))
+                                .role(gpui::Role::Label)
+                                .aria_label(language.clone())
+                                .text_size(px(crate::theme::META_SIZE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(context.cx.hull_theme().text_muted)
+                                .child(language)
+                                .test_support(),
+                        )
+                        .when(large, |header| {
+                            header.child(
+                                div()
+                                    .id(format!("transcript-code-large-{suffix}-{code_index}"))
+                                    .role(gpui::Role::Label)
+                                    .aria_label("Large block shown as plain text")
+                                    .text_size(px(crate::theme::META_SIZE))
+                                    .text_color(context.cx.hull_theme().text_muted)
+                                    .child("Large block shown as plain text")
+                                    .test_support(),
+                            )
+                        }),
                 )
-                .when(large, |header| {
-                    header.child(
-                        div()
-                            .id(format!("transcript-code-large-{suffix}-{code_index}"))
-                            .role(gpui::Role::Label)
-                            .aria_label("Large block shown as plain text")
-                            .text_size(px(crate::theme::META_SIZE))
-                            .text_color(context.cx.hull_theme().text_muted)
-                            .child("Large block shown as plain text")
-                            .test_support(),
-                    )
-                })
                 .child(copy_action),
         )
         .child(code_view)
