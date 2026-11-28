@@ -698,6 +698,18 @@ async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestApp
         },
     )
     .await;
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let flow = settings
+            .read(cx)
+            .provider_profiles
+            .route_management
+            .flow
+            .as_ref()
+            .expect("provider setup is open");
+        assert!(flow.api_key.focus_handle(cx).is_focused(window));
+    });
     set_synthetic_api_key(&mut window, &settings);
     close_provider_chooser_with_escape(&mut window);
     wait_for_route_management_state(
