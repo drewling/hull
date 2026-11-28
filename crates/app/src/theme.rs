@@ -329,6 +329,8 @@ impl Theme {
             colors.success = self.status_running.into();
             colors.warning = self.status_waiting.into();
             colors.danger = self.status_error.into();
+            kit.disabled_primary_surface = Some(self.disabled_surface.into());
+            kit.disabled_primary_foreground = Some(self.disabled_text.into());
             let gutter = Some(self.surface.into());
             if kit.highlight_theme.style.editor_gutter_background != gutter {
                 std::sync::Arc::make_mut(&mut kit.highlight_theme)
