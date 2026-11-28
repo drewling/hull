@@ -481,12 +481,19 @@ impl RoutinesView {
         let (label, field, choices) = match self.frequency {
             Frequency::Weekly(day) => {
                 let days = (1..=7)
-                    .filter_map(|offset| jiff::civil::Weekday::from_monday_one_offset(offset).ok())
-                    .map(|day| {
-                        (
-                            weekday_label(day.to_monday_one_offset()).to_owned(),
-                            Frequency::Weekly(day),
-                        )
+                    .zip([
+                        "Monday",
+                        "Tuesday",
+                        "Wednesday",
+                        "Thursday",
+                        "Friday",
+                        "Saturday",
+                        "Sunday",
+                    ])
+                    .filter_map(|(offset, label)| {
+                        jiff::civil::Weekday::from_monday_one_offset(offset)
+                            .ok()
+                            .map(|day| (label.to_owned(), Frequency::Weekly(day)))
                     })
                     .collect::<Vec<_>>();
                 (
