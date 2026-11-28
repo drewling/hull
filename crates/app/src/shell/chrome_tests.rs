@@ -251,6 +251,52 @@ async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn lead_chat_retries_a_failed_lead_read(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let provision = executor
+        .block_on(runtime.ensure_default_project_lead(seat.project))
+        .unwrap();
+    executor
+        .block_on(runtime.transfer_project_lead(
+            seat.project,
+            provision.designation.seat.unwrap(),
+            seat.seat,
+        ))
+        .unwrap();
+    let target = SeatViewTarget {
+        project: Some(seat.project),
+        seat: seat.seat,
+    };
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            drop(shell.project_home_task.take());
+            shell.project_home.as_mut().unwrap().lead_designation =
+                crate::project_home::ProjectHomeSection::Failed(
+                    crate::runtime_data::ProjectLoadError::Busy,
+                );
+            shell.open_lead_chat(window, cx);
+            assert!(shell.project_home_task.is_some());
+        });
+    });
+    window
+        .condition(&shell, |shell, cx| {
+            shell
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).target() == target)
+        })
+        .await;
+}
+
+#[gpui::test]
 async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
