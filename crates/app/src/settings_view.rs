@@ -457,6 +457,7 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
                         .flex()
                         .flex_col()
                         .gap(px(spacing::XXS))
+                        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                         .child(
                             div()
                                 .text_size(px(BODY_SIZE))
