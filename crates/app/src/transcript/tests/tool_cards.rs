@@ -701,7 +701,7 @@ fn send_message_row_says_queued_or_sent_and_never_delivered() {
         args.clone(),
         text_success("Message accepted for delivery to Garden lead (seat s, task t)."),
     );
-    assert_eq!(queued.title, "Queued message · Garden lead");
+    assert_eq!(queued.title, "Queued (as last recorded) · Garden lead");
     assert_eq!(
         queued.preview.as_deref(),
         Some("Queued · \"Plant tomatoes\"")
@@ -711,7 +711,10 @@ fn send_message_row_says_queued_or_sent_and_never_delivered() {
         serde_json::json!({"project_id": "p", "seat_id": "s", "text": "Say hi"}),
         text_success("Message accepted for delivery to Greeting Helper (seat s, task t)."),
     );
-    assert_eq!(named_by_result.title, "Queued message · Greeting Helper");
+    assert_eq!(
+        named_by_result.title,
+        "Queued (as last recorded) · Greeting Helper"
+    );
     let delimiter_in_name = team_card(
         "send_message",
         serde_json::json!({"project_id": "p", "seat_id": "s", "text": "Say hi"}),
@@ -721,15 +724,22 @@ fn send_message_row_says_queued_or_sent_and_never_delivered() {
     );
     assert_eq!(
         delimiter_in_name.title,
-        "Queued message · Helper (seat captain); reviewer"
+        "Queued (as last recorded) · Helper (seat captain); reviewer"
     );
     let sent = team_card(
         "send_message",
         args.clone(),
         text_success("Message sent to Garden lead."),
     );
-    assert_eq!(sent.title, "Sent message · Garden lead");
+    assert_eq!(sent.title, "Sent (as last recorded) · Garden lead");
     assert_eq!(sent.preview.as_deref(), Some("Sent · \"Plant tomatoes\""));
+    let unknown = team_card(
+        "send_message",
+        args.clone(),
+        text_success("The recipient has not yet accepted for delivery."),
+    );
+    assert_eq!(unknown.title, "Message to Garden lead");
+    assert_eq!(unknown.preview.as_deref(), Some("\"Plant tomatoes\""));
     let waiting = team_card("send_message", args.clone(), None);
     assert_eq!(waiting.preview.as_deref(), Some("\"Plant tomatoes\""));
     let failed = team_card(
@@ -743,6 +753,19 @@ fn send_message_row_says_queued_or_sent_and_never_delivered() {
     assert_eq!(
         failed.preview.as_deref(),
         Some("Couldn't send: No seat named Garden lead. · \"Plant tomatoes\"")
+    );
+    let failed_without_name = team_card(
+        "send_message",
+        serde_json::json!({"project_id": "p", "text": "Plant tomatoes"}),
+        Some(ToolOutcome::Error {
+            code: "unknown_recipient".into(),
+            message: "No unique recipient matches `the project lead`.".into(),
+        }),
+    );
+    assert_eq!(failed_without_name.title, "Message to the project lead");
+    assert_eq!(
+        failed_without_name.preview.as_deref(),
+        Some("Couldn't send: No unique recipient matches `the project lead`. · \"Plant tomatoes\"")
     );
 }
 
