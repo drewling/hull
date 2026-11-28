@@ -1071,9 +1071,28 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
             snapshots
                 .iter()
                 .find(|item| item.label() == Some("Model 9") && item.focused() == Some(true))
-                .and_then(|item| footer.map(|top| (item.bounds(), top)))
+                .and_then(|item| {
+                    footer.map(|top| {
+                        (
+                            item.bounds(),
+                            top,
+                            settings
+                                .read(cx)
+                                .provider_profiles
+                                .route_management
+                                .dialog_scroll
+                                .bounds(),
+                        )
+                    })
+                })
         });
-        if let Some((bounds, footer_top)) = found {
+        if let Some((bounds, footer_top, viewport)) = found {
+            let inset = px(crate::theme::spacing::XXS);
+            assert!(
+                bounds.left() - inset >= viewport.left()
+                    && bounds.right() + inset <= viewport.right(),
+                "focused model ring outside viewport: {bounds:?}, {viewport:?}"
+            );
             assert!(saw_first, "Tab reaches first model before last");
             assert!(
                 bounds.bottom() <= footer_top,
