@@ -1,5 +1,4 @@
 use super::*;
-use gpui_component::ElementExt as _;
 
 const INBOX_ROW_MIN_HEIGHT: f32 = 64.0;
 const INBOX_ROW_QUESTION_LINE_HEIGHT: f32 = 15.0;
