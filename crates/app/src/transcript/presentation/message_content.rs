@@ -5,7 +5,7 @@ use super::{
 use crate::theme::ActiveHullTheme as _;
 use gpui::ScrollHandle;
 use gpui::prelude::*;
-use gpui_component::ActiveTheme as _;
+use gpui_component::{ActiveTheme as _, ElementExt as _};
 use gpui_kit::TestSupportExt;
 use std::collections::{HashMap, HashSet};
 
