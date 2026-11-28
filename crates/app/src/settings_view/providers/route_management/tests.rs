@@ -463,10 +463,16 @@ async fn failed_model_discovery_shows_new_models_after_retry(test_cx: &mut TestA
     )
     .await;
     assert!(
-        !snapshots
+        snapshots
             .iter()
-            .any(|row| row.label() == Some("Model Haiku 4.5"))
+            .any(|row| row.label() == Some("Model Haiku 4.5")),
+        "the catalog includes older discovered models"
     );
+    click_label(&mut window, "Search models");
+    window.simulate_input("model-haiku-4-5");
+    let labels = rendered_labels(&mut window);
+    assert!(labels.iter().any(|label| label == "Model Haiku 4.5"));
+    assert!(!labels.iter().any(|label| label == "Model Haiku 5.5"));
     server.join().unwrap();
 }
 

@@ -420,13 +420,12 @@ impl ModelPage {
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let query = self.search.read(cx).value().to_lowercase();
-        let latest = crate::model_display::latest(self.models.iter().map(String::as_str));
         let rows = self
             .models
             .iter()
             .filter(|model| {
-                (latest.contains(&model.as_str()) || self.selected.contains(*model))
-                    && crate::model_display::name(model)
+                model.to_lowercase().contains(&query)
+                    || crate::model_display::name(model)
                         .to_lowercase()
                         .contains(&query)
             })
@@ -552,7 +551,7 @@ impl ModelPage {
                     .gap(px(spacing::SM))
                     .child(
                         Styled::h(
-                            Input::new(&self.search).small(),
+                            Input::new(&self.search).aria_label("Search models").small(),
                             px(crate::theme::CONTROL_HEIGHT),
                         )
                         .px(px(spacing::XS + spacing::XXXS))
