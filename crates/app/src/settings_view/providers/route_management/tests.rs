@@ -148,6 +148,23 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
         "default-model menu offers search: {labels:?}"
     );
     assert!(!labels.iter().any(|label| label == "Manage providers…"));
+    window.run_until_parked();
+    window.simulate_input("model b");
+    let labels = rendered_labels(&mut window);
+    assert!(labels.iter().any(|label| label == "Model B"));
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label.as_str() == "Model A")
+            .count(),
+        1,
+        "only the unchanged trigger remains"
+    );
+    let unchanged: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(hull_runtime::host_provider_routes_path(root.path())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(unchanged["default_route"], "a", "filtering does not save");
     click_label(&mut window, "Model B");
     wait_for_route_management_state(&mut window, &settings, "default model saves", |view| {
         !view.provider_profiles.default_saving
