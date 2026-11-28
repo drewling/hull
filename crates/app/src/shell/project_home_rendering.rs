@@ -94,7 +94,8 @@ pub(super) fn project_scope_view(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
     shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let resolved = model
@@ -161,7 +162,7 @@ pub(super) fn project_scope_view(
         if scope.slice().is_none() {
             content = content.child(mission_usage_header(model, scope, shell, cx));
             if let Some(slices) =
-                super::project_scope_slices::project_scope_slices(model, scope, shell, cx)
+                super::project_scope_slices::project_scope_slices(model, scope, shell, window, cx)
             {
                 content = content.child(slices);
             }
