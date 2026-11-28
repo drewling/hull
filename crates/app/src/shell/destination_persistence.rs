@@ -2,10 +2,14 @@ use std::{io::Write, path::Path};
 
 use gpui::{AppContext as _, Context, Window};
 
+use crate::toast_stack::{Notice, ToastWindowExt as _};
+
 use hull_core::{ProjectId, SeatId};
 use serde::{Deserialize, Serialize};
 
 use super::{AppShell, destination_navigation::AppDestination};
+
+struct ScreenBackupToast;
 
 mod restore;
 use restore::{RestoredDestination, validate_destination};
@@ -89,7 +93,16 @@ impl AppShell {
                     shell.destination_restore_finished = true;
                     match outcome {
                         Ok((restored, backup)) => {
-                            shell.preserved_screen_backup = backup;
+                            if let Some(backup) = backup {
+                                window.push_toast(
+                                    Notice::default()
+                                        .id::<ScreenBackupToast>()
+                                        .top()
+                                        .message(format!("Previous screen file preserved. Hull moved the unreadable file in its data folder: {backup}"))
+                                        .with_dismiss("screen-backup-dismiss"),
+                                    cx,
+                                );
+                            }
                             if !shell.destination_restore_overridden
                                 && let Some(restored) = restored
                             {
