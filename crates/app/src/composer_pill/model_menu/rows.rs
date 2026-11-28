@@ -2,13 +2,13 @@
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{App, Context, IntoElement, div, prelude::*, px};
-use gpui_component::{Icon, IconName, tooltip::Tooltip};
+use gpui_component::{Icon, IconName, ThemeStyled as _, tooltip::Tooltip};
 use gpui_kit::TestSupportExt;
 
 use super::{
     MODEL_ACTION_ICON_SIZE, MODEL_HEADING_INSET, MODEL_ICON_SIZE, MODEL_NOT_CONNECTED_HEIGHT,
-    MODEL_NOT_CONNECTED_LABEL_SIZE, MODEL_ROW_INSET_LEFT, MODEL_ROW_INSET_RIGHT, MODEL_TAG_HEIGHT,
-    MODEL_TAG_PADDING, ModelMenu, enabled, is_model,
+    MODEL_NOT_CONNECTED_LABEL_SIZE, MODEL_TAG_HEIGHT, MODEL_TAG_PADDING, ModelMenu, enabled,
+    is_model,
 };
 use crate::composer_pill::{
     ModelChoiceTarget, ModelPickerChoice, ModelPickerChoiceStyle, ModelTag,
@@ -16,6 +16,7 @@ use crate::composer_pill::{
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, LABEL_SIZE, META_SIZE, spacing};
 
 const MODEL_LOOKUP_RETRY_WIDTH: f32 = 72.0;
+const MODEL_LABEL_INDENT: f32 = 24.0;
 
 impl ModelMenu {
     pub(super) fn item(
@@ -74,11 +75,6 @@ impl ModelMenu {
         let theme = cx.hull_theme();
         let settings_action = matches!(choice.target, Some(ModelChoiceTarget::OpenSettings));
         let highlighted = self.selected == index && (!settings_action || keyboard);
-        let left_inset = if settings_action {
-            MODEL_ROW_INSET_RIGHT
-        } else {
-            MODEL_ROW_INSET_LEFT
-        };
         let route_suffix = self.route_suffix(index);
         let tooltip = choice_accessible_label(choice, route_suffix.as_deref());
         let heading = self.choices.get(..=index).and_then(|choices| {
@@ -106,8 +102,6 @@ impl ModelMenu {
         };
         crate::components::composer_menu_row(highlighted && keyboard, cx)
             .gap(px(spacing::XS))
-            .pl(px(left_inset))
-            .pr(px(MODEL_ROW_INSET_RIGHT))
             .when(choice.selected, |row| row.bg(theme.selected))
             .when(
                 !choice.selected && highlighted && !(settings_action && keyboard),
@@ -120,7 +114,7 @@ impl ModelMenu {
                     theme.hover
                 })
             })
-            .child(model_choice_label(index, label, tooltip))
+            .child(model_choice_label(index, label, tooltip, !settings_action))
             .when_some(suffix, |row, suffix| {
                 row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
             })
@@ -169,8 +163,7 @@ impl ModelMenu {
             .flex()
             .items_center()
             .gap(px(spacing::XS))
-            .px(px(spacing::SM))
-            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .menu_row_style(cx)
             .text_size(px(META_SIZE))
             .text_color(theme.text)
             .when(highlighted && !keyboard, |row| row.bg(theme.hover))
@@ -233,9 +226,8 @@ impl ModelMenu {
             .flex()
             .items_start()
             .gap(px(spacing::XS))
-            .px(px(spacing::SM))
             .py(px(spacing::XS))
-            .rounded(px(crate::theme::CONTROL_RADIUS))
+            .menu_row_style(cx)
             .text_size(px(META_SIZE))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.status_error)
@@ -276,9 +268,15 @@ impl ModelMenu {
     }
 }
 
-fn model_choice_label(index: usize, label: String, tooltip: String) -> impl IntoElement {
+fn model_choice_label(
+    index: usize,
+    label: String,
+    tooltip: String,
+    indented: bool,
+) -> impl IntoElement {
     div()
         .id(("model-choice-label", index))
+        .when(indented, |label| label.ml(px(MODEL_LABEL_INDENT)))
         .flex_1()
         .min_w_0()
         .overflow_hidden()

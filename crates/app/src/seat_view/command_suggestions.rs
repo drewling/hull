@@ -4,13 +4,13 @@ use gpui::{
     Window, div, px, svg,
 };
 use gpui_component::{
-    FocusableExt as _, Icon, Selectable,
+    FocusableExt as _, Icon, Selectable, ThemeStyled as _,
     button::{Button, ButtonVariants},
 };
 use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, CommandScope};
 
-use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, INLINE_ICON_SIZE, META_SIZE, spacing};
+use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
 
@@ -242,7 +242,7 @@ impl SeatView {
                                     },
                                 ))
                                 .accessibility_label("Manage skills")
-                                .rounded(px(CONTROL_RADIUS))
+                                .menu_row_style(cx)
                                 .focus_ring(false)
                                 .focus(|style| {
                                     style.shadow(vec![
@@ -302,8 +302,7 @@ impl SeatView {
         Button::new(("seat-command-suggestion", index))
             .w_full()
             .h(px(crate::theme::CONTROL_HEIGHT))
-            .pl(px(spacing::COMPACT))
-            .pr(px(spacing::XXS))
+            .menu_row_style(cx)
             .justify_start()
             .ghost()
             .selected(selected)
