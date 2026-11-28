@@ -1471,6 +1471,26 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         },
     )
     .await;
+    for target in ["Retry", "Details"] {
+        assert!(
+            (0..32).any(|_| {
+                window.simulate_keystrokes("tab");
+                window.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    let viewport = window.viewport_size();
+                    gpui_kit::base::test_support::snapshots(window)
+                        .iter()
+                        .any(|item| {
+                            item.label() == Some(target)
+                                && item.focused() == Some(true)
+                                && item.bounds().top() >= gpui::px(0.)
+                                && item.bounds().bottom() <= viewport.height
+                        })
+                })
+            }),
+            "{target} must receive visible keyboard focus"
+        );
+    }
     let details_bounds = {
         for expected in ["Couldn’t start agents.", "Retry", "Details"] {
             assert!(
