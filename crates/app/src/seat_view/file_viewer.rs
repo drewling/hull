@@ -309,7 +309,7 @@ impl SeatView {
                         self.file_tree.as_ref().is_some_and(|tree| tree.visible),
                         |body| {
                             body.child(self.render_file_tree(window, cx))
-                                .child(self.file_divider(FileDivider::Tree, window, cx))
+                                .child(self.file_resize_handle(FileDivider::Tree, window, cx))
                         },
                     )
                     .child(
