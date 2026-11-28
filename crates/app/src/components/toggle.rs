@@ -22,6 +22,7 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
             .inset()
     };
     Switch::new(id.clone())
+        .group("hull-toggle")
         .checked(checked)
         .disabled(disabled)
         .w(px(TRACK_WIDTH))
@@ -45,23 +46,28 @@ pub(crate) fn toggle(id: impl Into<ElementId>, checked: bool, disabled: bool, cx
             switch
                 .shadow(rest_edge())
                 .hover(|style| style.shadow(vec![track_edge(theme.text_muted)]))
-                .active(|style| style.shadow(rest_edge()))
+                .active(|style| style.bg(track.opacity(0.8)).shadow(rest_edge()))
         })
         .when(disabled, |switch| switch.cursor_not_allowed())
         .focus_visible(move |style| style.border_2().p_0().border_color(theme.focus))
-        .child(Thumb { id, checked })
+        .child(Thumb {
+            id,
+            checked,
+            disabled,
+        })
 }
 
 #[derive(IntoElement)]
 struct Thumb {
     id: ElementId,
     checked: bool,
+    disabled: bool,
 }
 
 impl RenderOnce for Thumb {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let x = spring(
-            (self.id, "thumb"),
+            (self.id.clone(), "thumb"),
             px(if self.checked {
                 TRACK_WIDTH - TRACK_HEIGHT
             } else {
@@ -72,10 +78,14 @@ impl RenderOnce for Thumb {
             cx,
         );
         div()
+            .id((self.id, "thumb-face"))
             .relative()
             .left(x)
             .size(px(THUMB_SIZE))
             .rounded_full()
             .bg(cx.hull_theme().raised)
+            .when(!self.disabled, |thumb| {
+                thumb.group_active("hull-toggle", |style| style.opacity(0.8))
+            })
     }
 }
