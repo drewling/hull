@@ -12,7 +12,6 @@ use crate::theme::{
 
 const FILE_VIEWER_MIN_WIDTH: f32 = 240.0;
 const FILE_TREE_MIN_WIDTH: f32 = 96.0;
-const FILE_DIVIDER_LINE_WIDTH: f32 = 1.0;
 
 gpui::actions!(hull_file_divider, [ResizeLeft, ResizeRight]);
 
@@ -42,7 +41,7 @@ impl Render for FileResize {
 }
 
 impl SeatView {
-    pub(super) fn file_divider(
+    pub(super) fn file_resize_handle(
         &self,
         divider: FileDivider,
         window: &Window,
@@ -60,52 +59,46 @@ impl SeatView {
                 &self.file_tree_resize_focus,
             ),
         };
-        let theme = cx.hull_theme();
         let focused = focus.is_focused(window);
-        let line = if focused { theme.focus } else { theme.border };
         let focus = focus.clone();
         let start = Rc::new(Cell::new(Pixels::ZERO));
         div()
-            .id(id)
-            .debug_selector(move || id.to_owned())
-            .key_context("FileDivider")
-            .role(gpui::Role::Splitter)
-            .aria_label(label)
-            .track_focus(&focus)
-            .occlude()
+            .relative()
             .w(px(FILE_DIVIDER_HIT_WIDTH))
             .h_full()
             .flex_none()
-            .flex()
-            .justify_center()
-            .cursor_col_resize()
-            .group(id)
+            .when(focused, |handle| {
+                handle.border_l_1().border_color(cx.hull_theme().focus)
+            })
             .child(
-                div()
-                    .id("line")
-                    .flex_none()
-                    .w(px(FILE_DIVIDER_LINE_WIDTH))
-                    .h_full()
-                    .bg(line)
-                    .when(!focused, |line| {
-                        line.group_hover(id, |line| line.bg(theme.border_strong))
-                    })
-                    .group_active(id, |line| line.bg(theme.focus)),
+                gpui_component::resizable::resize_handle::<FileResize, FileResize>(
+                    id,
+                    gpui::Axis::Horizontal,
+                )
+                .inside(gpui_component::resizable::HandleEdge::Leading)
+                .debug_selector(move || id.to_owned())
+                .key_context("FileDivider")
+                .role(gpui::Role::Splitter)
+                .aria_label(label)
+                .track_focus(&focus)
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    focus.focus(window, cx)
+                })
+                .on_drag(FileResize { divider, start }, |drag, offset, window, cx| {
+                    drag.start.set(
+                        window.mouse_position().x - offset.x + px(FILE_DIVIDER_HIT_WIDTH / 2.),
+                    );
+                    cx.new(|_| drag.clone())
+                })
+                .on_action(cx.listener(move |view, _: &ResizeLeft, window, cx| {
+                    view.resize_file_divider(divider, -spacing::SM, window, cx);
+                }))
+                .on_action(cx.listener(
+                    move |view, _: &ResizeRight, window, cx| {
+                        view.resize_file_divider(divider, spacing::SM, window, cx);
+                    },
+                )),
             )
-            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                focus.focus(window, cx)
-            })
-            .on_drag(FileResize { divider, start }, |drag, offset, window, cx| {
-                drag.start
-                    .set(window.mouse_position().x - offset.x + px(FILE_DIVIDER_HIT_WIDTH / 2.));
-                cx.new(|_| drag.clone())
-            })
-            .on_action(cx.listener(move |view, _: &ResizeLeft, window, cx| {
-                view.resize_file_divider(divider, -spacing::SM, window, cx);
-            }))
-            .on_action(cx.listener(move |view, _: &ResizeRight, window, cx| {
-                view.resize_file_divider(divider, spacing::SM, window, cx);
-            }))
     }
 
     pub(super) fn track_file_resize(&self, panel: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
