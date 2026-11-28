@@ -1,8 +1,8 @@
 //! Keyframe timing and projected geometry for the animated box loader.
 
+use crate::interaction_motion::loader_ease;
+
 pub(super) const CELL_SIZE: f32 = 24.0;
-pub(super) const ORBIT_SECONDS: f32 = 2.0;
-pub(super) const TRAIL_SECONDS: f32 = 4.0;
 pub(super) const MOVER_OPACITY: f32 = 0.85;
 pub(super) const REDUCED_MOTION_OPACITY: f32 = 0.6;
 const PI: f32 = std::f32::consts::PI;
@@ -41,7 +41,7 @@ pub(super) fn trail_at(phase: f32) -> [f32; 4] {
         if let &[(start, start_alpha), (end, end_alpha)] = pair
             && phase <= end
         {
-            let local = css_ease((phase - start) / (end - start));
+            let local = loader_ease((phase - start) / (end - start));
             let mut alpha = [0.0; 4];
             for ((result, from), to) in alpha.iter_mut().zip(start_alpha).zip(end_alpha) {
                 *result = from + (to - from) * local;
@@ -61,7 +61,7 @@ pub(super) fn mover_at(phase: f32) -> Mover {
         ] = pair
             && phase <= end
         {
-            let edge = css_ease((phase - start) / (end - start));
+            let edge = loader_ease((phase - start) / (end - start));
             let rotate_x = lerp(from_rotate_x, to_rotate_x, edge);
             let rotate_y = lerp(from_rotate_y, to_rotate_y, edge);
             return Mover {
@@ -82,27 +82,4 @@ pub(super) fn mover_at(phase: f32) -> Mover {
 
 fn lerp(from: f32, to: f32, amount: f32) -> f32 {
     from + (to - from) * amount
-}
-
-fn css_ease(progress: f32) -> f32 {
-    let progress = progress.clamp(0.0, 1.0);
-    if progress <= 0.0 || progress >= 1.0 {
-        return progress;
-    }
-    let mut low = 0.0;
-    let mut high = 1.0;
-    for _ in 0..18 {
-        let t = f32::midpoint(low, high);
-        if bezier(t, 0.25, 0.25) < progress {
-            low = t;
-        } else {
-            high = t;
-        }
-    }
-    bezier(f32::midpoint(low, high), 0.1, 1.0)
-}
-
-fn bezier(t: f32, control_1: f32, control_2: f32) -> f32 {
-    let inverse = 1.0 - t;
-    3.0 * inverse * inverse * t * control_1 + 3.0 * inverse * t * t * control_2 + t * t * t
 }
