@@ -3,7 +3,7 @@ use gpui::{
     Entity, EntityId, FocusHandle, InteractiveElement as _, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::button::Button;
+use gpui_component::{button::Button, scroll::ScrollableElement as _};
 use gpui_kit::base::{
     Root, RootPlugin, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack, ToastStackState,
     ToastTransitionStatus,
@@ -32,6 +32,7 @@ pub(crate) struct Notice {
     message: Option<SharedString>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
+    durable: bool,
     status: Option<ToastTransitionStatus>,
     front: bool,
 }
@@ -74,6 +75,11 @@ impl Notice {
         build: impl Fn(&mut Window, &mut Context<Self>) -> Button + 'static,
     ) -> Self {
         self.action = Some(Rc::new(build));
+        self.durable()
+    }
+
+    pub(crate) fn durable(mut self) -> Self {
+        self.durable = true;
         self
     }
 
@@ -177,27 +183,41 @@ impl Render for Notice {
 struct Lane {
     notices: ToastManager<Key, Entity<Notice>>,
     stack: ToastStackState,
+    flow_stack: ToastStackState,
     focus: FocusHandle,
+    flow_focus: FocusHandle,
+    split: bool,
 }
 
 impl Lane {
-    fn new(cx: &mut App) -> Self {
+    fn new(split: bool, cx: &mut App) -> Self {
         Self {
             notices: ToastManager::new(ToastMotion::sonner()),
             stack: ToastStackState::default(),
+            flow_stack: ToastStackState::default(),
             focus: cx.focus_handle().tab_stop(true),
+            flow_focus: cx.focus_handle().tab_stop(true),
+            split,
         }
     }
 
     fn sync(&self, cx: &mut App) {
         // ToastStack paints the newest mounted item in front, including during its exit.
-        let front = self
-            .notices
-            .iter()
-            .next_back()
-            .map(|(_, notice, _)| notice.entity_id());
+        let front = |durable| {
+            self.notices
+                .iter()
+                .rev()
+                .find(|(_, notice, _)| !self.split || notice.read(cx).durable == durable)
+                .map(|(_, notice, _)| notice.entity_id())
+        };
+        let transient_front = front(false);
+        let durable_front = front(true);
         for (_, notice, status) in self.notices.iter() {
-            let is_front = front == Some(notice.entity_id());
+            let is_front = if notice.read(cx).durable {
+                durable_front
+            } else {
+                transient_front
+            } == Some(notice.entity_id());
             notice.update(cx, |notice, cx| {
                 if notice.status != Some(status) || notice.front != is_front {
                     notice.status = Some(status);
@@ -213,7 +233,10 @@ impl Lane {
             .notices
             .advance(
                 cx.background_executor().now(),
-                self.stack.is_expanded() || self.focus.contains_focused(window, cx),
+                self.stack.is_expanded()
+                    || self.flow_stack.is_expanded()
+                    || self.focus.contains_focused(window, cx)
+                    || self.flow_focus.contains_focused(window, cx),
             )
             .changed;
         if changed {
@@ -222,15 +245,57 @@ impl Lane {
         changed
     }
 
-    fn render(&self, id: &'static str, anchor: Anchor) -> ToastStack {
-        self.notices.visible(10).fold(
-            ToastStack::new(id, self.stack.clone())
+    fn render(
+        &self,
+        id: &'static str,
+        anchor: Anchor,
+        durable: Option<bool>,
+        cx: &App,
+    ) -> ToastStack {
+        let entries: Vec<_> = self
+            .notices
+            .iter()
+            .filter(|(_, notice, _)| {
+                durable.is_none_or(|durable| notice.read(cx).durable == durable)
+            })
+            .collect();
+        let first = entries
+            .iter()
+            .filter(|(_, _, status)| *status != ToastTransitionStatus::Ending)
+            .count()
+            .saturating_sub(10);
+        let mut active = 0;
+        let flow = durable == Some(true);
+        entries
+            .into_iter()
+            .filter(|(_, _, status)| {
+                if *status == ToastTransitionStatus::Ending {
+                    true
+                } else {
+                    let visible = active >= first;
+                    active += 1;
+                    visible
+                }
+            })
+            .fold(
+                ToastStack::new(
+                    id,
+                    if flow {
+                        self.flow_stack.clone()
+                    } else {
+                        self.stack.clone()
+                    },
+                )
                 .placement(anchor)
-                .focus_handle(self.focus.clone()),
-            |stack, (_, notice, _)| {
-                stack.item(("hull-toast-entry", notice.entity_id()), notice.clone())
-            },
-        )
+                .focus_handle(if flow {
+                    self.flow_focus.clone()
+                } else {
+                    self.focus.clone()
+                }),
+                |stack, (_, notice, _)| {
+                    stack.item(("hull-toast-entry", notice.entity_id()), notice.clone())
+                },
+            )
     }
 }
 
@@ -245,14 +310,57 @@ impl RootPlugin for ToastLayer {}
 impl ToastLayer {
     pub(crate) fn register(cx: &mut App) {
         Root::register_plugin(cx, |_, cx| Self {
-            top: Lane::new(cx),
-            bottom: Lane::new(cx),
+            top: Lane::new(true, cx),
+            bottom: Lane::new(false, cx),
             advancing: false,
         });
     }
 
     fn get(window: &Window, cx: &App) -> Option<Entity<Self>> {
         window.root::<Root>().flatten()?.read(cx).plugin::<Self>()
+    }
+
+    fn top_in_flow(&self, cx: &App) -> bool {
+        self.top
+            .notices
+            .iter()
+            .any(|(_, notice, _)| notice.read(cx).durable)
+    }
+
+    pub(crate) fn flow_top(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
+        let layer = Self::get(window, cx)?;
+        let layer = layer.read(cx);
+        if !layer.top_in_flow(cx) {
+            return None;
+        }
+        let viewport = window.viewport_size();
+        let width = (viewport.width - px(2. * spacing::LG))
+            .max(px(0.))
+            .min(px(WIDE_TOAST_WIDTH));
+        let max_height = (viewport.height - px(crate::shell::TITLEBAR_HEIGHT)).max(px(0.)) / 2.;
+        Some(
+            div()
+                .id("hull-toasts-flow")
+                .w_full()
+                .flex_shrink_0()
+                .py(px(spacing::XS))
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("hull-toasts-flow-scroll")
+                        .w(width)
+                        .min_h(px(48.).min(max_height))
+                        .max_h(max_height)
+                        .overflow_y_scrollbar()
+                        .child(
+                            layer
+                                .top
+                                .render("hull-toasts-top-flow", Anchor::TopCenter, Some(true), cx)
+                                .w(width),
+                        ),
+                ),
+        )
     }
 
     fn lane(&mut self, top: bool) -> &mut Lane {
@@ -272,6 +380,7 @@ impl ToastLayer {
                 let active = layer.update_in(cx, |layer, window, cx| {
                     if layer.top.advance(window, cx) | layer.bottom.advance(window, cx) {
                         cx.notify();
+                        cx.refresh_windows();
                     }
                     layer.advancing =
                         !layer.top.notices.is_empty() || !layer.bottom.notices.is_empty();
@@ -287,13 +396,20 @@ impl ToastLayer {
 }
 
 impl Render for ToastLayer {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let viewport = window.viewport_size();
-        let stack = |lane: &Lane, id, anchor, gutter| {
+        let flow_host = window.root::<Root>().flatten().is_some_and(|root| {
+            root.read(cx)
+                .view()
+                .clone()
+                .downcast::<crate::shell::AppShell>()
+                .is_ok()
+        });
+        let stack = |lane: &Lane, id, anchor, gutter, durable| {
             let width = (viewport.width - px(2. * gutter))
                 .max(px(0.))
                 .min(px(WIDE_TOAST_WIDTH));
-            lane.render(id, anchor)
+            lane.render(id, anchor, durable, cx)
                 .absolute()
                 .w(width)
                 .max_h(viewport.height)
@@ -301,20 +417,34 @@ impl Render for ToastLayer {
         };
         div()
             .size_full()
-            .children((!self.top.notices.is_empty()).then(|| {
-                stack(&self.top, "hull-toasts-top", Anchor::TopCenter, spacing::LG).top(
-                    gpui_component::notification::NotificationSettings::default()
-                        .margins
-                        .top
-                        + px(spacing::XXS),
-                )
-            }))
+            .children(
+                self.top
+                    .notices
+                    .iter()
+                    .any(|(_, notice, _)| !flow_host || !notice.read(cx).durable)
+                    .then(|| {
+                        stack(
+                            &self.top,
+                            "hull-toasts-top",
+                            Anchor::TopCenter,
+                            spacing::LG,
+                            flow_host.then_some(false),
+                        )
+                        .top(
+                            gpui_component::notification::NotificationSettings::default()
+                                .margins
+                                .top
+                                + px(spacing::XXS),
+                        )
+                    }),
+            )
             .children((!self.bottom.notices.is_empty()).then(|| {
                 stack(
                     &self.bottom,
                     "hull-toasts-bottom",
                     Anchor::BottomCenter,
                     spacing::MD,
+                    None,
                 )
                 .bottom(px(spacing::LG))
             }))
@@ -335,7 +465,7 @@ impl ToastWindowExt for Window {
             return;
         };
         let top = notice.top;
-        let timeout = notice.action.is_none().then_some(Duration::from_secs(5));
+        let timeout = (!notice.durable).then_some(Duration::from_secs(5));
         let key = notice.key.clone();
         let notice = cx.new(|_| notice);
         let key = key.unwrap_or(Key::Unique(notice.entity_id()));
@@ -347,6 +477,7 @@ impl ToastWindowExt for Window {
             lane.sync(cx);
             layer.start_timer(self, cx);
             cx.notify();
+            cx.refresh_windows();
         });
     }
 

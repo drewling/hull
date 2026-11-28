@@ -4,14 +4,14 @@ use crate::actions::{SelectLeft, SelectRight};
 use crate::menu::menu_item::MenuItemElement;
 use crate::scroll::ScrollableElement;
 use crate::{ActiveTheme, ElementExt, Icon, IconName, Sizable as _, h_flex, v_flex};
-use crate::{Side, Size, kbd::Kbd};
+use crate::{Side, kbd::Kbd};
 use gpui::{
     Action, Anchor, AnyElement, App, AppContext, Bounds, Context, DismissEvent, Edges, Entity,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement,
     Styled, WeakEntity, Window, anchored, deferred, div, prelude::FluentBuilder, px, rems,
 };
-use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
+use gpui::{ClickEvent, MouseDownEvent, OwnedMenuItem, Point, Subscription};
 use gpui_base::TestSupportExt as _;
 
 use std::rc::Rc;
@@ -308,11 +308,7 @@ pub struct PopupMenu {
     min_width: Option<Pixels>,
     max_width: Option<Pixels>,
     max_height: Option<Pixels>,
-    item_height: Option<Pixels>,
-    content_padding: Option<Pixels>,
-    item_gap: Option<Pixels>,
     bounds: Bounds<Pixels>,
-    size: Size,
     check_side: Side,
 
     /// The parent menu of this menu, if this is a submenu
@@ -357,15 +353,11 @@ impl PopupMenu {
             min_width: None,
             max_width: None,
             max_height: None,
-            item_height: None,
-            content_padding: None,
-            item_gap: None,
             check_side: Side::Left,
             bounds: Bounds::default(),
             scrollable: false,
             scroll_handle: ScrollHandle::default(),
             external_link_icon: true,
-            size: Size::default(),
             submenu_anchor: (Anchor::TopLeft, Pixels::ZERO),
             priority: gpui_base::POPUP_PRIORITY,
             _subscriptions: vec![],
@@ -442,19 +434,6 @@ impl PopupMenu {
                 });
             }
         }
-    }
-
-    /// Set the height of standard menu items.
-    pub fn item_height(mut self, height: impl Into<Pixels>) -> Self {
-        self.item_height = Some(height.into());
-        self
-    }
-
-    /// Set the menu's inner padding and spacing between items.
-    pub fn item_spacing(mut self, padding: impl Into<Pixels>, gap: impl Into<Pixels>) -> Self {
-        self.content_padding = Some(padding.into());
-        self.item_gap = Some(gap.into());
-        self
     }
 
     /// Set min width of the popup menu, default is 120px
@@ -1267,11 +1246,8 @@ impl PopupMenu {
 
         let is_submenu = matches!(item, PopupMenuItem::Submenu { .. });
 
-        let (default_height, radius) = match self.size {
-            Size::Small => (px(20.), options.radius.half()),
-            _ => (px(26.), options.radius),
-        };
-        let item_height = self.item_height.unwrap_or(default_height);
+        let item_height = px(30.);
+        let radius = options.radius;
 
         let this = MenuItemElement::new(ix)
             .relative()
@@ -1547,16 +1523,18 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
             .popover_style(cx)
+            .rounded(cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius))
             .text_color(cx.theme().popover_foreground)
             .relative()
             .occlude()
             .child(
                 v_flex()
                     .id("items")
-                    .p_1()
-                    .gap_y_0p5()
-                    .when_some(self.content_padding, |this, padding| this.p(padding))
-                    .when_some(self.item_gap, |this, gap| this.gap_y(gap))
+                    .pt_1()
+                    .pb_1p5()
+                    .pl_1()
+                    .pr_1p5()
+                    .gap_y_1()
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
                     .max_w(max_width)

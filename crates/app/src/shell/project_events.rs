@@ -176,6 +176,7 @@ impl AppShell {
             matches!(
                 home.lead_designation,
                 crate::project_home::ProjectHomeSection::Loading
+                    | crate::project_home::ProjectHomeSection::Failed(_)
             )
         }) {
             self.pending_lead_command = None;
