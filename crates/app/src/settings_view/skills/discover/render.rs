@@ -19,7 +19,6 @@ use hull_runtime::skills::discovery::{
 
 impl Render for DiscoverSkillsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.hull_theme();
         let query = self.filter.read(cx).value().to_string();
         let candidates = self.filtered_candidates(&query);
         let no_sources = self
@@ -35,7 +34,11 @@ impl Render for DiscoverSkillsView {
             .child(render_heading(self, cx))
             .child(render_toolbar(self, cx))
             .when_some(self.error.clone(), |page, error| {
-                page.child(div().text_color(theme.status_error).child(error))
+                page.child(crate::components::error_message(
+                    "discover-skills-error".into(),
+                    error.into(),
+                    cx,
+                ))
             })
             .when(self.loading && self.repositories.is_none(), |page| {
                 page.child(crate::components::loading_state(
