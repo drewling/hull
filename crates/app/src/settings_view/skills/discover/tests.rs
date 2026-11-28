@@ -285,10 +285,45 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
             !view.loading && view.destinations.iter().any(|item| item.id == source.id)
         })
         .await;
-    window.update(|_, cx| {
+    window.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.preview_install(candidate.clone(), source.clone(), cx)
+            view.scans = vec![GitHubSkillScan {
+                repository: GitHubSkillRepository {
+                    id: repository.clone(),
+                    canonical_url: "https://github.com/example-org/skills".to_owned(),
+                },
+                status: hull_runtime::skills::discovery::GitHubSkillScanStatus::Complete,
+                candidates: vec![candidate.clone()],
+            }];
+            cx.notify();
         });
+        window.draw(cx).clear(cx);
+    });
+    let add = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Add"))
+            .expect("candidate offers Add")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(add, gpui::Modifiers::default());
+    let check = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Check destination"))
+            .expect("dialog offers Check destination")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(check, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(
+            gpui_component::WindowExt::has_active_dialog(window, cx),
+            "checking the destination keeps the dialog open"
+        );
     });
     window
         .real_condition(&view, "Discover initial install preview", |view, _| {
