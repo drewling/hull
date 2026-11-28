@@ -316,6 +316,39 @@ impl ModelPicker {
             })
     }
 
+    pub(super) fn signed_out_model_with_alternative(
+        &self,
+    ) -> Option<&hull_runtime::ConfiguredRouteSummary> {
+        if self.loading || self.menu_notice.is_some() {
+            return None;
+        }
+        let selection = self.selection.as_ref()?;
+        let settings = self
+            .settings
+            .as_ref()
+            .filter(|settings| !settings.provider_config_unavailable)?;
+        let route_id = self.selected_route_id().or_else(|| {
+            (selection.selection.current.is_none() && selection.selection.pending.is_none())
+                .then_some(settings.default_route.as_ref())
+                .flatten()
+        })?;
+        let signed_out = settings.route_summaries.iter().find(|route| {
+            &route.id == route_id
+                && route.oauth_provider.is_some()
+                && !route.has_credential_metadata
+                && !route.allows_keyless
+        })?;
+        settings
+            .route_summaries
+            .iter()
+            .any(|route| {
+                &route.id != route_id
+                    && route.enabled
+                    && (route.has_credential_metadata || route.allows_keyless)
+            })
+            .then_some(signed_out)
+    }
+
     pub fn first_load_blocker(&self) -> Option<&'static str> {
         (self.loading && self.selection.is_none()).then_some("Waiting for the model to load.")
     }

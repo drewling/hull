@@ -509,6 +509,99 @@ async fn hull_chat_sends_selected_model_without_a_default(test_cx: &mut gpui::Te
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises the mounted composer and verifies that blocked Send preserves the draft and default."
+)]
+async fn hull_chat_offers_model_choice_when_saved_default_requires_sign_in(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (runtime, data, _, _, default) = scripted_model_fixture(
+        root.path(),
+        &executor,
+        Arc::new(ScriptedProvider::new(vec![])),
+    );
+    let mut settings = runtime
+        .active_host_provider_route_settings()
+        .unwrap()
+        .unwrap();
+    let summary = settings
+        .route_summaries
+        .iter_mut()
+        .find(|route| route.id == default)
+        .unwrap();
+    summary.oauth_provider = Some(hull_runtime::auth::AuthProvider::OpenAi);
+    summary.provider_name = "OpenAI";
+    summary.has_credential_metadata = false;
+    let alternate = settings
+        .route_summaries
+        .iter_mut()
+        .find(|route| route.id.as_str() == "alternate-route")
+        .unwrap();
+    alternate.has_credential_metadata = false;
+    alternate.allows_keyless = true;
+    runtime
+        .set_initial_host_provider_route_settings(settings)
+        .unwrap();
+    let target = SeatViewTarget {
+        project: None,
+        seat: runtime.hull_seat_id(),
+    };
+    let (harness, window) = test_cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(data.host_data(), target, None, window, cx).unwrap(),
+    });
+    let view = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        harness.read(cx).view.clone()
+    });
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window
+        .condition(&view, |view, cx| {
+            !view.transcript.read(cx).is_initial_hull_history_pending()
+        })
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let picker = picker.read(cx);
+            assert_eq!(picker.label(), "Model unavailable");
+            assert!(matches!(picker.menu_status(), Some(crate::composer_pill::ModelMenuNotice::Text(text)) if text.ends_with(" requires sign-in. Choose another configured model.")));
+            assert!(picker.choices().iter().any(|choice| !choice.disabled && matches!(&choice.target, Some(crate::composer_pill::ModelChoiceTarget::Configured(route)) if route.route_id == "alternate-route")));
+            assert!(!view.provider_feedback_visible(cx));
+            assert!(matches!(
+                view.send_blocker(cx),
+                Some(super::super::send::SendBlocker::ComposerError(
+                    "Choose another configured model."
+                ))
+            ));
+            view.editor.update(cx, |editor, cx| {
+                editor.set_value("Keep this draft", window, cx)
+            });
+            view.send_message(cx);
+            assert!(!view.composer_sending);
+            assert_eq!(view.editor.read(cx).value(), "Keep this draft");
+        })
+    });
+    assert_eq!(
+        runtime
+            .active_host_provider_route_settings()
+            .unwrap()
+            .unwrap()
+            .default_route,
+        Some(default)
+    );
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn hull_chat_picker_saves_explicit_model(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
