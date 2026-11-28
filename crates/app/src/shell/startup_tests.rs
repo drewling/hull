@@ -58,6 +58,7 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
     use crate::toast_stack::ToastWindowExt as _;
     use std::time::Duration;
 
+    let clock = test_cx.executor();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
@@ -75,7 +76,7 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
     });
     window.run_until_parked();
     window.update(|window, cx| assert_eq!(window.toasts(cx).len(), 1));
-    window.advance_clock(Duration::from_secs(6));
+    clock.advance_clock(Duration::from_secs(6));
     window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -92,7 +93,7 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
     }));
     window.simulate_keystrokes("space");
     window.run_until_parked();
-    window.advance_clock(Duration::from_secs(1));
+    clock.advance_clock(Duration::from_secs(1));
     window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
