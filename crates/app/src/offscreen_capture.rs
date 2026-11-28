@@ -53,9 +53,17 @@ impl gpui::Global for CaptureScenario {}
 enum Step {
     Key(Keystroke),
     Text(String),
-    Pointer { x: f32, y: f32, click: bool },
+    Pointer {
+        x: f32,
+        y: f32,
+        click: bool,
+    },
     Sleep(Duration),
-    WaitForButton { label: String, focused: bool },
+    WaitForControl {
+        label: String,
+        focused: bool,
+        value: Option<String>,
+    },
     Shot(String),
 }
 
@@ -159,8 +167,12 @@ impl OffscreenCapture {
         for step in &self.steps {
             match step {
                 Step::Sleep(duration) => cx.background_executor().timer(*duration).await,
-                Step::WaitForButton { label, focused } => {
-                    wait_for_button(window, cx, label, *focused).await?;
+                Step::WaitForControl {
+                    label,
+                    focused,
+                    value,
+                } => {
+                    wait_for_control(window, cx, label, *focused, value.as_deref()).await?;
                 }
                 Step::Shot(name) => {
                     cx.background_executor().timer(BEFORE_SHOT).await;
@@ -195,11 +207,12 @@ impl OffscreenCapture {
     }
 }
 
-async fn wait_for_button(
+async fn wait_for_control(
     window: AnyWindowHandle,
     cx: &mut AsyncApp,
     label: &str,
     focused: bool,
+    value: Option<&str>,
 ) -> Result<(), String> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
@@ -208,10 +221,11 @@ async fn wait_for_button(
                 next_frame(window, cx);
                 let snapshots = gpui_kit::base::test_support::snapshots(window);
                 snapshots.iter().any(|item| {
-                    item.role() == Some(gpui::Role::Button)
+                    (value.is_some() || item.role() == Some(gpui::Role::Button))
                         && item.visible()
                         && item.label() == Some(label)
                         && item.disabled() != Some(true)
+                        && value.is_none_or(|value| item.value() == Some(value))
                         && (!focused
                             || item.focused() == Some(true)
                             || snapshots.iter().any(|wrapper| {
@@ -230,6 +244,11 @@ async fn wait_for_button(
             return Ok(());
         }
         if std::time::Instant::now() >= deadline {
+            if let Some(value) = value {
+                return Err(format!(
+                    "timed out waiting for input {label:?} with value {value:?}"
+                ));
+            }
             let condition = if focused { "focused" } else { "rendered" };
             return Err(format!(
                 "timed out waiting for {condition} button {label:?}"
@@ -293,7 +312,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 window.dispatch_keystroke(char_keystroke(ch), cx);
             }
         }
-        Step::Sleep(_) | Step::WaitForButton { .. } | Step::Shot(_) => {}
+        Step::Sleep(_) | Step::WaitForControl { .. } | Step::Shot(_) => {}
     }
 }
 
@@ -334,9 +353,21 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
         if let Some((command @ ("wait-for-button" | "wait-for-focused-button"), label)) =
             line.split_once(' ')
         {
-            steps.push(Step::WaitForButton {
+            steps.push(Step::WaitForControl {
                 label: label.trim().to_owned(),
                 focused: command == "wait-for-focused-button",
+                value: None,
+            });
+            continue;
+        }
+        if let Some(input) = line.strip_prefix("wait-for-input-value ") {
+            let (label, value) = input
+                .split_once(" = ")
+                .ok_or_else(|| at("expected input label = value".to_owned()))?;
+            steps.push(Step::WaitForControl {
+                label: label.to_owned(),
+                focused: false,
+                value: Some(value.to_owned()),
             });
             continue;
         }
