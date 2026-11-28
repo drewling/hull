@@ -140,7 +140,9 @@ fn configured_add_dialog(
         .provider
         .map(|_| render_back_button(weak_content.clone(), display.previewing));
     dialog
-        .when_some(back, |dialog, back| dialog.header(back))
+        .when_some(back, |dialog, back| {
+            dialog.header(h_flex().w_full().justify_start().child(back))
+        })
         .title(title)
         .width(px(crate::components::STANDARD_DIALOG_WIDTH))
         .content(move |content, _window, app| {
