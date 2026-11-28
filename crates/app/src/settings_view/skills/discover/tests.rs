@@ -473,6 +473,36 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
                 })
         })
         .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let source = view
+                .destinations
+                .iter_mut()
+                .find(|source| source.id == second.id)
+                .unwrap();
+            source.path = Some(root.path().join("changed-source"));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Check destination"))
+        );
+        assert!(
+            !items.iter().any(|item| item.label() == Some("Add skill")),
+            "changed source must be checked again"
+        );
+        view.update(cx, |view, cx| {
+            *view
+                .destinations
+                .iter_mut()
+                .find(|source| source.id == second.id)
+                .unwrap() = second.clone();
+            cx.notify();
+        });
+    });
     let first_preview = executor
         .block_on(runtime.preview_discovered_github_skill_install(
             candidate.clone(),
