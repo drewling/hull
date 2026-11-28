@@ -13,8 +13,8 @@ use crate::sidebar::{
     SIDEBAR_STATUS_SLOT,
 };
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE,
-    spacing,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE,
+    INLINE_ICON_SIZE, META_SIZE, spacing,
 };
 
 pub(super) fn hull_chat_row(
@@ -164,6 +164,9 @@ pub(super) fn inbox_row(active: bool, count: InboxCountState, cx: &gpui::App) ->
         .child(
             h_flex()
                 .h(px(SIDEBAR_NAV_ROW_HEIGHT))
+                .w_full()
+                // Align the count with project rows, which reserve space for their actions.
+                .pr(px(CONTROL_HEIGHT_SM + spacing::XXXS * 1.5))
                 .gap(px(SIDEBAR_STATUS_GAP))
                 .child(nav_icon(IconName::Inbox, theme.text_muted))
                 .child("Inbox")
