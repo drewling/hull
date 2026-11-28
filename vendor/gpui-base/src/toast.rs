@@ -456,14 +456,8 @@ impl RenderOnce for ToastStack {
         // or an opacity that overshoots its target reads as a glitch. Geometry
         // settles in pixels, so its tolerance is coarser than the fade's.
         //
-        // A bottom-anchored item's position is composed from two of these — the
-        // stack height and the item's own offset — and the stack height only
-        // acquires its real target once the new toast has been measured in
-        // prepaint, a frame after the offsets know theirs. Two springs sharing a
-        // config stay proportional to each other only while they also share a
-        // start, so that one frame of skew lets the composed position pass its
-        // settled value by a fraction of a pixel before arriving. Both springs
-        // snap on settling, so it is a transient, not a resting error.
+        // Bottom items use bottom-relative offsets so an unmeasured card starts
+        // inside the lane instead of extending below a zero-height stack.
         let geometry = Spring::new(self.motion.duration).with_epsilon(0.1);
         let fade = Spring::new(self.motion.duration);
         let stack_height = spring(
@@ -491,6 +485,17 @@ impl RenderOnce for ToastStack {
                     expanded_offset
                 } else {
                     collapsed_offset
+                };
+                let target_offset = if anchored_bottom {
+                    let height = heights.get(index).copied().unwrap_or(px(0.));
+                    let stack_height = if expanded {
+                        expanded_height
+                    } else {
+                        collapsed_height
+                    };
+                    stack_height - target_offset - height
+                } else {
+                    target_offset
                 };
                 let offset = spring(
                     (item_id.clone(), "offset"),
@@ -525,10 +530,10 @@ impl RenderOnce for ToastStack {
                 div()
                     .id(item_id.clone())
                     .absolute()
-                    .top_0()
                     .left_0()
                     .right_0()
-                    .top(offset)
+                    .when(anchored_bottom, |item| item.bottom(offset))
+                    .when(!anchored_bottom, |item| item.top(offset))
                     .left(inset)
                     .right(inset)
                     .opacity(opacity)
@@ -974,11 +979,7 @@ mod tests {
             window.draw(cx).clear(cx);
             window.draw(cx).clear(cx);
         });
-        // A bottom-anchored item's position is composed from two springs — the
-        // stack height and the item's own offset — and the stack height only
-        // acquires its real target once the toast has been measured in prepaint.
-        // Both the baseline and the final reading are taken settled, so neither
-        // carries the fraction of a pixel that separates them mid-flight.
+        // Settle the initial card before measuring its reflow for a new card.
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let initial_y = cx.debug_bounds("bottom-first-toast").unwrap().origin.y;

@@ -502,6 +502,9 @@ impl ToastWindowExt for Window {
     }
 }
 
+#[cfg(test)]
+mod tests;
+
 fn remove(window: &Window, key: Key, cx: &mut App) {
     if let Some(layer) = ToastLayer::get(window, cx) {
         layer.update(cx, |layer, cx| {
