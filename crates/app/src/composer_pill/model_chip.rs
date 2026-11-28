@@ -224,7 +224,6 @@ impl Composer {
     }
 
     pub(super) fn model_chip(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.hull_theme();
         let id = format!("{}.model", self.config.id_prefix);
         let presentation = self.model_chip_presentation();
         let quiet = self.status.model_status_quiet
@@ -249,14 +248,6 @@ impl Composer {
                 chip = div()
                     .min_w_0()
                     .flex_shrink_1()
-                    .track_focus(focus)
-                    .tab_stop(true)
-                    .focus(|style| {
-                        style
-                            .border_1()
-                            .border_color(theme.focus)
-                            .rounded(px(CONTROL_RADIUS))
-                    })
                     .child(crate::theme::focus_ring(chip, focus, window, cx))
                     .into_any_element();
             }
@@ -506,16 +497,8 @@ impl Composer {
             .tab_stop(false)
             .on_click(move |event, window, cx| handler(event, window, cx));
         Some(
-            div()
+            crate::theme::focus_ring(button, focus, window, cx)
                 .flex_shrink_0()
-                .track_focus(focus)
-                .tab_stop(true)
-                .focus(|style| {
-                    style
-                        .border_1()
-                        .border_color(theme.focus)
-                        .rounded(px(CONTROL_RADIUS))
-                })
                 .on_key_down(move |event, window, cx| {
                     if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
                         key_handler(&gpui::ClickEvent::default(), window, cx);
@@ -523,7 +506,6 @@ impl Composer {
                         cx.stop_propagation();
                     }
                 })
-                .child(crate::theme::focus_ring(button, focus, window, cx))
                 .into_any_element(),
         )
     }
