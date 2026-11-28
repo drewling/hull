@@ -13,7 +13,9 @@ use crate::runtime_data::{
     user_model::{ProfileChange, ProfileChangeError},
 };
 
-fn profile_change_error_copy(error: ProfileChangeError, forgotten: bool) -> String {
+fn profile_change_error_copy(error: ProfileChangeError, change: ProfileChange) -> String {
+    let forgotten = matches!(change, ProfileChange::Forget { .. });
+    let update = matches!(change, ProfileChange::Rewrite);
     match error {
         ProfileChangeError::Closing => "Hull is closing. Reopen it to retry.".to_owned(),
         ProfileChangeError::Runtime(error) => error.to_string(),
@@ -22,6 +24,12 @@ fn profile_change_error_copy(error: ProfileChangeError, forgotten: bool) -> Stri
         }
         ProfileChangeError::Rebuild(_) if forgotten => {
             "Evidence forgotten. The profile could not be updated. Check it before trying Update now.".to_owned()
+        }
+        ProfileChangeError::RebuildRoute(error) if update => {
+            format!("Could not update the profile: {error}")
+        }
+        ProfileChangeError::Rebuild(error) if update => {
+            format!("Could not update the profile: {error}")
         }
         ProfileChangeError::RebuildRoute(error) => {
             format!("Profile saved, but it could not be rebuilt: {error}")
@@ -360,7 +368,6 @@ impl UserModelView {
         self.retry_change = None;
         self.confirmation = false;
         let data = self.data.clone();
-        let forgotten = matches!(change, ProfileChange::Forget { .. });
         self.change_task = Some(cx.spawn(async move |this, cx| {
             let result = data.change_user_profile(change).await;
             // The view may have closed while the mutation was running.
@@ -372,7 +379,7 @@ impl UserModelView {
                     {
                         this.retry_change = Some(change);
                     }
-                    this.notice = Some(profile_change_error_copy(error, forgotten));
+                    this.notice = Some(profile_change_error_copy(error, change));
                 }
                 this.reload(focus_after, cx);
             })
