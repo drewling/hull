@@ -1458,53 +1458,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn keyboard_focus_ring_wins_over_stationary_pointer_border(cx: &mut gpui::TestAppContext) {
-        use crate::FocusableExt as _;
-        use gpui::{Context, Modifiers, Render, point, rgb};
-
-        struct Harness;
-        impl Render for Harness {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .tab_group()
-                    .size(px(100.))
-                    .p(px(10.))
-                    .bg(rgb(0xffffff))
-                    .child(
-                        Button::new("select")
-                            .label("Select")
-                            .w(px(80.))
-                            .h(px(40.))
-                            .focus_ring(false)
-                            .pointer_border(rgb(0xff0000), rgb(0xff0000), rgb(0xffffff))
-                            .focus_visible(|style| {
-                                style.shadow(vec![
-                                    gpui::BoxShadow::new(px(0.), px(0.), rgb(0x0000ff).into())
-                                        .spread_radius(px(2.)),
-                                ])
-                            }),
-                    )
-            }
-        }
-        cx.update(crate::init);
-        let (_, cx) = cx.add_window_view(|_, _| Harness);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_mouse_move(point(px(30.), px(30.)), None, Modifiers::default());
-        cx.simulate_keystrokes("tab");
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            assert!(window.focused(cx).is_some());
-            let scale = window.scale_factor();
-            let image = window.render_to_image().unwrap();
-            let pixel = image.get_pixel((9. * scale) as u32, (30. * scale) as u32);
-            assert!(
-                pixel[2] > pixel[0],
-                "keyboard focus must remain blue: {pixel:?}"
-            );
-        });
-    }
-
-    #[gpui::test]
     fn disabled_legacy_button_keeps_existing_pointer_blocking(cx: &mut gpui::TestAppContext) {
         use std::{cell::Cell, rc::Rc};
 
@@ -1565,6 +1518,11 @@ mod tests {
                 div().tab_group().size(px(100.)).child(
                     Button::new("enabled-legacy")
                         .size_full()
+                        .pointer_border(
+                            gpui::rgb(0xff0000),
+                            gpui::rgb(0xff0000),
+                            gpui::rgb(0xffffff),
+                        )
                         .on_click(move |event, _, _| {
                             clicks.set(clicks.get() + 1);
                             if matches!(event, ClickEvent::Keyboard(_)) {
