@@ -53,7 +53,7 @@ async fn no_seats_disables_routine_creation(test_cx: &mut gpui::TestAppContext) 
         window.update(|_, cx| assert!(!view.read(cx).editor_open));
     }
     let roster = crate::view_model::fixture_snapshot(crate::view_model::CaptureState::Populated);
-    window.update(|window, cx| {
+    let bounds = window.update(|window, cx| {
         view.update(cx, |view, cx| view.set_roster(project, &roster, cx));
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -66,6 +66,18 @@ async fn no_seats_disables_routine_creation(test_cx: &mut gpui::TestAppContext) 
             Some(true),
             "creation enabled after seats load"
         );
+        create.bounds()
+    });
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.editor_open);
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Keep draft", window, cx));
+            view.set_roster(project, &SeatRoster::load_error("Scratch".into()), cx);
+            assert!(view.editor_open);
+            assert_eq!(view.outcome_input.read(cx).value(), "Keep draft");
+        });
     });
 }
 

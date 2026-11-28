@@ -347,16 +347,20 @@ impl AppShell {
             cx.notify();
             return;
         };
-        let seat_names = self
-            .snapshot
-            .seats
-            .iter()
-            .map(|seat| (seat.seat, (seat.display_name.clone(), seat.icon.clone())))
-            .collect();
+        let seat_names = (self.snapshot.availability
+            == crate::view_model::RosterAvailability::Available)
+            .then(|| {
+                self.snapshot
+                    .seats
+                    .iter()
+                    .map(|seat| (seat.seat, (seat.display_name.clone(), seat.icon.clone())))
+                    .collect()
+            });
         if let Some(view) = &self.routines_view {
             view.update(cx, |view, cx| view.set_target(data, seat_names, window, cx));
         } else {
-            let view = cx.new(|cx| RoutinesView::new(data, seat_names, window, cx));
+            let view =
+                cx.new(|cx| RoutinesView::new(data, seat_names.unwrap_or_default(), window, cx));
             self.routines_subscription =
                 Some(cx.subscribe(&view, |shell, _, event, cx| match event {
                     crate::routines_view::RoutinesEvent::ShowProjectHome => {
