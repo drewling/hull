@@ -1,0 +1,15 @@
+# 1280x480, HULL_CAPTURE_BACKUP_NOTICE=1, HULL_CAPTURE_CONFIGURED_MODEL=ready,
+# HULL_CAPTURE_MODEL_RESPONSE=500. Only the scratch loopback provider is contacted.
+wait-for-button Dismiss
+cmd+,
+wait-for-button Add provider
+wait-for-button Manage OpenAI 1 models
+click:1076,306
+wait-for-button Retry
+wait-for-button Dismiss
+shot mixed-toasts
+sleep:2000
+wait-for-button Retry
+wait-for-button Dismiss
+shot mixed-toasts-settled
+# Do not activate Retry, Save, or Dismiss in this coexistence capture.
