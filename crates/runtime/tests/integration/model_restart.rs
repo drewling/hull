@@ -1010,6 +1010,32 @@ async fn unsupported_model_discovery_reports_a_safe_capability_failure() {
 }
 
 #[tokio::test]
+async fn model_discovery_reports_catalog_limit_without_returning_partial_ids() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![])
+            .with_model_list_error(hull_providers::ProviderError::ModelCatalogLimit),
+    );
+    let runtime = open_runtime(root.path(), provider).await;
+
+    let discovered = runtime
+        .discover_route_models(
+            RouteId::from("route-a"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        discovered,
+        hull_runtime::RouteModelDiscovery::Failed {
+            reason: hull_providers::ProviderError::ModelCatalogLimit.to_string(),
+        }
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn runtime_keeps_model_list_cancellation_as_an_error() {
     let root = tempfile::tempdir().unwrap();
     let provider = Arc::new(

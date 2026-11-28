@@ -82,6 +82,7 @@ pub struct ProviderRouteModelPreview {
 #[derive(Debug)]
 pub enum ProviderRoutePreviewOutcome {
     Models(ProviderRouteModelPreview),
+    CatalogLimit,
     Failed,
 }
 
@@ -347,6 +348,7 @@ impl Runtime {
             Err(ProviderError::Cancelled) => Err(HostProviderConfigError::Runtime(
                 RuntimeError::Provider(ProviderError::Cancelled),
             )),
+            Err(ProviderError::ModelCatalogLimit) => Ok(ProviderRoutePreviewOutcome::CatalogLimit),
             Err(_) => Ok(ProviderRoutePreviewOutcome::Failed),
         }
     }
