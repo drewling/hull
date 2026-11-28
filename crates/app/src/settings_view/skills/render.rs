@@ -173,7 +173,7 @@ impl SkillsView {
                 page.child(div().text_color(theme.status_error).child(error))
             })
             .when(self.loading && self.snapshot.is_none(), |page| {
-                page.child("Loading skills…")
+                page.child(crate::components::loading_state("Loading skills…", cx))
             })
             .when(!self.loading && self.snapshot.is_none(), |page| {
                 page.child("Connect Hull to manage skills.")

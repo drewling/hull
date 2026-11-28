@@ -594,19 +594,7 @@ impl ModelPage {
             );
         if self.loading && count == 0 && !has_save_error {
             return page
-                .child(
-                    h_flex()
-                        .mt(px(spacing::SM))
-                        .gap(px(spacing::XS))
-                        .text_size(px(BODY_SIZE))
-                        .text_color(theme.text_muted)
-                        .child(crate::hull_spinner::hull_spinner(
-                            crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
-                            true,
-                            cx,
-                        ))
-                        .child("Loading models…"),
-                )
+                .child(crate::components::loading_state("Loading models…", cx))
                 .into_any_element();
         }
         if count == 0 && (self.load_error || has_save_error) {
