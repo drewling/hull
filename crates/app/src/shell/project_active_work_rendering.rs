@@ -1,6 +1,4 @@
-use super::project_home_rendering::{
-    project_home_error_section, project_home_loading_section, project_home_raised_group,
-};
+use super::project_home_rendering::{project_home_error_section, project_home_raised_group};
 use super::{
     AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, spacing,
 };
@@ -21,7 +19,7 @@ pub(super) fn project_home_active_work(
 ) -> gpui::AnyElement {
     match &model.active_work {
         ProjectHomeSection::Loading => {
-            project_home_loading_section("Active work", 3, cx).into_any_element()
+            super::widgets::loading_section_placeholder("Active work", 3, cx).into_any_element()
         }
         ProjectHomeSection::Failed(_) => {
             project_home_error_section("Active work", shell, cx).into_any_element()
