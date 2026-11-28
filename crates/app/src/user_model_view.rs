@@ -302,14 +302,17 @@ impl UserModelView {
                             app,
                         ))
                         .child(crate::theme::focus_ring(
-                            Button::new("profile-confirm")
-                                .label("Reset profile")
-                                .danger()
-                                .tab_stop(false)
-                                .on_click(move |_, window, app| {
-                                    window.close_dialog(app);
-                                    confirm_view.update(app, |view, cx| view.confirm(cx)).ok();
-                                }),
+                            crate::components::action_button(
+                                "profile-confirm",
+                                crate::components::ActionVariant::Destructive,
+                                crate::components::ActionSize::Default,
+                            )
+                            .label("Reset profile")
+                            .tab_stop(false)
+                            .on_click(move |_, window, app| {
+                                window.close_dialog(app);
+                                confirm_view.update(app, |view, cx| view.confirm(cx)).ok();
+                            }),
                             &confirm_focus,
                             window,
                             app,
