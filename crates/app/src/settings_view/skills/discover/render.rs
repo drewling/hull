@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
@@ -92,14 +93,16 @@ fn render_heading(
                 ),
         )
         .child(
-            Button::new("back-to-skills")
-                .label("Back to skills")
-                .outline()
-                .map(crate::components::pill_button)
-                .disabled(view.install_in_flight())
-                .on_click(move |_, _, cx| {
-                    weak.update(cx, |view, cx| view.back_to_skills(cx)).ok();
-                }),
+            action_button(
+                "back-to-skills",
+                ActionVariant::Outline,
+                ActionSize::Default,
+            )
+            .label("Back to skills")
+            .disabled(view.install_in_flight())
+            .on_click(move |_, _, cx| {
+                weak.update(cx, |view, cx| view.back_to_skills(cx)).ok();
+            }),
         )
 }
 
@@ -202,15 +205,17 @@ fn render_suggestion(
         .border_color(theme.border)
         .child(div().flex_1().child(label))
         .child(
-            Button::new(format!("add-suggested-repository-{}-{}", id.owner, id.repo))
-                .label("Add and scan")
-                .outline()
-                .map(crate::components::pill_button)
-                .disabled(!enabled)
-                .on_click(move |_, window, cx| {
-                    weak.update(cx, |view, cx| view.add_suggestion(&click_id, window, cx))
-                        .ok();
-                }),
+            action_button(
+                format!("add-suggested-repository-{}-{}", id.owner, id.repo),
+                ActionVariant::Outline,
+                ActionSize::Default,
+            )
+            .label("Add and scan")
+            .disabled(!enabled)
+            .on_click(move |_, window, cx| {
+                weak.update(cx, |view, cx| view.add_suggestion(&click_id, window, cx))
+                    .ok();
+            }),
         )
         .into_any_element()
 }
@@ -440,58 +445,52 @@ fn render_add_dialog(
 
 fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl IntoElement {
     let weak = cx.weak_entity();
-    Button::new("manage-github-repositories")
-        .label("Manage repositories")
-        .outline()
-        .map(crate::components::pill_button)
-        .disabled(!enabled)
-        .on_click(move |_, window, cx| {
-            let weak = weak.clone();
-            window.open_dialog(cx, move |dialog, _, cx| {
-                let theme = cx.hull_theme();
-                let rows = weak.upgrade().map_or_else(Vec::new, |view| {
-                    let view = view.read(cx);
-                    view.repositories
-                        .iter()
-                        .flat_map(|repositories| &repositories.sources)
-                        .map(|source| {
-                            render_repository_row(
-                                source,
-                                &view.scans,
-                                weak.clone(),
-                                view.busy,
-                                theme,
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                });
-                let empty = rows.is_empty();
-                dialog
-                    .title("Repositories")
-                    .width(px(crate::components::STANDARD_DIALOG_WIDTH))
-                    .close_button(false)
-                    .child(
-                        div()
-                            .text_color(theme.text_muted)
-                            .child("Skills are discovered from repositories you add."),
-                    )
-                    .when(empty, |dialog| dialog.child("No repositories added yet."))
-                    .children(rows)
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(
-                                "Removing a repository stops future scans. Installed skills stay.",
-                            ),
-                    )
-                    .footer(
-                        DialogFooter::new().child(DialogClose::new().trigger(|button| {
-                            crate::components::pill_button(button.label("Done").outline())
-                        })),
-                    )
+    action_button(
+        "manage-github-repositories",
+        ActionVariant::Outline,
+        ActionSize::Default,
+    )
+    .label("Manage repositories")
+    .disabled(!enabled)
+    .on_click(move |_, window, cx| {
+        let weak = weak.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let theme = cx.hull_theme();
+            let rows = weak.upgrade().map_or_else(Vec::new, |view| {
+                let view = view.read(cx);
+                view.repositories
+                    .iter()
+                    .flat_map(|repositories| &repositories.sources)
+                    .map(|source| {
+                        render_repository_row(source, &view.scans, weak.clone(), view.busy, theme)
+                    })
+                    .collect::<Vec<_>>()
             });
-        })
+            let empty = rows.is_empty();
+            dialog
+                .title("Repositories")
+                .width(px(crate::components::STANDARD_DIALOG_WIDTH))
+                .close_button(false)
+                .child(
+                    div()
+                        .text_color(theme.text_muted)
+                        .child("Skills are discovered from repositories you add."),
+                )
+                .when(empty, |dialog| dialog.child("No repositories added yet."))
+                .children(rows)
+                .child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Removing a repository stops future scans. Installed skills stay."),
+                )
+                .footer(
+                    DialogFooter::new().child(DialogClose::new().trigger(|button| {
+                        crate::components::pill_button(button.label("Done").outline())
+                    })),
+                )
+        });
+    })
 }
 
 fn render_repository_row(
@@ -529,30 +528,32 @@ fn render_repository_row(
                 .child(div().text_size(px(META_SIZE)).child(scan_status)),
         )
         .child(
-            Button::new(format!("scan-github-repository-{}-{}", id.owner, id.repo))
-                .icon(gpui_kit::assets::IconName::RefreshCw)
-                .small()
-                .ghost()
-                .rounded_full()
-                .accessibility_label("Scan")
-                .tooltip(format!("Scan {}", repository_label(repository)))
-                .disabled(busy)
-                .on_click(move |_, window, cx| {
-                    let id = id.clone();
-                    scan_weak
-                        .update(cx, |view, cx| view.scan_repository(id, window, cx))
-                        .ok();
-                }),
+            action_button(
+                format!("scan-github-repository-{}-{}", id.owner, id.repo),
+                ActionVariant::Icon,
+                ActionSize::Small,
+            )
+            .icon(gpui_kit::assets::IconName::RefreshCw)
+            .accessibility_label("Scan")
+            .tooltip(format!("Scan {}", repository_label(repository)))
+            .disabled(busy)
+            .on_click(move |_, window, cx| {
+                let id = id.clone();
+                scan_weak
+                    .update(cx, |view, cx| view.scan_repository(id, window, cx))
+                    .ok();
+            }),
         )
         .child(
-            Button::new(format!(
-                "remove-github-repository-{}-{}",
-                remove_id.owner, remove_id.repo
-            ))
+            action_button(
+                format!(
+                    "remove-github-repository-{}-{}",
+                    remove_id.owner, remove_id.repo
+                ),
+                ActionVariant::Icon,
+                ActionSize::Small,
+            )
             .icon(gpui_kit::assets::IconName::CircleMinus)
-            .small()
-            .ghost()
-            .rounded_full()
             .accessibility_label("Remove")
             .tooltip(format!("Remove {}", repository_label(repository)))
             .disabled(busy)
