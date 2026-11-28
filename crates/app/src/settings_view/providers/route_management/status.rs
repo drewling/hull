@@ -1,7 +1,7 @@
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
-use gpui_component::{Sizable, button::Button, h_flex};
 
 use crate::{
+    components::{error_state, loading_state},
     settings_view::SettingsView,
     theme::{ActiveHullTheme as _, META_SIZE, spacing},
 };
@@ -15,15 +15,18 @@ pub(super) fn render_status(
     let theme = cx.hull_theme();
     let mut status = div().w_full().flex().flex_col().gap(px(spacing::XS));
     if route_management.is_loading() {
-        status = status.child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child("Loading configured providers…"),
-        );
+        status = status.child(loading_state("Loading configured providers…", cx));
     }
     if route_management.has_load_error() {
-        status = status.child(render_load_error(cx));
+        status = status.child(error_state(
+            "settings-provider-routes-retry",
+            "Configured providers could not be loaded.",
+            false,
+            cx.listener(|view, _, _, cx| {
+                view.provider_profiles.route_management.retry_load(cx);
+            }),
+            cx,
+        ));
     }
     if let Some(notice) = route_management.notice {
         status = status.child(
@@ -34,26 +37,4 @@ pub(super) fn render_status(
         );
     }
     status.into_any_element()
-}
-
-fn render_load_error(cx: &mut Context<SettingsView>) -> impl gpui::IntoElement {
-    let theme = cx.hull_theme();
-    h_flex()
-        .items_center()
-        .gap(px(spacing::SM))
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .text_color(theme.status_error)
-                .child("Configured providers could not be loaded."),
-        )
-        .child(
-            Button::new("settings-provider-routes-retry")
-                .label("Retry")
-                .small()
-                .outline()
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.provider_profiles.route_management.retry_load(cx);
-                })),
-        )
 }
