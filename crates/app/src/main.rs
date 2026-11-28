@@ -331,7 +331,6 @@ fn install_app_commands(cx: &mut App, data_dir: Option<&std::path::Path>) {
     cx.bind_keys(transcript::navigator_bindings());
     cx.bind_keys(transcript::code_scroll_bindings());
     cx.bind_keys(sidebar::switcher_bindings());
-    cx.bind_keys(shell::reset_notice_bindings());
     cx.bind_keys(shell::overlay_bindings());
     cx.bind_keys(shell::open_folder_bindings());
     cx.bind_keys(decisions_view::tab_bindings());

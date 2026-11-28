@@ -16,6 +16,7 @@ const NARROW_SETTINGS_SIDEBAR_MIN_WIDTH: f32 = 760.0;
 const NARROW_SETTINGS_SIDEBAR_WIDTH: f32 = 200.0;
 
 struct RuntimeStartupToast;
+struct DataResetToast;
 
 impl AppShell {
     fn trace_first_usable_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -84,6 +85,29 @@ impl Render for AppShell {
         let body = self.render_body(layout, window, cx);
         self.trace_first_usable_frame(window, cx);
         self.sync_runtime_startup_toast(window, cx);
+        if let Some(message) = self.pending_data_reset_notice.take() {
+            use crate::toast_stack::{Notice, ToastWindowExt as _};
+
+            cx.defer_in(window, move |_, window, cx| {
+                window.push_toast(
+                    Notice::default()
+                        .id::<DataResetToast>()
+                        .top()
+                        .message(message)
+                        .action(|_, cx| {
+                            crate::components::pill_button(
+                                Button::new("data-reset-dismiss")
+                                    .label("Dismiss")
+                                    .flex_shrink_0(),
+                            )
+                            .on_click(
+                                cx.listener(|notice, _, window, cx| notice.dismiss(window, cx)),
+                            )
+                        }),
+                    cx,
+                );
+            });
+        }
         let mut root = div()
             .size_full()
             .flex()
@@ -309,16 +333,6 @@ impl AppShell {
             .track_focus(&self.main_content_focus)
             .tab_group()
             .tab_stop(false);
-        if !(self.destination == AppDestination::ProjectHome
-            && self.snapshot.project_name.is_some())
-            && let Some(notice) = self.data_reset_notice.as_deref()
-        {
-            main_panel = main_panel.child(super::widgets::data_reset_strip(
-                notice,
-                &cx.entity().downgrade(),
-                cx,
-            ));
-        }
         if let Some(notice) = self.portable_import_notice.clone() {
             let dismiss = cx.entity().downgrade();
             let choose_folder = cx.entity().downgrade();
@@ -448,7 +462,6 @@ impl AppShell {
                 model: self.project_home.as_ref(),
                 fallback_project_name: self.snapshot.project_name.as_deref(),
                 completed_results: self.completed_results.as_ref(),
-                data_reset_notice: self.data_reset_notice.as_deref(),
                 project_id: self
                     .runtime_data
                     .as_ref()
