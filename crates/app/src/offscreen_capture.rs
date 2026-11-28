@@ -55,7 +55,7 @@ enum Step {
     Text(String),
     Pointer { x: f32, y: f32, click: bool },
     Sleep(Duration),
-    WaitForButton(String),
+    WaitForButton { label: String, focused: bool },
     Shot(String),
 }
 
@@ -159,7 +159,9 @@ impl OffscreenCapture {
         for step in &self.steps {
             match step {
                 Step::Sleep(duration) => cx.background_executor().timer(*duration).await,
-                Step::WaitForButton(label) => wait_for_button(window, cx, label).await?,
+                Step::WaitForButton { label, focused } => {
+                    wait_for_button(window, cx, label, *focused).await?;
+                }
                 Step::Shot(name) => {
                     cx.background_executor().timer(BEFORE_SHOT).await;
                     let path = self.out.join(format!("{name}.png"));
@@ -197,6 +199,7 @@ async fn wait_for_button(
     window: AnyWindowHandle,
     cx: &mut AsyncApp,
     label: &str,
+    focused: bool,
 ) -> Result<(), String> {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
@@ -210,6 +213,7 @@ async fn wait_for_button(
                             && item.visible()
                             && item.label() == Some(label)
                             && item.disabled() != Some(true)
+                            && (!focused || item.focused() == Some(true))
                     })
             })
             .map_err(|error| error.to_string())?;
@@ -217,7 +221,10 @@ async fn wait_for_button(
             return Ok(());
         }
         if std::time::Instant::now() >= deadline {
-            return Err(format!("timed out waiting for rendered button {label:?}"));
+            let condition = if focused { "focused" } else { "rendered" };
+            return Err(format!(
+                "timed out waiting for {condition} button {label:?}"
+            ));
         }
         cx.background_executor().timer(STEP).await;
     }
@@ -277,7 +284,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 window.dispatch_keystroke(char_keystroke(ch), cx);
             }
         }
-        Step::Sleep(_) | Step::WaitForButton(_) | Step::Shot(_) => {}
+        Step::Sleep(_) | Step::WaitForButton { .. } | Step::Shot(_) => {}
     }
 }
 
@@ -315,8 +322,13 @@ fn parse_scenario(text: &str) -> Result<Vec<Step>, String> {
             continue;
         }
         let at = |error: String| format!("scenario line {}: {error}", index + 1);
-        if let Some(label) = line.strip_prefix("wait-for-button ") {
-            steps.push(Step::WaitForButton(label.trim().to_owned()));
+        if let Some((command @ ("wait-for-button" | "wait-for-focused-button"), label)) =
+            line.split_once(' ')
+        {
+            steps.push(Step::WaitForButton {
+                label: label.trim().to_owned(),
+                focused: command == "wait-for-focused-button",
+            });
             continue;
         }
         if let Some(name) = line.strip_prefix("shot ") {
