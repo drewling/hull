@@ -301,13 +301,13 @@ impl SettingsView {
             None,
             self.learned.as_ref().map_or_else(
                 || {
-                    div()
-                        .child(if self.runtime_starting {
-                            "Loading profile…"
-                        } else {
-                            "Connect Hull to see what it has learned."
-                        })
-                        .into_any_element()
+                    if self.runtime_starting {
+                        crate::components::loading_state("Loading profile…", cx).into_any_element()
+                    } else {
+                        div()
+                            .child("Connect Hull to see what it has learned.")
+                            .into_any_element()
+                    }
                 },
                 |view| {
                     div()
