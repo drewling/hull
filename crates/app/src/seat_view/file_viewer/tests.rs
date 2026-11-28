@@ -214,6 +214,7 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::test_wait::RealCondition as _;
+    use gpui::Focusable as _;
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -273,15 +274,30 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
         })
     }).await;
     window.simulate_resize(gpui::size(px(760.), px(700.)));
-    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.close_file_viewer(window, cx);
+            view.open_project_files(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(window.update(|_, cx| view.read(cx).file_browser_visible()));
     window.simulate_keystrokes("escape");
     window
         .condition(&view, |view, _| view.file_viewer.is_none())
         .await;
     window.run_until_parked();
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        assert_eq!(view.editor.read(cx).value(), "Keep this draft");
+    window.update(|window, cx| {
+        for _ in 0..2 {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        }
+        let editor = view.read(cx).editor.read(cx);
+        assert_eq!(editor.value(), "Keep this draft");
+        assert!(
+            editor.focus_handle(cx).is_focused(window),
+            "closing a quickly reopened viewer restores composer focus"
+        );
     });
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
