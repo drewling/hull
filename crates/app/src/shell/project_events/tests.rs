@@ -180,6 +180,7 @@ async fn wait_for_inbox_decision(
 async fn wait_for_inbox_count(
     window: &mut gpui::VisualTestContext,
     harness: &gpui::Entity<EventConsumerHarness>,
+    phase: &'static str,
     expected: crate::decisions::InboxCountState,
 ) {
     let count = window.update(|_, cx| {
@@ -191,9 +192,7 @@ async fn wait_for_inbox_count(
             .clone()
     });
     window
-        .real_condition(&count, "workspace Inbox count refresh", |count, _| {
-            count.state == expected
-        })
+        .real_condition(&count, phase, |count, _| count.state == expected)
         .await;
 }
 
@@ -336,6 +335,7 @@ async fn opening_inbox_waits_for_busy_reads_instead_of_showing_an_error(
     wait_for_inbox_count(
         window,
         &harness,
+        "initial workspace Inbox count in fixture",
         crate::decisions::InboxCountState::Ready(11),
     )
     .await;
@@ -538,10 +538,17 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     wait_for_inbox_count(
         window,
         &harness,
+        "workspace Inbox count after startup",
         crate::decisions::InboxCountState::Ready(110),
     )
     .await;
 
+    let sidebar = window.update(|_, cx| harness.read(cx).shell.read(cx).sidebar.clone());
+    window
+        .real_condition(&sidebar, "first sidebar project page", |sidebar, _| {
+            sidebar.next_offset.is_some()
+        })
+        .await;
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         let shell = shell_entity.read(cx);
@@ -568,6 +575,7 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     wait_for_inbox_count(
         window,
         &harness,
+        "workspace Inbox count after answering five questions",
         crate::decisions::InboxCountState::Ready(105),
     )
     .await;
@@ -590,6 +598,7 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     wait_for_inbox_count(
         window,
         &harness,
+        "workspace Inbox count after entering Inbox",
         crate::decisions::InboxCountState::Ready(105),
     )
     .await;
@@ -622,6 +631,7 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     wait_for_inbox_count(
         window,
         &harness,
+        "workspace Inbox count while a project Inbox is open",
         crate::decisions::InboxCountState::Ready(105),
     )
     .await;

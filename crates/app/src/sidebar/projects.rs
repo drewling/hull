@@ -21,10 +21,12 @@ enum Refresh {
 impl Sidebar {
     /// Reads the first page again and keeps following the project list from there.
     pub(crate) fn reload(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
+        // An earlier page or refresh may still be reading from the previous host.
+        drop(self.page_task.take());
+        drop(self.event_task.take());
+        self.refreshing = false;
         self.data = Some(data.clone());
-        if self.event_task.is_none() {
-            self.follow_changes(data, cx);
-        }
+        self.follow_changes(data, cx);
         self.request_page(0, cx);
     }
 
@@ -95,8 +97,16 @@ impl Sidebar {
         self.event_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let project = match changes.recv().await {
-                    Ok(hull_runtime::RuntimeChange::Data { project, .. }) => project,
-                    Ok(hull_runtime::RuntimeChange::Run(_)) => continue,
+                    Ok(hull_runtime::RuntimeChange::Data {
+                        project,
+                        decision: None,
+                    }) => project,
+                    Ok(
+                        hull_runtime::RuntimeChange::Data {
+                            decision: Some(_), ..
+                        }
+                        | hull_runtime::RuntimeChange::Run(_),
+                    ) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                         this.update(cx, |sidebar, cx| {
@@ -209,8 +219,13 @@ pub(crate) async fn load_consistent_project_window(
         }
         let changed = loop {
             match changes.try_recv() {
-                Ok(hull_runtime::RuntimeChange::Data { .. }) => break true,
-                Ok(hull_runtime::RuntimeChange::Run(_)) => {}
+                Ok(hull_runtime::RuntimeChange::Data { decision: None, .. }) => break true,
+                Ok(
+                    hull_runtime::RuntimeChange::Data {
+                        decision: Some(_), ..
+                    }
+                    | hull_runtime::RuntimeChange::Run(_),
+                ) => {}
                 Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => break true,
                 Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break false,
                 Err(tokio::sync::broadcast::error::TryRecvError::Closed) => {
