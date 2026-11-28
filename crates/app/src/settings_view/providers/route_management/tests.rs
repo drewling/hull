@@ -239,6 +239,84 @@ async fn failed_default_save_keeps_selection_and_retry_saves_that_route(
 }
 
 #[gpui::test]
+async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let (endpoint, server) =
+        model_list_server(&[r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#]);
+    let config = serde_json::json!({"default_route":"a","routes":[
+        {"id":"a","provider_id":"local-a","provider":"chat_completions","preset":"lmstudio","endpoint":endpoint,"model":"model-a"}
+    ]});
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    runtime.refresh_host_provider_routes(root.path()).unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project_data.project(),
+        "Test project",
+        root.path().to_path_buf(),
+    );
+    let (settings, mut window) = open_provider_settings(test_cx, data.host_data());
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    wait_for_route_management_state(&mut window, &settings, "model discovery finishes", |view| {
+        view.provider_profiles
+            .model_page
+            .as_ref()
+            .and_then(|route| view.provider_profiles.model_drafts.get(route))
+            .is_some_and(|page| !page.loading)
+    })
+    .await;
+    click_label(&mut window, "Search models");
+    let mut found = false;
+    let mut focused_model = false;
+    for _ in 0..20 {
+        window.simulate_keystrokes("tab");
+        let result = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            let viewport = settings.read(cx).scroll.bounds();
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            focused_model |= snapshots
+                .iter()
+                .any(|item| item.focused() == Some(true) && item.label() == Some("Model B"));
+            snapshots
+                .into_iter()
+                .find(|item| item.focused() == Some(true) && item.label() == Some("Save"))
+                .map(|item| (viewport, item.bounds()))
+        });
+        if let Some((viewport, bounds)) = result {
+            assert!(
+                focused_model,
+                "Tab reaches the enabled model checkbox first"
+            );
+            assert!(
+                bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+                "focused Save {bounds:?} outside {viewport:?}"
+            );
+            found = true;
+            break;
+        }
+    }
+    assert!(focused_model, "Tab reaches the enabled model checkbox");
+    assert!(found, "Tab reveals the focused Save action");
+    server.join().unwrap();
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
     test_cx: &mut TestAppContext,
 ) {

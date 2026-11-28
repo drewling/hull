@@ -131,6 +131,8 @@ impl SettingsView {
             }
         });
         let scroll = gpui::ScrollHandle::new();
+        let mut provider_profiles = providers::ProviderProfiles::default();
+        provider_profiles.scroll = scroll.clone();
         let nav_focus = SettingsPage::ALL
             .iter()
             .map(|_| cx.focus_handle().tab_stop(true))
@@ -149,7 +151,7 @@ impl SettingsView {
             selected: None,
             notice: None,
             reported_keymap_error: None,
-            provider_profiles: providers::ProviderProfiles::default(),
+            provider_profiles,
             window_handle,
             runtime_starting: false,
             runtime_data: None,
