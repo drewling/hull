@@ -637,13 +637,32 @@ fn file_content(
         | "py" | "sh" | "css" | "html" | "c" | "h" | "cpp" | "hpp" | "go" | "java" | "swift"
         | "sql" | "xml" | "csv" | "log" => {
             String::from_utf8(bytes).map_or(FileContent::Unsupported, |text| {
+                let language = if text.len() <= gpui_component::text::MAX_CODE_BLOCK_HIGHLIGHT_BYTES
+                {
+                    let name = match extension.as_str() {
+                        "h" => "c",
+                        "hpp" => "cpp",
+                        "jsx" => "javascript",
+                        name => name,
+                    };
+                    gpui_component::highlighter::LanguageRegistry::singleton()
+                        .language(name)
+                        .map(|config| config.name)
+                } else {
+                    None
+                };
                 FileContent::Source(cx.new(|cx| {
-                    EditorState::new(window, cx)
+                    let editor = EditorState::new(window, cx)
                         .gutter_geometry(px(FILE_VIEWER_GUTTER_WIDTH), px(spacing::SM))
                         .top_inset(px(spacing::MD))
                         .soft_wrap(false)
                         .folding(false)
-                        .default_value(text)
+                        .default_value(text);
+                    if let Some(language) = language {
+                        editor.language(language)
+                    } else {
+                        editor
+                    }
                 }))
             })
         }
