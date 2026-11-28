@@ -166,6 +166,22 @@ async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::T
         );
         assert!(view.read(cx).notice.is_some(), "the change outcome is kept");
     });
+    let retry = window.update(|window, cx| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .map(|item| item.bounds().center())
+            .expect("combined failure offers read Retry")
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            !view.loading && view.reload_error.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).notice.as_deref(), Some("Learning paused."));
+    });
     // Put the view in the state a failed first read leaves it in.
     let retry = window.update(|window, cx| {
         view.update(cx, |view, _| {
