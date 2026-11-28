@@ -695,6 +695,7 @@ impl RenderOnce for DatePicker {
         let picker_state = self.state.clone();
 
         BaseDatePicker::new(self.id, &state.focus_handle)
+            .aria_label("Date")
             .open(state.open)
             .when(state.date.is_some(), |this| {
                 this.aria_value(display_title.clone())
