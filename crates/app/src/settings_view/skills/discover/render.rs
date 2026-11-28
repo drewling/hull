@@ -70,9 +70,9 @@ fn render_heading(
     div()
         .w_full()
         .flex()
+        .flex_col()
         .items_start()
-        .justify_between()
-        .gap(px(spacing::MD))
+        .gap(px(spacing::LG))
         .child(
             div()
                 .flex()
