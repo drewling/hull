@@ -43,13 +43,10 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 10 Settings / Skills | `68719480617` | QA | partly compared: library, dark switch, Discover (`183a93bb4`), Repositories dialog with footer (`aa3976289`), partial scan with available skill kept and Retry, Repositories footer divider and right-aligned actions (`2ec46d443`); Retry not activated |
 | 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: Tools (`06c88fa08`), Appearance select focus (`d8ec2923d`), outlined trigger and 14 pt-radius menu (`043734959`); needs: menu icon slot and label inset after #4935 |
 | 11 Settings / MCP targets | `68719480618` | Runtime | partly compared: populated Registered and Skipped rows, name ink at y176 and y234 with 58 pt pitch matching the frame (`806b8dcb6`); Unknown is a retained fallback; no reachable published Unknown path identified (Design ruling), unobserved |
-| 12 Settings / Voice & shortcuts | `68719480619` | App | partly compared: Voice card, key chips (`d8ec2923d`), malformed keymap error notice, row and chip focus (`f60519934`); needs: focused chip revealed at 760×480 after #4994 |
-| 13 Inbox | `55834574999` | FigCraft | differences being fixed: P7-04c (#4906 word joiner does not stop the wrap; signed `806b8dcb6` still shows a lone "?"; GPUI wrapper fix in progress) |
+| 12 Settings / Voice & shortcuts | `68719480619` | App | partly compared: Voice card, key chips (`d8ec2923d`), malformed keymap error notice, row and chip focus (`f60519934`), focused chips scrolled into view by Tab at 760×480 (`128763127`); rebinding not activated |
+| 13 Inbox | `55834574999` | FigCraft | partly compared: long question title wraps with "?" kept on the last word in both themes after #4992 (`128763127`) |
 | 13a Routines | `85899390739` | Store | partly compared: editor and Seat dropdown (`d8ec2923d`), red menu Delete (`b46243994`), Delete confirmation footer (`2ec46d443`), save failure "Couldn't save routine." with Retry and draft kept (`2ec46d443`); needs: Seat/Schedule 200 pt menus after #4981 |
 | 14 Onboarding | `55834574910` | FigCraft | partly compared: first-run cards at rest (`51f8babc2`), card focus rings (`f60519934`), card hover and 760×480 side-by-side cards (`18a8c98d5`), startup failure "Couldn't start agents." with Retry and Details (`f60519934`); Retry not activated |
 | 15 References | `64424514015` | — | reference-only (learn-only references) |
-
-- **P7-04 · fix the recorded differences** (fix is the default; a toolkit limit or team ruling is not user acceptance). Use existing seams first; where the toolkit lacks one, make one small pinned and reviewed `gpui-component` patch for all toolkit items together, not copied controls or per-screen overlays. A page row moves off *difference recorded* only after fix and recheck.
-  - **P7-04c · Cleanup:** Inbox titles never leave trailing punctuation alone on a line (13).
 
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
