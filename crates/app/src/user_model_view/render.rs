@@ -79,8 +79,6 @@ impl Render for UserModelView {
                         } else if let Some(change) = retry {
                             this.change(change, cx);
                         } else {
-                            this.notice = None;
-                            this.reload_error = None;
                             this.reload(None, cx);
                         }
                     }),
