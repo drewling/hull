@@ -22,7 +22,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 ## 3. Remaining work
 
 - **P7-01 · Runtime + App:** Provider model catalogs are complete (user-observed: Claude shows about five models, OpenAI shows none, OpenRouter must list its whole catalog). Discovery returns each route's full available catalog, following pagination where the API requires it; OpenAI never appears empty because of a discovery, auth, parse or filter failure; Claude reflects the actual API response, not a fixed shortlist; OpenRouter and OpenAI-compatible routes list everything they return. Curated defaults stay a small starting selection, separate from catalog membership. In the existing model picker users search, select a subset, save and reopen it; saved IDs stay visible across discovery failures and catalog changes. Loading, empty, error and auth or endpoint incompatibility are distinct, with the existing Retry pattern; any capability limit is stated, never silent truncation. Delete the static or duplicate catalog paths this replaces. Done: tests with full, paginated, empty and failing responses plus saved selections pass on main; live account runs belong to P5-07.
-- **P7-02 · Cleanup:** Keyboard focus follows control shape everywhere (user-observed: square rings around the rounded composer Model and Effort pickers, and the two pickers look different although they are the same kind of control). Model and Effort use the same shared trigger, menu shell and rows; accidental shape, padding, type and state differences go, intentional content and selection behavior stays. The shared focus treatment follows rounded, pill and circle geometry without clipping, so every caller benefits; the bespoke paths are deleted. Done: both pickers captured with real keyboard focus in light and dark on a signed scratch build, and the other control families in the reuse sweep checked for the same mismatch.
 - **P7-03 · Design:** The data-backup notice uses the shared durable toast (user-observed: the old full-width "Previous Hull data is preserved … hull.sqlite.vNN.bak" strip with Dismiss). Replace the bespoke strip (`shell/widgets.rs` data_reset_strip and its two render paths) with one centred durable notice that keeps the truthful backup message and an explicit Dismiss with a keyboard path; it never auto-hides. Delete the strip, its extra render paths and tests that only pin its layout. Done: the shared notice is captured on a signed scratch build with a synthetic backup state; exceptional and recovery notices are part of the control-family review.
 - **P5-07 · QA:** Configured-provider journeys with the existing authorized accounts (no new credentials): Settings catalog save and reopen for OpenAI, Anthropic and an OpenAI-compatible route with an older selected model still visible, and image sends (Hull JPEG, seat-chat PNG and JPEG). Fix any defect found. Done: each journey observed working on a current build, or the PR records which journey had no authorized account available.
 
@@ -30,25 +29,25 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 | Page | FigCraft id | Owner | Status |
 | --- | --- | --- | --- |
-| 00 Design system | `64424514014` | Cleanup | difference recorded: Select hover/pressed border (toolkit) |
+| 00 Design system | `64424514014` | Cleanup | partly compared: Select hover border and focus under pointer, Appearance menu (`b46243994`); needs: Select pressed state, menu icon slot after #4935, disabled Primary after #4936 |
 | 01 Shell & navigation | `1` | Design | differences being fixed: P7-03 |
 | 01a Project home | `90194326061` | FigCraft | partly compared: loaded page, muted team-file notice (`3f4ce8f60`), Message lead (`f28fb72c2`); needs: loading state, folder-loss recovery |
-| 01b Project lifecycle | `90194326062` | Store | differences being fixed: rename footer (divider, outlined Cancel, wide pill Save) by Store; rename default and empty seen (`eea6b1083`); needs: save failure, preserved recovery, delete |
+| 01b Project lifecycle | `90194326062` | Store | partly compared: rename default/empty, footer, height (`043734959`); needs: disabled Save neutral after #4936, save failure, preserved recovery, delete |
 | 01c Away & briefing | `90194326063` | FigCraft | visually compared: loaded briefing, Done/Open (`51f8babc2`), failure with Retry (`eea6b1083`); Retry activation unobserved |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice (`3bd6d11ad`), composer at rest; needs: provider-check failure with Retry, transcript states |
-| 02a File viewer | `128849023456` | Review | difference recorded: editor gutter and code-block inset (toolkit) |
+| 02a File viewer | `128849023456` | Review | partly compared: outer divider hover (`021e9937d`), source gutter 43 pt and code fences (`183a93bb4`), fence label left (`043734959`); needs: inner tree handle, drag |
 | 03 Seat header & work plan | `77309427660` | Review | partly compared: open plan Working/Done/Next (`3bd6d11ad`); needs: Loading, narrow view |
-| 04 Composer | `68719480652` | App | differences being fixed: P7-02 |
-| 05 Models & skill commands | `64424514012` | App | differences being fixed: P7-01, P7-02 |
+| 04 Composer | `68719480652` | App | partly compared: Model/Effort focus closed and open (`ef10beb84`, `7ffbacc25`), Schedule toggle off/on/focused (`043734959`); needs: ready draft with Send enabled |
+| 05 Models & skill commands | `64424514012` | App | differences being fixed: P7-01; seen: palette ring (`f28fb72c2`), failed lookup with Retry and saved model (`b90889eed`) |
 | 06 Settings / Providers | `64424514013` | FigCraft | differences being fixed: P7-01 |
 | 07 Settings / Provider forms | `77309420719` | Runtime | differences being fixed: P7-01 |
 | 09 Settings / Learned | `68719480614` | QA | partly compared: empty and populated, Reset (`d8ec2923d`); needs: Reset/Forget keyboard focus |
-| 10 Settings / Skills | `68719480617` | QA | partly compared: library, dark switch (`51079f1ff`); needs: Discover/Manage after pill fix, loading, partial-scan Retry |
-| 10a Settings / Tools and Appearance | `85899356348` | QA | differences being fixed: P7-04a (Appearance menu 105×88 vs 160×108, filled vs outlined trigger); Tools seen (`06c88fa08`) |
-| 11 Settings / MCP targets | `68719480618` | Runtime | difference recorded: rows 2 pt low, 2 pt taller pitch |
+| 10 Settings / Skills | `68719480617` | QA | partly compared: library, dark switch, Discover header (`183a93bb4`); needs: Discover polish after #4920, Manage populated, loading, partial-scan Retry |
+| 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: Tools (`06c88fa08`), Appearance select focus (`d8ec2923d`), outlined trigger and 14 pt-radius menu (`043734959`); needs: menu icon slot and label inset after #4935 |
+| 11 Settings / MCP targets | `68719480618` | Runtime | differences being fixed: P7-04b (#4907 landed; populated row recheck pending) |
 | 12 Settings / Voice & shortcuts | `68719480619` | App | partly compared: Voice card, key chips (`d8ec2923d`); needs: Shortcuts error notice, row focus |
-| 13 Inbox | `55834574999` | FigCraft | difference recorded: lone trailing "?" wraps to its own line |
-| 13a Routines | `85899390739` | Store | difference recorded: menu Delete is neutral, not red (toolkit) |
+| 13 Inbox | `55834574999` | FigCraft | differences being fixed: P7-04c (#4906 landed; trailing "?" recheck pending) |
+| 13a Routines | `85899390739` | Store | partly compared: editor composition and Seat dropdown (`d8ec2923d`), red menu Delete (`b46243994`); needs: Delete confirmation scrim after #4931, save failure |
 | 14 Onboarding | `55834574910` | FigCraft | partly compared: first-run cards at rest (`51f8babc2`); needs: card hover/focus, startup failure with Retry |
 | 15 References | `64424514015` | — | reference-only (learn-only references) |
 
