@@ -29,7 +29,9 @@ fn answer_host_question(
         assert!(
             !gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Ask Hull again"))
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.starts_with("Ask Hull again.")))
         );
         view.read(cx)
             .editor
