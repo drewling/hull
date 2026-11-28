@@ -33,7 +33,6 @@ use hull_core::{
 };
 use hull_core::{CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, SetRoutinePausedInput};
 
-use crate::components::DIALOG_WIDTH;
 use crate::components::{empty_state, error_state, loading_state};
 use crate::runtime_data::ProjectLoadError;
 use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
