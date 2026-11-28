@@ -390,7 +390,7 @@ fn render_code_viewport(
                 .border_color(gpui::rgba(0))
                 .text_size(px(crate::theme::META_SIZE))
                 .line_height(px(CODE_LINE_HEIGHT))
-                .text_color(context.cx.hull_theme().text_muted)
+                .text_color(context.cx.hull_theme().text_faint)
                 .child(control.line_numbers.clone())
         }))
         .child(viewport)
