@@ -206,9 +206,9 @@ PYTHON
       printf '%s\n' '---' 'name: review-project' 'description: Review the project workspace' '---' 'Review the workspace.' > "$DATA/.agents/skills/review-project/SKILL.md"
       printf '%s\n' '---' 'name: review-notes' 'description: Review notes for the next meeting' '---' 'Review the notes.' > "$HOME_DIR/.agents/skills/review-notes/SKILL.md"
     fi
-    if [[ ${HULL_CAPTURE_WORK_PLAN:-} == working || ${HULL_CAPTURE_WORK_PLAN:-} == error ]]; then
+    if [[ ${HULL_CAPTURE_WORK_PLAN:-} == working || ${HULL_CAPTURE_WORK_PLAN:-} == long || ${HULL_CAPTURE_WORK_PLAN:-} == error ]]; then
       python3 - "$DATA/hull.sqlite" "$HULL_CAPTURE_WORK_PLAN" <<'PYTHON'
-import json, sqlite3, sys
+import json, sqlite3, sys, uuid
 with sqlite3.connect(sys.argv[1]) as db:
     row = db.execute("SELECT todo_items_json FROM seats WHERE name = 'Builder'").fetchone()
     if not row:
@@ -219,6 +219,9 @@ with sqlite3.connect(sys.argv[1]) as db:
         items = json.loads(row[0])
         items[1]["title"] = "Implement the approved work plan and validate the result across light and dark appearances"
         items[1].pop("blocked_reason", None)
+        if sys.argv[2] == "long":
+            for index in range(1, 13):
+                items.append({**items[-1], "id": str(uuid.uuid4()), "title": f"Verify plan step {index}"})
         plan = json.dumps(items)
     db.execute("UPDATE seats SET todo_items_json = ? WHERE name = 'Builder'", (plan,))
 PYTHON
