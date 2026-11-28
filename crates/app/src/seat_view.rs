@@ -727,7 +727,10 @@ impl SeatView {
         self.active = active;
         if active {
             self.unread = false;
+            self.update_command_suggestions(cx);
         } else {
+            self.command_task = None;
+            self.command_registry = None;
             self.dismiss_provider_recovery_toast(cx);
             self.transcript
                 .update(cx, |transcript, cx| transcript.hide_question_answers(cx));

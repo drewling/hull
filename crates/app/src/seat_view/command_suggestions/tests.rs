@@ -344,6 +344,60 @@ async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+async fn returning_to_chat_discovers_a_new_skill_without_replacing_the_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host = start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let (view, window) = mount_chat(cx, &data);
+    window.simulate_input("/new");
+    window
+        .condition(&view, |view, _| {
+            view.command_registry.as_ref().is_some_and(Result::is_ok)
+        })
+        .await;
+    assert_status(window, "No commands or skills match ‘new’");
+    window.update(|_, cx| view.update(cx, |view, cx| view.set_active(false, cx)));
+    let installed = root.path().join(".agents/skills/new-skill");
+    std::fs::create_dir_all(&installed).unwrap();
+    std::fs::write(
+        installed.join("SKILL.md"),
+        "---\nname: new-skill\ndescription: A local fixture skill\n---\nReview the draft.",
+    )
+    .unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.set_active(true, cx);
+            assert_eq!(view.editor.read(cx).value(), "/new");
+            view.focus_composer(window, cx);
+        });
+    });
+    window.simulate_input("-skill");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items.iter().any(|item| {
+                item.label().is_some_and(|label| {
+                    label.contains("/new-skill") && label.contains("User skill")
+                })
+            })
+        },
+    )
+    .await;
+    assert_eq!(
+        window.update(|_, cx| view.read(cx).editor.read(cx).value().to_string()),
+        "/new-skill"
+    );
+    drop(view);
+    drop(data);
+    shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn builtin_hull_skill_shortcut_appears_in_suggestions(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
