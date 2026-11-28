@@ -27,7 +27,6 @@ mod notification_test_support;
 mod offscreen_capture;
 mod palette;
 mod panic_log;
-mod platform;
 mod project_home;
 mod quit_warning;
 mod routines_view;
