@@ -13,6 +13,7 @@ pub(crate) enum ProfileChangeError {
     ExecutorStopped,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum ProfileChange {
     Learning { revision: u64, enabled: bool },
     Forget { revision: u64, evidence: EventId },

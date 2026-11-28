@@ -40,42 +40,43 @@ impl Render for UserModelView {
             .flex()
             .flex_col()
             .gap(px(spacing::SM));
-        if let Some(notice) = &self.notice {
-            content = content.child(
-                div()
-                    .id("profile-notice")
-                    .role(gpui::Role::Status)
-                    .w_full()
-                    .py(px(spacing::XS))
-                    .bg(theme.raised)
-                    .text_color(theme.text)
-                    .text_size(px(BODY_SIZE))
-                    .child(notice.clone()),
-            );
-        }
-        if let Some(error) = self.reload_error.clone().filter(|_| !self.loading) {
-            content = content.child(
-                div()
-                    .id("profile-reload-error")
-                    .role(gpui::Role::Status)
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_color(theme.text)
-                    .text_size(px(BODY_SIZE))
-                    .child(error)
-                    .child(
-                        Button::new("profile-load-retry")
-                            .label("Retry")
-                            .small()
-                            .outline()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.reload_error = None;
-                                this.reload(None, cx);
-                            })),
-                    ),
-            );
+        if !self.loading {
+            let error = match (&self.notice, &self.reload_error) {
+                (Some(notice), Some(reload)) => Some(format!("{notice} {reload}")),
+                (Some(notice), None) => Some(notice.clone()),
+                (None, Some(reload)) => Some(reload.clone()),
+                (None, None) => None,
+            };
+            if let Some(error) = error {
+                content = content.child(crate::components::error_state(
+                    "profile-retry",
+                    error,
+                    self.busy,
+                    cx.listener(|this, _, window, cx| {
+                        let retry = this.retry_change.take().filter(|change| {
+                            this.reload_error.is_none()
+                                && this.profile.as_ref().is_some_and(|profile| match change {
+                                    ProfileChange::Learning { revision, .. }
+                                    | ProfileChange::Forget { revision, .. }
+                                    | ProfileChange::Reset { revision } => {
+                                        profile.revision == *revision
+                                    }
+                                    ProfileChange::Rewrite => false,
+                                })
+                        });
+                        if matches!(retry, Some(ProfileChange::Reset { .. })) {
+                            this.begin_confirmation(window, cx);
+                        } else if let Some(change) = retry {
+                            this.change(change, cx);
+                        } else {
+                            this.notice = None;
+                            this.reload_error = None;
+                            this.reload(None, cx);
+                        }
+                    }),
+                    cx,
+                ));
+            }
         }
         if self.busy {
             content = content.child(div().child("Updating profile…"));

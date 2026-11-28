@@ -79,7 +79,7 @@ pub(crate) fn empty_state(
 /// the previous attempt is still in flight so it cannot be sent twice.
 pub(crate) fn error_state(
     id: impl Into<ElementId>,
-    message: &'static str,
+    message: impl Into<gpui::SharedString>,
     retry_disabled: bool,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &gpui::App,
@@ -96,10 +96,11 @@ pub(crate) fn error_state(
 
 pub(crate) fn error_state_with_button(
     retry_id: ElementId,
-    message: &'static str,
+    message: impl Into<gpui::SharedString>,
     retry_button: Button,
     cx: &App,
 ) -> gpui::Div {
+    let message = message.into();
     let theme = cx.hull_theme();
     let message_id = ElementId::NamedChild(std::sync::Arc::new(retry_id), "message".into());
     h_flex()
@@ -109,7 +110,7 @@ pub(crate) fn error_state_with_button(
             div()
                 .id(message_id)
                 .role(gpui::Role::Label)
-                .aria_label(message)
+                .aria_label(message.clone())
                 .text_color(theme.status_error)
                 .child(message)
                 .test_support(),
