@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     settings_view::SettingsView,
-    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
+    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, STATUS_DOT_SIZE, spacing},
 };
 
 /// Provider-card geometry from the live Providers frame.
@@ -484,8 +484,7 @@ fn render_profile_status_line(
     if is_saved && !row.busy {
         line = line.child(
             div()
-                .w(px(6.0))
-                .h(px(6.0))
+                .size(px(STATUS_DOT_SIZE))
                 .rounded_full()
                 .bg(theme.status_running),
         );
