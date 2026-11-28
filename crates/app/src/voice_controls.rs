@@ -97,12 +97,23 @@ struct ButtonSpec {
 
 fn focusable(
     button: AnyElement,
-    focus: Option<&FocusHandle>,
+    focus: Option<(&FocusHandle, bool)>,
     handler: Option<Listener>,
     window: Option<&Window>,
     cx: &gpui::App,
 ) -> AnyElement {
-    if let (Some(focus), Some(handler), Some(window)) = (focus, handler, window) {
+    if let (Some((focus, circular)), Some(handler), Some(window)) = (focus, handler, window) {
+        let ring = if circular {
+            crate::theme::round_focus_ring(
+                button,
+                focus,
+                window,
+                cx,
+                (CONTROL_HEIGHT, CONTROL_HEIGHT),
+            )
+        } else {
+            crate::theme::focus_ring(button, focus, window, cx)
+        };
         div()
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 if is_unmodified_activation(event) {
@@ -111,7 +122,7 @@ fn focusable(
                     cx.stop_propagation();
                 }
             })
-            .child(crate::theme::focus_ring(button, focus, window, cx))
+            .child(ring)
             .into_any_element()
     } else {
         button
@@ -267,7 +278,9 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
     };
     Some(focusable(
         control,
-        spec.focus.as_ref(),
+        spec.focus
+            .as_ref()
+            .map(|focus| (focus, matches!(spec.suffix, "voice-record" | "voice-stop"))),
         key_handler,
         props.window,
         props.cx,
@@ -339,7 +352,9 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
         .into_any_element();
     Some(focusable(
         control,
-        props.focus_handles.map(|handles| &handles.voice_discard),
+        props
+            .focus_handles
+            .map(|handles| (&handles.voice_discard, false)),
         handler,
         props.window,
         props.cx,
