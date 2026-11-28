@@ -57,6 +57,7 @@ pub(in crate::sidebar) struct SwitcherMenu {
     focus: FocusHandle,
     return_focus: FocusHandle,
     highlighted: Option<Choice>,
+    scroll: gpui::ScrollHandle,
 }
 
 impl SwitcherMenu {
@@ -76,6 +77,7 @@ impl SwitcherMenu {
             focus: cx.focus_handle(),
             return_focus,
             highlighted,
+            scroll: gpui::ScrollHandle::new(),
         }
     }
 
@@ -123,6 +125,24 @@ impl SwitcherMenu {
             .and_then(|value| choices.iter().position(|item| *item == value));
         self.highlighted = crate::list_nav::step_wrapping(current, choices.len(), forward)
             .and_then(|index| choices.get(index).copied());
+        if let Some(choice) = self.highlighted {
+            let projects = self.data.projects.len();
+            let index = match choice {
+                Choice::Project(id) => self
+                    .data
+                    .projects
+                    .iter()
+                    .position(|(project, _)| *project == id)
+                    .map(|index| 3 + index),
+                Choice::Retry | Choice::LoadMore => Some(3 + projects),
+                Choice::Add => Some(5 + projects),
+                Choice::About => Some(7 + projects),
+                Choice::Quit => Some(9 + projects),
+            };
+            if let Some(index) = index {
+                self.scroll.scroll_to_item(index);
+            }
+        }
         cx.notify();
     }
 

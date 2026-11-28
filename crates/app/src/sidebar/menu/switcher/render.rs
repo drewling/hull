@@ -220,6 +220,7 @@ impl SwitcherMenu {
         .track_focus(&self.focus)
         .w(px(MENU_WIDTH))
         .overflow_y_scroll()
+        .track_scroll(&self.scroll)
         .map(|panel| navigation(panel, cx.entity()))
         .on_mouse_down_out(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
             cx.emit(DismissEvent);
