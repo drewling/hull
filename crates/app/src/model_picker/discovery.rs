@@ -129,14 +129,20 @@ async fn run_reload(
     if request.discover_models && selection_loaded && !request.discovery_routes.is_empty() {
         let (models, result) = discover_models(&request, cx).await;
         if !request.discovery_cancellation.is_cancelled() {
-            let message = discovery_status(result);
+            let incomplete =
+                matches!(result, Ok(DiscoveryStatus::Incomplete)) && !models.is_empty();
+            let message = if matches!(result, Ok(DiscoveryStatus::Incomplete)) && !incomplete {
+                Some(super::MODEL_DISCOVERY_FAILED)
+            } else {
+                discovery_status(result)
+            };
             if let Some(handle) = request.window {
                 cx.update_window(handle, |_, window, cx| {
                     this.update(cx, |this, cx| {
                         update_discovered_models(
                             this,
                             &request,
-                            models,
+                            (models, incomplete),
                             message.map(|message| (window, message)),
                             cx,
                         );
@@ -146,7 +152,7 @@ async fn run_reload(
                 .ok();
             } else {
                 this.update(cx, |this, cx| {
-                    update_discovered_models(this, &request, models, None, cx);
+                    update_discovered_models(this, &request, (models, incomplete), None, cx);
                 })
                 .ok();
             }
@@ -297,7 +303,7 @@ async fn discover_models(
 fn update_discovered_models(
     this: &mut ModelPicker,
     request: &ReloadRequest,
-    models: Vec<(RouteId, String)>,
+    (models, incomplete): (Vec<(RouteId, String)>, bool),
     error_window: Option<(&mut Window, &'static str)>,
     cx: &mut Context<ModelPicker>,
 ) {
@@ -306,7 +312,8 @@ fn update_discovered_models(
     }
     this.discovery_cancellation = None;
     this.discovered_models = models;
-    this.status = None;
+    this.status =
+        incomplete.then(|| "This endpoint did not confirm the model list is complete.".to_owned());
     if let Some((window, message)) = error_window {
         this.discovery_error = true;
         let weak = cx.weak_entity();
@@ -348,10 +355,8 @@ fn update_discovered_models(
 
 pub(super) fn discovery_status(result: Result<DiscoveryStatus, ()>) -> Option<&'static str> {
     match result {
-        Ok(DiscoveryStatus::Complete) => None,
+        Ok(DiscoveryStatus::Complete | DiscoveryStatus::Incomplete) => None,
         Ok(DiscoveryStatus::Unsupported) => Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED),
-        Ok(DiscoveryStatus::Incomplete | DiscoveryStatus::Failed) | Err(()) => {
-            Some(super::MODEL_DISCOVERY_FAILED)
-        }
+        Ok(DiscoveryStatus::Failed) | Err(()) => Some(super::MODEL_DISCOVERY_FAILED),
     }
 }
