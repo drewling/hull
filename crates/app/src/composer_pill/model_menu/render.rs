@@ -251,13 +251,13 @@ impl Render for ModelMenu {
                                             .pb(px(spacing::XXS))
                                             .pl(px(MODEL_HEADING_INSET))
                                             .when_some(
-                                                provider_mark(&heading, cx.hull_theme().dark),
+                                                provider_mark(&heading, cx.hull_theme()),
                                                 |row, (path, color)| {
                                                     row.child(
                                                         gpui::svg()
                                                             .path(path)
                                                             .size(px(MODEL_ICON_SIZE))
-                                                            .text_color(gpui::rgb(color))
+                                                            .text_color(color)
                                                             .flex_shrink_0(),
                                                     )
                                                 },
