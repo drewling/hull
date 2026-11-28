@@ -332,12 +332,6 @@ impl ProviderProfiles {
                     }
                 })
                 .collect::<Vec<_>>();
-            let focus = window
-                .use_keyed_state("settings-default-model-focus", cx, |_, cx| {
-                    cx.focus_handle()
-                })
-                .read(cx)
-                .clone();
             let menu = window
                 .use_keyed_state("settings-default-model-menu", cx, |_, _| {
                     std::rc::Rc::new(std::cell::RefCell::<
@@ -361,53 +355,46 @@ impl ProviderProfiles {
                         .ok();
                     }
                 });
-            let return_focus = focus.clone();
-            div()
-                .track_focus(&focus)
-                .tab_stop(false)
-                .child(
-                    Popover::new("settings-default-model-popover")
-                        .appearance(false)
-                        .trigger(select)
-                        .on_open_change(move |open, _, _| {
-                            if !open {
-                                *on_close.borrow_mut() = None;
-                            }
-                        })
-                        .content(move |_, window, cx| {
-                            if let Some(menu) = menu.borrow().clone() {
-                                return menu;
-                            }
-                            let instance = cx.new(|cx| {
-                                crate::composer_pill::model_menu::ModelMenu::new(
-                                    (choices.clone(), None, false),
-                                    Some(handler.clone()),
-                                    return_focus.clone(),
-                                    window,
-                                    cx,
-                                )
-                            });
-                            let focus_menu = instance.clone();
-                            window.on_next_frame(move |window, cx| {
-                                focus_menu.focus_handle(cx).focus(window, cx)
-                            });
-                            let popover = cx.entity().downgrade();
-                            window
-                                .subscribe(
-                                    &instance,
-                                    cx,
-                                    move |_, _: &gpui::DismissEvent, window, cx| {
-                                        if let Some(popover) = popover.upgrade() {
-                                            popover
-                                                .update(cx, |state, cx| state.dismiss(window, cx));
-                                        }
-                                    },
-                                )
-                                .detach();
-                            *menu.borrow_mut() = Some(instance.clone());
-                            instance
-                        }),
-                )
+            Popover::new("settings-default-model-popover")
+                .appearance(false)
+                .trigger(select)
+                .on_open_change(move |open, _, _| {
+                    if !open {
+                        *on_close.borrow_mut() = None;
+                    }
+                })
+                .content(move |_, window, cx| {
+                    if let Some(menu) = menu.borrow().clone() {
+                        return menu;
+                    }
+                    let instance = cx.new(|cx| {
+                        crate::composer_pill::model_menu::ModelMenu::new(
+                            (choices.clone(), None, false),
+                            Some(handler.clone()),
+                            None,
+                            window,
+                            cx,
+                        )
+                    });
+                    let focus_menu = instance.clone();
+                    window.on_next_frame(move |window, cx| {
+                        focus_menu.focus_handle(cx).focus(window, cx)
+                    });
+                    let popover = cx.entity().downgrade();
+                    window
+                        .subscribe(
+                            &instance,
+                            cx,
+                            move |_, _: &gpui::DismissEvent, window, cx| {
+                                if let Some(popover) = popover.upgrade() {
+                                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                }
+                            },
+                        )
+                        .detach();
+                    *menu.borrow_mut() = Some(instance.clone());
+                    instance
+                })
                 .into_any_element()
         };
         let mut content = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(

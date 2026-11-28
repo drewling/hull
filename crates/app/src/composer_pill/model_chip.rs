@@ -376,7 +376,7 @@ impl Composer {
                     model_menu::ModelMenu::new(
                         (choices.clone(), status.clone(), true),
                         Some(handler.clone()),
-                        return_focus.clone(),
+                        Some(return_focus.clone()),
                         window,
                         cx,
                     )
