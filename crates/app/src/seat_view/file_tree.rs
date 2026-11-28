@@ -7,10 +7,7 @@ use gpui::{
     Context, FocusHandle, IntoElement, ParentElement, ScrollHandle, Styled, Window, div,
     prelude::*, px,
 };
-use gpui_component::{
-    Icon, Sizable,
-    button::{Button, ButtonVariants},
-};
+use gpui_component::{Icon, Sizable, button::Button};
 use gpui_kit::assets::IconName;
 
 use super::{
