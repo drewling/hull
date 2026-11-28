@@ -124,7 +124,6 @@ pub(crate) struct ComposerPillFocusHandles {
     pub attach_file: FocusHandle,
     pub remove_attachment: FocusHandle,
     pub routine: FocusHandle,
-    pub schedule: FocusHandle,
     pub recovery_actions: Vec<FocusHandle>,
 }
 
@@ -318,7 +317,6 @@ impl Composer {
             attach_file: cx.focus_handle(),
             remove_attachment: cx.focus_handle(),
             routine: cx.focus_handle(),
-            schedule: cx.focus_handle(),
             recovery_actions: Vec::new(),
         };
         Self {
@@ -358,7 +356,6 @@ impl Composer {
             &focus.attach_file,
             &focus.remove_attachment,
             &focus.routine,
-            &focus.schedule,
         ]
         .into_iter()
         .chain(&focus.recovery_actions)
