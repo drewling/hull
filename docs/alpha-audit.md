@@ -33,8 +33,8 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 00 Design system | `64424514014` | Cleanup | difference recorded: Select hover/pressed border (toolkit) |
 | 01 Shell & navigation | `1` | Design | differences being fixed: P7-03 |
 | 01a Project home | `90194326061` | FigCraft | partly compared: loaded page, muted team-file notice (`3f4ce8f60`), Message lead (`f28fb72c2`); needs: loading state, folder-loss recovery |
-| 01b Project lifecycle | `90194326062` | Store | needs visual comparison |
-| 01c Away & briefing | `90194326063` | FigCraft | partly compared: loaded briefing, Done/Open (`51f8babc2`); needs: failure with Retry |
+| 01b Project lifecycle | `90194326062` | Store | partly compared: rename default and empty (`eea6b1083`); needs: save failure, preserved recovery, delete |
+| 01c Away & briefing | `90194326063` | FigCraft | visually compared: loaded briefing, Done/Open (`51f8babc2`), failure with Retry (`eea6b1083`); Retry activation unobserved |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice (`3bd6d11ad`), composer at rest; needs: provider-check failure with Retry, transcript states |
 | 02a File viewer | `128849023456` | Review | difference recorded: editor gutter and code-block inset (toolkit) |
 | 03 Seat header & work plan | `77309427660` | Review | partly compared: open plan Working/Done/Next (`3bd6d11ad`); needs: Loading, narrow view |
@@ -44,7 +44,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 07 Settings / Provider forms | `77309420719` | Runtime | differences being fixed: P7-01 |
 | 09 Settings / Learned | `68719480614` | QA | partly compared: empty and populated, Reset (`d8ec2923d`); needs: Reset/Forget keyboard focus |
 | 10 Settings / Skills | `68719480617` | QA | partly compared: library, dark switch (`51079f1ff`); needs: Discover/Manage after pill fix, loading, partial-scan Retry |
-| 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: Tools (`06c88fa08`), Appearance select at rest and focused (`d8ec2923d`); needs: open select menu |
+| 10a Settings / Tools and Appearance | `85899356348` | QA | differences being fixed: P7-04a (Appearance menu 105×88 vs 160×108, filled vs outlined trigger); Tools seen (`06c88fa08`) |
 | 11 Settings / MCP targets | `68719480618` | Runtime | difference recorded: rows 2 pt low, 2 pt taller pitch |
 | 12 Settings / Voice & shortcuts | `68719480619` | App | partly compared: Voice card, key chips (`d8ec2923d`); needs: Shortcuts error notice, row focus |
 | 13 Inbox | `55834574999` | FigCraft | difference recorded: lone trailing "?" wraps to its own line |
@@ -53,7 +53,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 15 References | `64424514015` | — | reference-only (learn-only references) |
 
 - **P7-04 · fix the recorded differences** (fix is the default; a toolkit limit or team ruling is not user acceptance). Use existing seams first; where the toolkit lacks one, make one small pinned and reviewed `gpui-component` patch for all toolkit items together, not copied controls or per-screen overlays. A page row moves off *difference recorded* only after fix and recheck.
-  - **P7-04a · Cleanup (toolkit patch):** Select hover/pressed border (00), named destructive menu item so Routines Delete is red and keeps its accessible name (13a), editor gutter and code-block inset (02a).
+  - **P7-04a · Cleanup (toolkit patch):** Select hover/pressed border (00), Appearance menu size and outlined trigger (10a), named destructive menu item so Routines Delete is red and keeps its accessible name (13a), editor gutter and code-block inset (02a).
   - **P7-04b · Runtime:** MCP rows match the frame's first-row position and pitch (11).
   - **P7-04c · FigCraft:** Inbox titles never leave trailing punctuation alone on a line (13).
 
