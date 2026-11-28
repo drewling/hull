@@ -448,7 +448,9 @@ fn project_home_sections(
     sections = sections
         .when(!model.shows_unavailable_folder_recovery(), |sections| {
             sections.child(
-                super::project_active_work_rendering::project_home_active_work(model, shell, cx),
+                super::project_active_work_rendering::project_home_active_work(
+                    model, shell, window, cx,
+                ),
             )
         })
         .children(completed_results.cloned());

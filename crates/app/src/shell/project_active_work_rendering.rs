@@ -16,7 +16,8 @@ use gpui_component::{Sizable, h_flex};
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
 ) -> gpui::AnyElement {
     match &model.active_work {
         ProjectHomeSection::Loading => {
@@ -26,7 +27,7 @@ pub(super) fn project_home_active_work(
             project_home_error_section("Active work", shell, cx).into_any_element()
         }
         ProjectHomeSection::Ready(snapshot) => {
-            let missions = mission_rows(model, shell, cx);
+            let missions = mission_rows(model, shell, window, cx);
             let content = if snapshot.items.is_empty() && missions.is_none() {
                 empty_state_note("Nothing running here yet", cx).into_any_element()
             } else {
@@ -55,7 +56,8 @@ pub(super) fn project_home_active_work(
 fn mission_rows(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
 ) -> Option<gpui::AnyElement> {
     let theme = cx.hull_theme();
     let ProjectHomeSection::Ready(tree) = &model.mission_tree else {
@@ -69,9 +71,17 @@ fn mission_rows(
         let scope = hull_core::Scope::new(model.project, Some(mission.id), None).ok()?;
         let weak = shell.clone();
         let waiting = mission.needs_you_count;
+        let focus = window
+            .use_keyed_state(
+                format!("project-home-mission-focus-{}", mission.id),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
         list = list.child(
             HullRow::new(format!("project-home-mission-{}", mission.id))
-                .focusable()
+                .track_focus(&focus)
                 .accessibility_label(format!("Mission: {}", mission.name))
                 .hover_background(theme.hover)
                 .w_full()
