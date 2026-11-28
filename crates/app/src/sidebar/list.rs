@@ -13,7 +13,7 @@ use hull_core::SeatView;
 use super::menu::{ProjectMenu, project_actions_button, project_actions_menu};
 use super::rail::seat_avatar;
 use super::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps};
-use crate::components::empty_state_note;
+use crate::components::{empty_state_note, error_state_with_button};
 use crate::hull_row::HullRow;
 use crate::sidebar::{
     PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
@@ -191,23 +191,22 @@ impl Sidebar {
         cx: &gpui::App,
     ) -> impl IntoElement {
         let retry = weak.clone();
-        h_flex()
-            .px(px(16.))
-            .py(px(8.))
-            .gap(px(8.))
-            .text_size(px(META_SIZE))
-            .text_color(cx.hull_theme().text_muted)
-            .child(message)
-            .child(
-                Button::new(id)
-                    .label("Retry")
-                    .small()
-                    .ghost()
-                    .on_click(move |_, _, cx| {
-                        // The view or window may already be closed.
-                        retry.update(cx, Self::retry).ok();
-                    }),
-            )
+        error_state_with_button(
+            id.into(),
+            message,
+            Button::new(id)
+                .label("Retry")
+                .small()
+                .ghost()
+                .on_click(move |_, _, cx| {
+                    // The view or window may already be closed.
+                    retry.update(cx, Self::retry).ok();
+                }),
+            cx,
+        )
+        .px(px(spacing::MD))
+        .py(px(spacing::XS))
+        .text_size(px(META_SIZE))
     }
 
     fn project_row(
