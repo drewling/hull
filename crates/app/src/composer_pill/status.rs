@@ -321,7 +321,7 @@ impl Composer {
                                                 .text_size(px(META_SIZE))
                                                 .line_height(px(spacing::MD))
                                                 .text_color(theme.text_muted)
-                                                .child("Sign in to start chatting."),
+                                                .child("Set up a provider to start chatting."),
                                         ),
                                 ),
                         )
