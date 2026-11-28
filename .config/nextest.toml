@@ -9,7 +9,7 @@ test-threads = 5
 fail-fast = false
 failure-output = "final"
 status-level = "retry"
-final-status-level = "flaky"
+final-status-level = "slow"
 
 # Temporary CI-only stopgap; remove after dev.qa's GPUI wait fix is integrated.
 # The removal is tracked by qitem-20261123144832-107250ecb84bbceb.
