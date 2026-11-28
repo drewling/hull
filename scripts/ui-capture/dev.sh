@@ -176,6 +176,20 @@ with sqlite3.connect(Path(sys.argv[1]).resolve(strict=True)) as db:
 PYTHON
     fi
     unset HULL_CAPTURE_BACKUP_NOTICE
+    if [[ ${HULL_CAPTURE_INBOX_READ_ERROR:-} == 1 ]]; then
+      python3 - "$DATA/hull.sqlite" <<'PYTHON'
+import json, sqlite3, sys
+from pathlib import Path
+path = Path(sys.argv[1]).resolve(strict=True)
+with sqlite3.connect(path) as db:
+    row = db.execute("SELECT decision_id, route_json FROM decisions WHERE state='open' AND current_holder_json=? ORDER BY CASE urgency WHEN 'urgent' THEN 0 ELSE 1 END, created_at, decision_id LIMIT 1", ('{"kind":"user"}',)).fetchone()
+    if row is None:
+        raise SystemExit("Inbox read-error fixture requires a user-held decision")
+    (path.parent / '.inbox-original-route.json').write_text(json.dumps({'decision_id': row[0], 'route_json': row[1]}))
+    db.execute("UPDATE decisions SET route_json='{}' WHERE decision_id=?", (row[0],))
+PYTHON
+    fi
+    unset HULL_CAPTURE_INBOX_READ_ERROR
     if [[ ${HULL_CAPTURE_RENAME_FAILURE:-} == 1 ]]; then
       if [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} != 1 ]]; then
         echo 'rename failure requires the Project Home scratch fixture' >&2
