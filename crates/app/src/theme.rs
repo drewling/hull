@@ -333,6 +333,7 @@ impl Theme {
             kit.font_size = gpui::px(BODY_SIZE);
             kit.radius = gpui::px(CONTROL_RADIUS);
             kit.radius_lg = gpui::px(SURFACE_RADIUS);
+            kit.popup_menu_radius = Some(gpui::px(MENU_RADIUS));
             kit.list.active_highlight = true;
         });
     }

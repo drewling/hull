@@ -36,8 +36,7 @@ impl SettingsView {
                 ]
                 .into_iter()
                 .fold(
-                    crate::components::settings_select_menu(menu)
-                        .min_w(px(SETTINGS_APPEARANCE_MENU_WIDTH))
+                    menu.min_w(px(SETTINGS_APPEARANCE_MENU_WIDTH))
                         .max_w(px(SETTINGS_APPEARANCE_MENU_WIDTH)),
                     |menu, (label, appearance)| {
                         let weak = weak.clone();
