@@ -302,7 +302,7 @@ impl ProviderProfiles {
             .collect();
         let disabled = options.is_empty() || self.default_saving;
         let select =
-            crate::components::settings_select(Button::new("settings-default-model"), disabled, cx)
+            crate::components::select_trigger(Button::new("settings-default-model"), disabled, cx)
                 .label(label)
                 .dropdown_caret(true)
                 .small()
