@@ -80,6 +80,7 @@ impl SkillsView {
             .child(
                 Button::new("skills-detail-back")
                     .label("Done")
+                    .map(crate::components::pill_button)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.detail = None;
                         cx.notify();
@@ -99,6 +100,7 @@ impl SkillsView {
                 Button::new("view-skill-definition")
                     .label("View definition")
                     .outline()
+                    .map(crate::components::pill_button)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(detail) = &mut this.detail {
                             detail.mode = SkillDetailMode::Expanded;
@@ -110,6 +112,7 @@ impl SkillsView {
                 Button::new("reveal-skill-definition")
                     .label("Reveal in Finder")
                     .outline()
+                    .map(crate::components::pill_button)
                     .disabled(!reveal_enabled || self.busy)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(detail) = &this.detail {
@@ -583,12 +586,14 @@ fn render_delete_confirmation(busy: bool, cx: &mut Context<SkillsView>) -> impl 
                 .child(
                     Button::new("confirm-delete-skill")
                         .label("Delete definition")
+                        .map(crate::components::pill_button)
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
                 )
                 .child(
                     Button::new("cancel-delete-skill")
                         .label("Cancel")
+                        .map(crate::components::pill_button)
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(detail) = &mut this.detail {
                                 detail.mode = SkillDetailMode::Summary;
