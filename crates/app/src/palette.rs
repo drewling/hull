@@ -328,20 +328,16 @@ impl Render for CommandPalette {
                     .pt(px(crate::theme::spacing::XS - crate::theme::spacing::XXXS))
                     .child(
                         div()
+                            .relative()
+                            .h(px(crate::theme::CONTROL_HEIGHT))
                             .rounded(px(crate::theme::CONTROL_RADIUS))
                             .border_1()
                             .border_color(theme.border)
-                            .when(search_focused, |row| {
-                                row.shadow(crate::theme::outer_focus_shadow(
-                                    theme.focus,
-                                    theme.raised,
-                                ))
-                            })
                             .child(
                                 Input::new(&self.search)
                                     .aria_label("Search seats and actions")
                                     .small()
-                                    .h(px(crate::theme::CONTROL_HEIGHT))
+                                    .h_full()
                                     .px(px(crate::theme::spacing::XS + crate::theme::spacing::XXXS))
                                     .gap(
                                         px(crate::theme::spacing::XS + crate::theme::spacing::XXXS),
@@ -354,7 +350,20 @@ impl Render for CommandPalette {
                                             .size(px(crate::theme::INLINE_ICON_SIZE))
                                             .text_color(theme.text_muted),
                                     ),
-                            ),
+                            )
+                            .when(search_focused, |row| {
+                                row.child(
+                                    div()
+                                        .absolute()
+                                        .top(px(-crate::theme::spacing::XXS))
+                                        .bottom(px(-crate::theme::spacing::XXS))
+                                        .left(px(-crate::theme::spacing::XXS))
+                                        .right(px(-crate::theme::spacing::XXS))
+                                        .rounded(px(crate::theme::SURFACE_RADIUS))
+                                        .border_2()
+                                        .border_color(theme.focus),
+                                )
+                            }),
                     ),
             )
             .child(
