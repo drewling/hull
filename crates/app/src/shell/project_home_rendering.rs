@@ -9,7 +9,6 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) project_id: Option<ProjectId>,
     pub(super) completed_results:
         Option<&'a gpui::Entity<super::completed_results::CompletedResults>>,
-    pub(super) data_reset_notice: Option<&'a str>,
 }
 
 pub(super) fn project_home_view(
@@ -25,7 +24,6 @@ pub(super) fn project_home_view(
         fallback_project_name,
         project_id,
         completed_results,
-        data_reset_notice,
     } = *input;
     let project_name = model
         .map(ProjectHomeModel::project_name)
@@ -52,9 +50,6 @@ pub(super) fn project_home_view(
             project_home_title_focus,
             cx,
         ));
-    if let Some(notice) = data_reset_notice {
-        content = content.child(super::widgets::data_reset_strip(notice, shell, cx));
-    }
     if let Some(model) = model {
         content = content
             .when(model.team_file_rejected, |content| {
