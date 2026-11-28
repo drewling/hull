@@ -874,7 +874,12 @@ impl SeatView {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         let completion = std::mem::replace(&mut started.completion, receiver);
         cx.spawn(async move |this, cx| {
-            let result = completion.await;
+            let result = match completion.await {
+                Ok(Err(hull_runtime::RuntimeError::Provider(
+                    hull_runtime::ProviderError::Cancelled,
+                ))) => Ok(Ok(RunState::Cancelled)),
+                result => result,
+            };
             let succeeded = matches!(&result, Ok(Ok(RunState::Completed)));
             let cancelled = matches!(&result, Ok(Ok(RunState::Cancelled)));
             let failure = presentation::turn_failure_message(&result);
