@@ -140,6 +140,14 @@ impl SeatView {
 }
 
 impl SeatView {
+    fn can_retry_draft_save(&self, cx: &Context<Self>) -> bool {
+        self.composer_error.as_deref() == Some(super::DRAFT_SAVE_ERROR)
+            && self.failed_sent_drafts.is_empty()
+            && self.latest_submitted_run.is_none()
+            && !self.composer_sending
+            && !self.dictation_active(cx)
+    }
+
     fn active_stop_error(&self) -> Option<String> {
         self.stop_error
             .as_ref()
@@ -210,13 +218,13 @@ impl SeatView {
             model_menu: picker.map_or_else(Default::default, |picker| picker.menu.clone()),
             model_menu_status: picker.and_then(|picker| picker.menu_status()),
             recovery_notice,
-            error_action: self.failed_sent_drafts.first().map(|_| {
-                if self.can_restore_failed_draft(attachment.is_some(), cx) {
-                    "Edit"
-                } else {
-                    "Copy message"
-                }
-            }),
+            error_action: if self.failed_sent_drafts.is_empty() {
+                self.can_retry_draft_save(cx).then_some("Retry")
+            } else if self.can_restore_failed_draft(attachment.is_some(), cx) {
+                Some("Edit")
+            } else {
+                Some("Copy message")
+            },
             error,
             send_disabled_reason: self.send_blocker(cx).map(|blocker| match blocker {
                 super::send::SendBlocker::ComposerError(reason)
@@ -265,7 +273,18 @@ impl SeatView {
                 cx.notify();
             }
             ComposerEvent::OpenFolder => cx.emit(super::SeatViewEvent::OpenFolder),
-            ComposerEvent::Retry => self.restore_failed_draft(window, cx),
+            ComposerEvent::Retry => {
+                if !self.failed_sent_drafts.is_empty() {
+                    self.restore_failed_draft(window, cx);
+                } else if self.can_retry_draft_save(cx) {
+                    let text = self.editor.read(cx).value().clone();
+                    if self.persist_draft(text.as_str(), cx) {
+                        self.composer_error = None;
+                        self.focus_composer(window, cx);
+                        cx.notify();
+                    }
+                }
+            }
             ComposerEvent::ModelMenuOpen(open) => {
                 if let Some(picker) = &self.model_picker {
                     picker.update(cx, |picker, cx| picker.set_open(*open, window, cx));

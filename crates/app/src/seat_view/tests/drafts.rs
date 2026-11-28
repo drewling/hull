@@ -345,7 +345,7 @@ async fn seat_composer_draft_survives_relaunch_when_transcript_history_fails(
 }
 
 #[gpui::test]
-fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppContext) {
+fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let directory = TempDir::new().unwrap();
@@ -380,7 +380,7 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
             data.host_data(),
             target,
             Some((data.clone(), seat)),
-            preferences_path,
+            preferences_path.clone(),
             window,
             cx,
         )
@@ -402,7 +402,7 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
         view.read(cx).editor.focus_handle(cx).focus(window, cx);
     });
     window.simulate_input("keep this draft");
-    window.update(|window, cx| {
+    let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(
             view.read(cx).composer_error.as_deref(),
@@ -417,7 +417,30 @@ fn seat_composer_reports_draft_persistence_failures(test_cx: &mut gpui::TestAppC
                 })
         );
         assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft");
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Retry"))
+            .expect("draft save failure offers Retry")
+            .bounds()
     });
+    window.simulate_input(" and keep the latest edit");
+    std::fs::remove_dir(&preferences_path).unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.composer_error.is_none());
+        assert!(view.latest_submitted_run.is_none());
+        assert!(!view.composer_sending);
+        assert_eq!(
+            view.editor.read(cx).value(),
+            "keep this draft and keep the latest edit"
+        );
+    });
+    assert!(
+        std::fs::read_to_string(preferences_path)
+            .unwrap()
+            .contains("keep this draft and keep the latest edit")
+    );
 
     tokio_runtime
         .block_on(runtime.shutdown(ShutdownMode::Drain))
