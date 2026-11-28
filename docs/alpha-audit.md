@@ -26,18 +26,10 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 - **P5-07 · QA:** Configured-provider journeys with the existing authorized accounts (no new credentials): Settings catalog save and reopen for OpenAI, Anthropic and an OpenAI-compatible route with an older selected model still visible, and image sends (Hull JPEG, seat-chat PNG and JPEG). Fix any defect found. Done: each journey observed working on a current build, or the PR records which journey had no authorized account available.
 
 - **P6 · page parity.** One item per live FigCraft page (`15 · References` holds specimens only). The owner compares the page with source on the current main, links an existing item for each gap or adds a new one here, and keeps one maintained status comment on the FigCraft page itself. Every page or component review ends with a short plain-language finding (what matches, what still differs, and whether it was checked in code or seen in the running app) sent to `dev-figcraft`, which updates that existing comment in place; the review stays open until FigCraft confirms the save. This never gates publication, CI or merge. The comment is labelled source-checked, rendered or interaction-observed, or open/unobserved, with frame refs. Shared components are checked once on `00`; screen pages check composition and flow. A page stays partial while any linked fix is unlanded; it is done when its fixes have landed, the affected composition has been rechecked, and every other frame matches landed source or is reference-only with a source or ruling basis.
-  - **P6-00 · Cleanup:** Design system (`64424514014`).
   - **P6-01 · Design:** Shell & navigation (`1`).
   - **P6-01a · FigCraft:** Project home (`90194326061`).
-  - **P6-01c · FigCraft:** Away & briefing (`90194326063`).
-  - **P6-02 · Store:** Chat & transcript (`68719480651`).
   - **P6-04 · App:** Composer (`68719480652`).
   - **P6-05 · App:** Models & skill commands (`64424514012`).
   - **P6-06 · FigCraft:** Settings / Providers (`64424514013`).
-  - **P6-07 · Runtime:** Settings / Provider forms (`77309420719`).
-  - **P6-12 · App:** Settings / Voice & shortcuts (`68719480619`).
-  - **P6-13 · FigCraft:** Inbox (`55834574999`).
-  - **P6-13a · FigCraft:** Routines (`85899390739`).
-  - **P6-14 · FigCraft:** Onboarding (`55834574910`).
 
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
