@@ -1,14 +1,16 @@
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, EntityId, FocusHandle, InteractiveElement as _, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Entity, EntityId, FocusHandle, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
-use gpui_component::{button::Button, scroll::ScrollableElement as _};
+use gpui_component::{ElementExt as _, button::Button};
 use gpui_kit::base::{
     Root, RootPlugin, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack, ToastStackState,
     ToastTransitionStatus,
 };
-use std::{any::TypeId, rc::Rc, time::Duration};
+use std::{any::TypeId, cell::Cell, rc::Rc, time::Duration};
 
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
@@ -32,6 +34,8 @@ pub(crate) struct Notice {
     message: Option<SharedString>,
     content: Option<Builder<AnyElement>>,
     action: Option<Builder<Button>>,
+    action_focus: Option<FocusHandle>,
+    action_was_focused: Rc<Cell<bool>>,
     durable: bool,
     status: Option<ToastTransitionStatus>,
     front: bool,
@@ -90,7 +94,7 @@ impl Notice {
         })
     }
 
-    pub(crate) fn dismiss(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = cx.entity_id();
         let key = self.key.clone().unwrap_or(Key::Unique(id));
         if let Some(layer) = ToastLayer::get(window, cx) {
@@ -102,6 +106,16 @@ impl Notice {
                     && lane.notices.dismiss(&key, cx.background_executor().now())
             });
             if dismissed {
+                if self.top
+                    && self.durable
+                    && ToastLayer::flow_host(window, cx)
+                    && self
+                        .action_focus
+                        .as_ref()
+                        .is_some_and(|focus| focus.contains_focused(window, cx))
+                {
+                    window.focus_next(cx);
+                }
                 self.status = Some(ToastTransitionStatus::Ending);
                 cx.notify();
             }
@@ -122,61 +136,107 @@ impl Render for Notice {
             card = card.transition_status(status);
         }
         let closing = self.status == Some(ToastTransitionStatus::Ending);
+        let in_flow = self.top && self.durable && ToastLayer::flow_host(window, cx);
+        let action = action.map(|button| {
+            let Some(layer) = ToastLayer::get(window, cx).filter(|_| in_flow) else {
+                return button.into_any_element();
+            };
+            let scroll = layer.read(cx).top.flow_scroll.clone();
+            let focus = self
+                .action_focus
+                .get_or_insert_with(|| cx.focus_handle())
+                .clone();
+            let action_focus = focus.clone();
+            let was_focused = self.action_was_focused.clone();
+            div()
+                .track_focus(&focus)
+                .on_prepaint(move |bounds, window, cx| {
+                    let focused = action_focus.contains_focused(window, cx);
+                    if was_focused.replace(focused) || !focused {
+                        return;
+                    }
+                    let viewport = scroll.bounds();
+                    let delta = if bounds.top() < viewport.top() {
+                        viewport.top() - bounds.top()
+                    } else if bounds.bottom() > viewport.bottom() {
+                        viewport.bottom() - bounds.bottom()
+                    } else {
+                        px(0.)
+                    };
+                    if delta != px(0.) {
+                        let mut offset = scroll.offset();
+                        let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+                        if next != offset.y {
+                            offset.y = next;
+                            scroll.set_offset(offset);
+                            cx.refresh_windows();
+                        }
+                    }
+                })
+                .child(button)
+                .into_any_element()
+        });
         #[cfg(target_os = "macos")]
         let glass_id = (self.front && crate::composer_pill::control_glass::enabled(window))
             .then(|| format!("hull-toast-glass-{:?}", cx.entity_id()));
-        div().w_full().flex().justify_center().child(
-            card.flex()
-                .items_center()
-                .max_w_full()
-                .min_h(px(48.))
-                .relative()
-                .occlude()
-                .pl(px(20.))
-                .pr(px(if action.is_some() { 10. } else { 20. }))
-                .py(px(if action.is_some() { 9. } else { 10. }))
-                .gap(px(12.))
-                .rounded(px(TOAST_RADIUS))
-                .border_1()
-                .border_color(if self.error {
-                    theme.status_error.opacity(0.30)
-                } else {
-                    theme.accent.opacity(0.22)
-                })
-                .bg(theme.bg)
-                .text_color(theme.text)
-                .text_size(px(BODY_SIZE))
-                .line_height(px(18.))
-                .text_center()
-                .child(
-                    div()
-                        .min_w_0()
-                        .children(self.message.clone())
-                        .children(content),
-                )
-                .children(action)
-                .with_animation(
-                    ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
-                    Animation::new(Duration::from_millis(if closing { 200 } else { 400 })),
-                    move |card, delta| {
-                        let opacity = if closing { 1. - delta } else { delta };
-                        let card = card.opacity(opacity);
-                        #[cfg(target_os = "macos")]
-                        let card = if let Some(id) = &glass_id {
-                            card.bg(gpui::transparent_black()).child(
-                                crate::composer_pill::control_glass::backplate_with_opacity(
-                                    id.clone(),
-                                    TOAST_RADIUS,
-                                    opacity,
-                                ),
-                            )
-                        } else {
+        div()
+            .debug_selector(|| "hull-toast-content".to_owned())
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(
+                card.flex()
+                    .items_center()
+                    .max_w_full()
+                    .min_h(px(48.))
+                    .relative()
+                    .when(in_flow, |card| card.block_mouse_except_scroll())
+                    .when(!in_flow, |card| card.occlude())
+                    .pl(px(20.))
+                    .pr(px(if action.is_some() { 10. } else { 20. }))
+                    .py(px(if action.is_some() { 9. } else { 10. }))
+                    .gap(px(12.))
+                    .rounded(px(TOAST_RADIUS))
+                    .border_1()
+                    .border_color(if self.error {
+                        theme.status_error.opacity(0.30)
+                    } else {
+                        theme.accent.opacity(0.22)
+                    })
+                    .bg(theme.bg)
+                    .text_color(theme.text)
+                    .text_size(px(BODY_SIZE))
+                    .line_height(px(18.))
+                    .text_center()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .children(self.message.clone())
+                            .children(content),
+                    )
+                    .children(action)
+                    .with_animation(
+                        ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
+                        Animation::new(Duration::from_millis(if closing { 200 } else { 400 })),
+                        move |card, delta| {
+                            let opacity = if closing { 1. - delta } else { delta };
+                            let card = card.opacity(opacity);
+                            #[cfg(target_os = "macos")]
+                            let card = if let Some(id) = &glass_id {
+                                card.bg(gpui::transparent_black()).child(
+                                    crate::composer_pill::control_glass::backplate_with_opacity(
+                                        id.clone(),
+                                        TOAST_RADIUS,
+                                        opacity,
+                                    ),
+                                )
+                            } else {
+                                card
+                            };
                             card
-                        };
-                        card
-                    },
-                ),
-        )
+                        },
+                    ),
+            )
     }
 }
 
@@ -186,6 +246,7 @@ struct Lane {
     flow_stack: ToastStackState,
     focus: FocusHandle,
     flow_focus: FocusHandle,
+    flow_scroll: ScrollHandle,
     split: bool,
 }
 
@@ -197,6 +258,7 @@ impl Lane {
             flow_stack: ToastStackState::default(),
             focus: cx.focus_handle().tab_stop(true),
             flow_focus: cx.focus_handle().tab_stop(true),
+            flow_scroll: ScrollHandle::default(),
             split,
         }
     }
@@ -320,6 +382,16 @@ impl ToastLayer {
         window.root::<Root>().flatten()?.read(cx).plugin::<Self>()
     }
 
+    fn flow_host(window: &Window, cx: &App) -> bool {
+        window.root::<Root>().flatten().is_some_and(|root| {
+            root.read(cx)
+                .view()
+                .clone()
+                .downcast::<crate::shell::AppShell>()
+                .is_ok()
+        })
+    }
+
     fn top_in_flow(&self, cx: &App) -> bool {
         self.top
             .notices
@@ -350,10 +422,12 @@ impl ToastLayer {
                 .child(
                     div()
                         .id("hull-toasts-flow-scroll")
+                        .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
                         .w(width)
                         .min_h(px(48.).min(max_height))
                         .max_h(max_height)
-                        .overflow_y_scrollbar()
+                        .overflow_y_scroll()
+                        .track_scroll(&layer.top.flow_scroll)
                         .child(
                             layer
                                 .top
@@ -399,13 +473,7 @@ impl ToastLayer {
 impl Render for ToastLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let viewport = window.viewport_size();
-        let flow_host = window.root::<Root>().flatten().is_some_and(|root| {
-            root.read(cx)
-                .view()
-                .clone()
-                .downcast::<crate::shell::AppShell>()
-                .is_ok()
-        });
+        let flow_host = Self::flow_host(window, cx);
         let stack = |lane: &Lane, id, anchor, gutter, durable| {
             let width = (viewport.width - px(2. * gutter))
                 .max(px(0.))
