@@ -17,7 +17,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::list::{List, ListEvent, ListState};
-use gpui_component::{Icon, IconName, IndexPath, Sizable};
+use gpui_component::{IndexPath, Sizable};
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
 
 use crate::runtime_data::RuntimeProjectData;
