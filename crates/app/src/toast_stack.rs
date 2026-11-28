@@ -77,6 +77,13 @@ impl Notice {
         self
     }
 
+    pub(crate) fn with_dismiss(self, id: &'static str) -> Self {
+        self.action(move |_, cx| {
+            crate::components::pill_button(Button::new(id).label("Dismiss").flex_shrink_0())
+                .on_click(cx.listener(|notice, _, window, cx| notice.dismiss(window, cx)))
+        })
+    }
+
     pub(crate) fn dismiss(&mut self, window: &Window, cx: &mut Context<Self>) {
         let id = cx.entity_id();
         let key = self.key.clone().unwrap_or(Key::Unique(id));

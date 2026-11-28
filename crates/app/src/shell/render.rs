@@ -94,16 +94,7 @@ impl Render for AppShell {
                         .id::<DataResetToast>()
                         .top()
                         .message(message)
-                        .action(|_, cx| {
-                            crate::components::pill_button(
-                                Button::new("data-reset-dismiss")
-                                    .label("Dismiss")
-                                    .flex_shrink_0(),
-                            )
-                            .on_click(
-                                cx.listener(|notice, _, window, cx| notice.dismiss(window, cx)),
-                            )
-                        }),
+                        .with_dismiss("data-reset-dismiss"),
                     cx,
                 );
             });
@@ -129,12 +120,8 @@ impl Render for AppShell {
         {
             notices.push(super::destination_persistence::UNSAVED_DURING_STARTUP.to_owned());
         }
-        if !notices.is_empty() || self.preserved_screen_backup.is_some() {
-            root = root.child(new_work_started_notice(
-                &notices.join("\n"),
-                self.preserved_screen_backup.as_deref(),
-                cx,
-            ));
+        if !notices.is_empty() {
+            root = root.child(new_work_started_notice(&notices.join("\n"), cx));
         }
         if self.rename_project.is_some() {
             root = root.child(super::project_rename::project_rename_overlay(
