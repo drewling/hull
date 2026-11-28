@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::page_title;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT};
 
 const INBOX_COUNT_SIZE: f32 = 20.0;
@@ -76,85 +77,85 @@ impl DecisionsView {
             (1, INBOX_FILTER_ORDER[1], InboxTab::Answered),
         ] {
             let selected = self.state.filter == filter;
-            let mut button = Button::new(("inbox-tab", index))
-                .accessibility_label(label.to_owned())
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(spacing::XS))
-                        .child(if filter == InboxTab::NeedsYou {
-                            "Needs you"
-                        } else {
-                            "Answered"
-                        })
-                        .when_some(
-                            (filter == InboxTab::NeedsYou)
-                                .then_some(count)
-                                .and_then(|count| match count {
-                                    crate::decisions::InboxCountState::Ready(count)
-                                        if count > 0 =>
-                                    {
-                                        Some(count)
-                                    }
-                                    _ => None,
-                                }),
-                            |row, count| {
-                                row.child(
-                                    div()
-                                        .min_w(px(INBOX_COUNT_SIZE))
-                                        .h(px(INBOX_COUNT_SIZE))
-                                        .px(px(spacing::XXS))
-                                        .rounded_full()
-                                        .bg(theme.selected)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(crate::theme::LABEL_SIZE))
-                                        .text_color(theme.text_muted)
-                                        .child(count.to_string()),
-                                )
+            let mut button = action_button(
+                ("inbox-tab", index),
+                ActionVariant::Ghost,
+                ActionSize::Default,
+            )
+            .accessibility_label(label.to_owned())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(spacing::XS))
+                    .child(if filter == InboxTab::NeedsYou {
+                        "Needs you"
+                    } else {
+                        "Answered"
+                    })
+                    .when_some(
+                        (filter == InboxTab::NeedsYou).then_some(count).and_then(
+                            |count| match count {
+                                crate::decisions::InboxCountState::Ready(count) if count > 0 => {
+                                    Some(count)
+                                }
+                                _ => None,
                             },
                         ),
-                )
-                .small()
-                .ghost()
-                .flex_1()
-                .h(px(CONTROL_HEIGHT))
-                .rounded(px(CONTROL_HEIGHT / 2.))
-                .text_color(if selected {
-                    theme.text
-                } else {
-                    theme.text_muted
-                })
-                .disabled(self.state.answer_in_flight)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.select_filter(filter, window, cx);
-                }))
-                .on_key_down(
-                    cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                        if this.state.answer_in_flight
-                            || event.keystroke.modifiers != gpui::Modifiers::default()
-                        {
-                            return;
+                        |row, count| {
+                            row.child(
+                                div()
+                                    .min_w(px(INBOX_COUNT_SIZE))
+                                    .h(px(INBOX_COUNT_SIZE))
+                                    .px(px(spacing::XXS))
+                                    .rounded_full()
+                                    .bg(theme.selected)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(crate::theme::LABEL_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child(count.to_string()),
+                            )
+                        },
+                    ),
+            )
+            .flex_1()
+            .h(px(CONTROL_HEIGHT))
+            .rounded(px(CONTROL_HEIGHT / 2.))
+            .text_color(if selected {
+                theme.text
+            } else {
+                theme.text_muted
+            })
+            .disabled(self.state.answer_in_flight)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.select_filter(filter, window, cx);
+            }))
+            .on_key_down(cx.listener(
+                move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    if this.state.answer_in_flight
+                        || event.keystroke.modifiers != gpui::Modifiers::default()
+                    {
+                        return;
+                    }
+                    // The two segment buttons are adjacent tab stops.
+                    match (filter, event.keystroke.key.as_str()) {
+                        (InboxTab::NeedsYou, "right") => {
+                            this.select_filter(InboxTab::Answered, window, cx);
+                            window.focus_next(cx);
                         }
-                        // The two segment buttons are adjacent tab stops.
-                        match (filter, event.keystroke.key.as_str()) {
-                            (InboxTab::NeedsYou, "right") => {
-                                this.select_filter(InboxTab::Answered, window, cx);
-                                window.focus_next(cx);
-                            }
-                            (InboxTab::Answered, "left") => {
-                                this.select_filter(InboxTab::NeedsYou, window, cx);
-                                window.focus_prev(cx);
-                            }
-                            _ => return,
+                        (InboxTab::Answered, "left") => {
+                            this.select_filter(InboxTab::NeedsYou, window, cx);
+                            window.focus_prev(cx);
                         }
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }),
-                );
+                        _ => return,
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                },
+            ));
             if selected {
                 button = button.custom(
                     gpui_component::button::ButtonCustomVariant::new(cx)
@@ -227,10 +228,8 @@ impl Render for DecisionsView {
                 .items_start()
                 .child(
                     div().w_full().flex().justify_start().px_6().child(
-                        Button::new("inbox-back")
+                        action_button("inbox-back", ActionVariant::Ghost, ActionSize::Small)
                             .label("‹ Questions")
-                            .small()
-                            .ghost()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_detail(window, cx);
                                 this.focus_visible_row(window, cx);

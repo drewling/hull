@@ -36,8 +36,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::{
-    Disableable, Sizable,
-    button::{Button, ButtonVariants},
+    Disableable,
     input::{InputEvent, Textarea, TextareaState},
 };
 use gpui_kit::TestSupportExt as _;

@@ -1,11 +1,11 @@
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::components::{empty_state_note, error_state_with_button, loading_state};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Disableable, Sizable};
+use gpui_component::Disableable;
 
 use super::super::{
     DeclaredResultDetail, DeclaredResultLoad, DeclaredResultPageError, DeclaredResultPages,
@@ -51,10 +51,8 @@ fn render_declared_result_body(
             error_state_with_button(
                 retry_id.clone(),
                 "Couldn't load result.",
-                Button::new(retry_id)
+                action_button(retry_id, ActionVariant::Ghost, ActionSize::Small)
                     .label("Retry")
-                    .small()
-                    .ghost()
                     .accessibility_label("Retry declared result")
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.retry_declared_result(routine, last_run, cx);
@@ -108,18 +106,20 @@ fn render_declared_result_pages(
     let action = declared_result_action(pages);
     if let Some((label, retry)) = action {
         content = content.child(
-            Button::new(format!("routine-result-page-{routine}"))
-                .label(label)
-                .small()
-                .ghost()
-                .disabled(pages.loading_more)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if retry {
-                        this.retry_declared_result(routine, last_run, cx);
-                    } else {
-                        this.load_more_declared_result(routine, last_run, cx);
-                    }
-                })),
+            action_button(
+                format!("routine-result-page-{routine}"),
+                ActionVariant::Ghost,
+                ActionSize::Small,
+            )
+            .label(label)
+            .disabled(pages.loading_more)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if retry {
+                    this.retry_declared_result(routine, last_run, cx);
+                } else {
+                    this.load_more_declared_result(routine, last_run, cx);
+                }
+            })),
         );
     }
     content.into_any_element()
