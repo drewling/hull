@@ -177,7 +177,7 @@ impl McpSettingsView {
             .flex()
             .items_center()
             .gap(px(spacing::MD))
-            .py(px(spacing::SM))
+            .py(px(spacing::XS))
             .border_b_1()
             .border_color(theme.border)
             .child(
@@ -192,6 +192,7 @@ impl McpSettingsView {
                             .min_w_0()
                             .truncate()
                             .text_size(px(BODY_SIZE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child(name),
                     )
