@@ -209,24 +209,24 @@ impl Composer {
         });
         let listener = Self::emit(cx, ComposerEvent::AttachFile);
         let click_handler = listener.clone();
-        let button = Button::new(id.clone())
-            .accessibility_id(id)
-            .accessibility_label("Attach file. Files up to 5 MiB.")
-            .tooltip("Files up to 5 MiB.")
-            .icon(icon)
-            .small()
-            .size(px(CONTROL_HEIGHT_SM))
-            .rounded_full()
-            .ghost()
-            .bg(if glass {
-                gpui::transparent_black()
-            } else {
-                cx.hull_theme().surface.into()
-            })
-            .disabled(disabled)
-            .tab_stop(false)
-            .on_click(move |event, window, cx| click_handler(event, window, cx))
-            .into_any_element();
+        let button = crate::components::action_button(
+            id.clone(),
+            crate::components::ActionVariant::Icon,
+            crate::components::ActionSize::Small,
+        )
+        .accessibility_id(id)
+        .accessibility_label("Attach file. Files up to 5 MiB.")
+        .tooltip("Files up to 5 MiB.")
+        .icon(icon)
+        .bg(if glass {
+            gpui::transparent_black()
+        } else {
+            cx.hull_theme().surface.into()
+        })
+        .disabled(disabled)
+        .tab_stop(false)
+        .on_click(move |event, window, cx| click_handler(event, window, cx))
+        .into_any_element();
         let ring = crate::theme::round_focus_ring(
             button,
             &self.focus.attach_file,
