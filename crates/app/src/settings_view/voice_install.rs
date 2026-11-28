@@ -21,6 +21,7 @@ const ICON_TILE: f32 = 36.0;
 const ICON_GLYPH: f32 = 24.0;
 const TITLE_LINE: f32 = 17.0;
 const DETAIL_LINE: f32 = 15.0;
+const PROGRESS_WIDTH: f32 = 380.0;
 
 /// Decimal megabytes, as the approved card shows them (487,211,443 bytes is 487 MB).
 const BYTES_PER_MEGABYTE: u64 = 1_000_000;
@@ -277,10 +278,12 @@ impl Render for VoiceInstall {
                         ))
                     }),
             )
-            .children(
-                self.download_fraction()
-                    .map(|fraction| download_bar(fraction, cx)),
-            )
+            .children(self.download_fraction().map(|fraction| {
+                div()
+                    .ml(px(ICON_TILE + spacing::MD))
+                    .mt(px(spacing::XS))
+                    .child(download_bar(fraction, cx))
+            }))
     }
 }
 
@@ -342,6 +345,7 @@ fn download_bar(fraction: f32, cx: &gpui::App) -> impl gpui::IntoElement {
     let theme = cx.hull_theme();
     div()
         .w_full()
+        .max_w(px(PROGRESS_WIDTH))
         .h(px(spacing::XXS))
         .rounded(px(spacing::XXS))
         .bg(theme.border)
