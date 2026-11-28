@@ -167,6 +167,15 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    if [[ ${HULL_CAPTURE_BACKUP_NOTICE:-} == 1 ]]; then
+      python3 - "$DATA/hull.sqlite" <<'PYTHON'
+import sqlite3, sys
+from pathlib import Path
+with sqlite3.connect(Path(sys.argv[1]).resolve(strict=True)) as db:
+    db.execute('PRAGMA user_version = 99')
+PYTHON
+    fi
+    unset HULL_CAPTURE_BACKUP_NOTICE
     if [[ ${HULL_CAPTURE_RENAME_FAILURE:-} == 1 ]]; then
       if [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} != 1 ]]; then
         echo 'rename failure requires the Project Home scratch fixture' >&2
