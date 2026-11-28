@@ -507,7 +507,9 @@ async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext
 async fn tab_reveals_learned_evidence_and_reset_in_a_short_window(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _};
+    use gpui::{
+        InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    };
     struct Host {
         view: gpui::Entity<UserModelView>,
         scroll: gpui::ScrollHandle,
