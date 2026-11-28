@@ -96,7 +96,8 @@ pub(crate) struct SettingsView {
     skills: Option<gpui::Entity<skills::SkillsView>>,
     mcp: gpui::Entity<mcp::McpSettingsView>,
     selected_project: Option<hull_core::ProjectId>,
-    builtin_tools: Vec<String>,
+    builtin_tools: Option<Vec<String>>,
+    builtin_tools_failed: bool,
     builtin_tools_task: Option<gpui::Task<()>>,
     #[cfg(feature = "voice")]
     voice_install: Option<gpui::Entity<voice_install::VoiceInstall>>,
@@ -163,7 +164,8 @@ impl SettingsView {
             })),
             mcp: cx.new(|cx| mcp::McpSettingsView::new(None, None, false, window, cx)),
             selected_project: None,
-            builtin_tools: Vec::new(),
+            builtin_tools: None,
+            builtin_tools_failed: false,
             builtin_tools_task: None,
             #[cfg(feature = "voice")]
             voice_install: None,
@@ -192,23 +194,18 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         self.runtime_starting = runtime_starting;
-        self.runtime_data = data.clone();
         self.builtin_tools_task.take();
-        self.builtin_tools.clear();
-        if let Some(host) = data.clone() {
-            self.builtin_tools_task = Some(cx.spawn(async move |this, cx| {
-                let result = host.builtin_tool_names().await;
-                this.update(cx, |view, cx| {
-                    view.builtin_tools_task = None;
-                    match result {
-                        Ok(names) => view.builtin_tools = names,
-                        Err(error) => tracing::warn!(%error, "built-in tools unavailable"),
-                    }
-                    cx.notify();
-                })
-                .ok();
-            }));
+        let same_host = self
+            .runtime_data
+            .as_ref()
+            .zip(data.as_ref())
+            .is_some_and(|(current, next)| current.same_host(next));
+        if !same_host {
+            self.builtin_tools = None;
+            self.builtin_tools_failed = false;
         }
+        self.runtime_data = data.clone();
+        self.load_builtin_tools(cx);
         let mcp_data = data.clone();
         let project = self.selected_project;
         self.mcp.update(cx, |view, cx| {
