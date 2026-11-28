@@ -63,7 +63,7 @@ Put `hooks.json` in the data directory or project root. Hull also reads the `hoo
 
 ## Add MCP servers
 
-A project's `.mcp.json` holds an `mcpServers` object. Each entry is a local `stdio` process (the default) or a Streamable `http` server. HTTP entries may carry one `Bearer` authorization header. Hull does not expand `${VARS}` there, so keep credentials out of the file. A bad entry fails alone.
+A project's `.mcp.json` holds an `mcpServers` object. Each entry is a local `stdio` process (the default) or a Streamable `http` server. HTTP entries may carry one `Bearer` authorization header. Hull does not expand `${VARS}` there, so keep credentials out of the file. A bad entry fails alone. After editing `.mcp.json` in the project folder, quit and reopen Hull, then open the project to register the new configuration; Settings shows each server's status as of that project open.
 
 ```json
 { "mcpServers": {
