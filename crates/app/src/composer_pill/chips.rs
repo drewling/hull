@@ -200,6 +200,10 @@ impl Composer {
     fn attachment_button(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("{}.attach-file", self.config.id_prefix);
         let disabled = self.status.attachment_busy || self.status.sending;
+        #[cfg(target_os = "macos")]
+        let glass = !disabled && super::control_glass::enabled(window);
+        #[cfg(not(target_os = "macos"))]
+        let glass = false;
         let icon = Icon::new(IconName::Plus).when(!disabled, |icon| {
             icon.text_color(cx.hull_theme().text_muted)
         });
@@ -214,6 +218,11 @@ impl Composer {
             .size(px(CONTROL_HEIGHT_SM))
             .rounded_full()
             .ghost()
+            .bg(if glass {
+                gpui::transparent_black()
+            } else {
+                cx.hull_theme().surface.into()
+            })
             .disabled(disabled)
             .tab_stop(false)
             .on_click(move |event, window, cx| click_handler(event, window, cx))
@@ -232,15 +241,12 @@ impl Composer {
             .debug_selector(move || selector.clone())
             .child(control);
         #[cfg(target_os = "macos")]
-        let control = control.when(
-            !disabled && super::control_glass::enabled(window),
-            |control| {
-                control.child(super::control_glass::backplate(
-                    format!("{}.attach-file-glass", self.config.id_prefix),
-                    CONTROL_HEIGHT_SM / 2.,
-                ))
-            },
-        );
+        let control = control.when(glass, |control| {
+            control.child(super::control_glass::backplate(
+                format!("{}.attach-file-glass", self.config.id_prefix),
+                CONTROL_HEIGHT_SM / 2.,
+            ))
+        });
         control.into_any_element()
     }
 
