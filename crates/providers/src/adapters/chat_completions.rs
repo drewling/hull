@@ -124,35 +124,25 @@ impl Provider for ChatCompletionsAdapter {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
-            let mut request = client?.get(format!("{base_url}/models"));
-            if let Some(credentials) = credentials {
-                let credential_ref = route
-                    .credential
-                    .as_ref()
-                    .ok_or(ProviderError::Authentication)?;
-                let secret = credentials
-                    .resolve(credential_ref)
-                    .map_err(super::AuthError::into_provider_error)?;
-                request = request.bearer_auth(secret.expose());
-            }
-            let response = send_cancellable(request, &cancellation).await?;
-            let value = super::shared::response_json_bounded(
-                checked_response(response, &cancellation).await?,
+            let secret = credentials
+                .map(|credentials| {
+                    let credential_ref = route
+                        .credential
+                        .as_ref()
+                        .ok_or(ProviderError::Authentication)?;
+                    credentials
+                        .resolve(credential_ref)
+                        .map_err(super::AuthError::into_provider_error)
+                })
+                .transpose()?;
+            super::model_list::list_compatible_models(
+                &client?,
+                &base_url,
+                secret.as_ref(),
+                false,
                 &cancellation,
             )
-            .await?;
-            let models = value
-                .get("data")
-                .and_then(Value::as_array)
-                .ok_or(ProviderError::Protocol)?;
-            Ok(crate::ProviderModelList {
-                model_ids: models
-                    .iter()
-                    .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
-                    .collect(),
-                // This adapter consumes one response and does not exhaust a pagination protocol.
-                completeness: crate::ModelListCompleteness::Incomplete,
-            })
+            .await
         })
     }
 

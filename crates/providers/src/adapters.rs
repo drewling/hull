@@ -5,6 +5,7 @@ mod anthropic_oauth;
 mod chat_completions;
 mod credentials;
 mod keychain;
+mod model_list;
 mod oauth_callback;
 mod oauth_common;
 mod oauth_file_lock;
