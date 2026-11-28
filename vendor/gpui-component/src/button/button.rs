@@ -1381,7 +1381,10 @@ impl ButtonVariant {
     fn disabled(&self, outline: bool, cx: &mut App) -> ButtonVariantStyle {
         let bg = match self {
             Self::Default | Self::Link | Self::Ghost | Self::Text => cx.theme().transparent.into(),
-            Self::Primary => cx.theme().tokens.button_primary.background.opacity(0.15),
+            Self::Primary => cx.theme().disabled_primary_surface.map_or_else(
+                || cx.theme().tokens.button_primary.background.opacity(0.15),
+                |surface| surface.opacity(0.2).into(),
+            ),
             Self::Danger => cx.theme().tokens.button_danger.background.opacity(0.15),
             Self::Warning => cx.theme().tokens.button_warning.background.opacity(0.15),
             Self::Success => cx.theme().tokens.button_success.background.opacity(0.15),
@@ -1389,7 +1392,13 @@ impl ButtonVariant {
             Self::Secondary => cx.theme().tokens.button_secondary.background.opacity(1.5),
             Self::Custom(style) => style.color.opacity(0.15).into(),
         };
-        let fg = cx.theme().muted_foreground.opacity(0.5);
+        let fg = if matches!(self, Self::Primary) && !outline {
+            cx.theme()
+                .disabled_primary_foreground
+                .unwrap_or_else(|| cx.theme().muted_foreground.opacity(0.5))
+        } else {
+            cx.theme().muted_foreground.opacity(0.5)
+        };
         let (bg, border) = if outline {
             (
                 self.outline_background(ButtonStyleState::Normal, cx)
@@ -1403,7 +1412,10 @@ impl ButtonVariant {
             )
         } else {
             let border = match self {
-                Self::Primary => cx.theme().button_primary.opacity(0.15),
+                Self::Primary => cx
+                    .theme()
+                    .disabled_primary_surface
+                    .unwrap_or_else(|| cx.theme().button_primary.opacity(0.15)),
                 Self::Secondary => cx.theme().button_secondary.opacity(1.5),
                 Self::Danger => cx.theme().button_danger.opacity(0.15),
                 Self::Warning => cx.theme().button_warning.opacity(0.15),
