@@ -116,6 +116,9 @@ impl Runtime {
                 },
             }),
             Err(ProviderError::Cancelled) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
+            Err(ProviderError::ModelCatalogLimit) => Ok(RouteModelDiscovery::Failed {
+                reason: ProviderError::ModelCatalogLimit.to_string(),
+            }),
             Err(error) => Ok(RouteModelDiscovery::Failed {
                 reason: match error.failure_kind() {
                     FailureKind::Authentication => "Couldn’t verify this provider sign-in.",

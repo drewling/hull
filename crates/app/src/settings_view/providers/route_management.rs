@@ -363,6 +363,12 @@ impl RouteManagement {
                 }
                 flow.preview = Some(preview);
             }
+            Ok(ProviderRoutePreviewOutcome::CatalogLimit) => {
+                flow.message = Some(
+                    "The model catalog exceeds Hull’s limit of 10,000 pages or 16 MiB of model IDs and page links.",
+                );
+                flow.message_is_error = true;
+            }
             Ok(ProviderRoutePreviewOutcome::Failed) | Err(_) => {
                 flow.message = Some("Could not check models. Review the server URL and API key.");
                 flow.message_is_error = true;
