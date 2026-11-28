@@ -76,6 +76,6 @@ impl RenderOnce for Thumb {
             .left(x)
             .size(px(THUMB_SIZE))
             .rounded_full()
-            .bg(cx.theme().tokens.switch_thumb)
+            .bg(cx.hull_theme().raised)
     }
 }
