@@ -187,7 +187,7 @@ async fn invoke(
             )
             .await;
         match feedback {
-            Ok(messages) => {
+            Ok((messages, _)) => {
                 // The parent may already have ended on cancellation.
                 drop(state.feedback.send(Ok(messages)));
             }
