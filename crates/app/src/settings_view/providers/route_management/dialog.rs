@@ -361,7 +361,17 @@ fn render_setup(
     cx: &mut App,
 ) -> AnyElement {
     let busy = display.previewing;
-    let mut form = div().w_full().flex().flex_col().gap(px(spacing::MD));
+    let mut form = div().w_full().flex().flex_col().gap(px(spacing::MD)).when(
+        matches!(provider, ProviderRouteSetupKind::OpenAiCompatible) && display.models.is_empty(),
+        |form| {
+            form.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(cx.hull_theme().text_muted)
+                    .child("Connect a local server or compatible API."),
+            )
+        },
+    );
     if let Some(server_fields) = render_server_fields(*provider, display, busy, cx) {
         form = form.child(server_fields);
     }
