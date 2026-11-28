@@ -492,22 +492,6 @@ fn render_shortcut_chip(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> impl Int
         .child(button)
 }
 
-fn render_shortcut_key(stroke: &Keystroke, text_color: gpui::Rgba) -> gpui::AnyElement {
-    Kbd::new(stroke.clone())
-        .outline()
-        .text_color(text_color)
-        .text_size(px(BODY_SIZE))
-        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-        .min_w(px(SHORTCUT_KEY_MIN_WIDTH))
-        .h(px(CONTROL_HEIGHT_SM))
-        .rounded(px(SHORTCUT_FIELD_RADIUS))
-        .px(px(spacing::ICON_GAP))
-        .flex()
-        .items_center()
-        .justify_center()
-        .into_any_element()
-}
-
 fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let action = chip.binding.id;
@@ -530,7 +514,21 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
         })
         .when_some(
             chip.keystroke.filter(|_| !chip.recording),
-            |button, stroke| button.px_0().child(render_shortcut_key(stroke, theme.text)),
+            |button, stroke| {
+                button
+                    .outline()
+                    .min_w(px(SHORTCUT_KEY_MIN_WIDTH))
+                    .h(px(CONTROL_HEIGHT_SM))
+                    .rounded(px(SHORTCUT_FIELD_RADIUS))
+                    .px(px(spacing::ICON_GAP))
+                    .text_color(theme.text)
+                    .child(
+                        div()
+                            .text_size(px(BODY_SIZE))
+                            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+                            .child(Kbd::new(stroke.clone()).appearance(false)),
+                    )
+            },
         )
         .when(chip.keystroke.is_none() && !chip.recording, |button| {
             button.label(chip.display.to_owned())
@@ -547,7 +545,9 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
         .when(chip.recording, |button| {
             button.outline().border_color(theme.focus)
         })
-        .when(!chip.recording, |button| button.ghost())
+        .when(!chip.recording && chip.keystroke.is_none(), |button| {
+            button.ghost()
+        })
         .on_click({
             let weak = chip.weak.clone();
             move |_, window, cx| {
