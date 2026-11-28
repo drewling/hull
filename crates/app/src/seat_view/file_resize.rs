@@ -5,6 +5,8 @@ use gpui::{
     prelude::*, px,
 };
 
+use gpui_kit::TestSupportExt;
+
 use super::SeatView;
 use crate::theme::{
     ActiveHullTheme as _, FILE_DIVIDER_HIT_WIDTH, FILE_VIEWER_NARROW_WINDOW, spacing,
@@ -63,6 +65,12 @@ impl SeatView {
         let focus = focus.clone();
         let start = Rc::new(Cell::new(Pixels::ZERO));
         div()
+            .id(id)
+            .test_support()
+            .track_focus(&focus)
+            .key_context("FileDivider")
+            .role(gpui::Role::Splitter)
+            .aria_label(label)
             .relative()
             .w(px(FILE_DIVIDER_HIT_WIDTH))
             .h_full()
@@ -82,30 +90,27 @@ impl SeatView {
                             gpui::Axis::Horizontal,
                         )
                         .debug_selector(move || id.to_owned())
-                        .key_context("FileDivider")
-                        .role(gpui::Role::Splitter)
-                        .aria_label(label)
-                        .track_focus(&focus)
                         .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                             focus.focus(window, cx)
                         })
-                        .on_drag(FileResize { divider, start }, |drag, offset, window, cx| {
-                            drag.start.set(
-                                window.mouse_position().x - offset.x
-                                    + px(FILE_DIVIDER_HIT_WIDTH / 2.),
-                            );
-                            cx.new(|_| drag.clone())
-                        })
-                        .on_action(cx.listener(move |view, _: &ResizeLeft, window, cx| {
-                            view.resize_file_divider(divider, -spacing::SM, window, cx);
-                        }))
-                        .on_action(cx.listener(
-                            move |view, _: &ResizeRight, window, cx| {
-                                view.resize_file_divider(divider, spacing::SM, window, cx);
+                        .on_drag(
+                            FileResize { divider, start },
+                            |drag, offset, window, cx| {
+                                drag.start.set(
+                                    window.mouse_position().x - offset.x
+                                        + px((FILE_DIVIDER_HIT_WIDTH + 1.) / 2.),
+                                );
+                                cx.new(|_| drag.clone())
                             },
-                        )),
+                        ),
                     ),
             )
+            .on_action(cx.listener(move |view, _: &ResizeLeft, window, cx| {
+                view.resize_file_divider(divider, -spacing::SM, window, cx);
+            }))
+            .on_action(cx.listener(move |view, _: &ResizeRight, window, cx| {
+                view.resize_file_divider(divider, spacing::SM, window, cx);
+            }))
     }
 
     pub(super) fn track_file_resize(&self, panel: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
