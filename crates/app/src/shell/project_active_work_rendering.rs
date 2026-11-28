@@ -4,6 +4,7 @@ use super::{
 };
 use crate::components::empty_state_note;
 use crate::components::section_heading;
+use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -69,8 +70,10 @@ fn mission_rows(
         let weak = shell.clone();
         let waiting = mission.needs_you_count;
         list = list.child(
-            h_flex()
-                .id(format!("project-home-mission-{}", mission.id))
+            HullRow::new(format!("project-home-mission-{}", mission.id))
+                .focusable()
+                .accessibility_label(format!("Mission: {}", mission.name))
+                .hover_background(theme.hover)
                 .w_full()
                 .items_center()
                 .justify_between()
@@ -78,7 +81,6 @@ fn mission_rows(
                 .px(px(spacing::MD))
                 .py(px(spacing::SM))
                 .cursor_pointer()
-                .hover(|row| row.bg(theme.hover))
                 .when(index > 0, |row| row.border_t_1().border_color(theme.border))
                 .child(
                     div()
