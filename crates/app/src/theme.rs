@@ -14,6 +14,18 @@ pub(crate) const WIDE_RETRY_WIDTH: f32 = 144.0;
 
 use crate::view_model::AppSeatStatus;
 
+pub(crate) fn focus_outline(radius: f32, inset: f32, color: Rgba) -> gpui::Div {
+    div()
+        .absolute()
+        .top(px(inset))
+        .bottom(px(inset))
+        .left(px(inset))
+        .right(px(inset))
+        .rounded(px(radius))
+        .border_2()
+        .border_color(color)
+}
+
 pub(crate) fn focus_ring(
     child: impl IntoElement,
     focus: &FocusHandle,
