@@ -22,31 +22,17 @@ pub(super) fn project_home_view(
     let theme = cx.hull_theme();
     let ProjectHomeViewInput {
         model,
-        fallback_project_name,
         completed_results,
         ..
     } = *input;
-    let project_name = model
-        .map(ProjectHomeModel::project_name)
-        .or(fallback_project_name)
-        .unwrap_or("Project");
-    let new_work_shortcut = cx
-        .try_global::<crate::keymap::KeymapState>()
-        .and_then(|keymap| {
-            keymap
-                .chord(crate::keymap::ActionId::NewWork)
-                .map(str::to_owned)
-        });
     let mut content = div()
         .flex()
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(project_home_header(
-            project_name,
             input,
             shell,
-            new_work_shortcut,
             project_home_title_focus,
             cx,
         ));
@@ -317,16 +303,25 @@ fn mission_usage_header(
 }
 
 fn project_home_header(
-    project_name: &str,
     input: &ProjectHomeViewInput<'_>,
     shell: &gpui::WeakEntity<AppShell>,
-    new_work_shortcut: Option<String>,
     project_home_title_focus: &gpui::FocusHandle,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let ProjectHomeViewInput {
-        project_id, model, ..
+        project_id,
+        model,
+        fallback_project_name,
+        ..
     } = *input;
+    let project_name = model
+        .map(ProjectHomeModel::project_name)
+        .or(fallback_project_name)
+        .unwrap_or("Project");
+    let new_work_shortcut = cx
+        .try_global::<crate::keymap::KeymapState>()
+        .and_then(|keymap| keymap.chord(crate::keymap::ActionId::NewWork))
+        .map(str::to_owned);
     let theme = cx.hull_theme();
     let root_recovery = model.and_then(|model| {
         super::project_root_recovery::project_root_recovery_notice(model, shell, cx)
