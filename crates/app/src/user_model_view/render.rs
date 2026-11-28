@@ -89,8 +89,8 @@ impl Render for UserModelView {
             } else if let Some(error) = self.notice.as_ref().filter(|_| self.reload_error.is_none())
             {
                 content = content.child(crate::components::error_message(
-                    "profile-error",
-                    error.clone(),
+                    "profile-error".into(),
+                    error.clone().into(),
                     cx,
                 ));
             }

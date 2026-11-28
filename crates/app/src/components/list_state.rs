@@ -104,16 +104,15 @@ pub(crate) fn error_state_with_button(
     h_flex()
         .items_center()
         .gap(px(spacing::SM))
-        .child(error_message(message_id, message, cx))
+        .child(error_message(message_id, message.into(), cx))
         .child(retry_button)
 }
 
 pub(crate) fn error_message(
-    id: impl Into<ElementId>,
-    message: impl Into<gpui::SharedString>,
+    id: ElementId,
+    message: gpui::SharedString,
     cx: &App,
-) -> impl IntoElement {
-    let message = message.into();
+) -> impl IntoElement + use<> {
     div()
         .id(id)
         .role(gpui::Role::Label)
