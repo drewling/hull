@@ -242,6 +242,7 @@ impl Render for VoiceInstall {
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
+            .bg(theme.raised)
             .p(px(CARD_INSET))
             .flex()
             .flex_col()
@@ -265,7 +266,7 @@ impl Render for VoiceInstall {
                     )
                     .child(self.render_text(cx))
                     .when_some(action, |row, label| {
-                        row.child(
+                        row.child(crate::components::pill_button(
                             Button::new(ACTION_ID)
                                 .label(label)
                                 .small()
@@ -273,7 +274,7 @@ impl Render for VoiceInstall {
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.activate(window, cx)),
                                 ),
-                        )
+                        ))
                     }),
             )
             .children(
@@ -302,6 +303,7 @@ impl VoiceInstall {
                 div()
                     .line_height(px(TITLE_LINE))
                     .text_size(px(BODY_SIZE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Parakeet v3"),
             )
             .child(
