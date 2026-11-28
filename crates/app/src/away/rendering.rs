@@ -5,7 +5,7 @@ use crate::{
     theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, Window, div, px};
-use gpui_component::{Icon, IconName, Sizable, button::Button};
+use gpui_component::{ElementExt as _, Icon, IconName, Sizable, button::Button};
 use hull_core::BriefingKind;
 
 const BRIEFING_ROW_GAP: f32 = 5.0;
@@ -17,12 +17,13 @@ impl Render for AwayView {
         self.focus_done_when_pending(window, cx);
         let content = self.render_header(cx);
         let content = if self.interval.is_some() {
-            self.render_loaded(content, cx)
+            self.render_loaded(content, window, cx)
         } else {
             self.render_unloaded(content, cx)
         };
         div()
             .id("away-briefing-scroll")
+            .track_scroll(&self.scroll)
             .flex_1()
             .h_full()
             .overflow_y_scroll()
@@ -100,7 +101,12 @@ impl AwayView {
         content
     }
 
-    fn render_loaded(&self, mut content: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_loaded(
+        &self,
+        mut content: gpui::Div,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let view = cx.entity();
         let mut sections = div()
             .flex()
@@ -123,7 +129,21 @@ impl AwayView {
                 let project = item
                     .project
                     .and_then(|id| project_named(id, &self.projects));
-                cards = cards.child(briefing_item(item, &view, project, cx));
+                let focus = window.with_id(item.id.clone(), |window| {
+                    window.use_keyed_state("away-action-focus", cx, |_, cx| {
+                        (
+                            cx.focus_handle(),
+                            std::rc::Rc::<std::cell::Cell<bool>>::default(),
+                        )
+                    })
+                });
+                cards = cards.child(briefing_item(
+                    item,
+                    &view,
+                    project,
+                    (&self.scroll, focus.read(cx)),
+                    cx,
+                ));
             }
             sections = sections.child(
                 div()
@@ -190,6 +210,10 @@ fn briefing_item(
     item: &BriefingItem,
     view: &Entity<AwayView>,
     project: Option<&ProjectListItem>,
+    (scroll, focus): (
+        &gpui::ScrollHandle,
+        &(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>),
+    ),
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
@@ -257,7 +281,16 @@ fn briefing_item(
                 }),
         );
     if let Some(actions) = briefing_item_actions(item, view, project, cx) {
-        heading = heading.child(actions);
+        heading = heading.child(
+            div()
+                .track_focus(&focus.0)
+                .on_prepaint(crate::components::reveal_focused(
+                    scroll.clone(),
+                    focus.0.clone(),
+                    focus.1.clone(),
+                ))
+                .child(actions),
+        );
     }
     div()
         .flex()
