@@ -563,8 +563,8 @@ fn render_stop_control(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
                 ButtonCustomVariant::new(props.cx)
                     .color(fill)
                     .foreground(foreground)
-                    .hover(fill.mix_oklab(foreground, 0.08))
-                    .active(fill.mix_oklab(foreground, 0.16)),
+                    .hover(fill.mix_oklab(foreground, crate::theme::BUTTON_HOVER_BASE_WEIGHT))
+                    .active(fill.mix_oklab(foreground, crate::theme::BUTTON_ACTIVE_BASE_WEIGHT)),
             ),
             pointer_started: None,
             hold_click_pending: None,
