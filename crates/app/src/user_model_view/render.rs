@@ -1,6 +1,6 @@
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants};
-use gpui_component::{Colorize as _, Disableable, Sizable, h_flex};
+use gpui_component::{Colorize as _, Disableable, ElementExt as _, Sizable, h_flex};
 use hull_core::UserProfileSnapshot;
 
 use super::{ProfileChange, UserModelView};
@@ -390,6 +390,11 @@ impl UserModelView {
             .w_full()
             .relative()
             .top(px(-spacing::XS))
+            .on_prepaint(crate::components::reveal_focused(
+                self.scroll.clone(),
+                self.reset_focus.clone(),
+                self.reset_was_focused.clone(),
+            ))
             .justify_between()
             .items_center()
             .gap(px(spacing::MD))
@@ -513,7 +518,15 @@ impl UserModelView {
                     .text_size(px(BODY_SIZE))
                     .child(format_evidence_text(&evidence.text)),
             );
-        if let Some(focus) = self.evidence_focus.get(&evidence_id) {
+        if let (Some(focus), Some(was_focused)) = (
+            self.evidence_focus.get(&evidence_id),
+            self.evidence_was_focused.get(&evidence_id),
+        ) {
+            row = row.on_prepaint(crate::components::reveal_focused(
+                self.scroll.clone(),
+                focus.clone(),
+                was_focused.clone(),
+            ));
             let button = Button::new(format!("profile-forget-{evidence_id}"))
                 .label("Forget")
                 .small()

@@ -1011,6 +1011,85 @@ fn focus_and_activate_control(window: &mut VisualTestContext, label: &str) {
 }
 
 #[gpui::test]
+async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let (endpoint, server) = model_list_server(&[
+        r#"{"data":[{"id":"model-0"},{"id":"model-1"},{"id":"model-2"},{"id":"model-3"},{"id":"model-4"},{"id":"model-5"},{"id":"model-6"},{"id":"model-7"},{"id":"model-8"},{"id":"model-9"}]}"#,
+    ]);
+    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    click_label(&mut window, "Add provider");
+    click_label(
+        &mut window,
+        "OpenAI-compatible. Local servers and compatible APIs",
+    );
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            let flow = view
+                .provider_profiles
+                .route_management
+                .flow
+                .as_ref()
+                .unwrap();
+            flow.server_url.update(cx, |input, cx| {
+                input.set_value(endpoint.clone(), window, cx)
+            });
+        })
+    });
+    click_label(&mut window, "Check provider models");
+    wait_for_route_management_state(&mut window, &settings, "model preview completes", |view| {
+        view.provider_profiles
+            .route_management
+            .flow
+            .as_ref()
+            .is_some_and(|flow| !flow.previewing && flow.preview.is_some())
+    })
+    .await;
+    let mut saw_first = false;
+    let mut saw_last = false;
+    for _ in 0..30 {
+        window.simulate_keystrokes("tab");
+        let found = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            saw_first |= snapshots
+                .iter()
+                .any(|item| item.label() == Some("Model 0") && item.focused() == Some(true));
+            let footer = snapshots
+                .iter()
+                .find(|item| item.label() == Some("Cancel"))
+                .map(|item| item.bounds().top());
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("Model 9") && item.focused() == Some(true))
+                .and_then(|item| footer.map(|top| (item.bounds(), top)))
+        });
+        if let Some((bounds, footer_top)) = found {
+            assert!(saw_first, "Tab reaches first model before last");
+            assert!(
+                bounds.bottom() <= footer_top,
+                "focused last model {bounds:?} under footer at {footer_top:?}"
+            );
+            saw_last = true;
+            break;
+        }
+    }
+    assert!(saw_first, "Tab reaches the first preview model");
+    assert!(saw_last, "Tab reveals the last preview model");
+    server.join().unwrap();
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercises the provider Add journey through the mounted Settings view and a local model endpoint."

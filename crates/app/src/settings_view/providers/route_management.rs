@@ -28,6 +28,7 @@ pub(super) struct RouteManagement {
     loading: bool,
     load_task: Option<Task<()>>,
     flow: Option<AddFlow>,
+    dialog_scroll: gpui::ScrollHandle,
     preview_cancellation: Option<CancellationToken>,
     preview_task: Option<Task<()>>,
     operation: RouteOperation,
@@ -48,6 +49,7 @@ struct AddFlow {
     server_url: Entity<InputState>,
     api_key: Entity<InputState>,
     preview: Option<ProviderRouteModelPreview>,
+    model_focus: Vec<(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>)>,
     selected_model_id: Option<String>,
     previewing: bool,
     message: Option<&'static str>,
@@ -62,6 +64,8 @@ struct AddDialogDisplay {
     server_url: Option<Entity<InputState>>,
     api_key: Option<Entity<InputState>>,
     models: Vec<String>,
+    model_focus: Vec<(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>)>,
+    scroll: gpui::ScrollHandle,
     selected_model_id: Option<String>,
     preview_message: Option<&'static str>,
     preview_message_is_error: bool,
@@ -122,6 +126,8 @@ impl RouteManagement {
                 server_url: None,
                 api_key: None,
                 models: Vec::new(),
+                model_focus: Vec::new(),
+                scroll: self.dialog_scroll.clone(),
                 selected_model_id: None,
                 preview_message: None,
                 preview_message_is_error: false,
@@ -136,6 +142,8 @@ impl RouteManagement {
                 .preview
                 .as_ref()
                 .map_or_else(Vec::new, |preview| preview.model_ids.clone()),
+            model_focus: flow.model_focus.clone(),
+            scroll: self.dialog_scroll.clone(),
             selected_model_id: flow.selected_model_id.clone(),
             preview_message: flow.message,
             preview_message_is_error: flow.message_is_error,
@@ -186,6 +194,8 @@ impl RouteManagement {
         cx: &mut Context<SettingsView>,
     ) {
         self.cancel_preview();
+        self.dialog_scroll
+            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
         let server_url = cx.new(|cx| InputState::new(window, cx).placeholder("Enter server URL"));
         let api_key = cx.new(|cx| {
             InputState::new(window, cx)
@@ -213,6 +223,7 @@ impl RouteManagement {
             server_url,
             api_key,
             preview: None,
+            model_focus: Vec::new(),
             selected_model_id: None,
             previewing: false,
             message: None,
@@ -238,6 +249,8 @@ impl RouteManagement {
 
     fn back_to_choices(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
         self.cancel_preview();
+        self.dialog_scroll
+            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
         if let Some(flow) = self.flow.take() {
             clear_inputs(&flow, window, cx);
         }
@@ -248,6 +261,7 @@ impl RouteManagement {
         self.cancel_preview();
         if let Some(flow) = &mut self.flow {
             flow.preview = None;
+            flow.model_focus.clear();
             flow.selected_model_id = None;
             flow.message = None;
             flow.message_is_error = false;
@@ -307,6 +321,7 @@ impl RouteManagement {
         }
         let provider = flow.provider;
         flow.preview = None;
+        flow.model_focus.clear();
         flow.selected_model_id = None;
         flow.previewing = true;
         flow.message = None;
@@ -361,6 +376,11 @@ impl RouteManagement {
                         Some("No models were returned. Check the server URL and API key.");
                     flow.message_is_error = true;
                 }
+                flow.model_focus = preview
+                    .model_ids
+                    .iter()
+                    .map(|_| (cx.focus_handle(), std::rc::Rc::default()))
+                    .collect();
                 flow.preview = Some(preview);
             }
             Ok(ProviderRoutePreviewOutcome::CatalogLimit) => {
@@ -466,6 +486,8 @@ impl RouteManagement {
 
     fn close_add(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
         self.cancel_preview();
+        self.dialog_scroll
+            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
         if let Some(flow) = self.flow.take() {
             clear_inputs(&flow, window, cx);
         }

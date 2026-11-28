@@ -240,8 +240,12 @@ impl SettingsView {
         match (data, &self.learned) {
             (Some(data), Some(view)) => view.update(cx, |view, cx| view.set_data(data, cx)),
             (Some(data), None) => {
+                let scroll = self.scroll.clone();
                 self.learned = Some(cx.new(|cx| {
-                    crate::user_model_view::UserModelView::new(data, self.window_handle, cx)
+                    let mut view =
+                        crate::user_model_view::UserModelView::new(data, self.window_handle, cx);
+                    view.scroll = scroll;
+                    view
                 }));
             }
             (None, _) => self.learned = None,
