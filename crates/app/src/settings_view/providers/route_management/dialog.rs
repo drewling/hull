@@ -479,15 +479,10 @@ fn render_model_list(
     if display.models.is_empty() {
         return None;
     }
-    let latest = crate::model_display::latest(display.models.iter().map(String::as_str));
     let rows = display
         .models
         .iter()
         .enumerate()
-        .filter(|(_, model)| {
-            latest.contains(&model.as_str())
-                || display.selected_model_id.as_deref() == Some(model.as_str())
-        })
         .map(|(index, model)| render_model_choice(index, model, display, weak.clone()));
     Some(
         div()
