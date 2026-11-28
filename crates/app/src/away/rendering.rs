@@ -137,7 +137,13 @@ impl AwayView {
                         )
                     })
                 });
-                cards = cards.child(briefing_item(item, &view, project, focus.read(cx), cx));
+                cards = cards.child(briefing_item(
+                    item,
+                    &view,
+                    project,
+                    (&self.scroll, focus.read(cx)),
+                    cx,
+                ));
             }
             sections = sections.child(
                 div()
@@ -204,7 +210,10 @@ fn briefing_item(
     item: &BriefingItem,
     view: &Entity<AwayView>,
     project: Option<&ProjectListItem>,
-    focus: &(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>),
+    (scroll, focus): (
+        &gpui::ScrollHandle,
+        &(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>),
+    ),
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
@@ -276,7 +285,7 @@ fn briefing_item(
             div()
                 .track_focus(&focus.0)
                 .on_prepaint(crate::components::reveal_focused(
-                    view.read(cx).scroll.clone(),
+                    scroll.clone(),
                     focus.0.clone(),
                     focus.1.clone(),
                 ))
