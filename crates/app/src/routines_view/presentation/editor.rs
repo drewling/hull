@@ -200,7 +200,21 @@ impl RoutinesView {
             .collect::<Vec<_>>();
         let selected = self.selected_target;
         let weak = cx.weak_entity();
-        let mut button = Button::new("routine-target")
+        let mut content = h_flex().items_center().gap(px(spacing::XXS));
+        if let Some(id) = selected {
+            let icon = self
+                .seat_names
+                .get(&id)
+                .and_then(|(_, icon)| icon.as_deref());
+            let (path, tone) = crate::seat_symbol::seat_icon(id, icon);
+            content = content.child(
+                gpui::svg()
+                    .path(path)
+                    .size(px(crate::theme::INLINE_ICON_SIZE))
+                    .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
+            );
+        }
+        let button = Button::new("routine-target")
             .accessibility_label("Seat")
             .dropdown_caret(true)
             .small()
@@ -208,21 +222,8 @@ impl RoutinesView {
             .w(px(SEAT_SELECT_WIDTH))
             .max_w_full()
             .h(px(crate::theme::CONTROL_HEIGHT))
-            .disabled(targets.is_empty());
-        if let Some(id) = selected {
-            let icon = self
-                .seat_names
-                .get(&id)
-                .and_then(|(_, icon)| icon.as_deref());
-            let (path, tone) = crate::seat_symbol::seat_icon(id, icon);
-            button = button.child(
-                gpui::svg()
-                    .path(path)
-                    .size(px(crate::theme::INLINE_ICON_SIZE))
-                    .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
-            );
-        }
-        button = button.child(target_name.to_owned());
+            .disabled(targets.is_empty())
+            .child(content.min_w_0().child(target_name.to_owned()));
         div()
             .flex()
             .flex_col()
