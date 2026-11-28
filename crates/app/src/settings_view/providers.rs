@@ -302,39 +302,41 @@ impl ProviderProfiles {
             .collect();
         let weak = cx.weak_entity();
         let selected_menu = selected.clone();
-        let select = Button::new("settings-default-model")
-            .label(label)
-            .dropdown_caret(true)
-            .small()
-            .outline()
-            .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
-            .h(px(crate::theme::CONTROL_HEIGHT))
-            .disabled(options.is_empty() || self.default_saving)
-            .dropdown_menu(move |menu, _, _| {
-                let mut menu = menu
-                    .min_w(px(SETTINGS_DEFAULT_MENU_WIDTH))
-                    .max_w(px(SETTINGS_DEFAULT_MENU_WIDTH))
-                    .max_h(px(SETTINGS_DEFAULT_MENU_HEIGHT))
-                    .scrollable(true);
-                let mut group = String::new();
-                for (provider, id, model) in options.clone() {
-                    if group != provider {
-                        group.clone_from(&provider);
-                        menu = menu.label(provider);
+        let disabled = options.is_empty() || self.default_saving;
+        let select =
+            crate::components::settings_select(Button::new("settings-default-model"), disabled, cx)
+                .label(label)
+                .dropdown_caret(true)
+                .small()
+                .outline()
+                .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
+                .h(px(crate::theme::CONTROL_HEIGHT))
+                .disabled(disabled)
+                .dropdown_menu(move |menu, _, _| {
+                    let mut menu = menu
+                        .min_w(px(SETTINGS_DEFAULT_MENU_WIDTH))
+                        .max_w(px(SETTINGS_DEFAULT_MENU_WIDTH))
+                        .max_h(px(SETTINGS_DEFAULT_MENU_HEIGHT))
+                        .scrollable(true);
+                    let mut group = String::new();
+                    for (provider, id, model) in options.clone() {
+                        if group != provider {
+                            group.clone_from(&provider);
+                            menu = menu.label(provider);
+                        }
+                        let weak = weak.clone();
+                        let checked = selected_menu.as_ref() == Some(&id);
+                        menu = menu.item(PopupMenuItem::new(model).checked(checked).on_click(
+                            move |_, window, cx| {
+                                weak.update(cx, |view, cx| {
+                                    view.provider_profiles.save_default(id.clone(), window, cx)
+                                })
+                                .ok();
+                            },
+                        ));
                     }
-                    let weak = weak.clone();
-                    let checked = selected_menu.as_ref() == Some(&id);
-                    menu = menu.item(PopupMenuItem::new(model).checked(checked).on_click(
-                        move |_, window, cx| {
-                            weak.update(cx, |view, cx| {
-                                view.provider_profiles.save_default(id.clone(), window, cx)
-                            })
-                            .ok();
-                        },
-                    ));
-                }
-                menu
-            });
+                    menu
+                });
         let mut content = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
             h_flex()
                 .w_full()
