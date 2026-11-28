@@ -2362,7 +2362,8 @@ impl CodeBlock {
             .unwrap_or(SourceRangeSelection::Unmapped)
     }
 
-    fn highlighted_styles(
+    /// Returns cached syntax styles, recomputing only when the highlighter changes.
+    pub fn highlighted_styles(
         &self,
         highlighter: &Arc<CodeBlockHighlighterFn>,
     ) -> Vec<(Range<usize>, HighlightStyle)> {

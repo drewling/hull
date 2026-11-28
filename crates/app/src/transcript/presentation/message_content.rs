@@ -9,6 +9,8 @@ use gpui_component::ActiveTheme as _;
 use gpui_kit::TestSupportExt;
 use std::collections::{HashMap, HashSet};
 
+const CODE_LINE_HEIGHT: f32 = 20.0;
+
 gpui::actions!(
     hull_code_view,
     [ScrollLeft, ScrollRight, ScrollStart, ScrollEnd]
@@ -242,6 +244,7 @@ fn render_code_block(
         context.cx,
     );
     let scroll = context.code_scroll_controls.get(&target);
+    let large = code.len() > gpui_component::text::MAX_CODE_BLOCK_HIGHLIGHT_BYTES;
     let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
 
     div()
@@ -271,6 +274,18 @@ fn render_code_block(
                         .child(language)
                         .test_support(),
                 )
+                .when(large, |header| {
+                    header.child(
+                        div()
+                            .id(format!("transcript-code-large-{suffix}-{code_index}"))
+                            .role(gpui::Role::Label)
+                            .aria_label("Large block shown as plain text")
+                            .text_size(px(crate::theme::META_SIZE))
+                            .text_color(context.cx.hull_theme().text_muted)
+                            .child("Large block shown as plain text")
+                            .test_support(),
+                    )
+                })
                 .child(copy_action),
         )
         .child(code_view)
@@ -289,19 +304,35 @@ fn render_code_viewport(
     context: &TranscriptRenderContext<'_>,
 ) -> gpui::Div {
     let suffix = key.suffix();
-    let code =
-        gpui::StyledText::new(code).with_highlights(context.find.map_or_else(Vec::new, |find| {
-            find.code_ranges(key, code_index, context.cx)
-        }));
+    let syntax = control
+        .filter(|control| !control.large)
+        .and_then(|control| {
+            gpui_kit::base::text::TextViewDefaults::global(context.cx)
+                .code_block_highlighter()
+                .map(|highlighter| control.block.highlighted_styles(&highlighter))
+        })
+        .unwrap_or_default();
+    let matches = context.find.map_or_else(Vec::new, |find| {
+        find.code_ranges(key, code_index, context.cx)
+    });
+    let highlights = if matches.is_empty() {
+        syntax
+    } else {
+        gpui::combine_highlights(syntax, matches).collect()
+    };
+    let code = gpui::StyledText::new(code).with_highlights(highlights);
     let viewport = div()
         .id(format!("transcript-code-scroll-{suffix}-{code_index}"))
-        .w_full()
+        .min_w_0()
+        .flex_1()
+        .flex()
         .overflow_x_scroll()
         .restrict_scroll_to_axis()
         .whitespace_nowrap()
         .px(px(crate::theme::spacing::SM))
         .py(px(crate::theme::spacing::XXS))
         .text_size(px(crate::theme::BODY_SIZE))
+        .line_height(px(CODE_LINE_HEIGHT))
         .font_family(context.cx.theme().mono_font_family.clone())
         .text_color(context.cx.hull_theme().text);
     let viewport = if let Some(control) = control {
@@ -338,12 +369,31 @@ fn render_code_viewport(
             .on_action(move |_: &ScrollEnd, window, cx| {
                 scroll_code_viewport(&end, CodeScroll::End, window, cx);
             })
-            .child(code)
+            .child(div().flex_shrink_0().child(code))
             .into_any_element()
     } else {
-        viewport.child(code).into_any_element()
+        viewport
+            .child(div().flex_shrink_0().child(code))
+            .into_any_element()
     };
-    div().w_full().child(viewport)
+    div()
+        .w_full()
+        .flex()
+        .items_start()
+        .children(control.filter(|control| !control.large).map(|control| {
+            div()
+                .flex_shrink_0()
+                .min_w(px(crate::theme::spacing::XL))
+                .px(px(crate::theme::spacing::XXS))
+                .py(px(crate::theme::spacing::XXS))
+                .border_1()
+                .border_color(gpui::rgba(0))
+                .text_size(px(crate::theme::META_SIZE))
+                .line_height(px(CODE_LINE_HEIGHT))
+                .text_color(context.cx.hull_theme().text_faint)
+                .child(control.line_numbers.clone())
+        }))
+        .child(viewport)
 }
 
 fn scroll_code_viewport(

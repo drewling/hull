@@ -424,6 +424,9 @@ impl TranscriptCopyTarget {
 struct TranscriptCodeScrollControl {
     scroll: ScrollHandle,
     focus: FocusHandle,
+    block: gpui_kit::base::text::CodeBlock,
+    line_numbers: gpui::SharedString,
+    large: bool,
 }
 
 impl TranscriptPageLoadState {
