@@ -30,61 +30,76 @@ pub(super) fn project_rename_overlay(
         .child(
             div()
                 .w(px(PROJECT_RENAME_DIALOG_WIDTH))
-                .p(px(spacing::LG))
                 .flex()
                 .flex_col()
-                .gap(px(spacing::SM))
                 .rounded(px(SURFACE_RADIUS))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.raised)
                 .text_color(theme.text)
-                .child(div().text_size(px(TITLE_SIZE)).child("Rename project"))
-                .child(crate::components::text_input_state(
-                    Input::new(input).w_full(),
-                    saving,
-                    empty,
-                    cx,
-                ))
-                .when_some(error, |dialog, message| {
-                    dialog.child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.status_error)
-                            .child(message.to_owned()),
-                    )
-                })
+                .child(
+                    div()
+                        .p(px(spacing::LG))
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::SM))
+                        .child(
+                            div()
+                                .text_size(px(TITLE_SIZE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("Rename project"),
+                        )
+                        .child(crate::components::text_input_state(
+                            Input::new(input).w_full(),
+                            saving,
+                            empty,
+                            cx,
+                        ))
+                        .when_some(error, |content, message| {
+                            content.child(
+                                div()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.status_error)
+                                    .child(message.to_owned()),
+                            )
+                        }),
+                )
                 .child(
                     h_flex()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .px(px(spacing::LG))
+                        .py(px(spacing::LG))
                         .justify_end()
                         .gap(px(spacing::XS))
                         .child(
-                            Button::new("cancel-project-rename")
-                                .label("Cancel")
-                                .ghost()
-                                .disabled(saving)
-                                .on_click(move |_, _, cx| {
-                                    // The view or window may already be closed.
-                                    cancel_shell
-                                        .update(cx, |shell, cx| {
-                                            shell.rename_project = None;
-                                            shell.project_notice = None;
-                                            cx.notify();
-                                        })
-                                        .ok();
-                                }),
+                            crate::components::pill_button(
+                                Button::new("cancel-project-rename")
+                                    .label("Cancel")
+                                    .small()
+                                    .outline(),
+                            )
+                            .w(px(68.0))
+                            .disabled(saving)
+                            .on_click(move |_, _, cx| {
+                                // The view or window may already be closed.
+                                cancel_shell
+                                    .update(cx, |shell, cx| {
+                                        shell.rename_project = None;
+                                        shell.project_notice = None;
+                                        cx.notify();
+                                    })
+                                    .ok();
+                            }),
                         )
                         .child(
-                            Button::new("save-project-rename")
+                            crate::components::primary_action("save-project-rename")
                                 .label(if error == Some(PROJECT_RENAME_SAVE_ERROR) {
                                     "Retry"
                                 } else {
                                     "Save"
                                 })
-                                .primary()
-                                .when(error == Some(PROJECT_RENAME_SAVE_ERROR), |button| {
-                                    button.w(px(crate::theme::WIDE_RETRY_WIDTH))
-                                })
+                                .w(px(crate::theme::WIDE_RETRY_WIDTH))
                                 .disabled(saving || empty)
                                 .on_click(move |_, _, cx| {
                                     // The view or window may already be closed.
