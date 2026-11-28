@@ -141,12 +141,7 @@ impl TranscriptView {
             } else {
                 "Loading next page"
             };
-            toolbar = toolbar.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child(label),
-            );
+            toolbar = toolbar.child(crate::components::loading_state(label, cx));
         }
         if let Some(error) = self.error {
             toolbar = toolbar.child(
