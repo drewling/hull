@@ -120,6 +120,63 @@ async fn interrupted_catalog_reports_the_failed_page_instead_of_partial_success(
 }
 
 #[tokio::test]
+async fn a_continuation_without_its_terminal_marker_is_rejected() {
+    for (first, second) in [
+        (
+            r#"{"data":[{"id":"a"}],"links":{"next":"/v1/models?offset=1"}}"#,
+            r#"{"data":[{"id":"b"}]}"#,
+        ),
+        (
+            r#"{"data":[{"id":"a"}],"has_more":true,"last_id":"a"}"#,
+            r#"{"data":[{"id":"b"}]}"#,
+        ),
+    ] {
+        let (endpoint, server) = fixture(vec![
+            ("GET /v1/models ", first),
+            ("GET /v1/models?", second),
+        ]);
+        let result = list_compatible_models(
+            &Client::new(),
+            &endpoint,
+            None,
+            false,
+            &CancellationToken::new(),
+        )
+        .await;
+        server.join().unwrap();
+        assert!(matches!(result, Err(ProviderError::Protocol)));
+    }
+}
+
+#[tokio::test]
+async fn oversized_catalog_fails_with_an_explicit_limit_instead_of_partial_models() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let id = "a".repeat(1_000_000);
+        for page in 1..=17 {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4096];
+            socket.read(&mut request).unwrap();
+            let body = format!(
+                r#"{{"data":[{{"id":"{id}"}}],"links":{{"next":"/v1/models?offset={page}"}}}}"#
+            );
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await;
+    server.join().unwrap();
+    assert!(matches!(result, Err(ProviderError::ModelCatalogLimit)));
+}
+
+#[tokio::test]
 async fn malformed_or_unsafe_model_pages_fail_instead_of_hiding_models() {
     for body in [
         r#"{"data":[{"id":"valid"},{}]}"#,

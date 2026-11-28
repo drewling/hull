@@ -11,6 +11,9 @@ use url::Url;
 use super::{Secret, shared};
 use crate::{ModelListCompleteness, ProviderError, ProviderModelList};
 
+const MAX_CATALOG_PAGES: usize = 10_000;
+const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
+
 pub(super) async fn list_compatible_models(
     client: &Client,
     base_url: &str,
@@ -26,7 +29,16 @@ pub(super) async fn list_compatible_models(
     }
     let mut visited = HashSet::new();
     let mut models = Vec::new();
+    let mut bytes = 0_usize;
+    let mut expect_links = false;
+    let mut expect_cursor = false;
     loop {
+        bytes = bytes
+            .checked_add(next.as_str().len())
+            .ok_or(ProviderError::ModelCatalogLimit)?;
+        if bytes > MAX_CATALOG_BYTES || visited.len() >= MAX_CATALOG_PAGES {
+            return Err(ProviderError::ModelCatalogLimit);
+        }
         if !visited.insert(next.clone()) {
             return Err(ProviderError::Protocol);
         }
@@ -40,6 +52,11 @@ pub(super) async fn list_compatible_models(
             cancellation,
         )
         .await?;
+        if (expect_links && value.get("links").is_none())
+            || (expect_cursor && value.get("has_more").is_none())
+        {
+            return Err(ProviderError::Protocol);
+        }
         let data = value
             .get("data")
             .and_then(Value::as_array)
@@ -50,6 +67,12 @@ pub(super) async fn list_compatible_models(
                 .and_then(Value::as_str)
                 .filter(|id| !id.trim().is_empty())
                 .ok_or(ProviderError::Protocol)?;
+            bytes = bytes
+                .checked_add(id.len())
+                .ok_or(ProviderError::ModelCatalogLimit)?;
+            if bytes > MAX_CATALOG_BYTES {
+                return Err(ProviderError::ModelCatalogLimit);
+            }
             models.push(id.to_owned());
         }
         let links = value.get("links");
@@ -73,6 +96,8 @@ pub(super) async fn list_compatible_models(
                 return Err(ProviderError::Protocol);
             }
             next = url;
+            expect_links = true;
+            expect_cursor = false;
             continue;
         }
         match value.get("has_more") {
@@ -84,6 +109,8 @@ pub(super) async fn list_compatible_models(
                     .ok_or(ProviderError::Protocol)?;
                 next = endpoint.clone();
                 next.query_pairs_mut().append_pair("after", cursor);
+                expect_cursor = true;
+                expect_links = false;
                 continue;
             }
             None | Some(Value::Bool(false)) => {}
