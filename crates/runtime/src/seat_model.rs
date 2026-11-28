@@ -19,6 +19,10 @@ pub enum SeatModelRouteStatus {
     },
 }
 
+/// Safe explanation when a provider sign-in cannot list its models.
+pub const MODEL_DISCOVERY_UNSUPPORTED: &str =
+    "This provider sign-in cannot list models. Use a supported connection to browse its catalog.";
+
 /// Result of explicit model discovery against one configured provider route.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RouteModelDiscovery {
@@ -122,9 +126,7 @@ impl Runtime {
             Err(error) => Ok(RouteModelDiscovery::Failed {
                 reason: match error.failure_kind() {
                     FailureKind::Authentication => "Couldn’t verify this provider sign-in.",
-                    FailureKind::UnsupportedCapability => {
-                        "This provider sign-in cannot list models. Use a supported connection to browse its catalog."
-                    }
+                    FailureKind::UnsupportedCapability => MODEL_DISCOVERY_UNSUPPORTED,
                     _ => "Couldn’t load this provider’s models.",
                 }
                 .to_owned(),

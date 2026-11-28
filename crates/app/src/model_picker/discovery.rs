@@ -129,7 +129,7 @@ async fn run_reload(
     if request.discover_models && selection_loaded && !request.discovery_routes.is_empty() {
         let (models, result) = discover_models(&request, cx).await;
         if !request.discovery_cancellation.is_cancelled() {
-            let failed = discovery_status(result).is_some();
+            let message = discovery_status(result);
             if let Some(handle) = request.window {
                 cx.update_window(handle, |_, window, cx| {
                     this.update(cx, |this, cx| {
@@ -137,7 +137,7 @@ async fn run_reload(
                             this,
                             &request,
                             models,
-                            failed.then_some(window),
+                            message.map(|message| (window, message)),
                             cx,
                         );
                     })
@@ -219,6 +219,7 @@ fn install_selection(
 pub(super) enum DiscoveryStatus {
     Complete,
     Incomplete,
+    Unsupported,
     Failed,
 }
 
@@ -252,6 +253,12 @@ where
                 if status == DiscoveryStatus::Complete {
                     status = DiscoveryStatus::Incomplete;
                 }
+            }
+            Ok(Ok(RouteModelDiscovery::Failed { reason }))
+                if reason == hull_runtime::MODEL_DISCOVERY_UNSUPPORTED
+                    && status != DiscoveryStatus::Failed =>
+            {
+                status = DiscoveryStatus::Unsupported;
             }
             Ok(Ok(RouteModelDiscovery::Failed { .. })) | Ok(Err(_)) => {
                 status = DiscoveryStatus::Failed;
@@ -291,7 +298,7 @@ fn update_discovered_models(
     this: &mut ModelPicker,
     request: &ReloadRequest,
     models: Vec<(RouteId, String)>,
-    error_window: Option<&mut Window>,
+    error_window: Option<(&mut Window, &'static str)>,
     cx: &mut Context<ModelPicker>,
 ) {
     if request.discovery_cancellation.is_cancelled() {
@@ -300,20 +307,20 @@ fn update_discovered_models(
     this.discovery_cancellation = None;
     this.discovered_models = models;
     this.status = None;
-    if let Some(window) = error_window {
+    if let Some((window, message)) = error_window {
         this.discovery_error = true;
         let weak = cx.weak_entity();
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id::<DiscoveryToast>()
                 .top()
-                .content(|| {
+                .content(move || {
                     div()
                         .id("model-picker-discovery-error")
                         .role(gpui::Role::Status)
-                        .aria_label(super::MODEL_DISCOVERY_FAILED)
+                        .aria_label(message)
                         .text_size(px(crate::theme::BODY_SIZE))
-                        .child(super::MODEL_DISCOVERY_FAILED)
+                        .child(message)
                         .test_support()
                         .into_any_element()
                 })
@@ -342,6 +349,7 @@ fn update_discovered_models(
 pub(super) fn discovery_status(result: Result<DiscoveryStatus, ()>) -> Option<&'static str> {
     match result {
         Ok(DiscoveryStatus::Complete) => None,
+        Ok(DiscoveryStatus::Unsupported) => Some(hull_runtime::MODEL_DISCOVERY_UNSUPPORTED),
         Ok(DiscoveryStatus::Incomplete | DiscoveryStatus::Failed) | Err(()) => {
             Some(super::MODEL_DISCOVERY_FAILED)
         }
