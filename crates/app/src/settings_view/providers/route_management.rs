@@ -1,4 +1,4 @@
-use gpui::{AppContext, Context, Entity, Task, Window};
+use gpui::{AppContext, Context, Entity, Focusable, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_runtime::{
     ModelListCompleteness, ProviderConnectionError, ProviderRouteDraftHandle,
@@ -202,6 +202,12 @@ impl RouteManagement {
             })
             .detach();
         }
+        let focus_input = if provider == ProviderRouteSetupKind::OpenAiCompatible {
+            server_url.clone()
+        } else {
+            api_key.clone()
+        };
+        let previous_focus = window.focused(cx);
         self.flow = Some(AddFlow {
             provider,
             server_url,
@@ -213,6 +219,20 @@ impl RouteManagement {
             message_is_error: false,
         });
         self.notice = None;
+        cx.on_next_frame(window, move |view, window, cx| {
+            let current = &view.provider_profiles.route_management.flow;
+            let still_current = current.as_ref().is_some_and(|flow| {
+                flow.server_url.entity_id() == focus_input.entity_id()
+                    || flow.api_key.entity_id() == focus_input.entity_id()
+            });
+            let focused = window.focused(cx);
+            if still_current
+                && gpui_component::WindowExt::has_active_dialog(window, cx)
+                && (focused.is_none() || focused == previous_focus)
+            {
+                focus_input.update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
+            }
+        });
         cx.notify();
     }
 
