@@ -117,8 +117,8 @@ pub(crate) fn inset_focus_control(
     window: &gpui::Window,
     cx: &gpui::App,
     (radius, show_focus): (f32, bool),
-) -> gpui::Div {
-    crate::theme::focus_ring(child, focus, window, cx)
+) -> impl IntoElement + gpui::Styled {
+    let ring = crate::theme::focus_ring(child, focus, window, cx)
         .border_0()
         .relative()
         .rounded(px(radius))
@@ -131,7 +131,15 @@ pub(crate) fn inset_focus_control(
                     cx.hull_theme().focus,
                 ))
             },
-        )
+        );
+    #[cfg(feature = "offscreen-capture")]
+    let ring = {
+        use gpui_kit::TestSupportExt as _;
+        ring.id(gpui::ElementId::from(focus))
+            .test_support()
+            .track_focus(&focus.clone().tab_stop(true))
+    };
+    ring
 }
 
 pub(crate) fn composer_menu_row(keyboard_highlight: bool, cx: &gpui::App) -> gpui::Div {
