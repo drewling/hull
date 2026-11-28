@@ -397,12 +397,128 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
             Box::new(gpui_component::dialog::Confirm { secondary: false }),
             cx,
         );
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
         assert!(
             matches!(
                 view.read(cx).install.as_ref().map(|install| &install.state),
                 Some(CandidateInstallState::Ready { .. })
             ),
             "a stale Check cannot become Add"
+        );
+        view.update(cx, |view, _| view.data = data);
+    });
+    let second_path = root.path().join("alternate-skills");
+    std::fs::create_dir(&second_path).unwrap();
+    let second = executor
+        .block_on(runtime.register_skill_source(SkillSourceScope::User, &second_path))
+        .unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.destinations.push(second.clone());
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let picker = window.update(|window, _| {
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let item = items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("User ·"))
+            })
+            .expect("destination picker");
+        item.bounds().center()
+    });
+    window.simulate_click(picker, gpui::Modifiers::default());
+    let second_item = window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.ends_with("/alternate-skills"))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "second destination: {:?}",
+                    items
+                        .iter()
+                        .filter_map(|item| item.label())
+                        .collect::<Vec<_>>()
+                )
+            })
+            .bounds()
+            .center()
+    });
+    window.simulate_click(second_item, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(
+            gpui_component::WindowExt::has_active_dialog(window, cx),
+            "changing destination keeps the dialog open"
+        );
+    });
+    window
+        .real_condition(&view, "second destination preview", |view, _| {
+            !view.busy
+                && view.install.as_ref().is_some_and(|install| {
+                    install.destination.id == second.id
+                        && matches!(install.state, CandidateInstallState::Ready { .. })
+                })
+        })
+        .await;
+    let first_preview = executor
+        .block_on(runtime.preview_discovered_github_skill_install(
+            candidate.clone(),
+            GitHubSkillDestination {
+                scope: SkillSourceScope::User,
+                source_id: source.id.clone(),
+            },
+        ))
+        .unwrap();
+    let GitHubSkillInstallPreviewOutcome::Ready(first_preview) = first_preview else {
+        panic!("first destination remains available");
+    };
+    let data = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Add skill") && item.disabled() != Some(true))
+        );
+        let data = view.update(cx, |view, cx| {
+            view.install = Some(CandidateInstall {
+                candidate: candidate.clone(),
+                destination: source.clone(),
+                state: CandidateInstallState::Ready {
+                    preview: first_preview,
+                    target_path: target_path.clone(),
+                },
+            });
+            let data = view.data.take();
+            cx.notify();
+            data
+        });
+        window.dispatch_action(
+            Box::new(gpui_component::dialog::Confirm { secondary: false }),
+            cx,
+        );
+        data
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        assert!(
+            matches!(
+                view.read(cx).install.as_ref().map(|install| &install.state),
+                Some(CandidateInstallState::Ready { .. })
+            ),
+            "a stale Add cannot target a different destination"
         );
         view.update(cx, |view, _| view.data = data);
     });
