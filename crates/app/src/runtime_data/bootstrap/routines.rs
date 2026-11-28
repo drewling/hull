@@ -210,7 +210,7 @@ impl RuntimeProjectData {
         let project = selection.project();
         let result = self
             .tracker
-            .try_read(&self.executor, async move {
+            .run_read(&self.executor, async move {
                 runtime
                     .list_routines(project, offset, ROUTINE_PAGE_SIZE)
                     .await
