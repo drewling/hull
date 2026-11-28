@@ -778,14 +778,7 @@ impl RenderOnce for Dialog {
                                                     )
                                                 }),
                                         )
-                                        .when_some(self.footer, |this, footer| {
-                                            this.child(
-                                                div()
-                                                    .pl(paddings.left)
-                                                    .pr(paddings.right)
-                                                    .child(footer),
-                                            )
-                                        })
+                                        .children(self.footer)
                                         .children(self.props.close_button.then(|| {
                                             let top = (paddings.top - px(10.)).max(px(8.));
                                             let right = (paddings.right - px(10.)).max(px(8.));

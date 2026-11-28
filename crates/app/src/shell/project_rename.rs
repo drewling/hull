@@ -2,8 +2,6 @@ use super::*;
 use crate::theme::ActiveHullTheme as _;
 use gpui::px;
 
-const PROJECT_RENAME_DIALOG_WIDTH: f32 = 504.0;
-
 pub(super) fn project_rename_overlay(
     input: &Entity<InputState>,
     shell: gpui::WeakEntity<AppShell>,
@@ -29,7 +27,7 @@ pub(super) fn project_rename_overlay(
         .bg(theme.overlay_scrim)
         .child(
             div()
-                .w(px(PROJECT_RENAME_DIALOG_WIDTH))
+                .w(px(crate::components::STANDARD_DIALOG_WIDTH))
                 .flex()
                 .flex_col()
                 .rounded(px(SURFACE_RADIUS))
