@@ -314,6 +314,7 @@ pub struct PopupMenu {
     /// The parent menu of this menu, if this is a submenu
     parent_menu: Option<WeakEntity<Self>>,
     scrollable: bool,
+    initial_checked_index: Option<usize>,
     external_link_icon: bool,
     scroll_handle: ScrollHandle,
     // This will update on render
@@ -356,6 +357,7 @@ impl PopupMenu {
             check_side: Side::Left,
             bounds: Bounds::default(),
             scrollable: false,
+            initial_checked_index: None,
             scroll_handle: ScrollHandle::default(),
             external_link_icon: true,
             submenu_anchor: (Anchor::TopLeft, Pixels::ZERO),
@@ -457,6 +459,12 @@ impl PopupMenu {
     /// Set the menu to be scrollable to show vertical scrollbar.
     pub fn scrollable(mut self, scrollable: bool) -> Self {
         self.scrollable = scrollable;
+        self
+    }
+
+    /// Reveal the checked item when a scrollable menu opens.
+    pub fn scroll_to_checked(mut self) -> Self {
+        self.initial_checked_index = self.menu_items.iter().position(PopupMenuItem::is_checked);
         self
     }
 
@@ -1249,6 +1257,7 @@ impl PopupMenu {
         };
 
         let this = MenuItemElement::new(ix)
+            .checked(item.is_checked())
             .relative()
             .text_sm()
             .py_0()
@@ -1546,7 +1555,15 @@ impl Render for PopupMenu {
                             .filter(|(ix, item)| !(*ix + 1 == items_count && item.is_separator()))
                             .map(|(ix, item)| self.render_item(ix, item, options, window, cx)),
                     )
-                    .on_prepaint(move |bounds, _, cx| view.update(cx, |r, _| r.bounds = bounds)),
+                    .on_prepaint(move |bounds, _, cx| {
+                        view.update(cx, |menu, cx| {
+                            menu.bounds = bounds;
+                            if let Some(index) = menu.initial_checked_index.take() {
+                                menu.scroll_handle.scroll_to_item(index);
+                                cx.notify();
+                            }
+                        });
+                    }),
             )
             .when(self.scrollable, |this| {
                 this.vertical_scrollbar(&self.scroll_handle)
