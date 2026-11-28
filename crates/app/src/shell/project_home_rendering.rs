@@ -216,7 +216,11 @@ pub(super) fn project_scope_view(
                     });
                 }
                 ProjectHomeSection::Loading => {
-                    content = content.child(project_home_loading_section("Active work", 3, cx))
+                    content = content.child(super::widgets::loading_section_placeholder(
+                        "Active work",
+                        3,
+                        cx,
+                    ))
                 }
                 ProjectHomeSection::Failed(_) => {
                     content = content.child(project_home_error_section("Active work", shell, cx))
@@ -525,14 +529,6 @@ pub(super) fn project_home_raised_group(
         .bg(theme.raised)
         .overflow_hidden()
         .child(content)
-}
-
-pub(super) fn project_home_loading_section(
-    title: &'static str,
-    row_count: usize,
-    cx: &gpui::App,
-) -> impl IntoElement + use<> {
-    super::widgets::loading_section_placeholder(title, row_count, cx)
 }
 
 pub(super) fn project_home_error_section(
