@@ -67,6 +67,9 @@ impl SeatView {
                     .when(!first_run, |mark| mark.mb(px(WELCOME_HERO_GAP)))
                     .text_color(theme.text),
             )
+            .when(self.away, |column| {
+                column.child(crate::away::status_badge(cx))
+            })
             .child(
                 div()
                     .id("hull-welcome-title")
@@ -97,9 +100,6 @@ impl SeatView {
                         .child("Your AI team starts here.")
                         .test_support(),
                 )
-            })
-            .when(self.away, |column| {
-                column.child(crate::away::status_badge(cx))
             })
             .child(Self::with_command_suggestion_actions(
                 div()
