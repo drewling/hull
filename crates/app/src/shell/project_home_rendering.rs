@@ -462,19 +462,17 @@ fn project_home_sections(
         .flex_col()
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP));
-    sections = sections
-        .when(!model.shows_unavailable_folder_recovery(), |sections| {
-            sections.child(
-                super::project_active_work_rendering::project_home_active_work(
-                    model,
-                    shell,
-                    input.scroll,
-                    window,
-                    cx,
-                ),
-            )
-        })
-        .children(input.completed_results.cloned());
+    sections = sections.when(!model.shows_unavailable_folder_recovery(), |sections| {
+        sections.child(
+            super::project_active_work_rendering::project_home_active_work(
+                model,
+                shell,
+                input.scroll,
+                window,
+                cx,
+            ),
+        )
+    });
     if let Some(count) = model
         .exact_visible_needs_you_count()
         .filter(|count| *count > 0)
@@ -529,7 +527,7 @@ fn project_home_sections(
         );
     }
 
-    sections
+    sections.children(input.completed_results.cloned())
 }
 
 pub(super) fn project_home_section(

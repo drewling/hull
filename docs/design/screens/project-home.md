@@ -1,5 +1,5 @@
 # Project home
-Job: "What is this project doing and what's stuck?" One scrolling page (max width 880) for a project: header, Active work, Completed results, and one Inbox link. Primary action: Message lead (Cmd-N). Section order and data are in [ia.md](../ia.md).
+Job: "What is this project doing and what's stuck?" One scrolling page (max width 880) for a project: header, Active work, one Inbox link, and Completed results. Primary action: Message lead (Cmd-N). Section order and data are in [ia.md](../ia.md).
 
 ## Layout
 ```
@@ -11,7 +11,7 @@ ACTIVE WORK · n
     Mission · 2 questions · Builder
   5 waiting in Inbox                                   >
 ```
-The sections share one bordered container. Mission and slice rows open a scoped view. Words are for a person: never "wake", "admission", "recovery", "lease" or "obligation".
+Active work rows share a bordered container; each completed result has its own bordered card. Mission and slice rows open a scoped view. Words are for a person: never "wake", "admission", "recovery", "lease" or "obligation".
 
 ## States
 | State | What shows |

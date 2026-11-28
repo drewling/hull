@@ -125,7 +125,7 @@ fn render_ready(
         .flex_col()
         .gap(px(spacing::XS))
         .child(section_heading("Completed results", None, cx))
-        .child(project_home_raised_group(rows, cx))
+        .child(rows)
         .child(render_paging_controls(model, page.next_offset, &shell))
         .child(completed_work_status(status, &model.focus, window, cx))
         .into_any_element()
@@ -137,18 +137,21 @@ fn render_rows(
     shell: &gpui::WeakEntity<CompletedResults>,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::Div {
-    div().w_full().flex().flex_col().children(
-        items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| render_result_row(model, item, index > 0, shell, cx)),
-    )
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XXS))
+        .children(
+            items
+                .iter()
+                .map(|item| render_result_row(model, item, shell, cx)),
+        )
 }
 
 fn render_result_row(
     model: &CompletedResults,
     item: &hull_core::ProjectCompletedWorkItem,
-    has_top_border: bool,
     shell: &gpui::WeakEntity<CompletedResults>,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
@@ -176,19 +179,18 @@ fn render_result_row(
         .child(title)
         .child(result);
     let actions = render_accept_action(model, item, shell, cx);
-    let theme = cx.hull_theme();
-    h_flex()
-        .w_full()
-        .items_start()
-        .gap(px(spacing::SM))
-        .px(px(spacing::MD))
-        .py(px(spacing::SM))
-        .when(has_top_border, |row| {
-            row.border_t_1().border_color(theme.border)
-        })
-        .child(content)
-        .child(actions)
-        .into_any_element()
+    project_home_raised_group(
+        h_flex()
+            .w_full()
+            .items_start()
+            .gap(px(spacing::SM))
+            .px(px(spacing::MD))
+            .py(px(spacing::SM))
+            .child(content)
+            .child(actions),
+        cx,
+    )
+    .into_any_element()
 }
 
 fn render_title(
@@ -420,25 +422,27 @@ fn render_accept_action(
     };
     let pending = model.accepting == Some(task);
     let weak = shell.clone();
-    Button::new(format!("project-home-accept-{task}"))
-        .debug_selector(|| "project-home-accept".to_owned())
-        .label(if pending { "Accepting…" } else { "Accept" })
-        .small()
-        .ghost()
-        .disabled(pending || model.task.is_some())
-        .accessibility_label(if pending {
-            format!("Accepting result: {title}")
-        } else {
-            format!("Accept completed result: {title}")
+    crate::components::pill_button(
+        Button::new(format!("project-home-accept-{task}"))
+            .debug_selector(|| "project-home-accept".to_owned())
+            .label(if pending { "Accepting…" } else { "Accept" })
+            .small()
+            .outline(),
+    )
+    .disabled(pending || model.task.is_some())
+    .accessibility_label(if pending {
+        format!("Accepting result: {title}")
+    } else {
+        format!("Accept completed result: {title}")
+    })
+    .on_click(move |_, window, cx| {
+        weak.update(cx, |results, cx| {
+            results.focus.focus(window, cx);
+            results.accept(task, cx);
         })
-        .on_click(move |_, window, cx| {
-            weak.update(cx, |results, cx| {
-                results.focus.focus(window, cx);
-                results.accept(task, cx);
-            })
-            .ok();
-        })
-        .into_any_element()
+        .ok();
+    })
+    .into_any_element()
 }
 
 fn render_paging_controls(
