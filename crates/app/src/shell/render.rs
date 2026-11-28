@@ -699,9 +699,8 @@ impl AppShell {
                     .message("Couldn’t start agents.")
                     .action(move |_, _| {
                         let weak = weak.clone();
-                        crate::theme::toast_retry("runtime-bootstrap-retry")
-                            .label("Retry")
-                            .on_click(move |_, window, cx| {
+                        crate::theme::toast_retry("runtime-bootstrap-retry").on_click(
+                            move |_, window, cx| {
                                 // The window or failure may have gone away since this was drawn.
                                 drop(weak.update(cx, |shell, cx| {
                                     if shell.show_runtime_startup_toast() {
@@ -710,7 +709,8 @@ impl AppShell {
                                         shell.retry_runtime_host(cx);
                                     }
                                 }));
-                            })
+                            },
+                        )
                     }),
                 cx,
             );
