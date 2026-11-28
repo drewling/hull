@@ -136,7 +136,11 @@ fn configured_add_dialog(
             app,
         ));
     }
+    let back = display
+        .provider
+        .map(|_| render_back_button(weak_content.clone(), display.previewing));
     dialog
+        .when_some(back, |dialog, back| dialog.header(back))
         .title(title)
         .width(px(crate::components::STANDARD_DIALOG_WIDTH))
         .content(move |content, _window, app| {
@@ -347,13 +351,7 @@ fn render_setup(
     cx: &mut App,
 ) -> AnyElement {
     let busy = display.previewing;
-    let back = render_back_button((*weak).clone(), busy);
-    let mut form = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(spacing::MD))
-        .child(div().flex().child(back));
+    let mut form = div().w_full().flex().flex_col().gap(px(spacing::MD));
     if let Some(server_fields) = render_server_fields(*provider, display, busy, cx) {
         form = form.child(server_fields);
     }
@@ -371,9 +369,11 @@ fn render_setup(
 
 fn render_back_button(weak: gpui::WeakEntity<SettingsView>, busy: bool) -> Button {
     Button::new("provider-add-back")
-        .label("Back to providers")
+        .label("Back")
+        .accessibility_label("Back to providers")
+        .icon(gpui_component::IconName::ChevronLeft)
         .small()
-        .outline()
+        .ghost()
         .disabled(busy)
         .on_click(move |_, window, app| {
             weak.update(app, |view, cx| {
