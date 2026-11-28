@@ -30,7 +30,7 @@ use ropey::Rope;
 #[cfg(feature = "tree-sitter")]
 use crate::highlighter::{LanguageRegistry, SyntaxHighlighter};
 
-/// Bound synchronous highlighting; larger code blocks remain fully visible as plain text.
+/// Provisional synchronous highlighting bound; larger blocks remain fully visible as plain text.
 pub const MAX_CODE_BLOCK_HIGHLIGHT_BYTES: usize = 16 * 1024;
 
 #[cfg(test)]
