@@ -61,5 +61,17 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P8-09 · FigCraft:** Skills install preview source matches the live frame without installing or calling the network (10).
   - **P8-10 · Visual audit:** Project home and lifecycle frames match source composition (01a, 01b).
   - **P8-11 · QA:** Seat header and work plan frames match source composition (03).
+  - **P8-12 · Store:** transcript states on page 02 match source (02).
+  - **P8-13 · Flow audit:** Inbox detail explains what Answer and Retry send, shows typed review links and keeps rows while loading (13).
+  - **P8-14 · Visual audit:** Provider forms match the current Find models flow and compatible entry copy (07).
+  - **P8-15 · Flow audit:** dictation distinguishes denied permission from a missing input device (12).
+  - **P8-16 · App, QA:** Skill detail shows enabled, status and source separately; Tools load failure offers Retry (10, 10a).
+  - **P8-17 · Cleanup:** the titlebar switcher keeps its name at 960 pt and wider with the sidebar collapsed (01).
+  - **P8-18 · Store:** Routines disables New routine only after a confirmed empty roster and validates the time inline (13a).
+  - **P8-19 · Visual audit:** disconnected Anthropic shows Connect with the Claude Code login on its own line (06).
+  - **P8-20 · Visual audit:** File viewer read and decode failures share one centered error with Retry (02a).
+  - **P8-21 · Runtime:** File viewer source files are syntax-coloured within the shared size bound (02a).
+  - **P8-22 · Visual audit:** Away briefing Loading uses the same spacing with or without a known interval (01c).
+  - **P8-23 · App:** every toast auto-dismisses after 8 seconds without resolving its underlying state, and two-line toasts keep one fixed height with equal action insets.
 
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
