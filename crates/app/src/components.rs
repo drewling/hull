@@ -39,6 +39,18 @@ pub(crate) fn text_input_state(
         })
 }
 
+pub(crate) fn settings_select(button: Button, disabled: bool, cx: &gpui::App) -> Button {
+    let theme = cx.hull_theme();
+    button.focus_ring(false).when(!disabled, |button| {
+        button
+            .hover(move |style| style.bg(theme.raised).border_color(theme.border_strong))
+            .active(move |style| style.bg(theme.raised).border_color(theme.text_muted))
+            .focus_visible(move |style| {
+                style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
+            })
+    })
+}
+
 pub(crate) fn pill_button(button: Button) -> Button {
     use crate::theme::{CONTROL_HEIGHT, spacing};
 
