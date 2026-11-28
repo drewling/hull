@@ -440,6 +440,10 @@ mod tests {
         );
 
         std::fs::rename(&moved_root, &project_root).unwrap();
+        assert!(
+            contexts.ensure(project).await.is_err(),
+            "restoration alone must not rebind the root"
+        );
 
         assert!(matches!(
             contexts.retry_project_root_recovery(project).await,
