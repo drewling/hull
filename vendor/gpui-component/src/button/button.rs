@@ -725,12 +725,19 @@ impl RenderOnce for Button {
             .when(self.border_corners.bottom_right, |this| {
                 this.rounded_br(rounding)
             })
-            .when(self.variant.is_default() || self.outline, |this| {
-                this.when(self.border_edges.left, |this| this.border_l_1())
-                    .when(self.border_edges.right, |this| this.border_r_1())
-                    .when(self.border_edges.top, |this| this.border_t_1())
-                    .when(self.border_edges.bottom, |this| this.border_b_1())
-            })
+            .when(
+                self.variant.is_default()
+                    || self.outline
+                    || (disabled
+                        && matches!(style, ButtonVariant::Primary)
+                        && cx.theme().disabled_primary_surface.is_some()),
+                |this| {
+                    this.when(self.border_edges.left, |this| this.border_l_1())
+                        .when(self.border_edges.right, |this| this.border_r_1())
+                        .when(self.border_edges.top, |this| this.border_t_1())
+                        .when(self.border_edges.bottom, |this| this.border_b_1())
+                },
+            )
             .when(!self.disabled && !selected, |this| {
                 this.border_color(normal_style.border)
                     .bg(normal_style.bg)
