@@ -201,6 +201,52 @@ async fn skill_detail_toggle_preserves_the_definition_and_shows_its_source(
         snapshots.iter().any(|item| item.label() == Some("Retry")),
         "failed stale revision offers explicit Retry"
     );
+    window
+        .real_condition(&view, "changed revision refreshed", |view, _| {
+            !view.loading
+                && view.snapshot.as_ref().is_some_and(|snapshot| {
+                    snapshot.definitions.iter().any(|item| {
+                        item.name == "sample"
+                            && Some(&item.revision)
+                                != view.detail.as_ref().map(|detail| &detail.revision)
+                    })
+                })
+        })
+        .await;
+    let done = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Done"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(done, gpui::Modifiers::default());
+    let reopen = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("View sample skill details"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(reopen, gpui::Modifiers::default());
+    window
+        .real_condition(&view, "fresh skill detail opened", |view, _| {
+            view.detail.is_some()
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Enable sample")),
+            "fresh user action sees refreshed revision"
+        );
+    });
     let delete = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)

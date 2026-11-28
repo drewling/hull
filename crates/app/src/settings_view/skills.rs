@@ -320,11 +320,10 @@ impl SkillsView {
                         cx.notify();
                         return;
                     }
-                    if result.is_ok() {
-                        view.refresh(cx);
-                    } else {
+                    if result.is_err() {
                         view.show_toggle_error(retry, enabled, window, cx);
                     }
+                    view.refresh(cx);
                     cx.notify();
                 })
                 .ok();
