@@ -2,6 +2,43 @@ use super::*;
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 use hull_runtime::skills::discovery::GitHubSkillScanStatus;
 
+pub(super) enum ScanSource {
+    GitHub,
+    #[cfg(feature = "offscreen-capture")]
+    Scratch(PathBuf, gpui::BackgroundExecutor),
+}
+
+pub(super) fn scan_source(data: &RuntimeHostData, cx: &gpui::App) -> ScanSource {
+    #[cfg(feature = "offscreen-capture")]
+    if let Some(root) = capture::source(data, cx) {
+        return ScanSource::Scratch(root, cx.background_executor().clone());
+    }
+    let _ = (data, cx);
+    ScanSource::GitHub
+}
+
+impl ScanSource {
+    pub(super) async fn run(
+        self,
+        data: &RuntimeHostData,
+        repository: GitHubSkillRepositoryId,
+    ) -> Result<GitHubSkillScan, crate::runtime_data::ProjectCommandError> {
+        match self {
+            Self::GitHub => {
+                data.submit_project_command(move |runtime| async move {
+                    runtime.scan_github_skill_repository(repository).await
+                })
+                .await
+            }
+            #[cfg(feature = "offscreen-capture")]
+            Self::Scratch(root, executor) => {
+                executor.timer(capture::DELAY).await;
+                Ok(capture::scan(&root, repository))
+            }
+        }
+    }
+}
+
 struct PartialSkillScan;
 
 impl DiscoverSkillsView {
