@@ -2,7 +2,9 @@ use gpui::{
     Anchor, Context, DismissEvent, EventEmitter, FocusHandle, IntoElement, WeakEntity, Window,
     prelude::*, px,
 };
-use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, button::Button};
+use gpui_component::{
+    Disableable as _, FocusableExt as _, Icon, IconName, Sizable as _, button::Button,
+};
 use hull_runtime::{ProviderEffort, RouteId};
 
 use super::{Composer, ComposerEvent};
@@ -165,6 +167,7 @@ impl Composer {
             .label(format!("Effort: {current}"))
             .tooltip("Change reasoning effort for this model route")
             .dropdown_caret(true)
+            .focus_ring(false)
             .tab_stop(false)
             .disabled(disabled);
         if disabled {
@@ -180,7 +183,7 @@ impl Composer {
                     &trigger_focus,
                     window,
                     cx,
-                    CONTROL_HEIGHT_SM / 2.,
+                    (CONTROL_HEIGHT_SM / 2., true),
                 )
                 .into_any_element()
             })
