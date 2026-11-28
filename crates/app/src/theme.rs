@@ -387,6 +387,8 @@ impl Theme {
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
 pub(crate) const META_LINE_HEIGHT: f32 = 14.0;
+pub(crate) const SETTINGS_ROW_META_LINE_HEIGHT: f32 = 15.0;
+pub(crate) const SETTINGS_ROW_TEXT_GAP: f32 = 5.0;
 pub const LABEL_SIZE: f32 = 11.0;
 pub(crate) const LARGE_BODY_SIZE: f32 = 14.0;
 pub(crate) const LABEL_LINE_HEIGHT: f32 = 13.0;
