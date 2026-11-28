@@ -24,6 +24,7 @@ const SETTLE: Duration = Duration::from_millis(1500);
 const STEP: Duration = Duration::from_millis(120);
 /// Pause before a shot so animations and async loads finish, matching `capture.sh`.
 const BEFORE_SHOT: Duration = Duration::from_millis(400);
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 pub struct OffscreenCapture {
     steps: Vec<Step>,
@@ -170,7 +171,7 @@ impl OffscreenCapture {
         .map_err(|error| error.to_string())?;
         for step in &self.steps {
             match step {
-                Step::Sleep(duration) => cx.background_executor().timer(*duration).await,
+                Step::Sleep(duration) => advance_frames_for(window, cx, *duration).await?,
                 Step::WaitForControl {
                     label,
                     focused,
@@ -179,7 +180,7 @@ impl OffscreenCapture {
                     wait_for_control(window, cx, label, *focused, value.as_deref()).await?;
                 }
                 Step::Shot(name) => {
-                    cx.background_executor().timer(BEFORE_SHOT).await;
+                    advance_frames_for(window, cx, BEFORE_SHOT).await?;
                     let path = self.out.join(format!("{name}.png"));
                     let image = cx
                         .update_window(window, |_, window, cx| {
@@ -203,11 +204,29 @@ impl OffscreenCapture {
                         dispatch(input, window, cx);
                     })
                     .map_err(|error| error.to_string())?;
-                    cx.background_executor().timer(STEP).await;
+                    advance_frames_for(window, cx, STEP).await?;
                 }
             }
         }
         Ok(())
+    }
+}
+
+async fn advance_frames_for(
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+    duration: Duration,
+) -> Result<(), String> {
+    let start = std::time::Instant::now();
+    loop {
+        cx.update_window(window, |_, window, cx| next_frame(window, cx))
+            .map_err(|error| error.to_string())?;
+        let Some(remaining) = duration.checked_sub(start.elapsed()) else {
+            return Ok(());
+        };
+        cx.background_executor()
+            .timer(remaining.min(FRAME_INTERVAL))
+            .await;
     }
 }
 
@@ -258,7 +277,7 @@ async fn wait_for_control(
                 "timed out waiting for {condition} button {label:?}"
             ));
         }
-        cx.background_executor().timer(STEP).await;
+        advance_frames_for(window, cx, STEP).await?;
     }
 }
 
