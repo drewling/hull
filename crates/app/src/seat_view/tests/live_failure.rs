@@ -31,6 +31,71 @@ async fn wait_for_composer(
     }
 }
 
+#[gpui::test]
+async fn stopped_seat_response_does_not_show_provider_error(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let provider =
+        Arc::new(ScriptedProvider::new(vec![text_turn("Reply")]).with_gate(started, release));
+    let (runtime, data, target, seat, _) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider.clone());
+    let (view, window) = super::catalog::mount_catalog_view(test_cx, data, target, seat);
+    let picker = window.update(|_, cx| view.read(cx).model_picker.clone().unwrap());
+    window
+        .condition(&picker, |picker, _| !picker.is_loading())
+        .await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("Stop this response");
+    window.update(|_, cx| {
+        view.read(cx).composer.clone().update(cx, |_, cx| {
+            cx.emit(crate::composer_pill::ComposerEvent::Send);
+        })
+    });
+    window
+        .condition(&view, |view, _| {
+            provider.request_count() == 1 && view.stream_run.is_some()
+        })
+        .await;
+    let run = window.update(|_, cx| view.read(cx).stream_run.unwrap());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let stop = window.debug_bounds("seat-chat.send").expect("Stop control");
+    window.simulate_click(stop.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.stream_run.is_none() && view.pending_sent_drafts.is_empty()
+        })
+        .await;
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.failed_sent_drafts.is_empty(),
+            "Stop must not create a failed-draft action"
+        );
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label()
+                        .is_some_and(|label| label.contains("Provider error:") || label == "Edit")
+                })
+        );
+    });
+    let record = executor
+        .block_on(runtime.run_record(target.project, run))
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.state, hull_core::RunState::Cancelled);
+    assert_eq!(provider.request_count(), 1);
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 #[test]
 fn changed_project_root_failure_explains_how_to_recover() {
     let notice = super::super::presentation::turn_failure_message(&Ok(Err(
