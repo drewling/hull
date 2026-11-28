@@ -175,6 +175,22 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
             .center()
     });
     window.simulate_click(search, gpui::Modifiers::default());
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| item.label() == Some("Model A")
+            && item.role() == Some(gpui::Role::MenuItemRadio)
+            && item.checked() == Some(true)));
+        assert!(snapshots.iter().any(|item| item.label() == Some("Model B")
+            && item.role() == Some(gpui::Role::MenuItemRadio)
+            && item.checked() == Some(false)));
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Search models. Highlighted: Model B"))
+        );
+    });
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
