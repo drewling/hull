@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::{
     Colorize as _, Disableable as _, Icon, IconName, Sizable,
-    button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants},
+    button::{ButtonCustomVariant, ButtonVariant, ButtonVariants},
     tooltip::Tooltip,
 };
 
@@ -206,33 +206,35 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
         (Some(reason), "voice-record") => format!("{} unavailable: {reason}", spec.label),
         _ => spec.label.to_owned(),
     };
-    let mut control = Button::new(id.clone())
-        .debug_selector(move || selector)
-        .accessibility_id(id.clone())
-        .accessibility_label(accessibility_label)
-        .map(|button| {
-            if spec.suffix == "voice-stop" {
-                // Button::icon overrides the glyph size; this child keeps the 16 pt artboard.
-                button.child(spec.icon.with_size(px(ICON_SIZE))).p_0()
-            } else {
-                button.icon(spec.icon)
-            }
-        })
-        .size(px(CONTROL_HEIGHT))
-        .border_1()
-        .border_color(props.cx.hull_theme().border)
-        .rounded(px(
-            if matches!(spec.suffix, "voice-record" | "voice-stop") {
-                CONTROL_HEIGHT / 2.0
-            } else {
-                CONTROL_RADIUS
-            },
-        ))
-        .disabled(props.interactions_disabled)
-        .tab_stop(spec.focus.is_none())
-        .when_some(active_handler, |button, handler| {
-            button.on_click(move |event, window, cx| handler(event, window, cx))
-        });
+    let round = matches!(spec.suffix, "voice-record" | "voice-stop");
+    let mut control = crate::components::action_button(
+        id.clone(),
+        if round {
+            crate::components::ActionVariant::Icon
+        } else {
+            crate::components::ActionVariant::IconSquare
+        },
+        crate::components::ActionSize::Default,
+    )
+    .debug_selector(move || selector)
+    .accessibility_id(id.clone())
+    .accessibility_label(accessibility_label)
+    .map(|button| {
+        if spec.suffix == "voice-stop" {
+            // Button::icon overrides the glyph size; this child keeps the 16 pt artboard.
+            button.child(spec.icon.with_size(px(ICON_SIZE))).p_0()
+        } else {
+            button.icon(spec.icon)
+        }
+    })
+    .size(px(CONTROL_HEIGHT))
+    .border_1()
+    .border_color(props.cx.hull_theme().border)
+    .disabled(props.interactions_disabled)
+    .tab_stop(spec.focus.is_none())
+    .when_some(active_handler, |button, handler| {
+        button.on_click(move |event, window, cx| handler(event, window, cx))
+    });
     if spec.suffix == "voice-record"
         && props.record_enabled
         && let Some(pointer_started) = spec.pointer_started.clone()
