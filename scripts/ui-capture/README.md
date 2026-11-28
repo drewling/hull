@@ -46,6 +46,8 @@ For a ready Hull draft, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` with the defau
 
 For Settings provider models, set `HULL_CAPTURE_CONFIGURED_MODEL=ready` and use `providers-catalog-search.scn` at 1280×800 for the populated loopback catalog filtered to `mini`. It waits for the catalog to finish and for a matching row without saving. Set `HULL_CAPTURE_MODEL_RESPONSE=500` and use `providers-catalog-error.scn` for the failure and Retry; the scenario does not activate Retry. Both use only scratch data and the loopback provider.
 
+For an Inbox read failure, set `HULL_CAPTURE_INBOX_READ_ERROR=1` and use `inbox-read-error.scn` at 760×480. The runner preserves one seeded user-held decision's original route in its scratch data, then substitutes an invalid route shape. The scenario waits for Retry but does not activate it; a successful capture must still be inspected to distinguish the Inbox error from another notice.
+
 For a durable backup notice alongside a transient provider error, use `toast-backup-catalog-error.scn` at 1280×480 with `HULL_CAPTURE_BACKUP_NOTICE=1`, `HULL_CAPTURE_CONFIGURED_MODEL=ready` and `HULL_CAPTURE_MODEL_RESPONSE=500`. The runner marks only its newly seeded scratch database as an old schema. Inspect both notices and the space between them; the scenario does not activate Retry, Save or Dismiss. A single short notice at this viewport does not by itself exercise shelf overflow.
 
 For the routine instruction read failure, set `HULL_CAPTURE_ROUTINE_INSTRUCTION_ERROR=1` and use `routine-instruction-error.scn`. It opens Edit on a paused routine whose pinned instruction was deliberately corrupted in scratch data.
