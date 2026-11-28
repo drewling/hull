@@ -40,6 +40,33 @@ fn list_row_hover_covers_its_full_width_without_a_real_pointer(cx: &mut gpui::Te
     drop(view);
 }
 
+#[gpui::test]
+fn primary_hover_changes_toward_its_surface_without_losing_label_contrast(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(crate::theme::init_test_app);
+    for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+        let theme = Theme::for_appearance(appearance, false);
+        cx.update(|cx| {
+            theme.apply_to_kit(cx);
+            let colors = &gpui_component::Theme::global(cx).colors;
+            let rest = composite(colors.button_primary.into(), theme.raised);
+            let hover = composite(colors.button_primary_hover.into(), theme.raised);
+            let rest_luminance = relative_luminance(rest);
+            let hover_luminance = relative_luminance(hover);
+            if appearance == WindowAppearance::Light {
+                assert!(
+                    hover_luminance > rest_luminance,
+                    "light hover should lighten"
+                );
+            } else {
+                assert!(hover_luminance < rest_luminance, "dark hover should darken");
+            }
+            assert!(contrast_ratio(theme.on_accent, hover) >= 4.5);
+        });
+    }
+}
+
 #[test]
 fn dark_text_tokens_meet_minimum_contrast_on_all_surfaces() {
     let dark = Theme::for_appearance(WindowAppearance::Dark, false);
