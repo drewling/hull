@@ -146,6 +146,7 @@ pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> 
 #[derive(Clone, Copy)]
 pub(crate) enum ActionVariant {
     Primary,
+    Secondary,
     Outline,
     Destructive,
     Ghost,
@@ -170,6 +171,7 @@ pub(crate) fn action_button(
     let button = Button::new(id).small();
     let button = match variant {
         ActionVariant::Primary => button.primary(),
+        ActionVariant::Secondary => button.secondary(),
         ActionVariant::Outline => button.outline(),
         ActionVariant::Destructive => button.danger(),
         ActionVariant::Ghost | ActionVariant::Icon => button.ghost(),
