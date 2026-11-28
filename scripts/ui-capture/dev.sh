@@ -167,6 +167,10 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    if [[ ${HULL_CAPTURE_SKILLS_DISCOVERY:-} == 1 ]]; then
+      mkdir -p "$DATA/capture-skill-repository/available"
+      printf '%s\n' '---' 'name: available' 'description: Synthetic local skill for capture' '---' 'Use only in scratch.' > "$DATA/capture-skill-repository/available/SKILL.md"
+    fi
     if [[ ${HULL_CAPTURE_SLASH_SOURCES:-} == 1 ]]; then
       mkdir -p "$DATA/.agents/commands" "$HOME_DIR/.agents/commands" \
         "$DATA/.agents/skills/review-project" "$HOME_DIR/.agents/skills/review-notes"
