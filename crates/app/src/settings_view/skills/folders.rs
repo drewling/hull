@@ -100,10 +100,12 @@ fn folder_dialog_content(
             .w_full()
             .flex_1()
             .overflow_y_scrollbar()
+            .scrollbar_trailing_clearance(px(spacing::XXS))
             .scroll_handle(&state.scroll)
             .child(
                 div()
                     .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(spacing::MD))
@@ -190,13 +192,14 @@ fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &A
     let theme = cx.hull_theme();
     let row = h_flex()
         .w_full()
+        .min_w_0()
         .items_center()
         .gap(px(spacing::SM))
         .px(px(spacing::MD))
         .py(px(spacing::SM))
         .border_b_1()
         .border_color(theme.border)
-        .child(div().flex_1().child(format!("{scope} · {path}")))
+        .child(div().min_w_0().flex_1().child(format!("{scope} · {path}")))
         .child(
             div()
                 .text_size(px(META_SIZE))

@@ -70,6 +70,7 @@ pub struct Scrollable<E: InteractiveElement + Styled + ParentElement + Element> 
     axis: ScrollbarAxis,
     scroll_bounce: Option<bool>,
     scroll_handle: Option<ScrollHandle>,
+    trailing_clearance: Option<gpui::Pixels>,
 }
 
 impl<E> Scrollable<E>
@@ -84,6 +85,7 @@ where
             axis: axis.into(),
             scroll_bounce: None,
             scroll_handle: None,
+            trailing_clearance: None,
         }
     }
 
@@ -99,6 +101,12 @@ where
     /// Uses the caller's handle for both content scrolling and the scrollbar.
     pub fn scroll_handle(mut self, handle: &ScrollHandle) -> Self {
         self.scroll_handle = Some(handle.clone());
+        self
+    }
+
+    /// Reserves the vertical track and the caller's focus-ring spread in the content.
+    pub fn scrollbar_trailing_clearance(mut self, ring_spread: gpui::Pixels) -> Self {
+        self.trailing_clearance = Some(Scrollbar::width() + ring_spread);
         self
     }
 
@@ -165,6 +173,7 @@ where
             .element
             .id(content_id)
             .flex_none()
+            .when(self.trailing_clearance.is_some(), |this| this.min_w_0())
             .map(|this| match self.axis {
                 ScrollbarAxis::Vertical => this.h_auto().min_h_full(),
                 ScrollbarAxis::Horizontal => this.w_auto().min_w_full(),
@@ -190,19 +199,28 @@ where
             .lock_scroll_axis()
             .child(content);
 
+        let bounce = gpui_base::ScrollBounce::new(
+            (self.id.clone(), "bounce"),
+            &scroll_handle,
+            scroll_area,
+        )
+        .when_some(self.scroll_bounce, |bounce, on| bounce.enabled(on));
+        let content = if let Some(clearance) = self.trailing_clearance {
+            div()
+                .size_full()
+                .flex()
+                .child(div().flex_1().min_w_0().h_full().child(bounce))
+                .child(div().w(clearance).flex_shrink_0())
+                .into_any_element()
+        } else {
+            bounce.into_any_element()
+        };
         div()
             .id(root_id)
             .size_full()
             .refine_style(&root_style)
             .relative()
-            .child(
-                gpui_base::ScrollBounce::new(
-                    (self.id.clone(), "bounce"),
-                    &scroll_handle,
-                    scroll_area,
-                )
-                .when_some(self.scroll_bounce, |bounce, on| bounce.enabled(on)),
-            )
+            .child(content)
             // A plain mouse wheel has only a vertical axis, which the locked
             // horizontal area above would ignore.
             .when(self.axis == ScrollbarAxis::Horizontal, |this| {
