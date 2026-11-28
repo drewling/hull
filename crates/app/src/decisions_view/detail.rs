@@ -6,7 +6,7 @@ use crate::theme::{
     CONTROL_HEIGHT, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::{InteractiveElement, StatefulInteractiveElement};
-use gpui_component::IconName;
+use gpui_component::{ElementExt as _, IconName};
 
 const INBOX_QUESTION_SIZE: f32 = 20.0;
 const INBOX_DETAIL_WIDTH: f32 = 647.0;
@@ -185,6 +185,7 @@ impl DecisionsView {
         }
         let body = div()
             .id("decision-detail-scroll")
+            .track_scroll(&self.detail_scroll)
             .min_h_0()
             .min_w_0()
             .flex_1()
@@ -537,6 +538,11 @@ impl DecisionsView {
         let theme = cx.hull_theme();
         div()
             .w_full()
+            .on_prepaint(crate::components::reveal_focused(
+                self.detail_scroll.clone(),
+                self.editor.read(cx).focus_handle(cx),
+                self.answer_was_focused.clone(),
+            ))
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
