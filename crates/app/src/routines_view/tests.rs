@@ -83,6 +83,92 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
         .unwrap();
 }
 
+#[gpui::test]
+async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let seat = hull_core::SeatId::new();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project_data.project(),
+        "Scratch",
+        root.path().to_path_buf(),
+    );
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    wait_for_routine_view_idle(window, &view).await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.open_editor(None, window, cx)));
+    for (frequency, field, selected) in [
+        (
+            Frequency::Weekly(jiff::civil::Weekday::Sunday),
+            "Day of week",
+            "Sunday",
+        ),
+        (Frequency::Monthly(31), "Day of month", "31"),
+    ] {
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| view.select_frequency(frequency, window, cx));
+            window.draw(cx).clear(cx);
+        });
+        let bounds = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some(field))
+                .unwrap()
+                .bounds()
+        });
+        window.simulate_click(bounds.center(), gpui::Modifiers::default());
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            let menu = snapshots
+                .iter()
+                .find(|item| item.role() == Some(gpui::Role::Menu))
+                .expect("day menu")
+                .bounds();
+            let row = snapshots
+                .iter()
+                .find(|item| {
+                    item.role() == Some(gpui::Role::MenuItem) && item.label() == Some(selected)
+                })
+                .expect("selected day");
+            assert_eq!(row.checked(), Some(true), "selected day is checked");
+            assert!(
+                row.bounds().top() >= menu.top() && row.bounds().bottom() <= menu.bottom(),
+                "selected {selected} {:?} outside menu {menu:?}",
+                row.bounds()
+            );
+        });
+        window.simulate_keystrokes("escape");
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 async fn wait_for_routine_view_idle(
     window: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::RoutinesView>,

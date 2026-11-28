@@ -460,6 +460,14 @@ impl PopupMenu {
         self
     }
 
+    /// Reveal the checked item when a scrollable menu opens.
+    pub fn scroll_to_checked(self) -> Self {
+        if let Some(index) = self.menu_items.iter().position(PopupMenuItem::is_checked) {
+            self.scroll_handle.scroll_to_item(index);
+        }
+        self
+    }
+
     /// Set the side to show check icon, default is `Side::Left`.
     pub fn check_side(mut self, side: Side) -> Self {
         self.check_side = side;
@@ -1249,6 +1257,7 @@ impl PopupMenu {
         };
 
         let this = MenuItemElement::new(ix)
+            .checked(item.is_checked())
             .relative()
             .text_sm()
             .py_0()
