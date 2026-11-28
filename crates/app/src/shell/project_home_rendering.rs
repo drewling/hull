@@ -1,6 +1,6 @@
 use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
-use crate::components::{page_title, section_heading};
+use crate::components::{error_state_with_button, page_title, section_heading};
 use crate::theme::ActiveHullTheme as _;
 
 pub(super) struct ProjectHomeViewInput<'a> {
@@ -541,32 +541,27 @@ pub(super) fn project_home_error_section(
     shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
 ) -> impl IntoElement {
-    let theme = cx.hull_theme();
     let weak = shell.clone();
+    let retry_id = gpui::ElementId::from(format!("retry-project-home-{title}"));
     project_home_section(
         title,
         project_home_raised_group(
-            h_flex()
-                .items_center()
-                .gap(px(spacing::SM))
-                .px(px(spacing::MD))
-                .py(px(spacing::SM))
-                .child(
-                    div()
-                        .text_color(theme.status_error)
-                        .child("Couldn't load this project"),
-                )
-                .child(
-                    Button::new(format!("retry-project-home-{title}"))
-                        .debug_selector(move || format!("retry-project-home-{title}"))
-                        .label("Retry")
-                        .small()
-                        .ghost()
-                        .on_click(move |_, _, cx| {
-                            // The view or window may already be closed.
-                            weak.update(cx, AppShell::request_project_home_load).ok();
-                        }),
-                ),
+            error_state_with_button(
+                retry_id.clone(),
+                "Couldn't load this project",
+                Button::new(retry_id)
+                    .debug_selector(move || format!("retry-project-home-{title}"))
+                    .label("Retry")
+                    .small()
+                    .ghost()
+                    .on_click(move |_, _, cx| {
+                        // The view or window may already be closed.
+                        weak.update(cx, AppShell::request_project_home_load).ok();
+                    }),
+                cx,
+            )
+            .px(px(spacing::MD))
+            .py(px(spacing::SM)),
             cx,
         ),
         cx,
