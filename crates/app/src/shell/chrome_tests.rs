@@ -1172,6 +1172,14 @@ async fn shortcut_keeps_focus_on_the_project_switcher(cx: &mut gpui::TestAppCont
         );
         assert!(shell.sidebar_switcher_focus.contains_focused(window, cx));
     });
+    let collapsed = project_switcher_bounds(window)[0];
+    assert_eq!(collapsed.size.width, px(TITLEBAR_SWITCHER_WIDTH));
+    window.simulate_resize(size(px(960.), px(800.)));
+    let wide = project_switcher_bounds(window)[0];
+    assert_eq!(wide.size.width, px(TITLEBAR_SWITCHER_WIDTH));
+    window.simulate_resize(size(px(959.), px(800.)));
+    let narrow = project_switcher_bounds(window)[0];
+    assert!(narrow.size.width < wide.size.width);
 }
 
 fn project_switcher_bounds(
