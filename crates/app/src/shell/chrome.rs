@@ -45,12 +45,12 @@ fn sidebar_toggle(
         .h(px(CONTROL_HEIGHT))
         .rounded(px(CONTROL_RADIUS))
         .accessibility_label(tooltip.clone())
+        .tooltip(tooltip)
         .on_click(
             cx.listener(|shell, _, window, cx| shell.toggle_sidebar_from_control(window, cx)),
         );
     div()
-        .id("sidebar-toggle-tooltip")
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .id("sidebar-toggle-control")
         .on_key_down(
             cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
                 if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
