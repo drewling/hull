@@ -119,7 +119,7 @@ fn render_ready(
         return div().into_any_element();
     }
     let shell = cx.weak_entity();
-    let rows = render_rows(model, items, &shell, cx);
+    let rows = render_rows(model, items, window, cx);
     let status = model.status(items);
     div()
         .w_full()
@@ -136,7 +136,7 @@ fn render_ready(
 fn render_rows(
     model: &CompletedResults,
     items: &[hull_core::ProjectCompletedWorkItem],
-    shell: &gpui::WeakEntity<CompletedResults>,
+    window: &gpui::Window,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::Div {
     div()
@@ -147,29 +147,30 @@ fn render_rows(
         .children(
             items
                 .iter()
-                .map(|item| render_result_row(model, item, shell, cx)),
+                .map(|item| render_result_row(model, item, window, cx)),
         )
 }
 
 fn render_result_row(
     model: &CompletedResults,
     item: &hull_core::ProjectCompletedWorkItem,
-    shell: &gpui::WeakEntity<CompletedResults>,
+    window: &gpui::Window,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
+    let shell = cx.weak_entity();
     let task = item.task;
     let detail = model.details.get(&task);
     let title = render_title(
         item,
         detail.and_then(|detail| detail.title.as_ref()),
         model,
-        shell,
+        &shell,
     );
     let result = render_result(
         item,
         detail.and_then(|detail| detail.outcome.as_ref()),
         model,
-        shell,
+        window,
         cx,
     );
     let content = div()
@@ -180,7 +181,7 @@ fn render_result_row(
         .gap(px(spacing::XS))
         .child(title)
         .child(result);
-    let actions = render_accept_action(model, item, shell, cx);
+    let actions = render_accept_action(model, item, &shell, cx);
     project_home_raised_group(
         h_flex()
             .w_full()
@@ -288,9 +289,10 @@ fn render_result(
     item: &hull_core::ProjectCompletedWorkItem,
     detail: Option<&OutcomeContinuation>,
     model: &CompletedResults,
-    shell: &gpui::WeakEntity<CompletedResults>,
+    window: &gpui::Window,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
+    let shell = &cx.weak_entity();
     let preview = item
         .result_preview
         .as_deref()
@@ -333,7 +335,7 @@ fn render_result(
     if let Some(detail) = detail
         .filter(|detail| detail.error.is_some() || detail.content == OutcomeContentState::Loaded)
     {
-        content = content.child(render_outcome_status(item, detail, model, shell, cx));
+        content = content.child(render_outcome_status(item, detail, model, window, cx));
     }
     if item.outcome_revision.is_some() {
         content = content.child(render_outcome_action(item, detail, model, shell));
