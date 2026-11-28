@@ -148,7 +148,19 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
         "default-model menu offers search: {labels:?}"
     );
     assert!(!labels.iter().any(|label| label == "Manage providers…"));
-    window.run_until_parked();
+    let search = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Search models"))
+            })
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(search, gpui::Modifiers::default());
     window.simulate_input("model b");
     let labels = rendered_labels(&mut window);
     assert!(labels.iter().any(|label| label == "Model B"));
@@ -158,7 +170,7 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
             .filter(|label| label.as_str() == "Model A")
             .count(),
         1,
-        "only the unchanged trigger remains"
+        "only the unchanged trigger remains: {labels:?}"
     );
     let unchanged: serde_json::Value = serde_json::from_slice(
         &std::fs::read(hull_runtime::host_provider_routes_path(root.path())).unwrap(),
