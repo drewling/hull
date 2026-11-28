@@ -186,19 +186,27 @@ impl DecisionsView {
             .h_full()
             .flex()
             .flex_col();
-        if self.state.skeleton_visible(Instant::now()) {
-            for _ in 0..3 {
-                list = list.child(
+        let has_loaded_items = !self.state.rows.is_empty()
+            || (self.state.filter == InboxTab::NeedsYou
+                && self.state.handling_count.is_some_and(|count| count > 0));
+        if self.state.status == InboxStatus::Loading && !has_loaded_items {
+            let status = div()
+                .id("inbox-loading")
+                .role(gpui::Role::Status)
+                .aria_label("Loading questions");
+            let status = if self.state.skeleton_visible(Instant::now()) {
+                status.children((0..3).map(|_| {
                     div().h(px(INBOX_SKELETON_ROW_HEIGHT)).p_3().child(
                         div()
                             .h(px(INBOX_SKELETON_LINE_HEIGHT))
                             .w_full()
                             .bg(theme.hover),
-                    ),
-                );
-            }
-        } else if self.state.status == InboxStatus::Loading {
-            list = list.child(loading_state("Loading questions…", cx));
+                    )
+                }))
+            } else {
+                status.child(loading_state("Loading questions…", cx))
+            };
+            list = list.child(status.test_support());
         } else if self.state.rows.is_empty() && self.state.status == InboxStatus::Ready {
             let guidance = match self.state.filter {
                 InboxTab::NeedsYou => "Questions for you will appear here.",
@@ -246,6 +254,7 @@ impl DecisionsView {
                     .label("Load more")
                     .small()
                     .ghost()
+                    .disabled(self.state.status == InboxStatus::Loading)
                     .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx))),
             );
         }
