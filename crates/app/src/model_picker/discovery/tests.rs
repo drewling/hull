@@ -120,15 +120,12 @@ fn unsupported_sign_in_reports_capability_without_losing_other_models() {
 }
 
 #[test]
-fn incomplete_route_keeps_returned_models_and_reports_missing_models() {
+fn incomplete_route_keeps_returned_models_without_an_error() {
     let routes = [route("a")];
     let (found, status) = run(&routes, |_| incomplete_models(&["m1"]), budget_never, false);
     assert_eq!(found, vec![(route("a"), "m1".to_owned())]);
     assert_eq!(status, Ok(DiscoveryStatus::Incomplete));
-    assert_eq!(
-        discovery_status(status),
-        Some(super::super::MODEL_DISCOVERY_FAILED)
-    );
+    assert_eq!(discovery_status(status), None);
 }
 
 #[test]
@@ -268,7 +265,23 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
             super::update_discovered_models(
                 picker,
                 &request,
-                vec![(route("a"), "partial".to_owned())],
+                (vec![(route("a"), "partial".to_owned())], true),
+                None,
+                cx,
+            );
+            assert_eq!(
+                picker.status.as_deref(),
+                Some("This endpoint did not confirm the model list is complete.")
+            );
+            assert!(!picker.discovery_error);
+            assert_eq!(
+                picker.discovered_models,
+                vec![(route("a"), "partial".to_owned())]
+            );
+            super::update_discovered_models(
+                picker,
+                &request,
+                (vec![(route("a"), "partial".to_owned())], false),
                 Some((window, super::super::MODEL_DISCOVERY_FAILED)),
                 cx,
             );
