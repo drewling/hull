@@ -6,7 +6,7 @@ use gpui::{
     WeakEntity, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, ElementExt as _, Sizable,
+    Disableable, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     menu::{DropdownMenu, PopupMenuItem},
@@ -113,16 +113,16 @@ fn folder_dialog_content(
                             .child("Hull discovers skills in these folders."),
                     )
                     .child(
-                        h_flex()
-                            .w_full()
-                            .justify_end()
-                            .track_focus(&state.add_focus.0)
-                            .on_prepaint(crate::components::reveal_focused(
-                                state.scroll.clone(),
-                                state.add_focus.0.clone(),
-                                state.add_focus.1.clone(),
-                            ))
-                            .child(add),
+                        crate::components::focus_reveal_region(
+                            state.scroll.clone(),
+                            &state.add_focus.0,
+                            &state.add_focus.1,
+                        )
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .child(add),
                     )
                     .children(rows)
                     .child(
@@ -227,13 +227,7 @@ fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &A
         })
         .into_any_element();
     if let Some((focus, was_focused)) = state.source_focus.get(&source.id) {
-        div()
-            .track_focus(focus)
-            .on_prepaint(crate::components::reveal_focused(
-                state.scroll.clone(),
-                focus.clone(),
-                was_focused.clone(),
-            ))
+        crate::components::focus_reveal_region(state.scroll.clone(), focus, was_focused)
             .child(row)
             .into_any_element()
     } else {
