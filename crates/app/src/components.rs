@@ -51,16 +51,6 @@ pub(crate) fn settings_select(button: Button, disabled: bool, cx: &gpui::App) ->
     })
 }
 
-pub(crate) fn settings_select_menu(
-    menu: gpui_component::menu::PopupMenu,
-) -> gpui_component::menu::PopupMenu {
-    menu.item_height(px(crate::theme::CONTROL_HEIGHT))
-        .item_spacing(
-            px(crate::theme::spacing::XS),
-            px(crate::theme::spacing::XXS),
-        )
-}
-
 pub(crate) fn pill_button(button: Button) -> Button {
     use crate::theme::{CONTROL_HEIGHT, spacing};
 

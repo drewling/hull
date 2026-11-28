@@ -185,6 +185,9 @@ pub struct Theme {
     pub radius: Pixels,
     /// Radius for the large elements, e.g.: Dialog, Notification border radius.
     pub radius_lg: Pixels,
+    /// Optional shared radius for popup menus.
+    #[serde(default)]
+    pub popup_menu_radius: Option<Pixels>,
     pub shadow: bool,
     /// Whether focused controls draw a ring outside their border, default true.
     ///
@@ -773,6 +776,7 @@ impl From<&ThemeColor> for Theme {
             mono_font_size: px(13.),
             radius: px(6.),
             radius_lg: px(8.),
+            popup_menu_radius: None,
             shadow: true,
             focus_ring: true,
             scrollbar_mode: ScrollbarMode::default(),
