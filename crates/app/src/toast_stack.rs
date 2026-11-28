@@ -459,7 +459,7 @@ impl ToastWindowExt for Window {
         ToastLayer::get(self, cx).is_some_and(|layer| {
             let layer = layer.read(cx);
             let key = Key::Typed(TypeId::of::<T>(), None);
-            layer.top.notices.get(&key).is_some() || layer.bottom.notices.get(&key).is_some()
+            layer.top.notices.get(&key).is_some()
         })
     }
 
