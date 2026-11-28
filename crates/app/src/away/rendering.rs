@@ -5,6 +5,7 @@ use crate::{
         page_title, pill_button,
     },
     theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
+    toast_stack::ToastWindowExt as _,
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, Window, div, px};
 use gpui_component::{Icon, IconName, Sizable, button::Button};
@@ -17,7 +18,26 @@ impl Render for AwayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         self.focus_done_when_pending(window, cx);
-        let content = self.render_header(window, cx);
+        let content = self.render_header(window, cx).when(
+            self.briefing_failed && !window.has_toast::<Self>(cx),
+            |content| {
+                content.child(
+                    div()
+                        .px(px(spacing::SM))
+                        .child(crate::components::error_state(
+                            "away-briefing-content-retry",
+                            "Couldn’t load the briefing.",
+                            false,
+                            cx.listener(|view, _, _, cx| {
+                                if view.briefing_failed {
+                                    view.retry(cx);
+                                }
+                            }),
+                            cx,
+                        )),
+                )
+            },
+        );
         let content = if self.interval.is_some() {
             self.render_loaded(content, window, cx)
         } else {
