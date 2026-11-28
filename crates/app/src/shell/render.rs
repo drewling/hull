@@ -114,6 +114,7 @@ impl Render for AppShell {
             .flex_col()
             .when(!crate::sidebar_material_enabled(), |root| root.bg(theme.bg))
             .child(titlebar)
+            .children(crate::toast_stack::ToastLayer::flow_top(window, cx))
             .child(body);
         if let Some(palette) = self
             .palette

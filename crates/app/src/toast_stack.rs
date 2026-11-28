@@ -3,7 +3,7 @@ use gpui::{
     Entity, EntityId, FocusHandle, InteractiveElement as _, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::button::Button;
+use gpui_component::{button::Button, scroll::ScrollableElement as _};
 use gpui_kit::base::{
     Root, RootPlugin, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack, ToastStackState,
     ToastTransitionStatus,
@@ -248,6 +248,49 @@ impl ToastLayer {
         window.root::<Root>().flatten()?.read(cx).plugin::<Self>()
     }
 
+    fn top_in_flow(&self, cx: &App) -> bool {
+        self.top
+            .notices
+            .iter()
+            .any(|(_, notice, _)| notice.read(cx).action.is_some())
+    }
+
+    pub(crate) fn flow_top(window: &Window, cx: &App) -> Option<impl gpui::IntoElement + use<>> {
+        let layer = Self::get(window, cx)?;
+        let layer = layer.read(cx);
+        if !layer.top_in_flow(cx) {
+            return None;
+        }
+        let viewport = window.viewport_size();
+        let width = (viewport.width - px(2. * spacing::LG))
+            .max(px(0.))
+            .min(px(WIDE_TOAST_WIDTH));
+        Some(
+            div()
+                .id("hull-toasts-flow")
+                .w_full()
+                .flex_shrink_0()
+                .py(px(spacing::XS))
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("hull-toasts-flow-scroll")
+                        .w(width)
+                        .max_h(
+                            (viewport.height - px(crate::shell::TITLEBAR_HEIGHT)).max(px(0.)) / 2.,
+                        )
+                        .overflow_y_scrollbar()
+                        .child(
+                            layer
+                                .top
+                                .render("hull-toasts-top", Anchor::TopCenter)
+                                .w(width),
+                        ),
+                ),
+        )
+    }
+
     fn lane(&mut self, top: bool) -> &mut Lane {
         if top { &mut self.top } else { &mut self.bottom }
     }
@@ -265,6 +308,7 @@ impl ToastLayer {
                 let active = layer.update_in(cx, |layer, window, cx| {
                     if layer.top.advance(window, cx) | layer.bottom.advance(window, cx) {
                         cx.notify();
+                        cx.refresh_windows();
                     }
                     layer.advancing =
                         !layer.top.notices.is_empty() || !layer.bottom.notices.is_empty();
@@ -280,7 +324,7 @@ impl ToastLayer {
 }
 
 impl Render for ToastLayer {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let viewport = window.viewport_size();
         let stack = |lane: &Lane, id, anchor, gutter| {
             let width = (viewport.width - px(2. * gutter))
@@ -294,14 +338,16 @@ impl Render for ToastLayer {
         };
         div()
             .size_full()
-            .children((!self.top.notices.is_empty()).then(|| {
-                stack(&self.top, "hull-toasts-top", Anchor::TopCenter, spacing::LG).top(
-                    gpui_component::notification::NotificationSettings::default()
-                        .margins
-                        .top
-                        + px(spacing::XXS),
-                )
-            }))
+            .children(
+                (!self.top.notices.is_empty() && !self.top_in_flow(cx)).then(|| {
+                    stack(&self.top, "hull-toasts-top", Anchor::TopCenter, spacing::LG).top(
+                        gpui_component::notification::NotificationSettings::default()
+                            .margins
+                            .top
+                            + px(spacing::XXS),
+                    )
+                }),
+            )
             .children((!self.bottom.notices.is_empty()).then(|| {
                 stack(
                     &self.bottom,
@@ -340,6 +386,7 @@ impl ToastWindowExt for Window {
             lane.sync(cx);
             layer.start_timer(self, cx);
             cx.notify();
+            cx.refresh_windows();
         });
     }
 
