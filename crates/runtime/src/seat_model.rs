@@ -1,7 +1,7 @@
 use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use crate::{HostProviderRouteSettings, RouteRegistry, Runtime, RuntimeError};
 use hull_core::{ProjectId, SeatId, SeatModelRoute, SeatModelSelection};
-use hull_providers::{ModelListCompleteness, ProviderError, RouteId};
+use hull_providers::{FailureKind, ModelListCompleteness, ProviderError, RouteId};
 use tokio_util::sync::CancellationToken;
 
 /// Route facts for a saved seat selection. `Configured` describes Runtime configuration only,
@@ -117,7 +117,14 @@ impl Runtime {
             }),
             Err(ProviderError::Cancelled) => Err(RuntimeError::Provider(ProviderError::Cancelled)),
             Err(error) => Ok(RouteModelDiscovery::Failed {
-                reason: error.to_string(),
+                reason: match error.failure_kind() {
+                    FailureKind::Authentication => "Couldn’t verify this provider sign-in.",
+                    FailureKind::UnsupportedCapability => {
+                        "This provider sign-in cannot list models. Use a supported connection to browse its catalog."
+                    }
+                    _ => "Couldn’t load this provider’s models.",
+                }
+                .to_owned(),
             }),
         }
     }
