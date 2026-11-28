@@ -2,7 +2,7 @@ use crate::runtime_data::RuntimeHostData;
 use gpui::{AppContext, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_core::ProjectId;
-use hull_runtime::skills::SkillDefinitionIdentity;
+use hull_runtime::skills::{SkillDefinitionIdentity, SkillSourceId};
 use hull_runtime::{
     SkillDefinitionStatus, SkillManagementSnapshot, SkillSourceScope, SkillSourceView,
 };
@@ -35,6 +35,8 @@ pub(super) struct SkillsView {
     row_focus: HashMap<SkillDefinitionIdentity, (gpui::FocusHandle, Rc<Cell<bool>>)>,
     folders_focus: gpui::FocusHandle,
     folders_was_focused: Rc<Cell<bool>>,
+    folder_scroll: gpui::ScrollHandle,
+    folder_source_focus: HashMap<SkillSourceId, (gpui::FocusHandle, Rc<Cell<bool>>)>,
     install_focus: gpui::FocusHandle,
     install_was_focused: Rc<Cell<bool>>,
     snapshot: Option<SkillManagementSnapshot>,
@@ -73,6 +75,8 @@ impl SkillsView {
             row_focus: HashMap::new(),
             folders_focus: cx.focus_handle(),
             folders_was_focused: Rc::default(),
+            folder_scroll: gpui::ScrollHandle::new(),
+            folder_source_focus: HashMap::new(),
             install_focus: cx.focus_handle(),
             install_was_focused: Rc::default(),
             snapshot: None,
@@ -176,6 +180,18 @@ impl SkillsView {
                                     .remove(&item.identity)
                                     .unwrap_or_else(|| (cx.focus_handle(), Rc::default()));
                                 (item.identity.clone(), focus)
+                            })
+                            .collect();
+                        let mut previous = std::mem::take(&mut view.folder_source_focus);
+                        view.folder_source_focus = snapshot
+                            .sources
+                            .iter()
+                            .filter(|source| source.can_unregister)
+                            .map(|source| {
+                                let focus = previous
+                                    .remove(&source.id)
+                                    .unwrap_or_else(|| (cx.focus_handle(), Rc::default()));
+                                (source.id.clone(), focus)
                             })
                             .collect();
                         view.snapshot = Some(snapshot);
