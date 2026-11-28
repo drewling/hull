@@ -55,8 +55,12 @@ impl Composer {
             .tab_stop(false)
             .on_click(move |event, window, cx| click_handler(event, window, cx))
             .into_any_element();
-        Self::focusable_control(crate::theme::focus_ring(button, focus, window, cx), handler)
-            .into_any_element()
+        Self::focusable_control(
+            crate::theme::focus_ring(button, focus, window, cx)
+                .rounded(px(CONTROL_RADIUS - spacing::XXXS)),
+            handler,
+        )
+        .into_any_element()
     }
 
     pub(super) fn focusable_control(child: gpui::Div, handler: &Listener) -> gpui::Div {
