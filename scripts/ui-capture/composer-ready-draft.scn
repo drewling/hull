@@ -1,0 +1,12 @@
+# Use 1280x800 with HULL_CAPTURE_CONFIGURED_MODEL=ready and the default success response.
+# Select the fixture's initially highlighted model, then focus the Hull draft.
+tab tab
+wait-for-focused-button Model: No model selected
+enter
+enter
+wait-for-button Model: GPT-5.1
+click:500,425
+text:Help me plan the next steps for this project.
+wait-for-button Send message
+shot composer-ready-draft
+# Never activate Send: the scratch catalog provider does not perform model turns.
