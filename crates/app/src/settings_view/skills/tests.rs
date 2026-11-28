@@ -292,10 +292,13 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
                 .unwrap()
                 .bounds()
                 .top();
-            let focused = snapshots
-                .into_iter()
-                .find(|item| item.focused() == Some(true))
-                .and_then(|item| item.label().map(|label| (label.to_owned(), item.bounds())));
+            let focused = snapshots.into_iter().find_map(|item| {
+                if item.focused() == Some(true) {
+                    item.label().map(|label| (label.to_owned(), item.bounds()))
+                } else {
+                    None
+                }
+            });
             (focused, footer)
         });
         if let Some((label, bounds)) = focused {
