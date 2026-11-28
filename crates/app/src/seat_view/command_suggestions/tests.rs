@@ -428,7 +428,7 @@ async fn hidden_slash_menu_does_not_capture_enter_while_history_loads(
         );
     });
     window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
-    let _ = release.send(());
+    release.send(()).expect("held history read is still active");
     host.shutdown();
 }
 
