@@ -538,7 +538,7 @@ impl SettingsView {
                         div()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .child("Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0. Bird glyph: Lucide (ISC), not an NVIDIA logo."),
+                            .child("Parakeet TDT 0.6B v3 int8 by NVIDIA · CC BY 4.0."),
                     ),
             )
         });
