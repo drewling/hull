@@ -41,6 +41,7 @@ fn render_ready_plan(
 ) -> gpui::AnyElement {
     let continuation = render_plan_continuation(plan, cx).map(|control| {
         div()
+            .p(px(crate::components::FOCUS_REVEAL_INSET))
             .track_focus(&view.continuation_focus)
             .on_prepaint(crate::components::reveal_focused(
                 view.plan_scroll.clone(),

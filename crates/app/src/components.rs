@@ -13,6 +13,7 @@ pub(crate) const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
 pub(crate) const DIALOG_WIDTH: f32 = 420.0;
 /// Shared width for standard dialogs.
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
+pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 
 pub(crate) enum RevealScroll {
     Container(gpui::ScrollHandle),
@@ -47,7 +48,7 @@ pub(crate) fn reveal_focused(
                 RevealScroll::Container(scroll) => scroll.bounds(),
                 RevealScroll::List(list) => list.viewport_bounds(),
             };
-            let inset = px(crate::theme::spacing::XXS);
+            let inset = px(FOCUS_REVEAL_INSET);
             let delta = if bounds.top() < viewport.top() + inset {
                 viewport.top() + inset - bounds.top()
             } else if bounds.bottom() > viewport.bottom() - inset {

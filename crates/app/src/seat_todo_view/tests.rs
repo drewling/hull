@@ -3,6 +3,78 @@ use crate::runtime_data::test_support::generate_saved_plan;
 use hull_core::RunId;
 use hull_runtime::ShutdownMode;
 
+#[gpui::test]
+fn focused_plan_continuation_keeps_room_for_its_outline(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let seat = hull_core::SeatId::new();
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task.take();
+            view.state = TodoPlanLoadState::Ready(TodoPlanPages {
+                items: (0..8)
+                    .map(|i| hull_core::TodoItem {
+                        id: hull_core::TodoItemId::new(),
+                        title: format!("Plan step {i}"),
+                        status: TodoStatus::Pending,
+                        blocked_reason: None,
+                    })
+                    .collect(),
+                total_items: 16,
+                next_cursor: Some(hull_core::TodoPlanCursor {
+                    project: None,
+                    seat,
+                    revision: 1,
+                    offset: 8,
+                }),
+                loading_more: false,
+                continuation_error: false,
+            });
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.blur(cx);
+    });
+    let mut found = false;
+    for _ in 0..10 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            if let Some(item) = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| {
+                    item.label() == Some("Load more saved steps") && item.focused() == Some(true)
+                })
+            {
+                let viewport = view.read(cx).plan_scroll.bounds();
+                assert!(
+                    item.bounds().bottom() + gpui::px(crate::theme::spacing::XXS)
+                        <= viewport.bottom(),
+                    "focused continuation has no outline clearance: {:?} in {:?}",
+                    item.bounds(),
+                    viewport
+                );
+                found = true;
+            }
+        });
+        if found {
+            break;
+        }
+    }
+    assert!(found, "continuation is focusable");
+}
+
 #[test]
 fn waiting_plan_copy_uses_one_plain_reason() {
     let item = hull_core::TodoItem {
