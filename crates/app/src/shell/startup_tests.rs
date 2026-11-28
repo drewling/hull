@@ -70,6 +70,7 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
                 "Previous Hull data is preserved in the data folder as hull.sqlite.v99.bak."
                     .to_owned(),
             );
+            shell.open_settings(window, cx);
             shell.focus_handle.focus(window, cx);
             cx.notify();
         });
@@ -83,6 +84,30 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
         window.draw(cx).clear(cx);
         assert_eq!(window.toasts(cx).len(), 1);
     });
+    let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let toast = window.debug_bounds("hull-toast-content").unwrap();
+    assert!(viewport.size.height >= toast.size.height);
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
+        })
+    }));
+    assert!(
+        (0..32).any(|_| {
+            window.simulate_keystrokes("tab");
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| item.label() != Some("Dismiss") && item.focused() == Some(true))
+            })
+        }),
+        "Tab leaves the notice while it is present"
+    );
     assert!((0..32).any(|_| {
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
@@ -107,6 +132,129 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
         window.draw(cx).clear(cx);
         assert!(window.toasts(cx).is_empty());
     });
+    assert!(
+        (0..32).any(|_| {
+            window.simulate_keystrokes("tab");
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let height = window.viewport_size().height;
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| {
+                        item.focused() == Some(true)
+                            && item.bounds().top() >= gpui::px(0.)
+                            && item.bounds().bottom() <= height
+                    })
+            })
+        }),
+        "Tab reaches a page control after dismissal"
+    );
+}
+
+#[gpui::test]
+fn tall_durable_toast_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _, px, size};
+    use std::time::Duration;
+
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(800.), px(320.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        window.push_toast(
+            Notice::default()
+                .top()
+                .content(|| {
+                    gpui::div()
+                        .h(px(600.))
+                        .child("Long notice")
+                        .into_any_element()
+                })
+                .action(|_, _| {
+                    gpui_component::button::Button::new("tall-notice-retry")
+                        .label("Retry")
+                        .on_click(|_, _, _| {})
+                }),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    clock.advance_clock(Duration::from_secs(6));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let toast = window.debug_bounds("hull-toast-content").unwrap();
+    assert!(viewport.size.height <= px((320. - super::TITLEBAR_HEIGHT) / 2.));
+    assert!(toast.size.height > viewport.size.height);
+    let initial_retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry"))
+            .map(|item| item.bounds())
+            .unwrap()
+    });
+    assert!(initial_retry.bottom() > viewport.bottom());
+    let mut retry = None;
+    for _ in 0..32 {
+        window.simulate_keystrokes("tab");
+        retry = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+                .map(|item| item.bounds())
+        });
+        if retry.is_some() {
+            break;
+        }
+    }
+    let retry = retry.expect("Retry receives keyboard focus");
+    assert!(retry.top() >= viewport.top() && retry.bottom() <= viewport.bottom());
+    let before = window.debug_bounds("hull-toast-content").unwrap();
+    window.simulate_mouse_move(viewport.center(), None, gpui::Modifiers::default());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-200.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let after = window.debug_bounds("hull-toast-content").unwrap();
+    assert!(
+        after.top() < before.top(),
+        "viewport {viewport:?}, before {before:?}, after {after:?}"
+    );
+    let retry_after_scroll = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+            .map(|item| item.bounds())
+            .unwrap()
+    });
+    assert!(retry_after_scroll.top() < viewport.top());
+    window.simulate_keystrokes("tab");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let mut retry_again = None;
+    for _ in 0..32 {
+        window.simulate_keystrokes("tab");
+        retry_again = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+                .map(|item| item.bounds())
+        });
+        if retry_again.is_some() {
+            break;
+        }
+    }
+    let retry_again = retry_again.expect("Retry receives focus again");
+    assert!(retry_again.top() >= viewport.top() && retry_again.bottom() <= viewport.bottom());
 }
 
 #[gpui::test]
