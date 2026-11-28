@@ -732,7 +732,7 @@ async fn failed_routine_save_allows_editing_but_does_not_survive_a_project_switc
     for target in [other_project, original] {
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.set_target(target, HashMap::new(), window, cx)
+                view.set_target(target, Some(HashMap::new()), window, cx)
             });
             assert!(!view.read(cx).editor_open);
         });
@@ -847,7 +847,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
             );
             assert!(view.mutation_busy && view.editor_open);
             // Switch before yielding to the submitted command's detached task.
-            view.set_target(other_data, HashMap::new(), window, cx);
+            view.set_target(other_data, Some(HashMap::new()), window, cx);
             assert!(!view.editor_open);
         });
     });
@@ -868,7 +868,7 @@ async fn submitted_routine_create_stays_in_its_original_project(
         view.update(cx, |view, cx| {
             assert!(view.state.rows.is_empty());
             assert!(!view.editor_open);
-            view.set_target(original, seats, window, cx);
+            view.set_target(original, Some(seats), window, cx);
         });
     });
     wait_for_routine_rows(window, &view, 1, Duration::from_secs(5)).await;
