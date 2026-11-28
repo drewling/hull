@@ -247,6 +247,7 @@ struct Lane {
     focus: FocusHandle,
     flow_focus: FocusHandle,
     flow_scroll: ScrollHandle,
+    flow_bottom: Rc<Cell<gpui::Pixels>>,
     split: bool,
 }
 
@@ -258,6 +259,7 @@ impl Lane {
             focus: cx.focus_handle().tab_stop(true),
             flow_focus: cx.focus_handle().tab_stop(true),
             flow_scroll: ScrollHandle::default(),
+            flow_bottom: Rc::new(Cell::new(px(0.))),
             split,
         }
     }
@@ -398,6 +400,7 @@ impl ToastLayer {
         let max_height = ((viewport.height - px(crate::shell::TITLEBAR_HEIGHT)).max(px(0.)) / 2.
             - px(2. * spacing::XS))
         .max(px(0.));
+        let flow_bottom = layer.top.flow_bottom.clone();
         Some(
             div()
                 .id("hull-toasts-flow")
@@ -417,6 +420,11 @@ impl ToastLayer {
                         .overflow_y_scroll()
                         .track_focus(&layer.top.flow_focus)
                         .track_scroll(&layer.top.flow_scroll)
+                        .on_prepaint(move |bounds, _, cx| {
+                            if flow_bottom.replace(bounds.bottom()) != bounds.bottom() {
+                                cx.refresh_windows();
+                            }
+                        })
                         .flex()
                         .flex_col()
                         .gap(px(spacing::XS))
@@ -492,7 +500,7 @@ impl Render for ToastLayer {
                             flow_host.then_some(false),
                         )
                         .top(if flow_host && self.top_in_flow(cx) {
-                            self.top.flow_scroll.bounds().bottom() + px(spacing::XS)
+                            self.top.flow_bottom.get() + px(spacing::XS)
                         } else {
                             gpui_component::notification::NotificationSettings::default()
                                 .margins
