@@ -316,8 +316,13 @@ impl Theme {
             colors.list_active_border = self.focus.into();
             colors.accent = self.selected.into();
             colors.accent_foreground = self.text.into();
-            colors.primary = self.accent.into();
+            let accent: gpui::Hsla = self.accent.into();
+            colors.primary = accent;
             colors.primary_foreground = self.on_accent.into();
+            colors.button_primary = accent;
+            colors.button_primary_foreground = self.on_accent.into();
+            colors.button_primary_hover = accent.mix_oklab(self.text.into(), 0.08);
+            colors.button_primary_active = accent.mix_oklab(self.text.into(), 0.16);
             colors.ring = self.focus.into();
             colors.selection = selection.into();
             colors.skeleton = self.hover.into();
