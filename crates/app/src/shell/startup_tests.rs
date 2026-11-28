@@ -189,6 +189,109 @@ fn durable_toast_is_not_clipped_during_entry(test_cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+fn durable_toasts_are_listed_and_keyboard_reachable(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{px, size};
+    use std::time::Duration;
+
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(800.), px(320.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        for label in ["Dismiss backup", "Dismiss keymap"] {
+            window.push_toast(
+                Notice::default()
+                    .top()
+                    .message("Notice")
+                    .action(move |_, _| gpui_component::button::Button::new(label).label(label)),
+                cx,
+            );
+        }
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+    let bounds = window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        ["Dismiss backup", "Dismiss keymap"].map(|label| {
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some(label))
+                .unwrap()
+                .bounds()
+        })
+    });
+    assert!(bounds[0].bottom() <= bounds[1].top());
+    assert!(bounds[0].top() >= viewport.top() && bounds[1].bottom() <= viewport.bottom());
+    for label in ["Dismiss backup", "Dismiss keymap"] {
+        assert!(
+            (0..32).any(|_| {
+                window.simulate_keystrokes("tab");
+                window.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    gpui_kit::base::test_support::snapshots(window)
+                        .iter()
+                        .any(|item| item.label() == Some(label) && item.focused() == Some(true))
+                })
+            }),
+            "{label} is keyboard reachable"
+        );
+    }
+}
+
+#[gpui::test]
+fn transient_top_toast_stays_below_the_resizing_durable_shelf(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{px, size};
+    use std::time::Duration;
+
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (_, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(800.), px(480.)));
+    for index in 0..2 {
+        window.update(|window, cx| {
+            window.push_toast(Notice::default().top().message("Durable").durable(), cx);
+            if index == 0 {
+                window.push_toast(Notice::default().top().message("Transient"), cx);
+            }
+            window.draw(cx).clear(cx);
+        });
+        window.run_until_parked();
+        clock.advance_clock(Duration::from_millis(500));
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+        let transient = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Transient"))
+                .expect("transient toast")
+                .bounds()
+        });
+        assert!(
+            transient.top() >= viewport.bottom(),
+            "{transient:?} overlaps {viewport:?}"
+        );
+        window.simulate_resize(size(px(800.), px(320.)));
+    }
+}
+
+#[gpui::test]
 fn tall_durable_toast_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{IntoElement as _, ParentElement as _, Styled as _, px, size};
