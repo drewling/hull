@@ -471,9 +471,8 @@ impl SeatView {
                                     .label("Open in default app")
                                     .outline()
                                     .border_color(theme.border)
-                                    .h(px(CONTROL_HEIGHT))
+                                    .map(crate::components::pill_button)
                                     .px(px(spacing::XS))
-                                    .rounded(px(CONTROL_HEIGHT / 2.0))
                                     .text_size(px(BODY_SIZE))
                                     .on_click(move |_, window, cx| {
                                         crate::transcript::links::confirm_external_file(
@@ -488,9 +487,8 @@ impl SeatView {
                                     .label("Reveal in Finder")
                                     .outline()
                                     .border_color(theme.border)
-                                    .h(px(CONTROL_HEIGHT))
+                                    .map(crate::components::pill_button)
                                     .px(px(spacing::XS))
-                                    .rounded(px(CONTROL_HEIGHT / 2.0))
                                     .text_size(px(BODY_SIZE))
                                     .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                             ),
