@@ -2446,10 +2446,7 @@ impl CodeBlock {
     ) -> AnyElement {
         let style = &node_cx.style;
         let leaf_key = self.span.map(|span| TextLeafKey::block(span.start));
-        // The language sits quietly in the top-right corner, where custom
-        // actions go instead when the caller provides them; the top padding
-        // keeps the first line clear of it. Like the actions, it stays out of
-        // the scrolled content so it holds its corner.
+        // Keep the label outside the scrolled content and clear of the first line.
         let lang_label = self
             .lang()
             .filter(|lang| !lang.is_empty() && node_cx.code_block_actions.is_none())
@@ -2457,7 +2454,7 @@ impl CodeBlock {
                 div()
                     .absolute()
                     .top(px(7.))
-                    .right_3()
+                    .left_3()
                     .font_family(cx.theme().tokens.typography.sans.clone())
                     .text_size(cx.theme().tokens.typography.xs.size)
                     .line_height(px(16.))
