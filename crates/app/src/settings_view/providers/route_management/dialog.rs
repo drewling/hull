@@ -21,7 +21,7 @@ use super::{AddDialogDisplay, RouteManagement};
 
 const PROVIDER_ADD_WIDTH: f32 = 120.0;
 
-pub(super) fn render_add_dialog(
+pub(in crate::settings_view::providers) fn render_add_dialog(
     route_management: &RouteManagement,
     _glass: bool,
     cx: &mut Context<SettingsView>,
