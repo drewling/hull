@@ -33,7 +33,7 @@ impl From<gpui::ListState> for RevealScroll {
 }
 
 pub(crate) fn focus_reveal_region(
-    scroll: impl Into<RevealScroll>,
+    scroll: impl Into<RevealScroll> + 'static,
     focus: &gpui::FocusHandle,
     was_focused: &std::rc::Rc<std::cell::Cell<bool>>,
 ) -> gpui::Div {
