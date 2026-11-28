@@ -69,6 +69,31 @@ async fn missing_keychain_profile_is_distinct_from_denied_and_invalid() {
 }
 
 #[tokio::test]
+async fn subscription_model_discovery_does_not_use_the_api_key_catalog() {
+    let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
+    let store = KeychainOpenAiSiwcStore::with_store(backend);
+    let sessions = manager(
+        store,
+        Url::parse("http://127.0.0.1:1/token").expect("unused token endpoint"),
+    );
+    let adapter = OpenAiAdapter::with_siwc_and_timeouts(
+        ProviderId::from("openai"),
+        Arc::new(sessions.sessions.clone()),
+        std::time::Duration::from_secs(1),
+        None,
+    );
+    let route = Route::new(
+        RouteId::from("fixture"),
+        ProviderId::from("openai"),
+        "https://api.openai.com/v1",
+        "fixture-model",
+        Some(CredentialRef::from("missing-profile")),
+    );
+    let result = adapter.list_models(&route, CancellationToken::new()).await;
+    assert!(matches!(result, Err(ProviderError::UnsupportedCapability)));
+}
+
+#[tokio::test]
 async fn cached_access_token_is_not_returned_without_direct_use_grants() {
     let backend: Arc<CredentialStore> = mock::Store::new().expect("create in-memory store");
     let store = KeychainOpenAiSiwcStore::with_store(Arc::clone(&backend));
