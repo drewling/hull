@@ -193,25 +193,33 @@ where
                 ScrollbarAxis::Horizontal => this.flex_row().overflow_x_scroll(),
                 ScrollbarAxis::Both => this.overflow_scroll(),
             })
-            .when_some(self.trailing_clearance, |this, clearance| this.pr(clearance))
             // On a single-axis area gpui otherwise remaps the other axis' delta
             // onto ours, so a purely horizontal swipe scrolls this vertically.
             .lock_scroll_axis()
             .child(content);
 
+        let bounce = gpui_base::ScrollBounce::new(
+            (self.id.clone(), "bounce"),
+            &scroll_handle,
+            scroll_area,
+        )
+        .when_some(self.scroll_bounce, |bounce, on| bounce.enabled(on));
+        let content = if let Some(clearance) = self.trailing_clearance {
+            div()
+                .size_full()
+                .flex()
+                .child(div().flex_1().min_w_0().h_full().child(bounce))
+                .child(div().w(clearance).flex_shrink_0())
+                .into_any_element()
+        } else {
+            bounce.into_any_element()
+        };
         div()
             .id(root_id)
             .size_full()
             .refine_style(&root_style)
             .relative()
-            .child(
-                gpui_base::ScrollBounce::new(
-                    (self.id.clone(), "bounce"),
-                    &scroll_handle,
-                    scroll_area,
-                )
-                .when_some(self.scroll_bounce, |bounce, on| bounce.enabled(on)),
-            )
+            .child(content)
             // A plain mouse wheel has only a vertical axis, which the locked
             // horizontal area above would ignore.
             .when(self.axis == ScrollbarAxis::Horizontal, |this| {
