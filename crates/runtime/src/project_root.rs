@@ -200,6 +200,40 @@ impl Runtime {
         Err(RuntimeError::ProjectRootChanged)
     }
 
+    pub(crate) async fn restore_unpinned_project_root(
+        &self,
+        project: ProjectId,
+        observed_root: &Path,
+    ) -> Result<(), RuntimeError> {
+        let unpinned = self
+            .inner
+            .project_roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&project)
+            .is_some_and(Option::is_none);
+        if !unpinned {
+            return Ok(());
+        }
+        let saved = self.project_roster_internal(project, 1).await?.project.root;
+        if saved != observed_root {
+            return Err(RuntimeError::ProjectRootChanged);
+        }
+        let root = Arc::new(
+            self.blocking_call(move || BoundProjectRoot::open(saved))
+                .await?,
+        );
+        let mut roots = self
+            .inner
+            .project_roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry @ None) = roots.get_mut(&project) {
+            *entry = Some(root);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn pin_registered_project_root(
         &self,
         project: ProjectId,
