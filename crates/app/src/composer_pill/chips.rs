@@ -5,7 +5,7 @@ use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE,
 use crate::voice_controls::{VoiceControlHandlers, render_voice_controls};
 use gpui::{AnyElement, ClickEvent};
 use gpui_component::{
-    Disableable, Icon, IconName, Selectable, Sizable,
+    Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     progress::ProgressCircle,
 };
@@ -13,54 +13,6 @@ use gpui_component::{
 impl Composer {
     pub(super) fn emit(cx: &Context<Self>, event: ComposerEvent) -> Listener {
         Rc::new(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(event.clone())))
-    }
-
-    fn routine_mode_button(
-        id: String,
-        is_schedule: bool,
-        selected: bool,
-        handler: &Listener,
-        focus: &FocusHandle,
-        window: &Window,
-        cx: &App,
-    ) -> AnyElement {
-        let theme = cx.hull_theme();
-        let (label, tooltip) = if is_schedule {
-            ("Schedule", "Run on a schedule")
-        } else {
-            ("Run now", "Run now")
-        };
-        let click_handler = handler.clone();
-        let button = Button::new(id.clone())
-            .accessibility_id(id)
-            .accessibility_label(label)
-            .label(label)
-            .small()
-            .ghost()
-            // The segments sit inside the group's 1px outline and 1px padding, so they are
-            // two pixels shorter than the group and never poke through its border.
-            .rounded(px(CONTROL_RADIUS - spacing::XXXS))
-            .h(px(CONTROL_HEIGHT_SM))
-            .toggled(selected)
-            .selected(selected)
-            .border_1()
-            .border_color(theme.border.opacity(0.))
-            .when(selected, |button| {
-                button
-                    .bg(theme.selected)
-                    .border_color(theme.border)
-                    .text_color(theme.text)
-            })
-            .tooltip(tooltip)
-            .tab_stop(false)
-            .on_click(move |event, window, cx| click_handler(event, window, cx))
-            .into_any_element();
-        Self::focusable_control(
-            crate::theme::focus_ring(button, focus, window, cx)
-                .rounded(px(CONTROL_RADIUS - spacing::XXXS)),
-            handler,
-        )
-        .into_any_element()
     }
 
     pub(super) fn focusable_control(child: gpui::Div, handler: &Listener) -> gpui::Div {
@@ -101,35 +53,40 @@ impl Composer {
                 this.child(Self::progress_indicator(progress, cx))
             });
         if self.config.show_routine {
-            let mut routine_controls = div()
-                .flex()
-                .items_center()
-                .h(px(CONTROL_HEIGHT))
-                .p_px()
-                .rounded(px(CONTROL_RADIUS))
-                .border_1()
-                .border_color(theme.border)
-                .child(Self::routine_mode_button(
-                    id("routine"),
-                    false,
-                    !self.status.routine_selected,
-                    &Self::emit(cx, ComposerEvent::RoutineIntent(false)),
-                    &self.focus.routine,
-                    window,
-                    cx,
-                ));
-            if self.config.show_schedule {
-                routine_controls = routine_controls.child(Self::routine_mode_button(
-                    id("schedule"),
-                    true,
-                    self.status.routine_selected,
-                    &Self::emit(cx, ComposerEvent::RoutineIntent(true)),
-                    &self.focus.schedule,
-                    window,
-                    cx,
-                ));
-            }
-            actions = actions.child(routine_controls);
+            let selected = self.status.routine_selected;
+            let available = self.config.show_schedule;
+            let label = if available { "Schedule" } else { "Run now" };
+            let handler = Self::emit(cx, ComposerEvent::RoutineIntent(available && !selected));
+            let click_handler = handler.clone();
+            let button = crate::components::pill_button(
+                Button::new(id("schedule"))
+                    .accessibility_label(label)
+                    .label(label)
+                    .small()
+                    .outline()
+                    .toggled(available && selected)
+                    .icon(if available && selected {
+                        Icon::new(IconName::Check)
+                    } else {
+                        Icon::new(gpui_kit::assets::IconName::CalendarClock)
+                    })
+                    .when(available && selected, |button| {
+                        button.border_color(theme.accent).bg(theme.selected)
+                    })
+                    .tooltip(if available {
+                        "Schedule this message"
+                    } else {
+                        "Run now"
+                    })
+                    .tab_stop(false)
+                    .on_click(move |event, window, cx| click_handler(event, window, cx)),
+            )
+            .w(px(96.));
+            actions = actions.child(Self::focusable_control(
+                crate::theme::focus_ring(button, &self.focus.routine, window, cx)
+                    .rounded(px(CONTROL_HEIGHT / 2.)),
+                &handler,
+            ));
         }
         actions
             .when_some(
