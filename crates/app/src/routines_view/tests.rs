@@ -118,7 +118,6 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
     window.update(|window, cx| window.draw(cx).clear(cx));
     wait_for_routine_view_idle(window, &view).await;
-    window.update(|window, cx| view.update(cx, |view, cx| view.open_editor(None, window, cx)));
     for (frequency, field, selected) in [
         (
             Frequency::Weekly(jiff::civil::Weekday::Sunday),
@@ -128,14 +127,26 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
         (Frequency::Monthly(31), "Day of month", "31"),
     ] {
         window.update(|window, cx| {
-            view.update(cx, |view, cx| view.select_frequency(frequency, window, cx));
+            view.update(cx, |view, cx| {
+                view.open_editor(None, window, cx);
+                view.select_frequency(frequency, window, cx);
+            });
             window.draw(cx).clear(cx);
         });
         let bounds = window.update(|window, _| {
-            gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
+            let snapshots = gpui_kit::base::test_support::snapshots(window);
+            snapshots
+                .iter()
                 .find(|item| item.label() == Some(field))
-                .unwrap()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "missing {field}: {:?}",
+                        snapshots
+                            .iter()
+                            .filter_map(|item| item.label())
+                            .collect::<Vec<_>>()
+                    )
+                })
                 .bounds()
         });
         window.simulate_click(bounds.center(), gpui::Modifiers::default());
