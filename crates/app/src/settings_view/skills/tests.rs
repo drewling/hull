@@ -248,6 +248,9 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         });
         if focused.is_some() {
             window.simulate_keystrokes("enter");
+            window.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            });
             opened = true;
             break;
         }
