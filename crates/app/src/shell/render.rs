@@ -627,7 +627,9 @@ impl AppShell {
             main_region(
                 &self.snapshot,
                 &self.ui.loading_scroll_handle,
-                self.project_notice.as_deref(),
+                self.project_notice
+                    .as_deref()
+                    .filter(|_| self.rename_project.is_none()),
                 cx,
             )
             .into_any_element()
@@ -807,7 +809,9 @@ impl AppShell {
             main_region(
                 &self.snapshot,
                 &self.ui.loading_scroll_handle,
-                self.project_notice.as_deref(),
+                self.project_notice
+                    .as_deref()
+                    .filter(|_| self.rename_project.is_none()),
                 cx,
             )
             .into_any_element()
