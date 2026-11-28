@@ -446,6 +446,7 @@ impl Render for ToastLayer {
 }
 
 pub(crate) trait ToastWindowExt {
+    fn has_toast<T: 'static>(&self, cx: &App) -> bool;
     fn push_toast(&self, notice: Notice, cx: &mut App);
     fn remove_toast<T: 'static>(&self, cx: &mut App);
     fn remove_toast1<T: 'static>(&self, key: impl Into<ElementId>, cx: &mut App);
@@ -454,6 +455,14 @@ pub(crate) trait ToastWindowExt {
 }
 
 impl ToastWindowExt for Window {
+    fn has_toast<T: 'static>(&self, cx: &App) -> bool {
+        ToastLayer::get(self, cx).is_some_and(|layer| {
+            let layer = layer.read(cx);
+            let key = Key::Typed(TypeId::of::<T>(), None);
+            layer.top.notices.get(&key).is_some() || layer.bottom.notices.get(&key).is_some()
+        })
+    }
+
     fn push_toast(&self, notice: Notice, cx: &mut App) {
         let Some(layer) = ToastLayer::get(self, cx) else {
             return;
