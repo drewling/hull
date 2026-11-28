@@ -27,7 +27,7 @@ observed_names = (
     "HOME", "TMPDIR", "HULL_KEYCHAIN_SERVICE_SUFFIX", "HULL_CAPTURE_RUN_KEYCHAIN_SUFFIX",
     "HULL_APPEARANCE", "HULL_OFFSCREEN_SCENARIO", "HULL_OFFSCREEN_OUT", "HULL_OFFSCREEN_SIZE",
     "HULL_CAPTURE_CODE_BLOCK", "HULL_CAPTURE_TOOL_ROWS", "HULL_CAPTURE_PROJECT_HOME_STATE", "HULL_CAPTURE_PROJECT_OPEN_BUSY_NOTICE", "HULL_CAPTURE_RENAME_FAILURE",
-    "HULL_AWAY_CAPTURE", "HULL_USER_MODEL_CAPTURE_ERROR", "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR",
+    "HULL_CAPTURE_BACKUP_NOTICE", "HULL_AWAY_CAPTURE", "HULL_USER_MODEL_CAPTURE_ERROR", "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR",
     "HULL_INBOX_CAPTURE_STALE", "HULL_VOICE_CAPTURE", "HULL_VOICE_CAPTURE_ELAPSED_SECONDS",
     "HULL_INCREASE_CONTRAST", "HULL_DATA_DIR",
 )
@@ -39,6 +39,10 @@ if "--data-dir" in sys.argv:
     tmpdir = Path(os.environ["TMPDIR"]).resolve(strict=True)
     assert tmpdir.is_dir() and tmpdir in data.parents
     assert (data / "seeded").is_file()
+    if os.environ.get("CAPTURE_VERIFY_BACKUP_NOTICE") == "1":
+        import sqlite3
+        with sqlite3.connect(data / "hull.sqlite") as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (99,)
     if os.environ.get("CAPTURE_VERIFY_RENAME_TRIGGER") == "1":
         import sqlite3
         with sqlite3.connect(data / "hull.sqlite") as db:
@@ -69,7 +73,7 @@ assert Path(os.environ["HOME"]).parent == Path(sys.argv[-1]).parent
 assert os.environ["HOME"] != sys.argv[-1]
 assert not any(Path(sys.argv[-1]).iterdir()), "fixture data must start empty"
 Path(sys.argv[-1], "seeded").touch()
-if "--project-home-fixture" in sys.argv:
+if os.environ.get("CAPTURE_VERIFY_BACKUP_NOTICE") == "1" or "--project-home-fixture" in sys.argv:
     import sqlite3
     with sqlite3.connect(Path(sys.argv[-1], "hull.sqlite")) as db:
         db.execute("CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
@@ -292,6 +296,11 @@ elif sys.argv[1] in ("kill", "remove"):
                   "HULL_CAPTURE_RENAME_FAILURE": "1", "CAPTURE_VERIFY_RENAME_TRIGGER": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert "HULL_CAPTURE_RENAME_FAILURE" not in json.loads((root / "observed").read_text())
+    result = run("dev.sh", ["shot", root / "backup-notice", scenario],
+                 {"TMPDIR": str(scratch), "HULL_CAPTURE_BACKUP_NOTICE": "1",
+                  "CAPTURE_VERIFY_BACKUP_NOTICE": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "HULL_CAPTURE_BACKUP_NOTICE" not in json.loads((root / "observed").read_text())
     inherited = {"HULL_VOICE_CAPTURE": "recording", "HULL_AWAY_CAPTURE": "error",
                  "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR": "1", "HULL_DATA_DIR": str(owner),
                  "HULL_CAPTURE_CODE_BLOCK": "1"}
