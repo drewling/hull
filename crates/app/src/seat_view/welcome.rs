@@ -7,7 +7,7 @@ use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{Context, Focusable, Render, Window, div, prelude::*, px, svg};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Enter, Escape, MoveDown, MoveUp};
-use gpui_component::{Icon, Sizable};
+use gpui_component::{ElementExt as _, Icon, Sizable};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 
@@ -119,6 +119,7 @@ impl SeatView {
             });
         div()
             .id("hull-welcome-scroll")
+            .track_scroll(&self.welcome_scroll)
             .flex_1()
             .min_h_0()
             .w_full()
@@ -162,9 +163,13 @@ impl SeatView {
                     .flex_wrap()
                     .gap(px(spacing::SM))
                     .children(
-                        EXAMPLES.into_iter().enumerate().map(|(index, example)| {
-                            self.render_welcome_example(index, example, cx)
-                        }),
+                        EXAMPLES
+                            .into_iter()
+                            .zip(&self.welcome_example_focus)
+                            .enumerate()
+                            .map(|(index, (example, focus))| {
+                                self.render_welcome_example(index, example, focus, cx)
+                            }),
                     ),
             )
     }
@@ -173,8 +178,9 @@ impl SeatView {
         &self,
         index: usize,
         (title, prompt, icon): (&'static str, &'static str, IconName),
+        (focus, was_focused): &(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>),
         cx: &mut Context<Self>,
-    ) -> Button {
+    ) -> gpui::Div {
         let theme = cx.hull_theme();
         let icon = Icon::new(icon)
             .with_size(px(crate::theme::ICON_SIZE))
@@ -188,7 +194,7 @@ impl SeatView {
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(prompt);
-        Button::new(format!("hull-welcome-example-{index}"))
+        let button = Button::new(format!("hull-welcome-example-{index}"))
             .debug_selector(move || format!("hull-welcome-example-{index}"))
             .ghost()
             .min_w(px(EXAMPLE_MIN_WIDTH))
@@ -230,7 +236,17 @@ impl SeatView {
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.fill_welcome_prompt(prompt, window, cx);
-            }))
+            }));
+        div()
+            .min_w(px(EXAMPLE_MIN_WIDTH))
+            .flex_1()
+            .track_focus(focus)
+            .on_prepaint(crate::components::reveal_focused(
+                self.welcome_scroll.clone(),
+                focus.clone(),
+                was_focused.clone(),
+            ))
+            .child(button.w_full())
     }
 }
 
