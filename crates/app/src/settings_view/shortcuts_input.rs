@@ -1,4 +1,4 @@
-use gpui::{Context, Focusable, Keystroke, Window};
+use gpui::{AppContext as _, Context, Focusable, Keystroke, Window};
 
 use crate::keymap::{self, ActionId, KeymapState};
 
@@ -268,10 +268,34 @@ impl SettingsView {
 
     pub(super) fn reveal_keymap_file(&mut self, cx: &mut Context<Self>) {
         let path = cx.global::<KeymapState>().file_path.clone();
-        self.notice = crate::platform::reveal_file_in_file_manager(&path)
-            .err()
-            .map(|error| (None, format!("Could not open keymap file: {error}")));
+        let reveal = cx.background_spawn(async move {
+            match path.try_exists() {
+                Ok(false) => Some("Change a shortcut first to create your keymap file."),
+                Ok(true)
+                    if std::process::Command::new("/usr/bin/open")
+                        .arg("-R")
+                        .arg(path)
+                        .output()
+                        .is_ok_and(|output| output.status.success()) =>
+                {
+                    None
+                }
+                _ => Some("Couldn’t show the keymap file in Finder."),
+            }
+        });
+        self.notice = None;
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            if let Some(message) = reveal.await {
+                // The settings view may already have closed.
+                this.update(cx, |view, cx| {
+                    view.notice = Some((None, message.to_owned()));
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     pub(super) fn set_save_error(&mut self, action: Option<ActionId>, result: Result<(), String>) {

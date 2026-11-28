@@ -1480,7 +1480,7 @@ async fn reopening_settings_in_one_session_shows_the_page_last_used(
     let shortcuts_page = |items: &[gpui_kit::base::test_support::ElementSnapshot]| {
         items
             .iter()
-            .any(|item| item.label() == Some("Open keymap file"))
+            .any(|item| item.label() == Some("Show keymap file in Finder"))
     };
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
