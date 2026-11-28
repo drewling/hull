@@ -44,28 +44,42 @@ pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsVie
         scroll: view.folder_scroll.clone(),
         source_focus: view.folder_source_focus.clone(),
     };
-    let scroll = view.folder_scroll.clone();
-    gpui_component::dialog::Dialog::new(cx)
-        .trigger(
-            crate::components::pill_button(
-                Button::new("manage-skill-folders")
-                    .label("Manage skill folders…")
-                    .outline()
-                    .small(),
-            )
-            .w(px(SKILL_FOLDER_BUTTON_WIDTH)),
-        )
-        .title("Skill folders")
-        .width(px(crate::components::DIALOG_WIDTH))
-        .content(move |content, _, cx| folder_dialog_content(content, state.clone(), cx))
-        .footer(
-            gpui_component::dialog::DialogFooter::new().child(
-                gpui_component::dialog::DialogClose::new()
-                    .trigger(|button| crate::components::pill_button(button.label("Done"))),
-            ),
-        )
-        .on_close(move |_, _, _| scroll.set_offset(gpui::point(px(0.), px(0.))))
+    let keyboard_state = state.clone();
+    let trigger = crate::components::pill_button(
+        Button::new("manage-skill-folders")
+            .label("Manage skill folders…")
+            .outline()
+            .small(),
+    )
+    .w(px(SKILL_FOLDER_BUTTON_WIDTH))
+    .on_click(move |event, window, app| {
+        if matches!(event, gpui::ClickEvent::Keyboard(_))
+            && !gpui_component::WindowExt::has_active_dialog(window, app)
+        {
+            open_folder_dialog(window, app, keyboard_state.clone());
+        }
+    });
+    gpui_kit::base::DialogTrigger::new(trigger)
+        .on_open(move |window, app| open_folder_dialog(window, app, state.clone()))
         .into_any_element()
+}
+
+fn open_folder_dialog(window: &mut Window, app: &mut App, state: FolderDialogState) {
+    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, _| {
+        let state = state.clone();
+        let scroll = state.scroll.clone();
+        dialog
+            .title("Skill folders")
+            .width(px(crate::components::DIALOG_WIDTH))
+            .content(move |content, _, cx| folder_dialog_content(content, state.clone(), cx))
+            .footer(
+                gpui_component::dialog::DialogFooter::new().child(
+                    gpui_component::dialog::DialogClose::new()
+                        .trigger(|button| crate::components::pill_button(button.label("Done"))),
+                ),
+            )
+            .on_close(move |_, _, _| scroll.set_offset(gpui::point(px(0.), px(0.))))
+    });
 }
 
 fn folder_dialog_content(

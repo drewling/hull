@@ -246,8 +246,8 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
                 })
                 .map(|item| item.bounds())
         });
-        if let Some(bounds) = focused {
-            window.simulate_click(bounds.center(), gpui::Modifiers::default());
+        if focused.is_some() {
+            window.simulate_keystrokes("enter");
             opened = true;
             break;
         }
