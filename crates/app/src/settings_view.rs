@@ -438,23 +438,39 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
         .list_row(
             div()
                 .id("hold-to-talk-setting")
-                .px(px(spacing::SM))
-                .py(px(spacing::XS))
+                .p(px(spacing::MD + spacing::XXS))
+                .min_h(px(102.))
+                .border_1()
+                .border_color(theme.border)
                 .flex()
-                .items_center()
+                .items_start()
                 .gap(px(spacing::MD))
                 .child(
                     div()
                         .flex_1()
                         .flex()
                         .flex_col()
-                        .gap(px(spacing::XXXS))
-                        .child(div().text_size(px(BODY_SIZE)).child("Hold to talk"))
+                        .gap(px(spacing::XXS))
                         .child(
                             div()
-                                .text_size(px(META_SIZE))
+                                .text_size(px(BODY_SIZE))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child("Hold to talk"),
+                        )
+                        .child(
+                            div()
+                                .mt(px(spacing::XXS))
+                                .text_size(px(BODY_SIZE))
                                 .text_color(theme.text_muted)
-                                .child("Hold the Dictate key or button to talk, release to insert. Tap still toggles dictation."),
+                                .child(
+                                    "Hold the Dictate key or button to talk, release to insert.",
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(BODY_SIZE))
+                                .text_color(theme.text_muted)
+                                .child("Tap still toggles dictation."),
                         ),
                 )
                 .child(
@@ -470,11 +486,13 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
                                     (None, format!("Could not save Hold to talk: {error}"))
                                 });
                                 cx.notify();
-                            }).ok();
+                            })
+                            .ok();
                         }),
                 ),
             false,
         )
+        .rounded(px(crate::theme::CONTROL_RADIUS))
 }
 
 impl SettingsView {
@@ -495,7 +513,7 @@ impl SettingsView {
                     .gap(px(spacing::XS))
                     .child(
                         div()
-                            .text_size(px(BODY_SIZE))
+                            .text_size(px(crate::theme::TITLE_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child("Voice model"),
                     )
