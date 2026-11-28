@@ -1425,7 +1425,35 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     })
     .await;
     std::fs::write(&route_path, original_routes).unwrap();
-    click_toast_retry(&mut window).await;
+    let items = rendered_labels(&mut window);
+    assert_eq!(items.iter().filter(|label| *label == "Retry").count(), 1);
+    let clock = test_cx.executor();
+    clock.advance_clock(std::time::Duration::from_secs(8));
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert!(
+            settings
+                .read(cx)
+                .provider_profiles
+                .route_management
+                .retry_add
+                .is_some()
+        );
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let mut retries = items.iter().filter(|item| item.label() == Some("Retry"));
+        let retry = retries.next().expect("content Retry after expiry");
+        assert_eq!(
+            retry.path().last(),
+            Some(&gpui::ElementId::from(
+                "settings-provider-add-content-retry"
+            ))
+        );
+        assert!(retries.next().is_none());
+    });
+    click_label(&mut window, "Retry");
 
     wait_for_route_management_state(
         &mut window,

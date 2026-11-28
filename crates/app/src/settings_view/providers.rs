@@ -590,7 +590,11 @@ impl ProviderProfiles {
                         .child("No provider routes are configured yet. Add a provider or connect a subscription below."),
                 );
             }
-            content = content.child(route_management::render_status(&self.route_management, cx));
+            content = content.child(route_management::render_status(
+                &self.route_management,
+                _window,
+                cx,
+            ));
         }
         settings_section(
             "Providers",
