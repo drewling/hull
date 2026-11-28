@@ -38,7 +38,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 03 Seat header & work plan | `77309427660` | Review | partly compared: open plan Working/Done/Next (`3bd6d11ad`); needs: Loading, narrow view |
 | 04 Composer | `68719480652` | App | partly compared: Model/Effort focus closed and open (`ef10beb84`, `7ffbacc25`), Schedule toggle off/on/focused (`043734959`); needs: ready draft with Send enabled |
 | 05 Models & skill commands | `64424514012` | App | partly compared: palette ring (`f28fb72c2`), failed lookup with Retry and saved model (`b90889eed`), ready draft with selected model (`9265da7bf`); needs: Skill menu |
-| 06 Settings / Providers | `64424514013` | FigCraft | partly compared: saved route (`deb284129`), 500 failure with Retry (`b90889eed`); needs: populated catalog search, Sign in with ChatGPT unsupported state |
+| 06 Settings / Providers | `64424514013` | FigCraft | partly compared: saved route (`deb284129`); needs: populated catalog search, catalog failure with Retry, Sign in with ChatGPT unsupported state |
 | 07 Settings / Provider forms | `77309420719` | Runtime | partly compared: add failure toast (source), provider focus tests; needs: add-route preview with full catalog |
 | 09 Settings / Learned | `68719480614` | QA | partly compared: empty and populated, Reset (`d8ec2923d`); needs: Reset/Forget keyboard focus |
 | 10 Settings / Skills | `68719480617` | QA | partly compared: library, dark switch, Discover header (`183a93bb4`); needs: Discover polish after #4920, Manage populated, loading, partial-scan Retry |
