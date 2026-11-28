@@ -1,6 +1,6 @@
 # Hull first version: remaining work
 
-This is the one list of work left before Hull's first version. `GOAL.md` defines the product, `DECISIONS.md` holds binding calls, and the live FigCraft "Hull · Product design" document (`/Users/light/Documents/Hull-design/Hull · Product design.figcraft`) is the UI spec. Finished items, old measurements and the earlier audit prose live in Git history (last full version: `b49cbe83a:docs/alpha-audit.md`). The 24 November machinery list (families B and C) was reconciled on `b49cbe83a`: each entry is done or kept because it protects GOAL behavior or an invariant below; only the remaining Runtime facade cut stays, as P2-15.
+This is the one list of work left before Hull's first version. `GOAL.md` defines the product, `DECISIONS.md` holds binding calls, and the live FigCraft "Hull · Product design" document (`/Users/light/Documents/Hull-design/Hull · Product design.figcraft`) is the UI spec. Finished items, old measurements and the earlier audit prose live in Git history (last full version: `b49cbe83a:docs/alpha-audit.md`). The 24 November machinery list (families B and C) was reconciled on `b49cbe83a`: each entry is done or kept because it protects GOAL behavior or an invariant below.
 
 ## Rules
 
@@ -21,7 +21,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 ## 3. Remaining work
 
-- **P5-05 · FigCraft:** Routine editor scheduling follows FigCraft (`90194313324` choices, `90194317765` date picker, `94489280513` short window): replace the Daily/Weekdays toggle in `routines_view/presentation/editor.rs:250–331` with shared frequency and date controls for one-off date, daily, weekdays, weekly and monthly (after P5-04). Done: each choice creates and edits a routine that runs; one-off dates are editable; the date picker stays reachable in a short window; the old toggle is deleted.
 - **P5-07 · QA:** Configured-provider journeys with the existing authorized accounts (no new credentials): Settings catalog save and reopen for OpenAI, Anthropic and an OpenAI-compatible route with an older selected model still visible, and image sends (Hull JPEG, seat-chat PNG and JPEG). Fix any defect found. Done: each journey observed working on a current build, or the PR records which journey had no authorized account available.
 
 - **P6 · page parity.** One item per live FigCraft page (`15 · References` holds specimens only). The owner compares the page with source on the current main, links an existing item for each gap or adds a new one here, and keeps one maintained status comment on the FigCraft page itself, labelled source-checked, rendered or interaction-observed, or open/unobserved, with frame refs. Shared components are checked once on `00`; screen pages check composition and flow. A page stays partial while any linked fix is unlanded; it is done when its fixes have landed, the affected composition has been rechecked, and every other frame matches landed source or is reference-only with a source or ruling basis.
