@@ -1504,6 +1504,14 @@ async fn deferred_palette_navigation_is_cancelled_on_destination_change(
         shell.update(cx, |shell, cx| {
             shell.runtime_data = Some(data);
             shell.destination = super::super::AppDestination::ProjectHome;
+            let mut home = crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Deferred lead",
+            );
+            home.lead_designation = crate::project_home::ProjectHomeSection::Failed(
+                crate::runtime_data::ProjectLoadError::Busy,
+            );
+            shell.project_home = Some(home);
             shell.pending_lead_command = Some("/review".to_owned());
             shell.open_lead_chat(window, cx);
             assert_eq!(shell.pending_lead_chat, Some((project, shell.destination)));
@@ -1525,6 +1533,43 @@ async fn deferred_palette_navigation_is_cancelled_on_destination_change(
         let shell = shell.read(cx);
         assert_eq!(shell.destination, super::super::AppDestination::Settings);
         assert!(shell.pending_lead_command.is_none());
+    });
+}
+
+#[gpui::test]
+async fn failed_deferred_lead_read_stops_without_an_automatic_retry(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = event_executor();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let project = open_test_project(&executor, &runtime, root.path(), "Failed lead");
+    let data = runtime_data(runtime, &executor, project, "Failed lead");
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
+    window.update(|window, cx| {
+        let shell = harness.read(cx).shell.clone();
+        shell.update(cx, |shell, cx| {
+            shell.runtime_data = Some(data);
+            shell.destination = super::super::AppDestination::ProjectHome;
+            let mut home = crate::project_home::ProjectHomeModel::new(
+                ProjectSelection::new(project, CommandId::new()),
+                "Failed lead",
+            );
+            home.lead_designation = crate::project_home::ProjectHomeSection::Failed(
+                crate::runtime_data::ProjectLoadError::Busy,
+            );
+            shell.project_home = Some(home);
+            shell.pending_lead_chat = Some((project, shell.destination));
+            shell.pending_lead_command = Some("/review".to_owned());
+            shell.finish_pending_lead_chat(project, window, cx);
+            assert!(shell.pending_lead_chat.is_none());
+            assert!(shell.pending_lead_command.is_none());
+            assert!(shell.project_home_task.is_none());
+            assert_eq!(shell.destination, super::super::AppDestination::ProjectHome);
+        });
     });
 }
 

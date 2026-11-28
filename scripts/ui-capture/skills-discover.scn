@@ -1,0 +1,9 @@
+# 1280x800 with HULL_CAPTURE_SKILLS_DISCOVERY=1.
+cmd+,
+wait-for-button Add provider
+click:63,280
+wait-for-button Discover skills
+click:1036,178
+shot skills-loading
+wait-for-button Manage repositories
+shot skills-ready
