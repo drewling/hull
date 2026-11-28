@@ -5,6 +5,7 @@ use super::{
 use crate::theme::ActiveHullTheme as _;
 use gpui::ScrollHandle;
 use gpui::prelude::*;
+use gpui_component::ActiveTheme as _;
 use gpui_kit::TestSupportExt;
 use std::collections::{HashMap, HashSet};
 
@@ -301,14 +302,14 @@ fn render_code_viewport(
         .px(px(crate::theme::spacing::SM))
         .py(px(crate::theme::spacing::XXS))
         .text_size(px(crate::theme::BODY_SIZE))
-        .font_family("monospace")
+        .font_family(context.cx.theme().mono_font_family.clone())
         .text_color(context.cx.hull_theme().text);
     let viewport = if let Some(control) = control {
         let focus = &control.focus;
         let border_color = if focus.is_focused(context.window) {
             context.cx.hull_theme().focus
         } else {
-            context.cx.hull_theme().border
+            gpui::rgba(0)
         };
         let left = control.scroll.clone();
         let right = control.scroll.clone();
