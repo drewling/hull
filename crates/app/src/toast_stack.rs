@@ -1,3 +1,4 @@
+use crate::components::focus_reveal_region;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, ElementId,
@@ -146,13 +147,7 @@ impl Render for Notice {
                 .action_focus
                 .get_or_insert_with(|| cx.focus_handle())
                 .clone();
-            div()
-                .track_focus(&focus)
-                .on_prepaint(crate::components::reveal_focused(
-                    scroll,
-                    focus,
-                    self.action_was_focused.clone(),
-                ))
+            focus_reveal_region(scroll, &focus, &self.action_was_focused)
                 .child(button)
                 .into_any_element()
         });

@@ -1,12 +1,13 @@
 use super::*;
+use crate::components::focus_reveal_region;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled,
-    WeakEntity, Window, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
+    prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, ElementExt as _, Icon, IconName, Sizable,
+    Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
@@ -196,18 +197,22 @@ impl SkillsView {
                 page.child(empty_skills_message(&query, complete, count))
             })
             .when(has_rows, |page| page.child(list))
-            .child(reveal_region(
-                self,
-                &self.folders_focus,
-                &self.folders_was_focused,
-                super::folders::render_folder_dialog(self, cx),
-            ))
-            .child(reveal_region(
-                self,
-                &self.install_focus,
-                &self.install_was_focused,
-                render_agent_install_setting(self, cx),
-            ))
+            .child(
+                focus_reveal_region(
+                    self.scroll.clone(),
+                    &self.folders_focus,
+                    &self.folders_was_focused,
+                )
+                .child(super::folders::render_folder_dialog(self, cx)),
+            )
+            .child(
+                focus_reveal_region(
+                    self.scroll.clone(),
+                    &self.install_focus,
+                    &self.install_was_focused,
+                )
+                .child(render_agent_install_setting(self, cx)),
+            )
             .into_any_element()
     }
 
@@ -414,27 +419,12 @@ fn render_skill_row(
         .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
         .into_any_element();
     if let Some((focus, was_focused)) = view.row_focus.get(&definition.identity) {
-        reveal_region(view, focus, was_focused, row)
+        focus_reveal_region(view.scroll.clone(), focus, was_focused)
+            .child(row)
+            .into_any_element()
     } else {
         row
     }
-}
-
-fn reveal_region(
-    view: &SkillsView,
-    focus: &gpui::FocusHandle,
-    was_focused: &std::rc::Rc<std::cell::Cell<bool>>,
-    child: AnyElement,
-) -> AnyElement {
-    div()
-        .track_focus(focus)
-        .on_prepaint(crate::components::reveal_focused(
-            view.scroll.clone(),
-            focus.clone(),
-            was_focused.clone(),
-        ))
-        .child(child)
-        .into_any_element()
 }
 
 fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {

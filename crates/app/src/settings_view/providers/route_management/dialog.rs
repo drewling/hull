@@ -1,9 +1,10 @@
+use crate::components::focus_reveal_region;
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable, ElementExt as _, Sizable,
+    Disableable, Sizable,
     button::{Button, ButtonVariants as _},
     dialog::{Confirm, Dialog, DialogClose, DialogContent, DialogFooter},
     h_flex,
@@ -560,13 +561,7 @@ fn render_model_choice(
         })
         .into_any_element();
     if let Some((focus, was_focused)) = display.model_focus.get(index) {
-        div()
-            .track_focus(focus)
-            .on_prepaint(crate::components::reveal_focused(
-                display.scroll.clone(),
-                focus.clone(),
-                was_focused.clone(),
-            ))
+        focus_reveal_region(display.scroll.clone(), focus, was_focused)
             .child(button)
             .into_any_element()
     } else {

@@ -1,7 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::{
-    Colorize, FocusableExt as _, Sizable, ThemeStyled as _,
+    Colorize, ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
     input::Input,
@@ -30,6 +30,16 @@ impl From<gpui::ListState> for RevealScroll {
     fn from(list: gpui::ListState) -> Self {
         Self::List(list)
     }
+}
+
+pub(crate) fn focus_reveal_region(
+    scroll: impl Into<RevealScroll> + 'static,
+    focus: &gpui::FocusHandle,
+    was_focused: &std::rc::Rc<std::cell::Cell<bool>>,
+) -> gpui::Div {
+    div()
+        .track_focus(focus)
+        .on_prepaint(reveal_focused(scroll, focus.clone(), was_focused.clone()))
 }
 
 pub(crate) fn reveal_focused(
