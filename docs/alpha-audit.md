@@ -29,13 +29,13 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 | Page | FigCraft id | Owner | Status |
 | --- | --- | --- | --- |
-| 00 Design system | `64424514014` | Cleanup | partly compared: Select hover border and focus under pointer, Appearance menu (`b46243994`); needs: menu icon slot after #4935, disabled Primary after #4936 |
+| 00 Design system | `64424514014` | Cleanup | partly compared: Select hover border and focus under pointer, Appearance menu (`b46243994`); needs: Select pressed state, menu icon slot after #4935, disabled Primary after #4936 |
 | 01 Shell & navigation | `1` | Design | differences being fixed: P7-03 |
 | 01a Project home | `90194326061` | FigCraft | partly compared: loaded page, muted team-file notice (`3f4ce8f60`), Message lead (`f28fb72c2`); needs: loading state, folder-loss recovery |
 | 01b Project lifecycle | `90194326062` | Store | partly compared: rename default/empty, footer, height (`043734959`); needs: disabled Save neutral after #4936, save failure, preserved recovery, delete |
 | 01c Away & briefing | `90194326063` | FigCraft | visually compared: loaded briefing, Done/Open (`51f8babc2`), failure with Retry (`eea6b1083`); Retry activation unobserved |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice (`3bd6d11ad`), composer at rest; needs: provider-check failure with Retry, transcript states |
-| 02a File viewer | `128849023456` | Review | partly compared: outer divider hover (`021e9937d`), source gutter 43 pt and labelled/unlabelled code fences, label left (`043734959`); needs: inner tree handle, drag |
+| 02a File viewer | `128849023456` | Review | partly compared: outer divider hover (`021e9937d`), source gutter 43 pt and code fences (`183a93bb4`), fence label left (`043734959`); needs: inner tree handle, drag |
 | 03 Seat header & work plan | `77309427660` | Review | partly compared: open plan Working/Done/Next (`3bd6d11ad`); needs: Loading, narrow view |
 | 04 Composer | `68719480652` | App | partly compared: Model/Effort focus closed and open (`ef10beb84`, `7ffbacc25`), Schedule toggle off/on/focused (`043734959`); needs: ready draft with Send enabled |
 | 05 Models & skill commands | `64424514012` | App | differences being fixed: P7-01; seen: palette ring (`f28fb72c2`), failed lookup with Retry and saved model (`b90889eed`) |
@@ -43,7 +43,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 07 Settings / Provider forms | `77309420719` | Runtime | differences being fixed: P7-01 |
 | 09 Settings / Learned | `68719480614` | QA | partly compared: empty and populated, Reset (`d8ec2923d`); needs: Reset/Forget keyboard focus |
 | 10 Settings / Skills | `68719480617` | QA | partly compared: library, dark switch, Discover header (`183a93bb4`); needs: Discover polish after #4920, Manage populated, loading, partial-scan Retry |
-| 10a Settings / Tools and Appearance | `85899356348` | QA | differences being fixed: P7-04a (Appearance menu 105×88 vs 160×108, filled vs outlined trigger); Tools seen (`06c88fa08`) |
+| 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: Tools (`06c88fa08`), Appearance select focus (`d8ec2923d`), outlined trigger and 14 pt-radius menu (`043734959`); needs: menu icon slot and label inset after #4935 |
 | 11 Settings / MCP targets | `68719480618` | Runtime | differences being fixed: P7-04b (#4907 landed; populated row recheck pending) |
 | 12 Settings / Voice & shortcuts | `68719480619` | App | partly compared: Voice card, key chips (`d8ec2923d`); needs: Shortcuts error notice, row focus |
 | 13 Inbox | `55834574999` | FigCraft | differences being fixed: P7-04c (#4906 landed; trailing "?" recheck pending) |
