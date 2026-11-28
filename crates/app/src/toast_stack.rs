@@ -415,6 +415,7 @@ impl ToastLayer {
                         .id("hull-toasts-flow-scroll")
                         .debug_selector(|| "hull-toasts-flow-scroll".to_owned())
                         .w(width)
+                        .max_w_full()
                         .min_h(px(48.).min(max_height))
                         .max_h(max_height)
                         .overflow_y_scroll()
