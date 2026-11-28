@@ -1,5 +1,151 @@
 use super::*;
 
+#[gpui::test]
+fn question_punctuation_stays_with_its_final_word_when_it_fits(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
+        let text = "When should we review the new navigation\u{2060}?";
+        let run = gpui::TextRun {
+            font: gpui::font("Helvetica"),
+            ..Default::default()
+        };
+        let last_word = "navigation\u{2060}?";
+        let last_word_width = text_system
+            .shape_text(
+                last_word.into(),
+                gpui::px(13.),
+                &[gpui::TextRun {
+                    len: last_word.len(),
+                    ..run.clone()
+                }],
+                None,
+                None,
+            )
+            .unwrap()[0]
+            .width();
+        let mut wrapper = cx
+            .text_system()
+            .line_wrapper(gpui::font("Helvetica"), gpui::px(13.));
+        let fragments = [gpui::LineFragment::text(text)];
+        let mut checked = 0;
+        for width in 80..400 {
+            let width = gpui::px(width as f32);
+            if width < last_word_width {
+                continue;
+            }
+            let lines = text_system
+                .shape_text(
+                    text.into(),
+                    gpui::px(13.),
+                    &[gpui::TextRun {
+                        len: text.len(),
+                        ..run.clone()
+                    }],
+                    Some(width),
+                    None,
+                )
+                .unwrap();
+            let layout = &lines[0];
+            for boundary in layout.wrap_boundaries() {
+                let index = layout.runs()[boundary.run_ix].glyphs[boundary.glyph_ix].index;
+                assert!(text.is_char_boundary(index));
+                assert_ne!(
+                    text[index..].trim_start_matches('\u{2060}'),
+                    "?",
+                    "orphan at width {width:?}, byte {index}"
+                );
+            }
+            for boundary in wrapper.wrap_line(&fragments, width, gpui::IndentAdjustment::NoIndent) {
+                assert!(text.is_char_boundary(boundary.ix));
+                assert_ne!(
+                    text[boundary.ix..].trim_start_matches('\u{2060}'),
+                    "?",
+                    "raw wrap orphan at width {width:?}"
+                );
+            }
+            checked += 1;
+        }
+        assert!(checked > 0);
+    });
+}
+
+#[gpui::test]
+fn word_joiner_preserves_ordinary_breaks_and_overwide_progress(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
+        let shape = |text: &str, width| {
+            text_system
+                .shape_text(
+                    text.to_owned().into(),
+                    gpui::px(13.),
+                    &[gpui::TextRun {
+                        len: text.len(),
+                        font: gpui::font("Helvetica"),
+                        ..Default::default()
+                    }],
+                    width,
+                    None,
+                )
+                .unwrap()
+                .remove(0)
+        };
+        let ordinary = "alpha?beta";
+        let width = shape("alpha", None).width() + gpui::px(1.);
+        let mut wrapper = cx
+            .text_system()
+            .line_wrapper(gpui::font("Helvetica"), gpui::px(13.));
+        assert!(
+            wrapper
+                .wrap_line(
+                    &[gpui::LineFragment::text(ordinary)],
+                    width,
+                    gpui::IndentAdjustment::NoIndent
+                )
+                .any(|boundary| boundary.ix == 5)
+        );
+        let line = shape(ordinary, Some(width));
+        assert!(
+            line.wrap_boundaries().iter().any(|boundary| {
+                line.runs()[boundary.run_ix].glyphs[boundary.glyph_ix].index == 5
+            }),
+            "unjoined question mark remains a break opportunity"
+        );
+
+        let overwide = "éééééé\u{2060}?";
+        let line = shape(overwide, Some(gpui::px(1.)));
+        let indices = line
+            .wrap_boundaries()
+            .iter()
+            .map(|boundary| line.runs()[boundary.run_ix].glyphs[boundary.glyph_ix].index)
+            .collect::<Vec<_>>();
+        assert!(!indices.is_empty());
+        assert!(
+            indices
+                .iter()
+                .all(|index| overwide.is_char_boundary(*index))
+        );
+        assert!(
+            indices.windows(2).all(|pair| pair[0] < pair[1]),
+            "overwide wrapping must advance"
+        );
+        let raw_indices = wrapper
+            .wrap_line(
+                &[gpui::LineFragment::text(overwide)],
+                gpui::px(1.),
+                gpui::IndentAdjustment::NoIndent,
+            )
+            .map(|boundary| boundary.ix)
+            .collect::<Vec<_>>();
+        assert!(!raw_indices.is_empty());
+        assert!(
+            raw_indices
+                .iter()
+                .all(|index| overwide.is_char_boundary(*index))
+        );
+        assert!(raw_indices.windows(2).all(|pair| pair[0] < pair[1]));
+    });
+}
+
 pub(crate) fn answer_settled(view: &DecisionsView) -> bool {
     !view.state.answer_in_flight
         && view.state.pending_answer.is_none()
