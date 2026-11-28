@@ -683,8 +683,8 @@ async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestApp
     let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
     let before = route_snapshot(&settings, &mut window);
 
-    click_label(&mut window, "Add provider");
-    click_label(&mut window, "OpenAI. Connect with an API key");
+    focus_and_activate_add_provider(&mut window, "enter");
+    focus_and_activate_control(&mut window, "OpenAI. Connect with an API key");
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -698,8 +698,20 @@ async fn canceling_provider_setup_does_not_persist_a_route(test_cx: &mut TestApp
         },
     )
     .await;
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let flow = settings
+            .read(cx)
+            .provider_profiles
+            .route_management
+            .flow
+            .as_ref()
+            .expect("provider setup is open");
+        assert!(flow.api_key.focus_handle(cx).is_focused(window));
+    });
     set_synthetic_api_key(&mut window, &settings);
-    click_label(&mut window, "Close");
+    close_provider_chooser_with_escape(&mut window);
     wait_for_route_management_state(
         &mut window,
         &settings,
