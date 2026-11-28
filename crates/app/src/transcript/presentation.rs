@@ -124,7 +124,6 @@ fn bounded_text(text: &str, max_chars: usize) -> String {
 
 impl TranscriptView {
     fn render_content(&self, cx: &mut Context<Self>, weak: &gpui::WeakEntity<Self>) -> gpui::Div {
-        let theme = cx.hull_theme();
         if self.run.is_none() && self.rows.is_empty() {
             return self.render_no_run_content(cx);
         }
@@ -148,11 +147,10 @@ impl TranscriptView {
                 }
             }
             if self.current_page_state().is_loading() && self.provisional_text.is_empty() {
-                return div()
-                    .flex_1()
-                    .p_4()
-                    .text_color(theme.text_muted)
-                    .child("Loading transcript entries…");
+                return div().flex_1().p_4().child(crate::components::loading_state(
+                    "Loading transcript entries…",
+                    cx,
+                ));
             }
             if self.provisional_text.is_empty() {
                 return self.render_empty_content(cx);

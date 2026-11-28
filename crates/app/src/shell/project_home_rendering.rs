@@ -203,7 +203,7 @@ pub(super) fn project_scope_view(
                                 )
                             }));
                     content = content.child(if items.is_empty() {
-                        crate::components::empty_state_note("Nothing running here yet.", cx)
+                        crate::components::empty_state_note("Nothing running here yet", cx)
                             .into_any_element()
                     } else {
                         project_home_section("Active work", project_home_raised_group(rows, cx), cx)
