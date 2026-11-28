@@ -352,17 +352,11 @@ impl Render for CommandPalette {
                                     ),
                             )
                             .when(search_focused, |row| {
-                                row.child(
-                                    div()
-                                        .absolute()
-                                        .top(px(-crate::theme::spacing::XXS))
-                                        .bottom(px(-crate::theme::spacing::XXS))
-                                        .left(px(-crate::theme::spacing::XXS))
-                                        .right(px(-crate::theme::spacing::XXS))
-                                        .rounded(px(crate::theme::SURFACE_RADIUS))
-                                        .border_2()
-                                        .border_color(theme.focus),
-                                )
+                                row.child(crate::theme::focus_outline(
+                                    crate::theme::SURFACE_RADIUS,
+                                    -crate::theme::spacing::XXS,
+                                    theme.focus,
+                                ))
                             }),
                     ),
             )
