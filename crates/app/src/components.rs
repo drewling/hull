@@ -131,7 +131,7 @@ pub(crate) fn search_input(input: Input, cx: &gpui::App) -> Input {
     )
 }
 
-pub(crate) fn settings_select(button: Button, disabled: bool, cx: &gpui::App) -> Button {
+pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> Button {
     let theme = cx.hull_theme();
     button.focus_ring(false).when(!disabled, |button| {
         button
