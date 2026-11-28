@@ -173,6 +173,7 @@ where
             .element
             .id(content_id)
             .flex_none()
+            .when(self.trailing_clearance.is_some(), |this| this.min_w_0())
             .map(|this| match self.axis {
                 ScrollbarAxis::Vertical => this.h_auto().min_h_full(),
                 ScrollbarAxis::Horizontal => this.w_auto().min_w_full(),
