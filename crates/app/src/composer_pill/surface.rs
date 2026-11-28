@@ -60,9 +60,13 @@ impl Composer {
         .child(
             div()
                 .flex()
-                .items_center()
-                .gap(px(spacing::SM))
-                .child(Icon::new(IconName::Folder).with_size(px(INLINE_ICON_SIZE)))
+                .items_start()
+                .gap(px(spacing::COMPACT))
+                .child(
+                    Icon::new(IconName::Folder)
+                        .with_size(px(crate::theme::ICON_SIZE))
+                        .text_color(theme.text_muted),
+                )
                 .child(
                     div()
                         .flex()
