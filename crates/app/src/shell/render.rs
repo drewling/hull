@@ -326,9 +326,8 @@ impl AppShell {
             let mut actions = div().flex().flex_wrap().items_center().gap(px(spacing::SM));
             if notice.choose_folder {
                 actions = actions.child(
-                    Button::new("portable-import-choose-folder")
+                    crate::components::primary_action("portable-import-choose-folder")
                         .label("Choose another folder")
-                        .primary()
                         .on_click(move |_, _, cx| {
                             // The view or window may already be closed.
                             choose_folder
@@ -342,35 +341,47 @@ impl AppShell {
             }
             actions = actions.child(
                 div().flex_1().flex().justify_end().child(
-                    Button::new("portable-import-dismiss")
-                        .label("Dismiss")
-                        .ghost()
-                        .small()
-                        .on_click(move |_, _, cx| {
-                            // The view or window may already be closed.
-                            dismiss
-                                .update(cx, |shell, cx| {
-                                    shell.portable_import_notice = None;
-                                    cx.notify();
-                                })
-                                .ok();
-                        }),
+                    crate::components::pill_button(
+                        Button::new("portable-import-dismiss")
+                            .label("Dismiss")
+                            .outline()
+                            .small(),
+                    )
+                    .on_click(move |_, _, cx| {
+                        // The view or window may already be closed.
+                        dismiss
+                            .update(cx, |shell, cx| {
+                                shell.portable_import_notice = None;
+                                cx.notify();
+                            })
+                            .ok();
+                    }),
                 ),
             );
             main_panel = main_panel.child(
                 div()
                     .w_full()
+                    .flex_shrink_0()
                     .px(px(spacing::LG))
-                    .py(px(spacing::MD))
+                    .py(px(spacing::SM))
                     .flex()
-                    .flex_col()
-                    .gap(px(spacing::SM))
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .bg(theme.raised)
-                    .text_color(theme.text)
-                    .child(div().text_size(px(BODY_SIZE)).child(notice.message))
-                    .child(actions),
+                    .justify_center()
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
+                            .p(px(spacing::MD))
+                            .flex()
+                            .flex_col()
+                            .gap(px(spacing::SM))
+                            .rounded(px(SURFACE_RADIUS))
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.raised)
+                            .text_color(theme.text)
+                            .child(div().text_size(px(BODY_SIZE)).child(notice.message))
+                            .child(actions),
+                    ),
             );
         }
         if self.destination == AppDestination::Seats
