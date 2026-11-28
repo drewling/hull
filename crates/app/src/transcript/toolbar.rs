@@ -3,11 +3,7 @@
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE};
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::{
-    Icon, IconName, Sizable,
-    button::{Button, ButtonVariants},
-    tooltip::Tooltip,
-};
+use gpui_component::{Icon, IconName, Sizable, tooltip::Tooltip};
 use gpui_kit::base::Button as BaseButton;
 
 use super::{TranscriptPageLoadState, TranscriptView};
@@ -129,12 +125,14 @@ impl TranscriptView {
                 ("transcript-load-next-page", "Load next page")
             };
             toolbar = toolbar.child(
-                Button::new(id)
-                    .debug_selector(move || id.to_owned())
-                    .label(label)
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
+                crate::components::action_button(
+                    id,
+                    crate::components::ActionVariant::Ghost,
+                    crate::components::ActionSize::Small,
+                )
+                .debug_selector(move || id.to_owned())
+                .label(label)
+                .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
             );
         } else if self.current_page_state() == TranscriptPageLoadState::LoadingNextPage {
             let label = if self.fragment_progress().is_some() {
@@ -152,11 +150,13 @@ impl TranscriptView {
                     .child(error),
             );
             toolbar = toolbar.child(
-                Button::new("transcript-retry-page")
-                    .label("Retry")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+                crate::components::action_button(
+                    "transcript-retry-page",
+                    crate::components::ActionVariant::Ghost,
+                    crate::components::ActionSize::Small,
+                )
+                .label("Retry")
+                .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
             );
         }
         toolbar
