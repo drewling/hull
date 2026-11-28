@@ -1,6 +1,7 @@
 //! Routine editor: the form, its schedule fields and the recurrence rules it edits.
 use super::labels::weekday_label;
 use super::*;
+use gpui_component::ElementExt as _;
 
 const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
 const ROUTINE_INSTRUCTION_ERROR_HEIGHT: f32 = 56.0;
@@ -84,6 +85,7 @@ impl RoutinesView {
                             .px(px(spacing::LG))
                             .min_h_0()
                             .overflow_y_scroll()
+                            .track_scroll(&self.editor_scroll)
                             .child(self.render_editor_fields(target_name, cx)),
                     )
                     .when_some(self.editor_error, |panel, error| {
@@ -390,6 +392,12 @@ impl RoutinesView {
         h_flex()
             .w_full()
             .min_w_0()
+            .track_focus(&self.schedule_focus)
+            .on_prepaint(crate::components::reveal_focused(
+                self.editor_scroll.clone(),
+                self.schedule_focus.clone(),
+                self.schedule_was_focused.clone(),
+            ))
             .flex_wrap()
             .items_end()
             .gap(px(spacing::SM))
