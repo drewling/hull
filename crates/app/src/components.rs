@@ -42,10 +42,23 @@ pub(crate) fn text_input_state(
 pub(crate) fn settings_select(button: Button, disabled: bool, cx: &gpui::App) -> Button {
     let theme = cx.hull_theme();
     button.focus_ring(false).when(!disabled, |button| {
-        button.focus_visible(move |style| {
-            style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
-        })
+        button
+            .bg(theme.bg)
+            .pointer_border(theme.border_strong, theme.text_muted, theme.bg)
+            .focus_visible(move |style| {
+                style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
+            })
     })
+}
+
+pub(crate) fn settings_select_menu(
+    menu: gpui_component::menu::PopupMenu,
+) -> gpui_component::menu::PopupMenu {
+    menu.item_height(px(crate::theme::CONTROL_HEIGHT))
+        .item_spacing(
+            px(crate::theme::spacing::XS),
+            px(crate::theme::spacing::XXS),
+        )
 }
 
 pub(crate) fn pill_button(button: Button) -> Button {

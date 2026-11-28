@@ -9,6 +9,7 @@ use super::{SettingsEvent, SettingsView};
 use crate::components::settings_section;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
+const SETTINGS_APPEARANCE_MENU_WIDTH: f32 = 160.0;
 const SETTINGS_APPEARANCE_WIDTH: f32 = 320.0;
 
 impl SettingsView {
@@ -34,21 +35,26 @@ impl SettingsView {
                     ("Dark", Some(WindowAppearance::Dark)),
                 ]
                 .into_iter()
-                .fold(menu, |menu, (label, appearance)| {
-                    let weak = weak.clone();
-                    menu.item(
-                        PopupMenuItem::new(label)
-                            .checked(selected == appearance)
-                            .on_click(move |_, _, cx| {
-                                weak.update(cx, |view, cx| {
-                                    view.appearance = appearance;
-                                    cx.emit(SettingsEvent::AppearanceChanged(appearance));
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
-                    )
-                })
+                .fold(
+                    crate::components::settings_select_menu(menu)
+                        .min_w(px(SETTINGS_APPEARANCE_MENU_WIDTH))
+                        .max_w(px(SETTINGS_APPEARANCE_MENU_WIDTH)),
+                    |menu, (label, appearance)| {
+                        let weak = weak.clone();
+                        menu.item(
+                            PopupMenuItem::new(label)
+                                .checked(selected == appearance)
+                                .on_click(move |_, _, cx| {
+                                    weak.update(cx, |view, cx| {
+                                        view.appearance = appearance;
+                                        cx.emit(SettingsEvent::AppearanceChanged(appearance));
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                }),
+                        )
+                    },
+                )
             })
     }
 

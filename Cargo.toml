@@ -9,7 +9,7 @@ members = [
     "crates/app",
     "crates/voice",
 ]
-exclude = ["vendor/sherpa-onnx-sys"]
+exclude = ["vendor/gpui-base", "vendor/gpui-component", "vendor/sherpa-onnx-sys"]
 resolver = "3"
 
 [workspace.package]
@@ -74,6 +74,8 @@ url = "=2.5.8"
 uuid = { version = "=1.29.0", features = ["serde", "v5", "v7"] }
 
 [patch.crates-io]
+gpui-base = { path = "vendor/gpui-base" }
+gpui-component = { path = "vendor/gpui-component" }
 sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }
 
 [workspace.lints.rust]
