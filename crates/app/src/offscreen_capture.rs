@@ -398,6 +398,12 @@ fn parse_token(token: &str) -> Result<Step, String> {
 }
 
 impl CaptureScenario {
+    pub(crate) fn hold_project_home_loading(cx: &App) -> bool {
+        cx.try_global::<Self>().is_some_and(|scenario| {
+            matches!(scenario.project_home, Some(ProjectHomeState::Loading))
+        })
+    }
+
     pub(crate) fn initialize_project_home(
         model: Option<&mut crate::project_home::ProjectHomeModel>,
         cx: &mut App,

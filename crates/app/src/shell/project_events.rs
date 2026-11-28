@@ -79,6 +79,11 @@ impl AppShell {
         let project_name = data.project_name().to_owned();
         let window_handle = self.window_handle;
         drop(self.project_home_task.take());
+        #[cfg(feature = "offscreen-capture")]
+        if crate::offscreen_capture::CaptureScenario::hold_project_home_loading(cx) {
+            cx.notify();
+            return;
+        }
         self.project_home_task = Some(cx.spawn(async move |this, cx| {
             if ensure_project_context && data.ensure_project_context().await.is_err() {
                 tracing::warn!("Could not open project context before loading its home");
