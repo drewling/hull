@@ -166,7 +166,7 @@ async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::T
         );
         assert!(view.read(cx).notice.is_some(), "the change outcome is kept");
     });
-    let retry = window.update(|window, cx| {
+    let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
             .find(|item| item.label() == Some("Retry"))
