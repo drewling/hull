@@ -198,7 +198,7 @@ pub(super) fn ordered_shortcut_sections() -> Vec<(&'static str, Vec<&'static Act
 
 fn open_keymap_file_button(cx: &mut Context<SettingsView>) -> impl IntoElement {
     Button::new("open-keymap-file")
-        .label("Open keymap file")
+        .label("Show keymap file in Finder")
         .small()
         .outline()
         .flex_shrink_0()

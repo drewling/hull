@@ -90,7 +90,7 @@ async fn seat_connect_opens_providers_and_returns_to_the_unsent_draft(
         |items| {
             items
                 .iter()
-                .any(|item| item.label() == Some("Open keymap file"))
+                .any(|item| item.label() == Some("Show keymap file in Finder"))
         },
     )
     .await;
