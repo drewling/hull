@@ -152,6 +152,43 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn durable_toast_is_not_clipped_during_entry(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::{Notice, ToastWindowExt as _};
+    use gpui::{px, size};
+    use std::time::Duration;
+
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (_, window) = mount_shell_with_toasts(test_cx, launch);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        window.push_toast(
+            Notice::error()
+                .top()
+                .message("This provider sign-in cannot list models. Use a supported connection to browse its catalog.")
+                .action(|_, _| gpui_component::button::Button::new("retry-entry").label("Retry")),
+            cx,
+        );
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    for delay in [Duration::ZERO, Duration::from_millis(400)] {
+        clock.advance_clock(delay);
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
+        let toast = window.debug_bounds("hull-toast-content").unwrap();
+        assert!(
+            toast.bottom() <= viewport.bottom(),
+            "toast {toast:?}, viewport {viewport:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn tall_durable_toast_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{IntoElement as _, ParentElement as _, Styled as _, px, size};
