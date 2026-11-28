@@ -2,6 +2,71 @@ use super::*;
 use crate::{sidebar::PROJECT_PAGE_SIZE, test_wait::RealCondition as _};
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, size};
 
+#[gpui::test]
+async fn project_home_wheel_reveals_inbox_after_overflowing_work(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let project = seat.project;
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            let home = shell.project_home.as_mut().unwrap();
+            home.needs_you = crate::project_home::ProjectHomeSection::Ready(11);
+            home.active_work = crate::project_home::ProjectHomeSection::Ready(
+                hull_runtime::ProjectActiveWorkSnapshot {
+                    project,
+                    items: Vec::new(),
+                    has_more: false,
+                    seat_snapshot: Err(hull_core::ViewError::Unavailable),
+                },
+            );
+            home.mission_tree =
+                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectMissionSnapshot {
+                    project,
+                    missions: (0..10)
+                        .map(|index| hull_core::ProjectMission {
+                            id: hull_core::MissionId::new(),
+                            name: format!("Mission {index}"),
+                            goal: None,
+                            done_condition: None,
+                            needs_you_count: 0,
+                            slices: Vec::new(),
+                        })
+                        .collect(),
+                });
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let before = window.debug_bounds("project-home-inbox").unwrap();
+    assert!(before.bottom() > px(480.));
+    window.simulate_mouse_move(point(px(200.), px(210.)), None, Modifiers::default());
+    window.update(|window, cx| {
+        let event = gpui::ScrollWheelEvent {
+            position: point(px(200.), px(210.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::InputEvent::to_platform_input(event), cx);
+        window.draw(cx).clear(cx);
+    });
+    let after = window.debug_bounds("project-home-inbox").unwrap();
+    assert!(
+        after.top() < before.top(),
+        "wheel must move the Inbox row: {before:?} then {after:?}"
+    );
+    assert!(
+        after.bottom() <= px(480.),
+        "Inbox must be reachable: {after:?}"
+    );
+}
+
 pub(super) async fn mount_roster_shell(
     cx: &mut gpui::TestAppContext,
 ) -> (
