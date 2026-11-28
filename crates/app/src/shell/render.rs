@@ -105,7 +105,6 @@ impl Render for AppShell {
             .flex_col()
             .when(!crate::sidebar_material_enabled(), |root| root.bg(theme.bg))
             .child(titlebar)
-            .children(crate::toast_stack::ToastLayer::flow_top(window, cx))
             .child(body);
         if let Some(palette) = self
             .palette
@@ -320,7 +319,8 @@ impl AppShell {
             .flex_col()
             .track_focus(&self.main_content_focus)
             .tab_group()
-            .tab_stop(false);
+            .tab_stop(false)
+            .children(crate::toast_stack::ToastLayer::flow_top(window, cx));
         if let Some(notice) = self.portable_import_notice.clone() {
             let dismiss = cx.entity().downgrade();
             let choose_folder = cx.entity().downgrade();
