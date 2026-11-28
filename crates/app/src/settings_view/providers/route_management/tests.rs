@@ -1,6 +1,7 @@
 use crate::{settings_view::SettingsView, test_wait::RealCondition as _};
 use gpui::{
-    AppContext, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, px,
+    AppContext, Focusable, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
+    px,
 };
 use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSetupKind};
 use std::{
@@ -814,13 +815,13 @@ fn close_provider_chooser_with_escape(window: &mut VisualTestContext) {
 #[gpui::test]
 async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestAppContext) {
     let (_root, mut host, settings, mut window) = fresh_provider_settings(test_cx).await;
-    click_label(&mut window, "Add provider");
+    focus_and_activate_add_provider(&mut window, "enter");
     let labels = rendered_labels(&mut window);
     assert!(
         labels.iter().any(|label| label == "Cancel"),
-        "pointer activation opens the configured dialog footer"
+        "keyboard activation opens the configured dialog footer"
     );
-    click_label(&mut window, "OpenAI. Connect with an API key");
+    focus_and_activate_control(&mut window, "OpenAI. Connect with an API key");
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -828,8 +829,31 @@ async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestApp
         |view| view.provider_profiles.route_management.flow.is_some(),
     )
     .await;
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let view = settings.read(cx);
+        let flow = view
+            .provider_profiles
+            .route_management
+            .flow
+            .as_ref()
+            .unwrap();
+        assert!(
+            flow.api_key.focus_handle(cx).is_focused(window),
+            "provider form receives focus"
+        );
+    });
     set_synthetic_api_key(&mut window, &settings);
-    click_label(&mut window, "Close");
+    close_provider_chooser_with_escape(&mut window);
+    let focus_returned = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .any(|snapshot| {
+                snapshot.label() == Some("Add provider") && snapshot.focused() == Some(true)
+            })
+    });
+    assert!(focus_returned, "Escape returns focus to Add provider");
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -838,8 +862,8 @@ async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestApp
     )
     .await;
 
-    click_label(&mut window, "Add provider");
-    click_label(&mut window, "OpenAI. Connect with an API key");
+    focus_and_activate_add_provider(&mut window, "enter");
+    focus_and_activate_control(&mut window, "OpenAI. Connect with an API key");
     wait_for_route_management_state(
         &mut window,
         &settings,
@@ -847,6 +871,10 @@ async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestApp
         |view| view.provider_profiles.route_management.flow.is_some(),
     )
     .await;
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     let key_was_cleared = window.update(|_, cx| {
         settings.update(cx, |view, cx| {
             let input = &view
@@ -863,8 +891,27 @@ async fn reopening_provider_setup_starts_with_an_empty_key(test_cx: &mut TestApp
         key_was_cleared,
         "cancel clears the API key from the next setup"
     );
-    click_label(&mut window, "Close");
+    close_provider_chooser_with_escape(&mut window);
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+fn focus_and_activate_control(window: &mut VisualTestContext, label: &str) {
+    for _ in 0..32 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        let focused = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|snapshot| snapshot.label() == Some(label) && snapshot.focused() == Some(true))
+        });
+        if focused {
+            window.simulate_keystrokes("enter");
+            return;
+        }
+    }
+    panic!("{label} is not keyboard focusable");
 }
 
 #[gpui::test]
