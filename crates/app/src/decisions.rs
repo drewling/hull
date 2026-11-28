@@ -125,6 +125,8 @@ impl InboxState {
     pub fn change_filter(&mut self, filter: InboxTab) {
         if self.filter != filter {
             self.select(None);
+            self.rows.clear();
+            self.next = None;
         }
         self.filter = filter;
         self.answer_confirmation = None;
