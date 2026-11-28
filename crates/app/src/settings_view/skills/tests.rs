@@ -304,7 +304,8 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         if let Some((label, bounds)) = focused {
             if label == "Remove Project skill folder" {
                 let ring_right = bounds.right() + gpui::px(crate::theme::spacing::XXS);
-                let track_left = viewport.right() - gpui_component::scroll::Scrollbar::width();
+                let overlay = window.debug_bounds("scrollbar-overlay").unwrap();
+                let track_left = overlay.right() - gpui_component::scroll::Scrollbar::width();
                 assert!(
                     ring_right <= track_left,
                     "focused Remove ring intersects scrollbar track: {bounds:?}, {viewport:?}"
@@ -340,7 +341,8 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         });
         if let Some((bounds, viewport)) = found {
             let inset = gpui::px(crate::theme::spacing::XXS);
-            let track_left = viewport.right() - gpui_component::scroll::Scrollbar::width();
+            let overlay = window.debug_bounds("scrollbar-overlay").unwrap();
+            let track_left = overlay.right() - gpui_component::scroll::Scrollbar::width();
             assert!(
                 bounds.right() + inset <= track_left,
                 "focused Add folder ring intersects scrollbar track: {bounds:?}, {viewport:?}"
