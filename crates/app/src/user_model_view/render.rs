@@ -257,6 +257,9 @@ impl UserModelView {
             .label("Update now")
             .small()
             .outline()
+            .map(crate::components::pill_button)
+            .h(px(crate::theme::CONTROL_HEIGHT_SM))
+            .rounded_full()
             .disabled(self.busy || !profile.learning_enabled || profile.evidence.is_empty())
             .on_click(move |_, _, cx| {
                 rewrite_weak
@@ -332,8 +335,10 @@ impl UserModelView {
         let reset = Button::new("profile-reset")
             .label("Reset profile")
             .small()
+            .map(crate::components::pill_button)
             .w(px(RESET_BUTTON_WIDTH))
             .h(px(crate::theme::CONTROL_HEIGHT_SM))
+            .rounded_full()
             .relative()
             .top(px(-RESET_BUTTON_Y_SHIFT))
             .tab_stop(false)
@@ -480,9 +485,11 @@ impl UserModelView {
             let button = Button::new(format!("profile-forget-{evidence_id}"))
                 .label("Forget")
                 .small()
+                .outline()
+                .map(crate::components::pill_button)
                 .w(px(FORGET_BUTTON_WIDTH))
                 .h(px(crate::theme::CONTROL_HEIGHT_SM))
-                .outline()
+                .rounded_full()
                 .tab_stop(false)
                 .disabled(self.busy)
                 .on_click(move |_, window, cx| {

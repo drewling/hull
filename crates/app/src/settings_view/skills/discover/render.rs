@@ -95,6 +95,7 @@ fn render_heading(
             Button::new("back-to-skills")
                 .label("Back to skills")
                 .outline()
+                .map(crate::components::pill_button)
                 .disabled(view.install_in_flight())
                 .on_click(move |_, _, cx| {
                     weak.update(cx, |view, cx| view.back_to_skills(cx)).ok();
@@ -228,6 +229,7 @@ fn render_suggestion(
             Button::new(format!("add-suggested-repository-{}-{}", id.owner, id.repo))
                 .label("Add and scan")
                 .outline()
+                .map(crate::components::pill_button)
                 .disabled(!enabled)
                 .on_click(move |_, window, cx| {
                     weak.update(cx, |view, cx| view.add_suggestion(&click_id, window, cx))
@@ -404,6 +406,7 @@ fn render_add_dialog(
             Button::new("add-github-repository")
                 .label("Add repository")
                 .outline()
+                .map(crate::components::pill_button)
                 .disabled(!enabled),
         )
         .title("Add repository")
@@ -432,11 +435,15 @@ fn render_add_dialog(
         })
         .footer(
             DialogFooter::new()
-                .child(DialogClose::new().trigger(|button| button.label("Cancel")))
+                .child(
+                    DialogClose::new()
+                        .trigger(|button| crate::components::pill_button(button.label("Cancel"))),
+                )
                 .child(
                     DialogAction::new().child(
                         Button::new("confirm-add-github-repository")
                             .label("Add and scan")
+                            .map(crate::components::pill_button)
                             .disabled(!enabled || button_input.read(cx).value().trim().is_empty()),
                     ),
                 ),
@@ -476,6 +483,7 @@ fn render_manage_dialog(
             Button::new("manage-github-repositories")
                 .label("Manage repositories")
                 .outline()
+                .map(crate::components::pill_button)
                 .disabled(!enabled),
         )
         .title("Manage repositories")
@@ -504,7 +512,8 @@ fn render_manage_dialog(
             )
         })
         .footer(DialogFooter::new().child(
-            DialogClose::new().trigger(|button| button.label("Done")),
+            DialogClose::new()
+                .trigger(|button| crate::components::pill_button(button.label("Done"))),
         ))
 }
 

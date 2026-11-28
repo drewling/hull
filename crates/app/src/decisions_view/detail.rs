@@ -274,21 +274,19 @@ impl DecisionsView {
             content = if requester_available && !answered {
                 content.child(
                     div().flex().child(
-                        inbox_button_tooltip(
-                            Button::new("open-requesting-seat")
-                                .accessibility_label(format!("Open {requester}"))
-                                .h(px(ICON_SIZE))
-                                .px_0()
-                                .ghost()
-                                .child(source),
-                            format!("Open {requester}"),
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(OpenRequestingSeat {
-                                project: project_id,
-                                seat: requester_id,
-                            });
-                        })),
+                        Button::new("open-requesting-seat")
+                            .accessibility_label(format!("Open {requester}"))
+                            .tooltip(format!("Open {requester}"))
+                            .h(px(ICON_SIZE))
+                            .px_0()
+                            .ghost()
+                            .child(source)
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(OpenRequestingSeat {
+                                    project: project_id,
+                                    seat: requester_id,
+                                });
+                            })),
                     ),
                 )
             } else {
@@ -829,14 +827,14 @@ impl DecisionsView {
                 "R",
                 "Retry",
             );
-            content = content.child(inbox_button_tooltip(
+            content = content.child(
                 Button::new("retry-inbox")
                     .label("Retry")
+                    .tooltip(tooltip)
                     .small()
                     .disabled(self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-                tooltip,
-            ));
+            );
         }
         content
     }
