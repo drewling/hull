@@ -19,58 +19,76 @@ const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
 const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
 
+pub(super) fn first_run_card(
+    button: gpui_kit::base::Button,
+    theme: crate::theme::Theme,
+) -> gpui_kit::base::Button {
+    let (hover_fill, hover_border) = theme.accent_hover();
+    button
+        .h(px(crate::theme::WELCOME_CARD_HEIGHT))
+        .flex_1()
+        .max_w(px(crate::theme::WELCOME_CARD_WIDTH))
+        .justify_start()
+        .px(px(crate::theme::WELCOME_CARD_PADDING))
+        .rounded(px(SURFACE_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.bg)
+        .text_color(theme.text)
+        .text_size(px(crate::theme::BODY_SIZE))
+        .hover(move |style| style.bg(hover_fill).border_color(hover_border))
+        .active(move |style| style.bg(theme.selected).border_color(theme.border))
+        .focus_visible(move |style| {
+            style.shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(0.), theme.focus.into())
+                    .spread_radius(px(spacing::XXS)),
+                gpui::BoxShadow::new(px(0.), px(0.), theme.bg.into())
+                    .spread_radius(px(spacing::XXXS)),
+            ])
+        })
+}
+
 impl Composer {
     pub(super) fn open_folder_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.status.show_open_folder {
             return None;
         }
         let theme = cx.hull_theme();
-        let folder = gpui_kit::base::Button::new("hull-open-folder")
-            .accessibility_label("Open folder")
-            .track_focus(&self.focus.open_folder)
-            .tab_stop(true)
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::OpenFolder)))
-            .h(px(crate::theme::WELCOME_CARD_HEIGHT))
-            .flex_1()
-            .max_w(px(crate::theme::WELCOME_CARD_WIDTH))
-            .justify_start()
-            .px(px(crate::theme::WELCOME_CARD_PADDING))
-            .rounded(px(SURFACE_RADIUS))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.bg)
-            .text_color(theme.text)
-            .text_size(px(crate::theme::BODY_SIZE))
-            .hover(|style| style.bg(theme.hover))
-            .active(|style| style.bg(theme.selected))
-            .focus_visible(|style| style.border_2().border_color(theme.focus))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::SM))
-                    .child(Icon::new(IconName::Folder).with_size(px(INLINE_ICON_SIZE)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_start()
-                            .gap(px(spacing::ICON_GAP))
-                            .child(
-                                div()
-                                    .line_height(px(spacing::MD))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Open a project folder"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(META_SIZE))
-                                    .line_height(px(spacing::MD))
-                                    .text_color(theme.text_muted)
-                                    .child("Give your team a workspace."),
-                            ),
-                    ),
-            );
+        let folder = first_run_card(
+            gpui_kit::base::Button::new("hull-open-folder")
+                .accessibility_label("Open folder")
+                .track_focus(&self.focus.open_folder)
+                .tab_stop(true)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::OpenFolder))),
+            theme,
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(spacing::SM))
+                .child(Icon::new(IconName::Folder).with_size(px(INLINE_ICON_SIZE)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(spacing::ICON_GAP))
+                        .child(
+                            div()
+                                .line_height(px(spacing::MD))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("Open a project folder"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(META_SIZE))
+                                .line_height(px(spacing::MD))
+                                .text_color(theme.text_muted)
+                                .child("Give your team a workspace."),
+                        ),
+                ),
+        );
         let connect = self
             .status
             .recovery_notice
