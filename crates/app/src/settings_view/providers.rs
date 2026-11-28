@@ -1,3 +1,4 @@
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use std::collections::{HashMap, HashSet};
 
@@ -222,16 +223,18 @@ impl ProviderProfiles {
                     }),
             )
             .child(
-                Button::new("settings-provider-runtime-retry")
-                    .label(if runtime_starting {
-                        "Connecting…"
-                    } else {
-                        "Reconnect"
-                    })
-                    .small()
-                    .outline()
-                    .disabled(runtime_starting)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_runtime(cx))),
+                action_button(
+                    "settings-provider-runtime-retry",
+                    ActionVariant::Outline,
+                    ActionSize::Small,
+                )
+                .label(if runtime_starting {
+                    "Connecting…"
+                } else {
+                    "Reconnect"
+                })
+                .disabled(runtime_starting)
+                .on_click(cx.listener(|this, _, _, cx| this.retry_runtime(cx))),
             )
     }
 
@@ -536,14 +539,16 @@ impl ProviderProfiles {
                                 .child("Subscription provider profiles could not be loaded."),
                         )
                         .child(
-                            Button::new("settings-provider-profiles-retry-load")
-                                .label("Retry")
-                                .small()
-                                .outline()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let data = this.provider_profiles.data.clone();
-                                    this.provider_profiles.set_data(data, cx);
-                                })),
+                            action_button(
+                                "settings-provider-profiles-retry-load",
+                                ActionVariant::Outline,
+                                ActionSize::Small,
+                            )
+                            .label("Retry")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let data = this.provider_profiles.data.clone();
+                                this.provider_profiles.set_data(data, cx);
+                            })),
                         ),
                 );
             }
