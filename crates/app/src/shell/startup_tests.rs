@@ -54,6 +54,62 @@ fn failed_login_launch(
 }
 
 #[gpui::test]
+fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::ToastWindowExt as _;
+    use std::time::Duration;
+
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.pending_data_reset_notice = Some(
+                "Previous Hull data is preserved in the data folder as hull.sqlite.v99.bak."
+                    .to_owned(),
+            );
+            shell.focus_handle.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    window.update(|window, cx| assert_eq!(window.toasts(cx).len(), 1));
+    clock.advance_clock(Duration::from_secs(6));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(window.toasts(cx).len(), 1);
+    });
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
+        })
+    }));
+    // Toolkit buttons activate on release; simulate_keystrokes only sends key-down.
+    let keystroke = gpui::Keystroke::parse("space").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
+    window.run_until_parked();
+    clock.advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(window.toasts(cx).is_empty());
+    });
+}
+
+#[gpui::test]
 async fn provider_connection_completion_refreshes_open_hull_composer(
     test_cx: &mut gpui::TestAppContext,
 ) {
