@@ -297,11 +297,12 @@ impl Composer {
                         super::surface::first_run_card(button, theme).child(
                             div()
                                 .flex()
-                                .items_center()
-                                .gap(px(spacing::SM))
+                                .items_start()
+                                .gap(px(spacing::COMPACT))
                                 .child(
                                     gpui_component::Icon::new(gpui_kit::assets::IconName::Sparkles)
-                                        .with_size(px(crate::theme::INLINE_ICON_SIZE)),
+                                        .with_size(px(crate::theme::ICON_SIZE))
+                                        .text_color(theme.text_muted),
                                 )
                                 .child(
                                     div()
