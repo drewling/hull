@@ -2,7 +2,9 @@ use gpui::{
     Anchor, Context, DismissEvent, EventEmitter, FocusHandle, IntoElement, WeakEntity, Window,
     prelude::*, px,
 };
-use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, button::Button};
+use gpui_component::{
+    Disableable as _, FocusableExt as _, Icon, IconName, Sizable as _, button::Button,
+};
 use hull_runtime::{ProviderEffort, RouteId};
 
 use super::{Composer, ComposerEvent};
