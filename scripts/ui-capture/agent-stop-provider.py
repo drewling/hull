@@ -8,6 +8,9 @@ from pathlib import Path
 mode = sys.argv[2] if len(sys.argv) > 2 else "stop"
 if mode not in ("stop", "catalog"):
     raise SystemExit("unknown capture provider mode")
+response = sys.argv[3] if len(sys.argv) > 3 else "success"
+if response not in ("success", "500", "401", "malformed", "slow") or (mode != "catalog" and response != "success"):
+    raise SystemExit("unknown capture model response")
 MODEL = "gpt-5.1" if mode == "catalog" else "fixture-agent-stop"
 
 
@@ -19,12 +22,22 @@ class Provider(BaseHTTPRequestHandler):
         if self.path.split("?", 1)[0] != "/v1/models" or self.headers.get("Authorization") != expected_auth:
             self.send_error(404)
             return
-        payload = json.dumps({"data": [{"id": MODEL}, {"id": "gpt-5-mini"}]} if mode == "catalog" else {"data": [{"id": MODEL}]}).encode()
+        if response == "slow":
+            time.sleep(30)
+        if response in ("500", "401"):
+            self.send_error(int(response))
+            return
+        payload = b"{invalid json" if response == "malformed" else json.dumps(
+            {"data": [{"id": MODEL}, {"id": "gpt-5-mini"}]} if mode == "catalog" else {"data": [{"id": MODEL}]}
+        ).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.wfile.write(payload)
+        except BrokenPipeError:
+            pass  # A delayed discovery can be cancelled before the fixture responds.
 
     def do_POST(self):
         if mode != "stop" or self.path != "/v1/chat/completions" or "Authorization" in self.headers:
@@ -50,6 +63,7 @@ with HTTPServer(("127.0.0.1", 0), Provider) as server:
     }
     if mode == "catalog":
         route["effort"] = "medium"
+        print(f"capture catalog endpoint: {route['endpoint']} (key: capture-only-dummy)", file=sys.stderr, flush=True)
     else:
         route["preset"] = "lmstudio"
     pending = root / "agent-stop-route.tmp"
