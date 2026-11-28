@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Classify docs-only pushes against a fully green main tree; otherwise run full CI."""
+"""Reuse exact green main candidates or classify docs against a fully green tree."""
 import json
 import os
 from pathlib import Path
@@ -91,6 +91,47 @@ def trusted_main_sha():
     return None
 
 
+def verified_main_push_sha(environment, root=Path.cwd()):
+    sha = environment.get("GITHUB_SHA", "")
+    if (
+        environment.get("GITHUB_EVENT_NAME") != "push"
+        or environment.get("GITHUB_REF") != "refs/heads/main"
+        or environment.get("GITHUB_REPOSITORY") != REPOSITORY
+        or not SHA_PATTERN.fullmatch(sha)
+    ):
+        return None
+    head = command(["git", "rev-parse", "HEAD"], root, text=True)
+    status = command(["git", "status", "--porcelain", "--untracked-files=all"], root)
+    if head is None or head.strip() != sha or status != b"":
+        return None
+    response = github_api(
+        f"repos/{REPOSITORY}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=completed&head_sha={sha}&per_page=100"
+    )
+    runs = response.get("workflow_runs") if isinstance(response, dict) else None
+    if not isinstance(runs, list):
+        return None
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        repository = run.get("head_repository")
+        run_id = run.get("id")
+        if (
+            run.get("event") != "workflow_dispatch"
+            or run.get("head_sha") != sha
+            or run.get("status") != "completed"
+            or run.get("conclusion") != "success"
+            or not isinstance(repository, dict)
+            or repository.get("full_name") != REPOSITORY
+            or not isinstance(run_id, int)
+            or isinstance(run_id, bool)
+        ):
+            continue
+        jobs = github_api(f"repos/{REPOSITORY}/actions/runs/{run_id}/jobs?per_page=100")
+        if has_full_successful_job(jobs):
+            return sha
+    return None
+
+
 def approved_document(path):
     parts = path.split("/")
     if path.startswith("/") or any(part in {"", ".", ".."} for part in parts):
@@ -164,7 +205,7 @@ def docs_only_trusted_sha(environment, root=Path.cwd()):
 
 def main():
     try:
-        base_sha = docs_only_trusted_sha(os.environ)
+        base_sha = verified_main_push_sha(os.environ) or docs_only_trusted_sha(os.environ)
     except Exception:  # Any uncertain classification must select full CI.
         base_sha = None
     skip_compiled = base_sha is not None
@@ -175,7 +216,7 @@ def main():
             if base_sha:
                 output.write(f"trusted_main_sha={base_sha}\n")
     outcome = "may skip compiled checks" if base_sha else "full CI required"
-    print(f"{outcome}: {base_sha or 'no fully green trusted main tree'}")
+    print(f"{outcome}: {base_sha or 'no trusted full CI result'}")
     return 0
 
 

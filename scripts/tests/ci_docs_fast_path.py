@@ -161,6 +161,40 @@ class DocsFastPathTests(unittest.TestCase):
 
         self.assertEqual(self.classify(self.environment(candidate), root=checkout), self.green_sha)
 
+    def test_main_push_reuses_only_exact_full_dispatch(self):
+        self.write("crates/core/src/lib.rs", "pub fn value() -> u8 { 2 }\n")
+        candidate = self.commit("code change")
+        environment = self.environment(candidate, GITHUB_REF="refs/heads/main")
+        run = self.green_run(candidate, branch="operator/integration")
+        run["event"] = "workflow_dispatch"
+
+        def classify(run, job=None, env=None):
+            with patch.object(ci_docs_fast_path, "github_api") as api:
+                api.side_effect = lambda path: (
+                    {"workflow_runs": [run]} if "/workflows/" in path else {"jobs": [job or self.green_job()]}
+                )
+                return ci_docs_fast_path.verified_main_push_sha(env or environment, self.repository)
+
+        self.assertEqual(classify(run), candidate)
+        for changes in (
+            {"head_sha": self.green_sha},
+            {"event": "push"},
+            {"head_repository": {"full_name": "fork/hull"}},
+            {"status": "in_progress"},
+            {"conclusion": "failure"},
+        ):
+            with self.subTest(changes=changes):
+                self.assertIsNone(classify(run | changes))
+        for step_name in ("Run Clippy", "Run tests"):
+            incomplete = self.green_job()
+            next(step for step in incomplete["steps"] if step["name"] == step_name)["conclusion"] = "skipped"
+            with self.subTest(skipped=step_name):
+                self.assertIsNone(classify(run, job=incomplete))
+        self.assertIsNone(classify(run, env=environment | {"GITHUB_REF": "refs/heads/other"}))
+        self.assertIsNone(classify(run, env=environment | {"GITHUB_REPOSITORY": "fork/hull"}))
+        self.write("untracked.txt", "dirty")
+        self.assertIsNone(classify(run))
+
     def test_main_manual_fork_and_tag_events_never_use_fast_path(self):
         self.write("README.md", "# Updated\n")
         candidate = self.commit("documentation only")
