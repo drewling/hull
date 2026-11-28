@@ -17,7 +17,7 @@ impl Render for AwayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         self.focus_done_when_pending(window, cx);
-        let content = self.render_header(cx);
+        let content = self.render_header(window, cx);
         let content = if self.interval.is_some() {
             self.render_loaded(content, window, cx)
         } else {
@@ -61,8 +61,15 @@ impl AwayView {
         }
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
+        let focus = window.use_keyed_state("away-done-reveal", cx, |_, cx| {
+            (
+                cx.focus_handle(),
+                std::rc::Rc::<std::cell::Cell<bool>>::default(),
+            )
+        });
+        let (focus, was_focused) = focus.read(cx);
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::SM)).child(
             div()
                 .px(px(spacing::SM))
@@ -71,13 +78,15 @@ impl AwayView {
                 .justify_between()
                 .child(page_title("While you were away"))
                 .child(
-                    Button::new("away-briefing-dismiss")
-                        .label("Done")
-                        .w(px(BRIEFING_ACTION_WIDTH))
-                        .small()
-                        .outline()
-                        .map(pill_button)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(AwayEvent::Dismissed))),
+                    focus_reveal_region(self.scroll.clone(), focus, was_focused).child(
+                        Button::new("away-briefing-dismiss")
+                            .label("Done")
+                            .w(px(BRIEFING_ACTION_WIDTH))
+                            .small()
+                            .outline()
+                            .map(pill_button)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(AwayEvent::Dismissed))),
+                    ),
                 ),
         );
         if let Some(interval) = &self.interval {
