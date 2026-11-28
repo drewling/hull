@@ -63,6 +63,7 @@ pub(crate) use pages::SettingsPage;
 
 /// Width of the Settings page column in the approved frames (FigCraft page 03).
 const SETTINGS_COLUMN_WIDTH: f32 = 700.0;
+const SETTINGS_COLUMN_FRAME_WIDTH: f32 = 728.0;
 /// Space from the titlebar to the page title in the approved frames (title top at y 84 under a 38px bar).
 const SETTINGS_PAGE_TOP: f32 = 46.0;
 
@@ -409,7 +410,7 @@ impl Render for SettingsView {
             }))
             .child(
                 div()
-                    .max_w(px(SETTINGS_COLUMN_WIDTH + 2.0 * spacing::LG))
+                    .max_w(px(SETTINGS_COLUMN_FRAME_WIDTH + 2.0 * spacing::LG))
                     .mx_auto()
                     .w_full()
                     .px(px(spacing::LG))
@@ -423,7 +424,12 @@ impl Render for SettingsView {
                     .gap(px(spacing::MD))
                     .when(self.page == SettingsPage::Learned, |page| page.min_h_full())
                     .when(self.inline_nav, |page| page.child(self.inline_nav_row(cx)))
-                    .child(page_body),
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(SETTINGS_COLUMN_WIDTH))
+                            .child(page_body),
+                    ),
             )
     }
 }
