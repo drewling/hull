@@ -1,7 +1,7 @@
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, META_SIZE, spacing};
 use gpui::{Context, DismissEvent, Render, Window, div, prelude::*, px};
 use gpui_component::{
-    Icon, IconName, Sizable,
+    Icon, IconName, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
     input::Input,
     tooltip::Tooltip,
@@ -11,8 +11,8 @@ use gpui_kit::TestSupportExt;
 use super::rows::{self, choice_accessible_label, provider_mark};
 use super::{
     MODEL_DIVIDER_HEIGHT, MODEL_HEADING_HEIGHT, MODEL_HEADING_INSET, MODEL_ICON_SIZE,
-    MODEL_MENU_MAX_WIDTH, MODEL_ROW_GAP, MODEL_ROW_INSET_RIGHT, MODEL_TAG_PADDING, ModelMenu,
-    ModelMenuNotice, is_model, is_removed, model_warning,
+    MODEL_MENU_MAX_WIDTH, MODEL_ROW_GAP, MODEL_TAG_PADDING, ModelMenu, ModelMenuNotice, is_model,
+    is_removed, model_warning,
 };
 
 impl Render for ModelMenu {
@@ -206,7 +206,7 @@ impl Render for ModelMenu {
                                 .child(
                                     div()
                                         .h(px(CONTROL_HEIGHT))
-                                        .px(px(MODEL_ROW_INSET_RIGHT))
+                                        .px(px(spacing::XS))
                                         .flex()
                                         .items_center()
                                         .child(div().min_w_0().truncate().child(message)),
@@ -216,8 +216,7 @@ impl Render for ModelMenu {
                                         .accessibility_label("Clear search")
                                         .w_full()
                                         .h(px(CONTROL_HEIGHT))
-                                        .px(px(MODEL_ROW_INSET_RIGHT))
-                                        .rounded(px(crate::theme::CONTROL_RADIUS))
+                                        .menu_row_style(cx)
                                         .ghost()
                                         .child(
                                             div()
@@ -250,17 +249,19 @@ impl Render for ModelMenu {
                                             .gap(px(MODEL_TAG_PADDING))
                                             .pb(px(spacing::XXS))
                                             .pl(px(MODEL_HEADING_INSET))
-                                            .when_some(
-                                                provider_mark(&heading, cx.hull_theme()),
-                                                |row, (path, color)| {
-                                                    row.child(
-                                                        gpui::svg()
-                                                            .path(path)
-                                                            .size(px(MODEL_ICON_SIZE))
-                                                            .text_color(color)
-                                                            .flex_shrink_0(),
-                                                    )
-                                                },
+                                            .child(
+                                                div()
+                                                    .size(px(MODEL_ICON_SIZE))
+                                                    .flex_shrink_0()
+                                                    .children(
+                                                        provider_mark(&heading, cx.hull_theme())
+                                                            .map(|(path, color)| {
+                                                                gpui::svg()
+                                                                    .path(path)
+                                                                    .size(px(MODEL_ICON_SIZE))
+                                                                    .text_color(color)
+                                                            }),
+                                                    ),
                                             )
                                             .text_size(px(LABEL_SIZE))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -295,9 +296,7 @@ impl Render for ModelMenu {
                             .flex()
                             .items_center()
                             .gap(px(spacing::ICON_GAP))
-                            .pl(px(MODEL_TAG_PADDING + spacing::XXXS))
-                            .pr(px(MODEL_ROW_INSET_RIGHT))
-                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .menu_row_style(cx)
                             .text_size(px(crate::theme::BODY_SIZE))
                             .when(self.selected == settings_index && keyboard, |row| {
                                 row.bg(cx.hull_theme().hover).shadow(vec![

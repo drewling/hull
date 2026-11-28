@@ -190,6 +190,9 @@ pub struct Theme {
     pub radius: Pixels,
     /// Radius for the large elements, e.g.: Dialog, Notification border radius.
     pub radius_lg: Pixels,
+    /// Optional shared radius for single-line inputs and Select triggers.
+    #[serde(default)]
+    pub input_radius: Option<Pixels>,
     /// Optional shared radius for popup menus.
     #[serde(default)]
     pub popup_menu_radius: Option<Pixels>,
@@ -781,6 +784,7 @@ impl From<&ThemeColor> for Theme {
             mono_font_size: px(13.),
             radius: px(6.),
             radius_lg: px(8.),
+            input_radius: None,
             popup_menu_radius: None,
             shadow: true,
             focus_ring: true,

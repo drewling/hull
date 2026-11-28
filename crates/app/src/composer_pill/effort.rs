@@ -3,7 +3,8 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::{
-    Disableable as _, FocusableExt as _, Icon, IconName, Sizable as _, button::Button,
+    Disableable as _, FocusableExt as _, Icon, IconName, Sizable as _, ThemeStyled as _,
+    button::Button,
 };
 use hull_runtime::{ProviderEffort, RouteId};
 
@@ -110,7 +111,8 @@ impl Render for EffortMenu {
                             .focusable(false)
                             .tab_stop(false)
                             .w_full()
-                            .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .menu_row_style(cx)
+                            .px_0()
                             .hover(|row| row.bg(theme.hover))
                             .active(|row| row.bg(theme.selected))
                             .child(
@@ -119,8 +121,6 @@ impl Render for EffortMenu {
                                         && window.last_input_was_keyboard(),
                                     cx,
                                 )
-                                .pl(px(spacing::XS))
-                                .pr(px(spacing::COMPACT))
                                 .justify_between()
                                 .when(
                                     self.highlighted == Some(index)

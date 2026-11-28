@@ -573,7 +573,7 @@ where
                                 .text_color(fg)
                                 .when(self.state.disabled, |this| this.opacity(0.5))
                                 .border_color(cx.theme().input)
-                                .rounded(cx.theme().radius)
+                                .rounded(cx.theme().input_radius.unwrap_or(cx.theme().radius))
                         })
                         .input_size(self.state.size)
                         .input_text_size(self.state.size)
@@ -643,7 +643,7 @@ where
                                     Length::Auto => this.w(bounds.size.width),
                                     Length::Definite(w) => this.w(w),
                                 })
-                                .popover_style(cx)
+                                .menu_surface_style(cx)
                                 .child(
                                     List::new(&self.state.list)
                                         .when_some(
