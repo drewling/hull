@@ -139,7 +139,76 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
         view.provider_profiles.route_management.is_loaded()
     })
     .await;
-    click_label(&mut window, "Model A");
+    let mut trigger_focused = false;
+    for _ in 0..30 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            trigger_focused = gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Model A") && item.focused() == Some(true));
+        });
+        if trigger_focused {
+            break;
+        }
+    }
+    assert!(trigger_focused, "default trigger is keyboard reachable");
+    window.simulate_keystrokes("enter");
+    let labels = rendered_labels(&mut window);
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.starts_with("Search models")),
+        "default-model menu offers search: {labels:?}"
+    );
+    assert!(!labels.iter().any(|label| label == "Manage providers…"));
+    let search = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Search models"))
+            })
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(search, gpui::Modifiers::default());
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Model A") && item.focused() == Some(true)),
+            "Escape restores focus to the default model trigger"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    click_label(&mut window, "Search models. Highlighted: Model A");
+    window.simulate_input("zzz");
+    let labels = rendered_labels(&mut window);
+    assert!(labels.iter().any(|label| label == "No models match “zzz”"));
+    assert!(labels.iter().any(|label| label == "Clear search"));
+    assert!(!labels.iter().any(|label| label == "Manage providers…"));
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_input("model b");
+    let labels = rendered_labels(&mut window);
+    assert!(labels.iter().any(|label| label == "Model B"));
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label.as_str() == "Model A")
+            .count(),
+        1,
+        "only the unchanged trigger remains: {labels:?}"
+    );
+    let unchanged: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(hull_runtime::host_provider_routes_path(root.path())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(unchanged["default_route"], "a", "filtering does not save");
     click_label(&mut window, "Model B");
     wait_for_route_management_state(&mut window, &settings, "default model saves", |view| {
         !view.provider_profiles.default_saving
