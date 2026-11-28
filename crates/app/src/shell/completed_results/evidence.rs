@@ -157,16 +157,7 @@ impl CompletedResults {
                         .outline()
                         .on_click(move |_, window, cx| {
                             weak.update(cx, |view, cx| {
-                                if !view.evidence_artifact.as_ref().is_some_and(|state| {
-                                    state.selection == Some(selection) && state.error == Some(error)
-                                }) {
-                                    window.remove_toast::<EvidenceErrorToast>(cx);
-                                } else if error == ContinuationError::Changed {
-                                    window.remove_toast::<EvidenceErrorToast>(cx);
-                                    view.refresh(cx);
-                                } else {
-                                    view.load_evidence(&item, selection.evidence_index, window, cx);
-                                }
+                                view.retry_evidence(&item, selection, error, window, cx);
                             })
                             .ok();
                         })
@@ -175,11 +166,34 @@ impl CompletedResults {
         );
     }
 
+    fn retry_evidence(
+        &mut self,
+        item: &ProjectCompletedWorkItem,
+        selection: WorkEvidenceArtifactSelection,
+        error: ContinuationError,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self
+            .evidence_artifact
+            .as_ref()
+            .is_some_and(|state| state.selection == Some(selection) && state.error == Some(error))
+        {
+            return;
+        }
+        if error == ContinuationError::Changed {
+            window.remove_toast::<EvidenceErrorToast>(cx);
+            self.refresh(cx);
+        } else {
+            self.load_evidence(item, selection.evidence_index, window, cx);
+        }
+    }
+
     fn render_evidence_reference(
         &self,
         item: &ProjectCompletedWorkItem,
         (index, artifact): (u64, &hull_core::ArtifactRef),
-        shell: &gpui::WeakEntity<CompletedResults>,
+        window: &gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::AnyElement {
         let Some(outcome_revision) = item.outcome_revision else {
@@ -215,7 +229,7 @@ impl CompletedResults {
         let selected = state.is_some();
         let glyph_color = cx.hull_theme().text_muted;
         let task_item = item.clone();
-        let weak = shell.clone();
+        let weak = cx.weak_entity();
         let row = Button::new(format!("completed-result-evidence-{}-{index}", item.task))
             .debug_selector(|| "completed-result-evidence-action".to_owned())
             .accessibility_label(name.clone())
@@ -292,6 +306,20 @@ impl CompletedResults {
                 crate::theme::spacing::SM
             }))
             .child(row);
+        if let Some(error) = state.and_then(|state| state.error)
+            && !window.has_toast::<EvidenceErrorToast>(cx)
+        {
+            let item = item.clone();
+            content = content.child(crate::components::error_state(
+                "completed-result-evidence-content-retry",
+                "Couldn’t load evidence.",
+                false,
+                cx.listener(move |view, _, window, cx| {
+                    view.retry_evidence(&item, selection, error, window, cx);
+                }),
+                cx,
+            ));
+        }
         if let Some(state) = state
             && let Some(text) = &state.text
         {
@@ -308,7 +336,7 @@ impl CompletedResults {
                     .test_support(),
             );
             if text.chars().count() > state.visible_chars {
-                let weak = shell.clone();
+                let weak = cx.weak_entity();
                 content = content.pb(px(crate::theme::spacing::XS)).child(
                     crate::components::action_button(
                         format!("evidence-more-{}-{index}", item.task),
