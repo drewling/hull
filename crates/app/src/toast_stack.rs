@@ -177,8 +177,9 @@ impl Render for Notice {
                 .into_any_element()
         });
         #[cfg(target_os = "macos")]
-        let glass_id = (self.front && crate::composer_pill::control_glass::enabled(window))
-            .then(|| format!("hull-toast-glass-{:?}", cx.entity_id()));
+        let glass_id = ((self.front || in_flow)
+            && crate::composer_pill::control_glass::enabled(window))
+        .then(|| format!("hull-toast-glass-{:?}", cx.entity_id()));
         div()
             .debug_selector(|| "hull-toast-content".to_owned())
             .w_full()
@@ -243,7 +244,6 @@ impl Render for Notice {
 struct Lane {
     notices: ToastManager<Key, Entity<Notice>>,
     stack: ToastStackState,
-    flow_stack: ToastStackState,
     focus: FocusHandle,
     flow_focus: FocusHandle,
     flow_scroll: ScrollHandle,
@@ -255,7 +255,6 @@ impl Lane {
         Self {
             notices: ToastManager::new(ToastMotion::sonner()),
             stack: ToastStackState::default(),
-            flow_stack: ToastStackState::default(),
             focus: cx.focus_handle().tab_stop(true),
             flow_focus: cx.focus_handle().tab_stop(true),
             flow_scroll: ScrollHandle::default(),
@@ -296,7 +295,6 @@ impl Lane {
             .advance(
                 cx.background_executor().now(),
                 self.stack.is_expanded()
-                    || self.flow_stack.is_expanded()
                     || self.focus.contains_focused(window, cx)
                     || self.flow_focus.contains_focused(window, cx),
             )
@@ -327,7 +325,6 @@ impl Lane {
             .count()
             .saturating_sub(10);
         let mut active = 0;
-        let flow = durable == Some(true);
         entries
             .into_iter()
             .filter(|(_, _, status)| {
@@ -340,20 +337,9 @@ impl Lane {
                 }
             })
             .fold(
-                ToastStack::new(
-                    id,
-                    if flow {
-                        self.flow_stack.clone()
-                    } else {
-                        self.stack.clone()
-                    },
-                )
-                .placement(anchor)
-                .focus_handle(if flow {
-                    self.flow_focus.clone()
-                } else {
-                    self.focus.clone()
-                }),
+                ToastStack::new(id, self.stack.clone())
+                    .placement(anchor)
+                    .focus_handle(self.focus.clone()),
                 |stack, (_, notice, _)| {
                     stack.item(("hull-toast-entry", notice.entity_id()), notice.clone())
                 },
@@ -409,7 +395,9 @@ impl ToastLayer {
         let width = (viewport.width - px(2. * spacing::LG))
             .max(px(0.))
             .min(px(WIDE_TOAST_WIDTH));
-        let max_height = (viewport.height - px(crate::shell::TITLEBAR_HEIGHT)).max(px(0.)) / 2.;
+        let max_height = ((viewport.height - px(crate::shell::TITLEBAR_HEIGHT)).max(px(0.)) / 2.
+            - px(2. * spacing::XS))
+        .max(px(0.));
         Some(
             div()
                 .id("hull-toasts-flow")
@@ -427,13 +415,17 @@ impl ToastLayer {
                         .min_h(px(48.).min(max_height))
                         .max_h(max_height)
                         .overflow_y_scroll()
+                        .track_focus(&layer.top.flow_focus)
                         .track_scroll(&layer.top.flow_scroll)
-                        .child(
-                            layer
-                                .top
-                                .render("hull-toasts-top-flow", Anchor::TopCenter, Some(true), cx)
-                                .w(width),
-                        ),
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XS))
+                        .children(layer.top.notices.iter().filter_map(|(_, notice, _)| {
+                            notice
+                                .read(cx)
+                                .durable
+                                .then(|| div().flex_shrink_0().child(notice.clone()))
+                        })),
                 ),
         )
     }
@@ -499,12 +491,14 @@ impl Render for ToastLayer {
                             spacing::LG,
                             flow_host.then_some(false),
                         )
-                        .top(
+                        .top(if flow_host && self.top_in_flow(cx) {
+                            self.top.flow_scroll.bounds().bottom() + px(spacing::XS)
+                        } else {
                             gpui_component::notification::NotificationSettings::default()
                                 .margins
                                 .top
-                                + px(spacing::XXS),
-                        )
+                                + px(spacing::XXS)
+                        })
                     }),
             )
             .children((!self.bottom.notices.is_empty()).then(|| {
