@@ -330,6 +330,7 @@ impl ToastLayer {
         let width = (viewport.width - px(2. * spacing::LG))
             .max(px(0.))
             .min(px(WIDE_TOAST_WIDTH));
+        let max_height = (viewport.height - px(crate::shell::TITLEBAR_HEIGHT)).max(px(0.)) / 2.;
         Some(
             div()
                 .id("hull-toasts-flow")
@@ -342,9 +343,8 @@ impl ToastLayer {
                     div()
                         .id("hull-toasts-flow-scroll")
                         .w(width)
-                        .max_h(
-                            (viewport.height - px(crate::shell::TITLEBAR_HEIGHT)).max(px(0.)) / 2.,
-                        )
+                        .min_h(px(48.).min(max_height))
+                        .max_h(max_height)
                         .overflow_y_scrollbar()
                         .child(
                             layer
@@ -391,6 +391,13 @@ impl ToastLayer {
 impl Render for ToastLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let viewport = window.viewport_size();
+        let flow_host = window.root::<Root>().flatten().is_some_and(|root| {
+            root.read(cx)
+                .view()
+                .clone()
+                .downcast::<crate::shell::AppShell>()
+                .is_ok()
+        });
         let stack = |lane: &Lane, id, anchor, gutter, durable| {
             let width = (viewport.width - px(2. * gutter))
                 .max(px(0.))
@@ -407,14 +414,14 @@ impl Render for ToastLayer {
                 self.top
                     .notices
                     .iter()
-                    .any(|(_, notice, _)| !notice.read(cx).durable)
+                    .any(|(_, notice, _)| !flow_host || !notice.read(cx).durable)
                     .then(|| {
                         stack(
                             &self.top,
                             "hull-toasts-top",
                             Anchor::TopCenter,
                             spacing::LG,
-                            Some(false),
+                            flow_host.then_some(false),
                         )
                         .top(
                             gpui_component::notification::NotificationSettings::default()
