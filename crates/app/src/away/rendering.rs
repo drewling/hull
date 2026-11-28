@@ -176,12 +176,7 @@ impl AwayView {
             content = content.child(sections);
         }
         if self.briefing_loading {
-            content = content.child(
-                div()
-                    .px(px(spacing::SM))
-                    .pt(px(spacing::LG))
-                    .child(loading_state("Loading your briefing…", cx)),
-            );
+            content = content.child(briefing_loading(cx));
         } else if self.items.is_empty() && self.briefing_loaded && !self.briefing_failed {
             content = content.child(div().px(px(spacing::SM)).pt(px(spacing::LG)).child(
                 empty_state(
@@ -211,10 +206,17 @@ impl AwayView {
                         cx,
                     )),
             ),
-            Returned::Loading => content.child(loading_state("Loading your briefing…", cx)),
+            Returned::Loading => content.child(briefing_loading(cx)),
             Returned::Unchecked => content,
         }
     }
+}
+
+fn briefing_loading(cx: &gpui::App) -> gpui::Div {
+    div()
+        .px(px(spacing::SM))
+        .pt(px(spacing::LG))
+        .child(loading_state("Loading your briefing…", cx))
 }
 
 fn briefing_item(
