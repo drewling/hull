@@ -29,6 +29,11 @@ impl SeatView {
             picker
                 .submission_blocker()
                 .or_else(|| picker.first_load_blocker())
+                .or_else(|| {
+                    picker
+                        .signed_out_model_with_alternative()
+                        .map(|_| "Choose another configured model.")
+                })
         }) {
             return Some(SendBlocker::ComposerError(reason));
         }

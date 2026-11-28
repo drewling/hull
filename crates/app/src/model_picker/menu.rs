@@ -22,6 +22,7 @@ impl ModelPicker {
                 self.menu_notice.as_ref(),
                 Some(ModelMenuNotice::ModelDetailsUnavailable)
             ))
+            || self.signed_out_model_with_alternative().is_some()
             || has_no_configured_model(self.settings.as_ref())
             || self.selection.as_ref().is_some_and(|selection| {
                 matches!(
@@ -81,6 +82,9 @@ impl ModelPicker {
                 return "No model".to_owned();
             }
             return "Loading model…".to_owned();
+        }
+        if self.signed_out_model_with_alternative().is_some() {
+            return "Model unavailable".to_owned();
         }
         let Some(selection) = &self.selection else {
             return "Model unknown".to_owned();
@@ -224,6 +228,14 @@ impl ModelPicker {
                     } else {
                         ModelMenuNotice::Refreshing
                     }
+                })
+            })
+            .or_else(|| {
+                self.signed_out_model_with_alternative().map(|route| {
+                    ModelMenuNotice::Text(format!(
+                        "{} requires sign-in. Choose another configured model.",
+                        crate::model_display::name(&route.model)
+                    ))
                 })
             })
             .or_else(|| self.status.clone().map(ModelMenuNotice::Text))
