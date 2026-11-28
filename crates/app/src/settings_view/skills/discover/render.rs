@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable,
-    button::Button,
+    button::{Button, ButtonVariants},
     dialog::{Dialog, DialogAction, DialogClose, DialogFooter},
     h_flex,
     input::Input,
@@ -122,6 +122,7 @@ fn render_toolbar(
     const SEARCH_INLINE_WIDTH: f32 = 320.0;
     h_flex()
         .w_full()
+        .mt(px(spacing::XXXS))
         .flex_wrap()
         .items_center()
         .gap(px(spacing::SM))
@@ -155,15 +156,9 @@ fn render_empty_repositories(
         .map_or_else(Vec::new, |repositories| repositories.suggestions.clone());
     let can_add = view.data.is_some() && !view.busy;
     let has_suggestions = !suggestions.is_empty();
-    let rows = suggestions.into_iter().map(|suggestion| {
-        render_suggestion(
-            &suggestion.id,
-            suggestion.description,
-            cx.weak_entity(),
-            can_add,
-            theme,
-        )
-    });
+    let rows = suggestions
+        .iter()
+        .map(|suggestion| render_suggestion(&suggestion.id, cx.weak_entity(), can_add, theme));
     div()
         .w_full()
         .flex()
@@ -201,7 +196,6 @@ fn render_empty_repositories(
 
 fn render_suggestion(
     id: &GitHubSkillRepositoryId,
-    description: String,
     weak: WeakEntity<DiscoverSkillsView>,
     enabled: bool,
     theme: crate::theme::Theme,
@@ -216,15 +210,7 @@ fn render_suggestion(
         .py(px(spacing::SM))
         .border_b_1()
         .border_color(theme.border)
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XXXS))
-                .child(div().child(label))
-                .child(div().text_size(px(META_SIZE)).child(description)),
-        )
+        .child(div().flex_1().child(label))
         .child(
             Button::new(format!("add-suggested-repository-{}-{}", id.owner, id.repo))
                 .label("Add and scan")
@@ -401,12 +387,15 @@ fn render_add_dialog(
     let input = view.repository_input.clone();
     let button_input = input.clone();
     let weak = cx.weak_entity();
+    let border = cx.hull_theme().border;
     Dialog::new(cx)
         .trigger(
             Button::new("add-github-repository")
                 .label("Add repository")
+                .ghost()
                 .outline()
                 .map(crate::components::pill_button)
+                .when(enabled, |button| button.border_color(border))
                 .disabled(!enabled),
         )
         .title("Add repository")
