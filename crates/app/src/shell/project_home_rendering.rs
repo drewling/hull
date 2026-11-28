@@ -128,12 +128,14 @@ pub(super) fn project_scope_view(
             }
             _ => None,
         });
-    let unresolved_message = match model {
-        None => "Loading mission details…",
+    let (unresolved_message, loading) = match model {
+        None => ("Loading mission details…", true),
         Some(model) => match &model.mission_tree {
-            ProjectHomeSection::Loading => "Loading mission details…",
-            ProjectHomeSection::Failed(_) => "Mission details unavailable",
-            ProjectHomeSection::Ready(_) => "This mission or slice is no longer available.",
+            ProjectHomeSection::Loading => ("Loading mission details…", true),
+            ProjectHomeSection::Failed(_) => ("Mission details unavailable", false),
+            ProjectHomeSection::Ready(_) => {
+                ("This mission or slice is no longer available.", false)
+            }
         },
     };
     let weak = shell.clone();
@@ -203,7 +205,7 @@ pub(super) fn project_scope_view(
                                 )
                             }));
                     content = content.child(if items.is_empty() {
-                        crate::components::empty_state_note("Nothing running here yet.", cx)
+                        crate::components::empty_state_note("Nothing running here yet", cx)
                             .into_any_element()
                     } else {
                         project_home_section("Active work", project_home_raised_group(rows, cx), cx)
@@ -224,12 +226,16 @@ pub(super) fn project_scope_view(
         }
         content
     } else {
-        let content = content.child(
-            div()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child(unresolved_message),
-        );
+        let content = if loading {
+            content.child(crate::components::loading_state(unresolved_message, cx))
+        } else {
+            content.child(
+                div()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(unresolved_message),
+            )
+        };
         if scope.slice().is_none() {
             content.child(mission_usage_header(model, scope, shell, cx))
         } else {
