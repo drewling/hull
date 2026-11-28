@@ -104,10 +104,6 @@ pub(super) fn render_profile_row(
         .gap(px(spacing::XS))
         .child(action)
         .when_some(
-            render_import_claude_code_action(index, &row_id, row, cx),
-            gpui::ParentElement::child,
-        )
-        .when_some(
             row.feedback
                 .as_ref()
                 .filter(|feedback| feedback.retry_route_refresh && !row.busy)
@@ -220,7 +216,25 @@ pub(super) fn render_profile_row(
             )
         });
 
-    theme.list_row(content.id(row_id), false).into_any_element()
+    let content = div()
+        .id(row_id.clone())
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(content)
+        .when_some(
+            render_import_claude_code_action(index, &row_id, row, cx),
+            |content, action| {
+                content.child(
+                    h_flex()
+                        .justify_end()
+                        .pr(px(spacing::SM))
+                        .pb(px(spacing::SM))
+                        .child(action),
+                )
+            },
+        );
+    theme.list_row(content, false).into_any_element()
 }
 
 pub(super) fn render_saved_route_row(
