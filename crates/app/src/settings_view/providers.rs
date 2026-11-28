@@ -325,7 +325,7 @@ impl ProviderProfiles {
                         selected: selected.as_ref() == Some(&id),
                         target: Some(crate::composer_pill::ModelChoiceTarget::Configured(
                             hull_core::SeatModelRoute {
-                                route_id: id.to_string(),
+                                route_id: id.as_str().to_owned(),
                             },
                         )),
                         ..Default::default()
