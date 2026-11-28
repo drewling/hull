@@ -373,28 +373,37 @@ fn send_message_summary(
     success: Option<&serde_json::Value>,
     failure: Option<&str>,
 ) -> Option<(String, Option<String>)> {
+    let message = success.and_then(serde_json::Value::as_str);
+    let queued_recipient = message
+        .and_then(|message| message.strip_prefix("Message accepted for delivery to "))
+        .and_then(|message| message.rsplit_once(" (seat "))
+        .map(|(name, _)| name);
+    let sent_recipient = message.and_then(|message| message.strip_prefix("Message sent to "));
     let recipient = arguments
         .get("to")
         .and_then(serde_json::Value::as_str)
-        .map(|value| clean_tool_text(value, 48))
+        .or(queued_recipient)
+        .or_else(|| sent_recipient.map(|name| name.trim_end_matches('.')))
         .or_else(|| {
-            let message = success?.as_str()?;
-            let name = message
-                .strip_prefix("Message accepted for delivery to ")?
-                .rsplit_once(" (seat ")?
-                .0;
-            Some(clean_tool_text(name, 48))
-        })?;
-    let state = match (failure, success) {
-        (Some(reason), _) => Some(format!("Couldn't send: {reason}")),
-        (None, Some(serde_json::Value::String(message))) => Some(
-            if message.contains("accepted for delivery") {
-                "Queued"
+            if arguments
+                .get("seat_id")
+                .is_some_and(serde_json::Value::is_string)
+            {
+                Some("the selected seat")
+            } else if arguments
+                .get("project_id")
+                .is_some_and(serde_json::Value::is_string)
+            {
+                Some("the project lead")
             } else {
-                "Sent"
+                None
             }
-            .to_owned(),
-        ),
+        })
+        .map(|value| clean_tool_text(value, 48))?;
+    let state = match (failure, queued_recipient, sent_recipient) {
+        (Some(reason), _, _) => Some(format!("Couldn't send: {reason}")),
+        (_, Some(_), _) => Some("Queued".to_owned()),
+        (_, _, Some(_)) => Some("Sent".to_owned()),
         _ => None,
     };
     let excerpt = arguments
@@ -403,8 +412,8 @@ fn send_message_summary(
         .map(|value| clean_tool_text(value, 60))
         .map(|excerpt| format!("\"{excerpt}\""));
     let title = match state.as_deref() {
-        Some("Queued") => format!("Queued message · {recipient}"),
-        Some("Sent") => format!("Sent message · {recipient}"),
+        Some("Queued") => format!("Queued (as last recorded) · {recipient}"),
+        Some("Sent") => format!("Sent (as last recorded) · {recipient}"),
         _ => format!("Message to {recipient}"),
     };
     let preview = [state, excerpt]
