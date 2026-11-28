@@ -181,7 +181,7 @@ impl TranscriptView {
                     .child(div().text_color(theme.text).child("Not started yet"))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(crate::theme::META_SIZE))
                             .text_color(theme.text_muted)
                             .child(format!(
                                 "Send work to {} and the conversation shows here.",

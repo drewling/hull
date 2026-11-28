@@ -14,7 +14,7 @@ pub(crate) use switcher::{OpenSwitcher, bindings as switcher_bindings};
 
 use super::{Sidebar, SidebarEvent, SidebarProps};
 use crate::sidebar::SIDEBAR_RAIL_WIDTH;
-use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, spacing};
+use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE_SM, spacing};
 
 const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 const SIDEBAR_HEADER_GAP: f32 = 8.0;
@@ -270,7 +270,7 @@ fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> imp
         .when(compact, |this| {
             this.child(
                 Icon::new(IconName::ChevronsUpDown)
-                    .size(px(12.))
+                    .size(px(ICON_SIZE_SM))
                     .text_color(theme.text_faint),
             )
         })
@@ -287,7 +287,7 @@ fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> imp
             )
             .child(
                 Icon::new(IconName::ChevronsUpDown)
-                    .size(px(12.))
+                    .size(px(ICON_SIZE_SM))
                     .text_color(theme.text_faint),
             )
         })
