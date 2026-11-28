@@ -976,7 +976,34 @@ async fn runtime_maps_model_list_failure_without_partial_ids() {
     assert_eq!(
         discovered,
         hull_runtime::RouteModelDiscovery::Failed {
-            reason: hull_providers::ProviderError::Authentication.to_string()
+            reason: "Couldn’t verify this provider sign-in.".to_owned()
+        }
+    );
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn unsupported_model_discovery_reports_a_safe_capability_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let provider = Arc::new(
+        ScriptedProvider::new(vec![])
+            .with_model_list_error(hull_providers::ProviderError::UnsupportedCapability),
+    );
+    let runtime = open_runtime(root.path(), provider).await;
+
+    let discovered = runtime
+        .discover_route_models(
+            RouteId::from("route-a"),
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        discovered,
+        hull_runtime::RouteModelDiscovery::Failed {
+            reason: "This provider sign-in cannot list models. Use a supported connection to browse its catalog."
+                .to_owned(),
         }
     );
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
