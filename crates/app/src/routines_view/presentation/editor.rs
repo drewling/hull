@@ -5,6 +5,11 @@ use super::*;
 const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
 const ROUTINE_INSTRUCTION_ERROR_HEIGHT: f32 = 56.0;
 const INLINE_RETRY_WIDTH: f32 = 96.0;
+const SEAT_SELECT_WIDTH: f32 = 160.0;
+const SCHEDULE_SELECT_WIDTH: f32 = 148.0;
+const TIME_INPUT_WIDTH: f32 = 100.0;
+const CANCEL_WIDTH: f32 = 68.0;
+const SAVE_WIDTH: f32 = 144.0;
 
 impl RoutinesView {
     pub(in crate::routines_view) fn render_editor(
@@ -39,7 +44,6 @@ impl RoutinesView {
                     .max_w(px(ROUTINES_EDITOR_MAX_WIDTH))
                     .max_h_full()
                     .mx(px(spacing::LG))
-                    .p(px(spacing::LG))
                     .flex()
                     .flex_col()
                     .gap(px(spacing::SM))
@@ -51,6 +55,8 @@ impl RoutinesView {
                     .shadow_lg()
                     .child(
                         div()
+                            .px(px(spacing::LG))
+                            .pt(px(spacing::LG))
                             .text_size(px(TITLE_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(if self.editing.is_some() {
@@ -62,6 +68,7 @@ impl RoutinesView {
                     .child(
                         div()
                             .id("routine-editor-fields")
+                            .px(px(spacing::LG))
                             .min_h_0()
                             .overflow_y_scroll()
                             .child(self.render_editor_fields(target_name, cx)),
@@ -69,6 +76,7 @@ impl RoutinesView {
                     .when_some(self.editor_error, |panel, error| {
                         panel.child(
                             div()
+                                .px(px(spacing::LG))
                                 .text_size(px(META_SIZE))
                                 .text_color(theme.status_error)
                                 .child(error),
@@ -78,7 +86,8 @@ impl RoutinesView {
                         div()
                             .border_t_1()
                             .border_color(theme.border)
-                            .pt(px(spacing::SM))
+                            .px(px(spacing::LG))
+                            .py(px(spacing::LG))
                             .child(self.render_editor_actions(cx)),
                     ),
             )
@@ -196,6 +205,9 @@ impl RoutinesView {
             .dropdown_caret(true)
             .small()
             .outline()
+            .w(px(SEAT_SELECT_WIDTH))
+            .max_w_full()
+            .h(px(crate::theme::CONTROL_HEIGHT))
             .disabled(targets.is_empty());
         if let Some(id) = selected {
             let icon = self
@@ -363,6 +375,9 @@ impl RoutinesView {
                             .dropdown_caret(true)
                             .small()
                             .outline()
+                            .w(px(SCHEDULE_SELECT_WIDTH))
+                            .max_w_full()
+                            .h(px(crate::theme::CONTROL_HEIGHT))
                             .dropdown_menu(move |menu, _, _| {
                                 choices.into_iter().fold(menu, |menu, frequency| {
                                     let weak = weak.clone();
@@ -398,7 +413,11 @@ impl RoutinesView {
                             .text_color(theme.text_muted)
                             .child("Time"),
                     )
-                    .child(Input::new(&self.time_input).aria_label("Time").w(px(110.))),
+                    .child(
+                        Input::new(&self.time_input)
+                            .aria_label("Time")
+                            .w(px(TIME_INPUT_WIDTH)),
+                    ),
             )
             .child(
                 div()
@@ -471,21 +490,23 @@ impl RoutinesView {
             .justify_end()
             .gap(px(spacing::XS))
             .child(
-                Button::new("routine-editor-cancel")
-                    .label("Cancel")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx))),
+                crate::components::pill_button(
+                    Button::new("routine-editor-cancel")
+                        .label("Cancel")
+                        .small()
+                        .outline(),
+                )
+                .w(px(CANCEL_WIDTH))
+                .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx))),
             )
             .child(
-                Button::new("routine-editor-save")
+                crate::components::primary_action("routine-editor-save")
+                    .w(px(SAVE_WIDTH))
                     .label(if self.mutation_busy {
                         "Saving…"
                     } else {
                         "Save routine"
                     })
-                    .small()
-                    .primary()
                     .disabled(
                         self.editor_save_blocked()
                             || self.selected_target.is_none()
