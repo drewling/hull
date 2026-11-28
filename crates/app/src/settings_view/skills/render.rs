@@ -158,14 +158,18 @@ impl SkillsView {
                         ),
                     )
                     .child(
-                        Button::new("discover-skills")
-                            .label("Discover skills")
-                            .outline()
-                            .disabled(self.data.is_none())
-                            .tooltip("Browse skills from public GitHub repositories you add")
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.open_discover(window, cx);
-                            })),
+                        crate::components::pill_button(
+                            Button::new("discover-skills")
+                                .label("Discover skills")
+                                .outline()
+                                .small(),
+                        )
+                        .w(px(140.0))
+                        .disabled(self.data.is_none())
+                        .tooltip("Browse skills from public GitHub repositories you add")
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.open_discover(window, cx);
+                        })),
                     ),
             )
             .child(render_skill_count(count, cx))
