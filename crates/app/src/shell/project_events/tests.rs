@@ -542,6 +542,12 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
     )
     .await;
 
+    let sidebar = window.update(|_, cx| harness.read(cx).shell.read(cx).sidebar.clone());
+    window
+        .real_condition(&sidebar, "first sidebar project page", |sidebar, _| {
+            sidebar.next_offset.is_some()
+        })
+        .await;
     window.update(|_, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         let shell = shell_entity.read(cx);
