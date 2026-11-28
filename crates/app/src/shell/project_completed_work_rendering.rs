@@ -2,14 +2,14 @@ use super::project_home_rendering::{project_home_raised_group, project_home_sect
 use super::{
     BODY_SIZE, META_SIZE, ProjectHomeSection, completed_results::CompletedResults, spacing,
 };
-use crate::components::section_heading;
+use crate::components::{ActionSize, ActionVariant, action_button, section_heading};
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Disableable, Sizable, h_flex};
+use gpui_component::button::Button;
+use gpui_component::{Disableable, h_flex};
 use gpui_kit::TestSupportExt;
 
 use super::completed_results::{
@@ -84,20 +84,22 @@ fn render_failed(
                         .child(completed_work_status(status, &model.focus, window, cx)),
                 )
                 .child(
-                    Button::new("retry-completed-results")
-                        .debug_selector(|| "retry-completed-results".to_owned())
-                        .label("Retry")
-                        .small()
-                        .ghost()
-                        .on_click(move |_, window, cx| {
-                            weak.update(cx, |results, cx| {
-                                results.focus.focus(window, cx);
-                                results.notice = None;
-                                results.error = None;
-                                results.load_page(offset, cx);
-                            })
-                            .ok();
-                        }),
+                    action_button(
+                        "retry-completed-results",
+                        ActionVariant::Ghost,
+                        ActionSize::Small,
+                    )
+                    .debug_selector(|| "retry-completed-results".to_owned())
+                    .label("Retry")
+                    .on_click(move |_, window, cx| {
+                        weak.update(cx, |results, cx| {
+                            results.focus.focus(window, cx);
+                            results.notice = None;
+                            results.error = None;
+                            results.load_page(offset, cx);
+                        })
+                        .ok();
+                    }),
                 ),
             cx,
         ),
@@ -241,27 +243,29 @@ fn render_title_action(
     let task_item = item.clone();
     let refresh = detail.is_some_and(|detail| detail.error == Some(ContinuationError::Changed));
     let weak = shell.clone();
-    Button::new(format!("completed-result-title-more-{}", item.task))
-        .debug_selector(|| "completed-result-title-more".to_owned())
-        .label(label)
-        .small()
-        .ghost()
-        .disabled(
-            model.task.is_some() || model.accepting.is_some() || detail.is_some_and(|s| s.loading),
-        )
-        .on_click(move |_, window, cx| {
-            let task_item = task_item.clone();
-            weak.update(cx, move |results, cx| {
-                results.focus.focus(window, cx);
-                if refresh {
-                    results.refresh(cx);
-                } else {
-                    results.load_full_title(&task_item, cx);
-                }
-            })
-            .ok();
+    action_button(
+        format!("completed-result-title-more-{}", item.task),
+        ActionVariant::Ghost,
+        ActionSize::Small,
+    )
+    .debug_selector(|| "completed-result-title-more".to_owned())
+    .label(label)
+    .disabled(
+        model.task.is_some() || model.accepting.is_some() || detail.is_some_and(|s| s.loading),
+    )
+    .on_click(move |_, window, cx| {
+        let task_item = task_item.clone();
+        weak.update(cx, move |results, cx| {
+            results.focus.focus(window, cx);
+            if refresh {
+                results.refresh(cx);
+            } else {
+                results.load_full_title(&task_item, cx);
+            }
         })
-        .into_any_element()
+        .ok();
+    })
+    .into_any_element()
 }
 
 fn title_action_label(detail: Option<&TitleContinuation>) -> Option<&'static str> {
@@ -349,27 +353,29 @@ fn render_outcome_action(
     let task_item = item.clone();
     let refresh = detail.is_some_and(|detail| detail.error == Some(ContinuationError::Changed));
     let weak = shell.clone();
-    Button::new(format!("completed-result-outcome-more-{}", item.task))
-        .debug_selector(|| "completed-result-outcome-more".to_owned())
-        .label(label)
-        .small()
-        .ghost()
-        .disabled(
-            model.task.is_some() || model.accepting.is_some() || detail.is_some_and(|s| s.loading),
-        )
-        .on_click(move |_, window, cx| {
-            let task_item = task_item.clone();
-            weak.update(cx, move |results, cx| {
-                results.focus.focus(window, cx);
-                if refresh {
-                    results.refresh(cx);
-                } else {
-                    results.load_full_outcome(&task_item, cx);
-                }
-            })
-            .ok();
+    action_button(
+        format!("completed-result-outcome-more-{}", item.task),
+        ActionVariant::Ghost,
+        ActionSize::Small,
+    )
+    .debug_selector(|| "completed-result-outcome-more".to_owned())
+    .label(label)
+    .disabled(
+        model.task.is_some() || model.accepting.is_some() || detail.is_some_and(|s| s.loading),
+    )
+    .on_click(move |_, window, cx| {
+        let task_item = task_item.clone();
+        weak.update(cx, move |results, cx| {
+            results.focus.focus(window, cx);
+            if refresh {
+                results.refresh(cx);
+            } else {
+                results.load_full_outcome(&task_item, cx);
+            }
         })
-        .into_any_element()
+        .ok();
+    })
+    .into_any_element()
 }
 
 fn outcome_action_label(detail: Option<&OutcomeContinuation>) -> Option<&'static str> {
@@ -422,13 +428,13 @@ fn render_accept_action(
     };
     let pending = model.accepting == Some(task);
     let weak = shell.clone();
-    crate::components::pill_button(
-        Button::new(format!("project-home-accept-{task}"))
-            .debug_selector(|| "project-home-accept".to_owned())
-            .label(if pending { "Accepting…" } else { "Accept" })
-            .small()
-            .outline(),
+    action_button(
+        format!("project-home-accept-{task}"),
+        ActionVariant::Outline,
+        ActionSize::Default,
     )
+    .debug_selector(|| "project-home-accept".to_owned())
+    .label(if pending { "Accepting…" } else { "Accept" })
     .disabled(pending || model.task.is_some())
     .accessibility_label(if pending {
         format!("Accepting result: {title}")
@@ -469,25 +475,27 @@ fn render_previous_page_button(
     busy: bool,
     weak: gpui::WeakEntity<CompletedResults>,
 ) -> Button {
-    Button::new("completed-results-previous")
-        .debug_selector(|| "completed-results-previous".to_owned())
-        .label("Previous results")
-        .small()
-        .ghost()
-        .disabled(offset == 0 || busy)
-        .tab_stop(offset != 0 && !busy)
-        .on_click(move |_, window, cx| {
-            weak.update(cx, |results, cx| {
-                results.focus.focus(window, cx);
-                results.notice = None;
-                results.error = None;
-                results.load_page(
-                    offset.saturating_sub(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE),
-                    cx,
-                );
-            })
-            .ok();
+    action_button(
+        "completed-results-previous",
+        ActionVariant::Ghost,
+        ActionSize::Small,
+    )
+    .debug_selector(|| "completed-results-previous".to_owned())
+    .label("Previous results")
+    .disabled(offset == 0 || busy)
+    .tab_stop(offset != 0 && !busy)
+    .on_click(move |_, window, cx| {
+        weak.update(cx, |results, cx| {
+            results.focus.focus(window, cx);
+            results.notice = None;
+            results.error = None;
+            results.load_page(
+                offset.saturating_sub(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE),
+                cx,
+            );
         })
+        .ok();
+    })
 }
 
 fn render_next_page_button(
@@ -495,23 +503,25 @@ fn render_next_page_button(
     weak: gpui::WeakEntity<CompletedResults>,
 ) -> Button {
     let can_load_more = next_offset.is_some();
-    Button::new("completed-results-next")
-        .debug_selector(|| "completed-results-next".to_owned())
-        .label("More results")
-        .small()
-        .ghost()
-        .disabled(!can_load_more)
-        .tab_stop(can_load_more)
-        .on_click(move |_, window, cx| {
-            let Some(offset) = next_offset else { return };
-            weak.update(cx, |results, cx| {
-                results.focus.focus(window, cx);
-                results.notice = None;
-                results.error = None;
-                results.load_page(offset, cx);
-            })
-            .ok();
+    action_button(
+        "completed-results-next",
+        ActionVariant::Ghost,
+        ActionSize::Small,
+    )
+    .debug_selector(|| "completed-results-next".to_owned())
+    .label("More results")
+    .disabled(!can_load_more)
+    .tab_stop(can_load_more)
+    .on_click(move |_, window, cx| {
+        let Some(offset) = next_offset else { return };
+        weak.update(cx, |results, cx| {
+            results.focus.focus(window, cx);
+            results.notice = None;
+            results.error = None;
+            results.load_page(offset, cx);
         })
+        .ok();
+    })
 }
 
 fn completed_work_status(

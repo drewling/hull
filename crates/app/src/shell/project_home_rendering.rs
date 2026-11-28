@@ -1,6 +1,8 @@
 use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
-use crate::components::{error_state_with_button, page_title, section_heading};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, error_state_with_button, page_title, section_heading,
+};
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::ElementExt as _;
@@ -133,30 +135,34 @@ pub(super) fn project_scope_view(
         .w_full()
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(
-            Button::new("project-scope-back")
-                .label("Back to project")
-                .small()
-                .ghost()
-                .on_click(move |_, _, cx| {
-                    // The view or window may already be closed.
-                    weak.update(cx, AppShell::show_project_home).ok();
-                }),
+            action_button(
+                "project-scope-back",
+                ActionVariant::Ghost,
+                ActionSize::Small,
+            )
+            .label("Back to project")
+            .on_click(move |_, _, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, AppShell::show_project_home).ok();
+            }),
         );
     content = if let Some((name, needs_you_count)) = resolved {
         let weak = shell.clone();
         let mut content = content.child(page_title(name.to_owned()));
         if needs_you_count > 0 {
             content = content.child(
-                Button::new("project-scope-inbox")
-                    .label(format!("{needs_you_count} waiting on you"))
-                    .small()
-                    .ghost()
-                    .on_click(move |_, window, cx| {
-                        weak.update(cx, |shell, cx| {
-                            shell.enter_project_inbox(scope.project(), window, cx)
-                        })
-                        .ok();
-                    }),
+                action_button(
+                    "project-scope-inbox",
+                    ActionVariant::Ghost,
+                    ActionSize::Small,
+                )
+                .label(format!("{needs_you_count} waiting on you"))
+                .on_click(move |_, window, cx| {
+                    weak.update(cx, |shell, cx| {
+                        shell.enter_project_inbox(scope.project(), window, cx)
+                    })
+                    .ok();
+                }),
             );
         }
         if scope.slice().is_none() {
@@ -286,17 +292,19 @@ fn mission_usage_header(
             .gap(px(spacing::XXS))
             .child(tooltip_usage)
             .child(
-                Button::new("mission-usage-retry")
-                    .label("Retry")
-                    .small()
-                    .ghost()
-                    .on_click(move |_, _, cx| {
-                        // The view or window may already be closed.
-                        weak.update(cx, |shell, cx| {
-                            shell.refresh_selected_mission_usage(cx);
-                        })
-                        .ok();
-                    }),
+                action_button(
+                    "mission-usage-retry",
+                    ActionVariant::Ghost,
+                    ActionSize::Small,
+                )
+                .label("Retry")
+                .on_click(move |_, _, cx| {
+                    // The view or window may already be closed.
+                    weak.update(cx, |shell, cx| {
+                        shell.refresh_selected_mission_usage(cx);
+                    })
+                    .ok();
+                }),
             )
             .into_any_element()
     } else {
@@ -578,11 +586,9 @@ pub(super) fn project_home_error_section(
             error_state_with_button(
                 retry_id.clone(),
                 "Couldn't load this project",
-                Button::new(retry_id)
+                action_button(retry_id, ActionVariant::Ghost, ActionSize::Small)
                     .debug_selector(move || format!("retry-project-home-{title}"))
                     .label("Retry")
-                    .small()
-                    .ghost()
                     .on_click(move |_, _, cx| {
                         // The view or window may already be closed.
                         weak.update(cx, AppShell::request_project_home_load).ok();
