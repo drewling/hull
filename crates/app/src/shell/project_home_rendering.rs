@@ -2,6 +2,7 @@ use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{error_state_with_button, page_title, section_heading};
 use crate::theme::ActiveHullTheme as _;
+use gpui_kit::TestSupportExt as _;
 
 pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) model: Option<&'a ProjectHomeModel>,
