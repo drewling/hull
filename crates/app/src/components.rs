@@ -14,33 +14,72 @@ pub(crate) const DIALOG_WIDTH: f32 = 420.0;
 /// Shared width for standard dialogs.
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
 
+pub(crate) enum RevealScroll {
+    Container(gpui::ScrollHandle),
+    List(gpui::ListState),
+}
+
+impl From<gpui::ScrollHandle> for RevealScroll {
+    fn from(scroll: gpui::ScrollHandle) -> Self {
+        Self::Container(scroll)
+    }
+}
+
+impl From<gpui::ListState> for RevealScroll {
+    fn from(list: gpui::ListState) -> Self {
+        Self::List(list)
+    }
+}
+
 pub(crate) fn reveal_focused(
-    scroll: gpui::ScrollHandle,
+    scroll: impl Into<RevealScroll>,
     focus: gpui::FocusHandle,
     was_focused: std::rc::Rc<std::cell::Cell<bool>>,
 ) -> impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) {
+    let scroll = scroll.into();
     move |bounds, window, cx| {
         let focused = focus.contains_focused(window, cx);
         if was_focused.replace(focused) || !focused {
             return;
         }
-        let viewport = scroll.bounds();
-        let inset = px(crate::theme::spacing::XXS);
-        let delta = if bounds.top() < viewport.top() + inset {
-            viewport.top() + inset - bounds.top()
-        } else if bounds.bottom() > viewport.bottom() - inset {
-            viewport.bottom() - inset - bounds.bottom()
-        } else {
-            px(0.)
-        };
-        if delta != px(0.) {
-            let mut offset = scroll.offset();
-            let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-            if next != offset.y {
-                offset.y = next;
-                scroll.set_offset(offset);
+        let reveal = move |scroll: RevealScroll, cx: &mut gpui::App| {
+            let viewport = match &scroll {
+                RevealScroll::Container(scroll) => scroll.bounds(),
+                RevealScroll::List(list) => list.viewport_bounds(),
+            };
+            let inset = px(crate::theme::spacing::XXS);
+            let delta = if bounds.top() < viewport.top() + inset {
+                viewport.top() + inset - bounds.top()
+            } else if bounds.bottom() > viewport.bottom() - inset {
+                viewport.bottom() - inset - bounds.bottom()
+            } else {
+                px(0.)
+            };
+            if delta != px(0.) {
+                match scroll {
+                    RevealScroll::Container(scroll) => {
+                        let mut offset = scroll.offset();
+                        let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+                        if next == offset.y {
+                            return;
+                        }
+                        offset.y = next;
+                        scroll.set_offset(offset);
+                    }
+                    RevealScroll::List(list) => list.scroll_by(-delta),
+                }
                 cx.refresh_windows();
             }
+        };
+        if matches!(&scroll, RevealScroll::List(_)) {
+            // The list holds its layout borrow while its children prepaint.
+            window.defer(cx, move |window, cx| {
+                if focus.contains_focused(window, cx) {
+                    reveal(scroll, cx);
+                }
+            });
+        } else {
+            reveal(scroll, cx);
         }
     }
 }
