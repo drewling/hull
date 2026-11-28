@@ -53,7 +53,7 @@ impl gpui::Global for CaptureScenario {}
 enum Step {
     Key(Keystroke),
     Text(String),
-    Click(f32, f32),
+    Pointer { x: f32, y: f32, click: bool },
     Sleep(Duration),
     WaitForButton(String),
     Shot(String),
@@ -243,7 +243,7 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 cx,
             );
         }
-        Step::Click(x, y) => {
+        Step::Pointer { x, y, click } => {
             let position = point(px(*x), px(*y));
             window.dispatch_event(
                 PlatformInput::MouseMove(MouseMoveEvent {
@@ -252,6 +252,9 @@ fn dispatch(step: &Step, window: &mut Window, cx: &mut App) {
                 }),
                 cx,
             );
+            if !click {
+                return;
+            }
             window.dispatch_event(
                 PlatformInput::MouseDown(MouseDownEvent {
                     button: MouseButton::Left,
@@ -336,18 +339,22 @@ fn parse_token(token: &str) -> Result<Step, String> {
     if let Some(text) = token.strip_prefix("text:") {
         return Ok(Step::Text(text.replace('_', " ")));
     }
-    if let Some(coordinates) = token.strip_prefix("click:") {
+    if let Some((action @ ("click" | "hover"), coordinates)) = token.split_once(':') {
         let (x, y) = coordinates
             .split_once(',')
-            .ok_or_else(|| format!("invalid click token {token}"))?;
+            .ok_or_else(|| format!("invalid pointer token {token}"))?;
         let parse_coordinate = |value: &str| {
             value
                 .parse::<f32>()
                 .ok()
                 .filter(|value| value.is_finite() && *value >= 0.0)
-                .ok_or_else(|| format!("invalid click token {token}"))
+                .ok_or_else(|| format!("invalid pointer token {token}"))
         };
-        return Ok(Step::Click(parse_coordinate(x)?, parse_coordinate(y)?));
+        return Ok(Step::Pointer {
+            x: parse_coordinate(x)?,
+            y: parse_coordinate(y)?,
+            click: action == "click",
+        });
     }
     if let Some(ms) = token.strip_prefix("sleep:") {
         let ms = ms
