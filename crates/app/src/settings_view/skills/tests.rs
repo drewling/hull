@@ -357,15 +357,37 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         }
     }
     assert!(wrapped_to_add, "Tab wraps from Done to Add folder");
-    window.simulate_keystrokes("shift-tab");
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(
+    let mut reverse_reached_source = false;
+    for _ in 0..6 {
+        window.simulate_keystrokes("shift-tab");
+        let found = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let viewport = skills.read(cx).folder_scroll.bounds();
             gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Done") && item.focused() == Some(true))
-        );
-    });
+                .into_iter()
+                .find(|item| {
+                    item.focused() == Some(true)
+                        && item.label() == Some("Remove Project skill folder")
+                })
+                .map(|item| (item.bounds(), viewport))
+        });
+        if let Some((bounds, viewport)) = found {
+            let overlay = window.debug_bounds("scrollbar-overlay").unwrap();
+            assert!(bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom());
+            assert!(
+                bounds.right() + gpui::px(crate::theme::spacing::XXS)
+                    <= overlay.right() - gpui_component::scroll::Scrollbar::width()
+            );
+            reverse_reached_source = true;
+            break;
+        }
+    }
+    assert!(
+        reverse_reached_source,
+        "reverse Tab reaches a visible source action"
+    );
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
