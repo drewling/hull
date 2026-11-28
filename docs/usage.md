@@ -30,7 +30,7 @@ Open **Inbox** (⌘I). Rows are grouped by project. Select one to see the questi
 
 ## Leave and come back
 
-Away mode's switch (sidebar footer) and return briefing exist; automatic decisions are not built yet, so seats still wait for your answers. The briefing lists results, failures and anything still waiting.
+Turn on Away with the switch in the sidebar footer. While it is on, Hull can answer a seat's question for you once the question is confirmed ready; you can still answer any question yourself in the Inbox. When you return, the briefing lists results, failures and anything still waiting.
 
 Unattended work has no turn cap by default. To cap one seat, run `hull seat SEAT_ID turn-limit N`; after N tool rounds the seat makes one final reply without tools. Use `unlimited` or `default` to remove the cap.
 
