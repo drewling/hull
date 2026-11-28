@@ -354,6 +354,57 @@ async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+async fn hidden_slash_menu_does_not_capture_enter_while_history_loads(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let host = ScriptedHost::new();
+    let (_observed, release) =
+        crate::transcript::tests::hold_descriptor_read((None, host.data.hull_seat_id()));
+    let (view, window) = mount_chat(cx, &host.data);
+    window.simulate_input("/definitely-no-match");
+    window
+        .condition(&view, |view, _| {
+            view.command_registry.as_ref().is_some_and(Result::is_ok)
+        })
+        .await;
+    window.update(|window, cx| {
+        assert!(
+            view.read(cx)
+                .transcript
+                .read(cx)
+                .is_initial_hull_history_pending()
+        );
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Manage skills"))
+        );
+    });
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.update(|_, cx| {
+        assert!(
+            !view.read(cx).command_enter_pending,
+            "hidden menu must not capture Enter"
+        );
+        assert_eq!(
+            view.read(cx).editor.read(cx).value(),
+            "/definitely-no-match"
+        );
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    let _ = release.send(());
+    host.shutdown();
+}
+
+#[gpui::test]
 async fn returning_to_chat_discovers_a_new_skill_without_replacing_the_draft(
     cx: &mut gpui::TestAppContext,
 ) {
