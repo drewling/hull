@@ -4,7 +4,7 @@ use gpui::{
     Window, div, px, svg,
 };
 use gpui_component::{
-    FocusableExt as _, Icon, Selectable, ThemeStyled as _,
+    FocusableExt as _, Icon, ThemeStyled as _,
     button::{Button, ButtonVariants},
 };
 use gpui_kit::TestSupportExt;
@@ -302,15 +302,12 @@ impl SeatView {
             .w_full()
             .h(px(crate::theme::CONTROL_HEIGHT))
             .menu_row_style(cx)
+            .px_0()
             .justify_start()
             .ghost()
-            .selected(selected)
-            .when(selected, |row| row.pr(px(spacing::XS)))
             .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
+                crate::components::composer_menu_row(false, cx)
+                    .when(selected, |row| row.bg(cx.hull_theme().selected))
                     .gap(px(spacing::XS))
                     .child(
                         div()
