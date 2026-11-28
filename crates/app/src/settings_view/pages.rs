@@ -144,7 +144,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(spacing::XS))
             .pt(px(spacing::SM))
-            .bg(if crate::sidebar_material_enabled() {
+            .bg(if theme.dark && crate::sidebar_material_enabled() {
                 theme
                     .surface
                     .opacity(crate::theme::SIDEBAR_MATERIAL_OPACITY)
