@@ -333,6 +333,64 @@ async fn a_real_read_failure_after_update_now_keeps_the_profile_and_offers_retry
 }
 
 #[gpui::test]
+async fn update_now_without_a_default_keeps_evidence_without_claiming_a_save(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let answer = crate::runtime_data::test_support::ask_routed_question(&data);
+    executor.block_on(runtime.answer_decision(answer)).unwrap();
+    runtime
+        .set_initial_host_provider_route_settings(Default::default())
+        .unwrap();
+    let before = executor.block_on(runtime.user_profile()).unwrap();
+    assert!(!before.evidence.is_empty());
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    let update = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Update now"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(update, gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| view.notice.is_some() && !view.loading)
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert_eq!(
+            view.notice.as_deref(),
+            Some("Could not update the profile: No default model is set up.")
+        );
+        let after = view.profile.as_ref().unwrap();
+        assert_eq!(after.text, before.text);
+        assert_eq!(after.evidence.len(), before.evidence.len());
+        assert_eq!(after.revision, before.revision);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Update now") && item.disabled() != Some(true)
+                })
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn paused_learning_disables_update_now(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
