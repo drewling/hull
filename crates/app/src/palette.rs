@@ -332,12 +332,10 @@ impl Render for CommandPalette {
                             .border_1()
                             .border_color(theme.border)
                             .when(search_focused, |row| {
-                                row.shadow(vec![
-                                    gpui::BoxShadow::new(px(0.), px(0.), theme.focus.into())
-                                        .spread_radius(px(crate::theme::spacing::XXS)),
-                                    gpui::BoxShadow::new(px(0.), px(0.), theme.raised.into())
-                                        .spread_radius(px(crate::theme::spacing::XXXS)),
-                                ])
+                                row.shadow(crate::theme::outer_focus_shadow(
+                                    theme.focus,
+                                    theme.raised,
+                                ))
                             })
                             .child(
                                 Input::new(&self.search)

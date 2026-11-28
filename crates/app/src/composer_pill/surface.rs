@@ -39,12 +39,7 @@ pub(super) fn first_run_card(
         .hover(move |style| style.bg(hover_fill).border_color(hover_border))
         .active(move |style| style.bg(theme.selected).border_color(theme.border))
         .focus_visible(move |style| {
-            style.shadow(vec![
-                gpui::BoxShadow::new(px(0.), px(0.), theme.focus.into())
-                    .spread_radius(px(spacing::XXS)),
-                gpui::BoxShadow::new(px(0.), px(0.), theme.bg.into())
-                    .spread_radius(px(spacing::XXXS)),
-            ])
+            style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
         })
 }
 
