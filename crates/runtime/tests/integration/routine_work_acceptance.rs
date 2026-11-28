@@ -1,13 +1,14 @@
 use hull_core::CreateRoutineInput;
 use hull_core::PendingWorkObligations;
 use hull_core::{
-    CommandId, MissedRunPolicy, Occurrence, OccurrenceDisposition, OccurrenceId, OccurrenceKey,
-    OccurrenceTiming, PinnedRoutineWork, ProjectId, Recurrence, RoutineDefinition, RoutineId,
-    RoutineRevision, Scope, SeatId, TaskId, Timestamp, WakeId,
+    Actor, AwayIntervalId, BriefingKind, CommandId, MissedRunPolicy, Occurrence,
+    OccurrenceDisposition, OccurrenceId, OccurrenceKey, OccurrenceTiming, PinnedRoutineWork,
+    PresenceMode, ProjectId, Recurrence, RoutineDefinition, RoutineId, RoutineRevision, Scope,
+    SeatId, TaskId, TaskState, Timestamp, WakeId,
 };
 use hull_providers::{ProviderId, Route, RouteId};
 use hull_runtime::{
-    HostProviderRouteSettings, ProviderRegistration, Runtime, ShutdownMode,
+    HostProviderRouteSettings, ProviderRegistration, Runtime, SetPresenceInput, ShutdownMode,
     testing::{ScriptedProvider, text_turn},
 };
 use std::{fs, path::PathBuf, sync::Arc, time::Duration};
@@ -31,6 +32,7 @@ struct ContextReadyWakeFixture {
     project: ProjectId,
     runtime: Runtime,
     wake: WakeId,
+    task: TaskId,
     attempts: u32,
     started: Arc<Notify>,
     release: Arc<Notify>,
@@ -112,6 +114,7 @@ async fn context_ready_wake_fixture() -> Result<ContextReadyWakeFixture, Box<dyn
         .admit_scheduled_occurrence(project, candidate)
         .await?;
     let wake = admitted.wake.expect("a due routine creates a project wake");
+    let task = admitted.task.expect("a due routine creates project work");
     let attempts = runtime_fixture
         .runtime
         .pending_wakes_due(project, Timestamp::now(), 10)
@@ -126,6 +129,7 @@ async fn context_ready_wake_fixture() -> Result<ContextReadyWakeFixture, Box<dyn
         project,
         runtime: runtime_fixture.runtime,
         wake,
+        task,
         attempts,
         started: runtime_fixture.started,
         release: runtime_fixture.release,
@@ -247,6 +251,65 @@ async fn scheduler_keeps_project_wake_pending_until_context_is_restored()
         1,
         "the wake is admitted only once"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn scheduled_routine_completion_appears_in_return_briefing()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = context_ready_wake_fixture().await?;
+    let interval = AwayIntervalId::new();
+    let policy = fixture.runtime.away_policy().await?;
+    fixture
+        .runtime
+        .set_presence(SetPresenceInput {
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Away,
+            interval: Some(interval),
+        })
+        .await?;
+    let mut changes = fixture.runtime.subscribe_changes();
+    fixture
+        .runtime
+        .register_host_project_context(&fixture.data_dir, fixture.project)
+        .await?;
+    fixture.runtime.start_routine_scheduler()?;
+    tokio::time::timeout(Duration::from_secs(10), fixture.started.notified()).await?;
+    fixture.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if fixture
+                .runtime
+                .work_snapshot(fixture.project, fixture.task, 8)
+                .await?
+                .state
+                == TaskState::Completed
+            {
+                break Ok::<(), Box<dyn std::error::Error>>(());
+            }
+            changes.recv().await?;
+        }
+    })
+    .await??;
+    let policy = fixture.runtime.away_policy().await?;
+    fixture
+        .runtime
+        .set_presence(SetPresenceInput {
+            actor: Actor::User,
+            expected_revision: policy.revision,
+            mode: PresenceMode::Present,
+            interval: Some(interval),
+        })
+        .await?;
+    let briefing = fixture.runtime.away_briefing(interval).await?;
+    assert!(
+        briefing.items.iter().any(|item| {
+            item.kind == BriefingKind::WorkCompleted && item.task == Some(fixture.task)
+        }),
+        "the completed routine work is reported on return"
+    );
+    fixture.runtime.shutdown(ShutdownMode::Drain).await?;
     Ok(())
 }
 
