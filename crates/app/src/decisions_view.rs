@@ -94,13 +94,6 @@ const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
 const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
 const INBOX_ANSWER_INPUT_HEIGHT: f32 = 56.0;
 
-fn inbox_button_tooltip(mut button: Button, label: String) -> Button {
-    gpui::InteractiveElement::interactivity(&mut button).tooltip(move |window, cx| {
-        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
-    });
-    button
-}
-
 fn retry_toast(
     window: &mut Window,
     cx: &mut gpui::App,
