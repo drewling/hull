@@ -506,6 +506,46 @@ async fn a_row_matched_by_add_shortcut_is_navigable_and_keeps_one_notice(
 }
 
 #[gpui::test]
+fn tab_reveals_shortcut_controls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::default());
+    });
+    let (settings, window) = test_cx.add_window_view(SettingsView::new);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    let bindings: Vec<_> = ordered_shortcut_sections()
+        .into_iter()
+        .flat_map(|(_, bindings)| bindings)
+        .take(6)
+        .map(|binding| binding.id)
+        .collect();
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.select_page(SettingsPage::Shortcuts, cx);
+            view.chip_focus.get(&bindings[0]).unwrap().focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    for id in bindings.iter().skip(1) {
+        window.simulate_keystrokes("tab");
+        let viewport = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            let view = settings.read(cx);
+            assert!(view.chip_focus.get(id).unwrap().is_focused(window));
+            view.scroll.bounds()
+        });
+        let selector: &'static str =
+            Box::leak(format!("shortcut-chip-{}", id.key()).into_boxed_str());
+        let bounds = window.debug_bounds(selector).unwrap();
+        assert!(
+            bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+            "focused {id:?} at {bounds:?} outside {viewport:?}"
+        );
+    }
+}
+
+#[gpui::test]
 async fn recording_grows_only_the_recording_row_and_the_rows_below_reflow(
     test_cx: &mut gpui::TestAppContext,
 ) {

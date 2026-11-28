@@ -14,6 +14,36 @@ pub(crate) const DIALOG_WIDTH: f32 = 420.0;
 /// Shared width for standard dialogs.
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
 
+pub(crate) fn reveal_focused(
+    scroll: gpui::ScrollHandle,
+    focus: gpui::FocusHandle,
+    was_focused: std::rc::Rc<std::cell::Cell<bool>>,
+) -> impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) {
+    move |bounds, window, cx| {
+        let focused = focus.contains_focused(window, cx);
+        if was_focused.replace(focused) || !focused {
+            return;
+        }
+        let viewport = scroll.bounds();
+        let delta = if bounds.top() < viewport.top() {
+            viewport.top() - bounds.top()
+        } else if bounds.bottom() > viewport.bottom() {
+            viewport.bottom() - bounds.bottom()
+        } else {
+            px(0.)
+        };
+        if delta != px(0.) {
+            let mut offset = scroll.offset();
+            let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+            if next != offset.y {
+                offset.y = next;
+                scroll.set_offset(offset);
+                cx.refresh_windows();
+            }
+        }
+    }
+}
+
 mod copy_button;
 mod list_state;
 mod toggle;
