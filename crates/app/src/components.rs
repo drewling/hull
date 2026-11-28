@@ -98,7 +98,7 @@ pub(crate) fn reveal_focused(
 mod copy_button;
 mod list_state;
 mod toggle;
-pub(crate) use toggle::toggle;
+pub(crate) use toggle::{checkbox, toggle};
 
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{

@@ -15,17 +15,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
-use gpui_kit::{
-    TestSupportExt,
-    assets::IconName,
-    base::{Checkbox, CheckboxState},
-};
+use gpui_kit::{TestSupportExt, assets::IconName, base::CheckboxState};
 
 const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
 const PROVIDER_MODEL_LIST_HEIGHT: f32 = 144.0;
 const PROVIDER_MODEL_SAVE_WIDTH: f32 = 144.0;
 const PROVIDER_MODEL_FIND_WIDTH: f32 = 126.0;
-const PROVIDER_MODEL_CHECKBOX_SIZE: f32 = 18.0;
 
 pub(super) fn render_connection_list(
     profiles: &ProviderProfiles,
@@ -462,70 +457,32 @@ impl ModelPage {
                         )
                     })
                     .child(
-                        Checkbox::new(format!("provider-model-{id}"))
-                            .accessibility_label(name)
-                            .checked(selected || is_default)
-                            .disabled(is_default)
-                            .size(px(crate::theme::CONTROL_HEIGHT_SM))
-                            .rounded(px(crate::theme::CONTROL_RADIUS))
-                            .border_2()
-                            .border_color(gpui::transparent_black())
-                            .when(!is_default, |checkbox| {
-                                checkbox
-                                    .hover(move |style| style.bg(theme.hover))
-                                    .active(move |style| style.bg(theme.selected))
-                                    .focus_visible(move |style| style.border_color(theme.focus))
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .size(px(PROVIDER_MODEL_CHECKBOX_SIZE))
-                                    .rounded(px(spacing::XXS))
-                                    .border_1()
-                                    .border_color(if selected && !is_default {
-                                        theme.accent
+                        crate::components::checkbox(
+                            format!("provider-model-{id}"),
+                            if selected || is_default {
+                                CheckboxState::Checked
+                            } else {
+                                CheckboxState::Unchecked
+                            },
+                            is_default,
+                            cx,
+                        )
+                        .accessibility_label(name)
+                        .on_change(move |state, _, _, cx| {
+                            weak.update(cx, |view, cx| {
+                                if let Some(page) =
+                                    view.provider_profiles.model_drafts.get_mut(&route)
+                                {
+                                    if state == CheckboxState::Checked {
+                                        page.selected.insert(id.clone());
                                     } else {
-                                        theme.border_strong
-                                    })
-                                    .bg(if is_default {
-                                        theme.disabled_surface
-                                    } else if selected {
-                                        theme.accent
-                                    } else {
-                                        theme.bg
-                                    })
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(selected || is_default, |indicator| {
-                                        indicator.child(
-                                            Icon::new(IconName::Check)
-                                                .size(px(crate::theme::INLINE_ICON_SIZE))
-                                                .text_color(if is_default {
-                                                    theme.text_muted
-                                                } else {
-                                                    theme.on_accent
-                                                }),
-                                        )
-                                    }),
-                            )
-                            .on_change(move |state, _, _, cx| {
-                                weak.update(cx, |view, cx| {
-                                    if let Some(page) =
-                                        view.provider_profiles.model_drafts.get_mut(&route)
-                                    {
-                                        if state == CheckboxState::Checked {
-                                            page.selected.insert(id.clone());
-                                        } else {
-                                            page.selected.remove(&id);
-                                        }
+                                        page.selected.remove(&id);
                                     }
-                                    cx.notify();
-                                })
-                                .ok();
-                            }),
+                                }
+                                cx.notify();
+                            })
+                            .ok();
+                        }),
                     )
             })
             .collect::<Vec<_>>();
