@@ -219,7 +219,6 @@ impl SeatView {
                 window.push_toast(
                     crate::toast_stack::Notice::default()
                         .id1::<Self>("context-cleared")
-                        .top()
                         .content(move || {
                             div()
                                 .id("context-cleared-message")
