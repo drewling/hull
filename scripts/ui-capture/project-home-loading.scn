@@ -1,0 +1,4 @@
+# 1280x1000, HULL_CAPTURE_PROJECT_HOME_FIXTURE=1 and HULL_CAPTURE_PROJECT_HOME_STATE=loading.
+# The runner waits 400 ms before a shot; inspect the result rather than assuming it is still loading.
+click:51,158
+shot project-home-loading
