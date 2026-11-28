@@ -943,8 +943,9 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
         "host startup leaves route setup explicit"
     );
     let data = host.data();
-    let (endpoint, server) =
-        model_list_server(&[r#"{"data":[{"id":"model-a"},{"id":"model-b"}]}"#]);
+    let (endpoint, server) = model_list_server(&[
+        r#"{"data":[{"id":"model-a"},{"id":"model-b"},{"id":"model-haiku-4-5"},{"id":"model-haiku-5-5"}]}"#,
+    ]);
     let (settings, mut window) = open_provider_settings(test_cx, data);
     assert!(
         route_path.exists(),
@@ -1022,7 +1023,10 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
             let route_management = &view.provider_profiles.route_management;
             let flow = route_management.flow.as_ref().expect("setup remains open");
             let preview = flow.preview.as_ref().expect("model preview completed");
-            assert_eq!(preview.model_ids, ["model-a", "model-b"]);
+            assert_eq!(
+                preview.model_ids,
+                ["model-a", "model-b", "model-haiku-4-5", "model-haiku-5-5"]
+            );
             preview.completeness
         })
     });
@@ -1032,6 +1036,18 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     );
     server.join().expect("local model endpoint completes");
 
+    let labels = rendered_labels(&mut window);
+    assert!(labels.iter().any(|label| label == "Model Haiku 4.5"));
+    assert!(labels.iter().any(|label| label == "Model Haiku 5.5"));
+    click_label(&mut window, "Model Haiku 4.5");
+    wait_for_route_management_state(&mut window, &settings, "older model is selected", |view| {
+        view.provider_profiles
+            .route_management
+            .flow
+            .as_ref()
+            .is_some_and(|flow| flow.selected_model_id.as_deref() == Some("model-haiku-4-5"))
+    })
+    .await;
     click_label(&mut window, "Model A");
     wait_for_route_management_state(&mut window, &settings, "model-a becomes selected", |view| {
         view.provider_profiles
