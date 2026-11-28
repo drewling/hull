@@ -51,6 +51,8 @@ fn routine_list_waits_for_foreground_read_capacity() {
                 _ => panic!("read slot is available"),
             })
             .collect();
+        let page = data.load_routines(selection, CommandId::new(), 50).await;
+        assert!(matches!(page.result, Err(ProjectLoadError::Busy)));
         let mut abandoned = Box::pin(data.load_routines(selection, CommandId::new(), 0));
         assert!(
             futures_util::future::poll_immediate(&mut abandoned)
