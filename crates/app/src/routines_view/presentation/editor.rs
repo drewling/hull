@@ -12,6 +12,18 @@ const CANCEL_WIDTH: f32 = 68.0;
 const SAVE_WIDTH: f32 = 144.0;
 const DELETE_WIDTH: f32 = 136.0;
 
+fn routine_choice_menu(
+    menu: gpui_component::menu::PopupMenu,
+    window: &Window,
+) -> gpui_component::menu::PopupMenu {
+    let width = (window.viewport_size().width - px(spacing::LG * 2.0))
+        .max(px(0.))
+        .min(px(200.));
+    menu.min_w(width)
+        .max_w(width)
+        .check_side(gpui_component::Side::Right)
+}
+
 impl RoutinesView {
     pub(in crate::routines_view) fn render_editor(
         &self,
@@ -211,7 +223,7 @@ impl RoutinesView {
         });
         let targets = targets
             .into_iter()
-            .map(|(id, (name, _))| (*id, name.clone()))
+            .map(|(id, (name, icon))| (*id, name.clone(), icon.clone()))
             .collect::<Vec<_>>();
         let selected = self.selected_target;
         let weak = cx.weak_entity();
@@ -250,25 +262,33 @@ impl RoutinesView {
                     .text_color(theme.text_muted)
                     .child("Seat"),
             )
-            .child(button.dropdown_menu(move |menu, _, _| {
-                targets.iter().fold(menu, |menu, (id, name)| {
-                    let id = *id;
-                    let weak = weak.clone();
-                    menu.item(
-                        PopupMenuItem::new(name.clone())
-                            .checked(selected == Some(id))
-                            .on_click(move |_, window, cx| {
-                                weak.update(cx, |view, cx| {
-                                    if view.selected_target != Some(id) {
-                                        view.discard_failed_save(window, cx);
-                                        view.selected_target = Some(id);
-                                        cx.notify();
-                                    }
-                                })
-                                .ok();
-                            }),
-                    )
-                })
+            .child(button.dropdown_menu(move |menu, window, cx| {
+                targets.iter().fold(
+                    routine_choice_menu(menu, window),
+                    |menu, (id, name, icon)| {
+                        let id = *id;
+                        let weak = weak.clone();
+                        let (path, tone) = crate::seat_symbol::seat_icon(id, icon.as_deref());
+                        let icon = gpui_component::Icon::empty()
+                            .path(path)
+                            .text_color(crate::seat_symbol::seat_tone(&cx.hull_theme(), tone));
+                        menu.item(
+                            PopupMenuItem::new(name.clone())
+                                .icon(icon)
+                                .checked(selected == Some(id))
+                                .on_click(move |_, window, cx| {
+                                    weak.update(cx, |view, cx| {
+                                        if view.selected_target != Some(id) {
+                                            view.discard_failed_save(window, cx);
+                                            view.selected_target = Some(id);
+                                            cx.notify();
+                                        }
+                                    })
+                                    .ok();
+                                }),
+                        )
+                    },
+                )
             }))
     }
 
@@ -394,20 +414,23 @@ impl RoutinesView {
                             .w(px(SCHEDULE_SELECT_WIDTH))
                             .max_w_full()
                             .h(px(crate::theme::CONTROL_HEIGHT))
-                            .dropdown_menu(move |menu, _, _| {
-                                choices.into_iter().fold(menu, |menu, frequency| {
-                                    let weak = weak.clone();
-                                    menu.item(
-                                        PopupMenuItem::new(frequency.label())
-                                            .checked(frequency == selected)
-                                            .on_click(move |_, window, cx| {
-                                                weak.update(cx, |view, cx| {
-                                                    view.select_frequency(frequency, window, cx)
-                                                })
-                                                .ok();
-                                            }),
-                                    )
-                                })
+                            .dropdown_menu(move |menu, window, _| {
+                                choices.into_iter().fold(
+                                    routine_choice_menu(menu, window),
+                                    |menu, frequency| {
+                                        let weak = weak.clone();
+                                        menu.item(
+                                            PopupMenuItem::new(frequency.label())
+                                                .checked(frequency == selected)
+                                                .on_click(move |_, window, cx| {
+                                                    weak.update(cx, |view, cx| {
+                                                        view.select_frequency(frequency, window, cx)
+                                                    })
+                                                    .ok();
+                                                }),
+                                        )
+                                    },
+                                )
                             }),
                     ),
             )
