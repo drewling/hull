@@ -180,7 +180,7 @@ impl SeatView {
         (title, prompt, icon): (&'static str, &'static str, IconName),
         (focus, was_focused): &(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>),
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::Div {
         let theme = cx.hull_theme();
         let icon = Icon::new(icon)
             .with_size(px(crate::theme::ICON_SIZE))
