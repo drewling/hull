@@ -129,6 +129,28 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
             example.bounds()
         );
     });
+    window.simulate_resize(gpui::size(gpui::px(400.0), gpui::px(442.0)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.read(cx)
+            .welcome_scroll
+            .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        let second = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Project overview: Summarise my projects"))
+            .expect("second example");
+        assert_eq!(second.focused(), Some(true));
+        assert!(
+            second.visible() && second.bounds().bottom() <= gpui::px(442.0),
+            "wrapped focused example must be visible: {:?}",
+            second.bounds()
+        );
+        window.focus_prev(cx);
+        window.draw(cx).clear(cx);
+    });
     let enter = gpui::Keystroke::parse("enter").unwrap();
     window.simulate_event(gpui::KeyDownEvent {
         keystroke: enter.clone(),

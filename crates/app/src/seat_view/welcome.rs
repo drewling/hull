@@ -159,19 +159,17 @@ impl SeatView {
             .child(
                 div()
                     .w_full()
-                    .track_focus(&self.welcome_examples_focus)
-                    .on_prepaint(crate::components::reveal_focused(
-                        self.welcome_scroll.clone(),
-                        self.welcome_examples_focus.clone(),
-                        self.welcome_examples_were_focused.clone(),
-                    ))
                     .flex()
                     .flex_wrap()
                     .gap(px(spacing::SM))
                     .children(
-                        EXAMPLES.into_iter().enumerate().map(|(index, example)| {
-                            self.render_welcome_example(index, example, cx)
-                        }),
+                        EXAMPLES
+                            .into_iter()
+                            .zip(&self.welcome_example_focus)
+                            .enumerate()
+                            .map(|(index, (example, focus))| {
+                                self.render_welcome_example(index, example, focus, cx)
+                            }),
                     ),
             )
     }
@@ -180,8 +178,9 @@ impl SeatView {
         &self,
         index: usize,
         (title, prompt, icon): (&'static str, &'static str, IconName),
+        (focus, was_focused): &(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>),
         cx: &mut Context<Self>,
-    ) -> Button {
+    ) -> impl IntoElement {
         let theme = cx.hull_theme();
         let icon = Icon::new(icon)
             .with_size(px(crate::theme::ICON_SIZE))
@@ -195,7 +194,7 @@ impl SeatView {
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(prompt);
-        Button::new(format!("hull-welcome-example-{index}"))
+        let button = Button::new(format!("hull-welcome-example-{index}"))
             .debug_selector(move || format!("hull-welcome-example-{index}"))
             .ghost()
             .min_w(px(EXAMPLE_MIN_WIDTH))
@@ -237,7 +236,17 @@ impl SeatView {
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.fill_welcome_prompt(prompt, window, cx);
-            }))
+            }));
+        div()
+            .min_w(px(EXAMPLE_MIN_WIDTH))
+            .flex_1()
+            .track_focus(focus)
+            .on_prepaint(crate::components::reveal_focused(
+                self.welcome_scroll.clone(),
+                focus.clone(),
+                was_focused.clone(),
+            ))
+            .child(button.w_full())
     }
 }
 
