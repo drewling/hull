@@ -1,7 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::{
-    Colorize, ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
+    ActiveTheme as _, Colorize, ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
     input::Input,
@@ -172,7 +172,7 @@ pub(crate) fn primary_inline_retry(
             ButtonCustomVariant::new(cx)
                 .color(accent)
                 .foreground(theme.on_accent.into())
-                .hover(accent.mix_oklab(theme.text.into(), crate::theme::BUTTON_HOVER_BASE_WEIGHT))
+                .hover(cx.theme().tokens.button_primary_hover)
                 .active(
                     accent.mix_oklab(theme.text.into(), crate::theme::BUTTON_ACTIVE_BASE_WEIGHT),
                 ),
