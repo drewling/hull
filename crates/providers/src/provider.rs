@@ -280,6 +280,10 @@ pub enum ProviderError {
     MaxTokens { max_output_tokens: u32 },
     #[error("The provider returned an unexpected response. Try again in a moment.")]
     Protocol,
+    #[error(
+        "The model catalog exceeds Hull’s limit of 10,000 pages or 16 MiB of model IDs and page links."
+    )]
+    ModelCatalogLimit,
     /// An HTTP error response. `message` is the provider's own scrubbed, truncated explanation,
     /// so a low credit balance reaches the user.
     #[error("The provider returned HTTP {status}{}", message_suffix(.message))]
@@ -443,7 +447,9 @@ impl ProviderError {
                 FailureKind::UnsupportedCapability
             }
             Self::Cancelled => FailureKind::Cancelled,
-            Self::MaxTokens { .. } | Self::Protocol | Self::Refused => FailureKind::Other,
+            Self::MaxTokens { .. } | Self::Protocol | Self::ModelCatalogLimit | Self::Refused => {
+                FailureKind::Other
+            }
             Self::HttpResponse { source, .. } => source.failure_kind(),
             Self::Caused { kind, .. } => *kind,
         }

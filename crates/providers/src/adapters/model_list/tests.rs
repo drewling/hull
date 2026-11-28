@@ -1,0 +1,206 @@
+use super::*;
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    thread,
+};
+
+fn read_request(socket: &mut std::net::TcpStream) -> String {
+    let mut bytes = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    while !bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+        let count = socket.read(&mut chunk).unwrap();
+        assert!(count > 0, "request ended before headers");
+        bytes.extend_from_slice(&chunk[..count]);
+    }
+    String::from_utf8(bytes).unwrap()
+}
+
+fn fixture(pages: Vec<(&'static str, &'static str)>) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for (path, body) in pages {
+            let (mut socket, _) = listener.accept().unwrap();
+            let request = read_request(&mut socket);
+            assert!(request.starts_with(path), "unexpected request: {request}");
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    (endpoint, server)
+}
+
+#[tokio::test]
+async fn openrouter_exhausts_pages_without_returning_a_partial_catalog() {
+    let (endpoint, server) = fixture(vec![
+        (
+            "GET /v1/models?limit=100 ",
+            r#"{"data":[{"id":"a/one"}],"total_count":2,"links":{"next":"/v1/models?offset=100&limit=100"}}"#,
+        ),
+        (
+            "GET /v1/models?offset=100&limit=100 ",
+            r#"{"data":[{"id":"b/two"}],"total_count":2,"links":{"next":null}}"#,
+        ),
+    ]);
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        true,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(result.model_ids, ["a/one", "b/two"]);
+    assert_eq!(result.completeness, ModelListCompleteness::Complete);
+}
+
+#[tokio::test]
+async fn compatible_catalogs_keep_full_empty_and_cursor_responses() {
+    let (endpoint, server) = fixture(vec![
+        (
+            "GET /v1/models ",
+            r#"{"data":[{"id":"a"},{"id":"b"}],"has_more":true,"last_id":"b"}"#,
+        ),
+        (
+            "GET /v1/models?after=b ",
+            r#"{"data":[{"id":"c"}],"has_more":false}"#,
+        ),
+    ]);
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(result.model_ids, ["a", "b", "c"]);
+    assert_eq!(result.completeness, ModelListCompleteness::Complete);
+    let (endpoint, server) = fixture(vec![("GET /v1/models ", r#"{"data":[]}"#)]);
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    server.join().unwrap();
+    assert!(result.model_ids.is_empty());
+    assert_eq!(result.completeness, ModelListCompleteness::Incomplete);
+}
+
+#[tokio::test]
+async fn interrupted_catalog_reports_the_failed_page_instead_of_partial_success() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for (status, body) in [
+            (
+                "200 OK",
+                r#"{"data":[{"id":"a"}],"links":{"next":"/v1/models?offset=1"},"total_count":2}"#,
+            ),
+            ("401 Unauthorized", ""),
+        ] {
+            let (mut socket, _) = listener.accept().unwrap();
+            read_request(&mut socket);
+            write!(socket, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await;
+    server.join().unwrap();
+    assert!(matches!(
+        result,
+        Err(ProviderError::HttpResponse { status: 401, .. })
+    ));
+}
+
+#[tokio::test]
+async fn a_continuation_without_its_terminal_marker_is_rejected() {
+    for (first, second) in [
+        (
+            r#"{"data":[{"id":"a"}],"links":{"next":"/v1/models?offset=1"}}"#,
+            r#"{"data":[{"id":"b"}]}"#,
+        ),
+        (
+            r#"{"data":[{"id":"a"}],"has_more":true,"last_id":"a"}"#,
+            r#"{"data":[{"id":"b"}]}"#,
+        ),
+    ] {
+        let (endpoint, server) = fixture(vec![
+            ("GET /v1/models ", first),
+            ("GET /v1/models?", second),
+        ]);
+        let result = list_compatible_models(
+            &Client::new(),
+            &endpoint,
+            None,
+            false,
+            &CancellationToken::new(),
+        )
+        .await;
+        server.join().unwrap();
+        assert!(matches!(result, Err(ProviderError::Protocol)));
+    }
+}
+
+#[tokio::test]
+async fn oversized_catalog_fails_with_an_explicit_limit_instead_of_partial_models() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let id = "a".repeat(1_000_000);
+        for page in 1..=17 {
+            let (mut socket, _) = listener.accept().unwrap();
+            read_request(&mut socket);
+            let body = format!(
+                r#"{{"data":[{{"id":"{id}"}}],"links":{{"next":"/v1/models?offset={page}"}}}}"#
+            );
+            write!(socket, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let result = list_compatible_models(
+        &Client::new(),
+        &endpoint,
+        None,
+        false,
+        &CancellationToken::new(),
+    )
+    .await;
+    server.join().unwrap();
+    assert!(matches!(result, Err(ProviderError::ModelCatalogLimit)));
+}
+
+#[tokio::test]
+async fn malformed_or_unsafe_model_pages_fail_instead_of_hiding_models() {
+    for body in [
+        r#"{"data":[{"id":"valid"},{}]}"#,
+        r#"{"data":[{"id":" "}]}"#,
+        r#"{"data":[{"id":"a"}],"has_more":true}"#,
+        r#"{"data":[{"id":"a"}],"links":{"next":"https://other.example/v1/models"}}"#,
+    ] {
+        let (endpoint, server) = fixture(vec![("GET /v1/models ", body)]);
+        let result = list_compatible_models(
+            &Client::new(),
+            &endpoint,
+            None,
+            false,
+            &CancellationToken::new(),
+        )
+        .await;
+        server.join().unwrap();
+        assert!(matches!(result, Err(ProviderError::Protocol)));
+    }
+}
