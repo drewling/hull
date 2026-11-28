@@ -287,7 +287,8 @@ impl SeatView {
                     )
                     .child(
                         Button::new("close-file-viewer")
-                            .icon(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
+                            .accessibility_label("Close file")
+                            .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
                             .ghost()
                             .xsmall()
                             .w(px(CONTROL_HEIGHT_SM))
