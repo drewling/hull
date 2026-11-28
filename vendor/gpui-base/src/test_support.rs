@@ -91,6 +91,11 @@ impl ElementSnapshot {
     pub fn visible(&self) -> bool {
         self.visible
     }
+    /// Returns tracked focus without asserting when an element has no registered binding.
+    pub fn tracked_focus(&self) -> Option<bool> {
+        self.focused
+    }
+
     /// Whether the tracked focus scope contains the current keyboard focus.
     /// `None` means no focus binding or native focus capability was observed.
     /// Panics if the native element advertises `Action::Focus` but its binding was missed.
