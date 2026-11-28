@@ -383,9 +383,13 @@ impl SeatView {
                 );
                 true
             }
-            CommandSuggestionKeyAction::Enter { secondary, shift } if !indices.is_empty() => {
-                if secondary || shift {
-                    return false;
+            CommandSuggestionKeyAction::Enter {
+                secondary: false,
+                shift: false,
+            } if self.command_registry.is_some() => {
+                if indices.is_empty() {
+                    // Enter belongs to the visible menu, even when it has no choice to insert.
+                    return true;
                 }
                 let Some(selected) = self
                     .command_selected_index

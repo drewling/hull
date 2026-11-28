@@ -312,16 +312,28 @@ async fn query_changed_during_busy_discovery_is_retried(cx: &mut gpui::TestAppCo
 async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
-    let root = tempfile::tempdir().unwrap();
-    let mut host = start_test_host(root.path().to_owned()).unwrap();
-    let data = host.data();
-    let (view, window) = mount_chat(cx, &data);
+    let host = ScriptedHost::new();
+    let mut admitted = hull_runtime::testing::run_starts(&host.runtime);
+    let (view, window) = mount_chat(cx, &host.data);
     window.simulate_input("/definitely-no-match");
     window
         .condition(&view, |view, _| {
             view.command_registry.as_ref().is_some_and(Result::is_ok)
         })
         .await;
+    assert_status(window, "No commands or skills match ‘definitely-no-match’");
+    window.simulate_keystrokes("enter");
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/definitely-no-match");
+        assert!(!view.composer_sending);
+        assert!(view.pending_sent_drafts.is_empty());
+    });
+    assert!(matches!(
+        admitted.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
     assert_status(window, "No commands or skills match ‘definitely-no-match’");
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
@@ -338,9 +350,7 @@ async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext)
             "/definitely-no-match"
         );
     });
-    drop(view);
-    drop(data);
-    shutdown_test_host(&mut host);
+    host.shutdown();
 }
 
 #[gpui::test]
