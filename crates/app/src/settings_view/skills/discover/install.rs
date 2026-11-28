@@ -162,11 +162,7 @@ fn install_dialog_display(
         })
         .or_else(|| sources.first().cloned());
     let state = matching
-        .filter(|install| {
-            selected
-                .as_ref()
-                .is_some_and(|source| source.id == install.destination.id)
-        })
+        .filter(|install| selected.as_ref() == Some(&install.destination))
         .map(|install| &install.state);
     let status = match state {
         Some(CandidateInstallState::Previewing) => InstallDialogStatus::Checking,
