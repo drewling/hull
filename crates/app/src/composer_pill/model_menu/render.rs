@@ -1,7 +1,7 @@
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, META_SIZE, spacing};
 use gpui::{Context, DismissEvent, Render, Window, div, prelude::*, px};
 use gpui_component::{
-    Icon, IconName, Sizable, ThemeStyled as _,
+    Icon, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
     input::Input,
     tooltip::Tooltip,
