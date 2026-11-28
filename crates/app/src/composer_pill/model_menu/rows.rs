@@ -102,13 +102,17 @@ impl ModelMenu {
         };
         crate::components::composer_menu_row(highlighted && keyboard, cx)
             .gap(px(spacing::XS))
-            .when(choice.selected, |row| row.bg(theme.selected))
+            .when(choice.selected && self.show_settings, |row| {
+                row.bg(theme.selected)
+            })
             .when(
-                !choice.selected && highlighted && !(settings_action && keyboard),
+                (!choice.selected || !self.show_settings)
+                    && highlighted
+                    && !(settings_action && keyboard),
                 |row| row.bg(theme.hover),
             )
             .hover(|row| {
-                row.bg(if choice.selected {
+                row.bg(if choice.selected && self.show_settings {
                     theme.selected
                 } else {
                     theme.hover
@@ -119,6 +123,14 @@ impl ModelMenu {
                 row.child(div().flex_none().text_color(theme.text_muted).child(suffix))
             })
             .children(choice.tags.iter().map(|tag| model_tag(tag, cx)))
+            .when(choice.selected && !self.show_settings, |row| {
+                row.child(
+                    Icon::new(IconName::Check)
+                        .size(px(MODEL_ACTION_ICON_SIZE))
+                        .text_color(theme.text)
+                        .flex_shrink_0(),
+                )
+            })
             .when(settings_action, |row| {
                 row.child(
                     Icon::new(IconName::ChevronRight)
