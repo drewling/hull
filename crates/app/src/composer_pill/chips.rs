@@ -296,29 +296,31 @@ impl Composer {
             },
         );
         let click_handler = handler.clone();
-        let send_button = Button::new(id.clone())
-            .accessibility_id(id)
-            .accessibility_label(presentation.send_accessibility_label.clone())
-            .tooltip(tooltip)
-            .child(if status.stop_active {
-                Icon::new(IconName::Square).into_any_element()
-            } else if status.sending {
-                hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, send_text, send_text, cx)
-            } else {
-                Icon::new(IconName::ArrowUp)
-                    .when(presentation.send_disabled, |icon| {
-                        icon.text_color(theme.text_faint)
-                    })
-                    .into_any_element()
-            })
-            .size(px(CONTROL_HEIGHT))
-            .rounded_full()
-            .bg(send_fill)
-            .text_color(send_text)
-            .disabled(presentation.send_disabled)
-            .tab_stop(false)
-            .on_click(move |event, window, cx| click_handler(event, window, cx))
-            .into_any_element();
+        let send_button = crate::components::action_button(
+            id.clone(),
+            crate::components::ActionVariant::Icon,
+            crate::components::ActionSize::Default,
+        )
+        .accessibility_id(id)
+        .accessibility_label(presentation.send_accessibility_label.clone())
+        .tooltip(tooltip)
+        .child(if status.stop_active {
+            Icon::new(IconName::Square).into_any_element()
+        } else if status.sending {
+            hull_spinner_inked(HULL_SPINNER_INLINE_SIZE, send_text, send_text, cx)
+        } else {
+            Icon::new(IconName::ArrowUp)
+                .when(presentation.send_disabled, |icon| {
+                    icon.text_color(theme.text_faint)
+                })
+                .into_any_element()
+        })
+        .bg(send_fill)
+        .text_color(send_text)
+        .disabled(presentation.send_disabled)
+        .tab_stop(false)
+        .on_click(move |event, window, cx| click_handler(event, window, cx))
+        .into_any_element();
         let send_button = if presentation.send_disabled {
             send_button
         } else {
