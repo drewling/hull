@@ -17,6 +17,17 @@ use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, s
 
 const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
 
+fn model_trigger_radius(composer: &Composer, label: &str) -> f32 {
+    if label == crate::model_picker::NO_MODEL_SELECTED
+        || composer.status.model_chip_state == ModelChipState::Ready
+        || composer.status.model_provider.is_some()
+    {
+        CONTROL_HEIGHT_SM / 2.0
+    } else {
+        CONTROL_RADIUS
+    }
+}
+
 fn model_trigger(
     composer: &Composer,
     id: String,
@@ -46,15 +57,8 @@ fn model_trigger(
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
         .small()
         .ghost()
-        .rounded(px(if no_model {
-            CONTROL_HEIGHT_SM / 2.0
-        } else {
-            CONTROL_RADIUS
-        }))
+        .rounded(px(model_trigger_radius(composer, label)))
         .h(px(CONTROL_HEIGHT_SM))
-        .when(configured, |button| {
-            button.rounded(px(CONTROL_HEIGHT_SM / 2.0))
-        })
         .max_w(px(CHIP_MAX_WIDTH))
         .when(composer.config.reserve_model_status_line, |this| {
             this.w(px(CHIP_STABLE_WIDTH))
@@ -307,7 +311,6 @@ impl Composer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = cx.hull_theme();
         let choices = self.status.model_choices.clone();
         let status = self.status.model_menu_status.clone();
         let open = self.status.model_menu_open;
@@ -323,9 +326,7 @@ impl Composer {
             && label != crate::model_picker::NO_MODEL_SELECTED
             && can_open
             && super::control_glass::enabled(window);
-        let trigger = model_trigger(self, id.to_owned(), label, quiet, cx).when(!open, |button| {
-            button.focus_visible(|style| style.border_color(theme.focus))
-        });
+        let trigger = model_trigger(self, id.to_owned(), label, quiet, cx);
         #[cfg(target_os = "macos")]
         let trigger = trigger.when(glass, |button| button.rounded(px(CONTROL_HEIGHT_SM / 2.0)));
         let return_focus = focus.clone();
@@ -444,7 +445,6 @@ impl Composer {
         let open = self.status.model_menu_open;
         let keyboard_open = Self::open_listener(cx);
         let search_available = offers_model_search(&self.status.model_choices);
-        let theme = cx.hull_theme();
         // Connect-only empty menus use the row chevron as guidance; keyboard hints are shown only
         // when the menu contains models to search and choose.
         let legend = (open && search_available && window.last_input_was_keyboard())
@@ -459,10 +459,13 @@ impl Composer {
             .on_key_down(move |event, window, cx| {
                 Self::handle_model_menu_key(event, open, can_open, &keyboard_open, window, cx);
             })
-            .child(
-                crate::theme::focus_ring(trigger, focus, window, cx)
-                    .when(open, |ring| ring.border_color(theme.border.opacity(0.))),
-            )
+            .child(crate::components::composer_picker_trigger(
+                trigger,
+                focus,
+                window,
+                cx,
+                model_trigger_radius(self, &self.model_chip_presentation().label),
+            ))
             .when_some(legend, |column, legend| column.child(legend))
             .into_any_element()
     }

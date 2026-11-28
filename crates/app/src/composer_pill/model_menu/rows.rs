@@ -104,17 +104,10 @@ impl ModelMenu {
         } else {
             route_suffix
         };
-        div()
-            .h(px(CONTROL_HEIGHT))
-            .w_full()
-            .flex()
-            .items_center()
+        crate::components::composer_menu_row(highlighted && keyboard, cx)
             .gap(px(spacing::XS))
             .pl(px(left_inset))
             .pr(px(MODEL_ROW_INSET_RIGHT))
-            .rounded(px(crate::theme::CONTROL_RADIUS))
-            .text_size(px(crate::theme::BODY_SIZE))
-            .text_color(theme.text)
             .when(choice.selected, |row| row.bg(theme.selected))
             .when(
                 !choice.selected && highlighted && !(settings_action && keyboard),
@@ -126,17 +119,6 @@ impl ModelMenu {
                 } else {
                     theme.hover
                 })
-            })
-            .when(highlighted && keyboard, |row| {
-                row.shadow(vec![
-                    gpui::BoxShadow::new(
-                        gpui::Pixels::ZERO,
-                        gpui::Pixels::ZERO,
-                        theme.focus.into(),
-                    )
-                    .spread_radius(px(spacing::XXXS))
-                    .inset(),
-                ])
             })
             .child(model_choice_label(index, label, tooltip))
             .when_some(suffix, |row, suffix| {

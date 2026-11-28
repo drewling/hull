@@ -98,6 +98,51 @@ pub(crate) fn primary_inline_retry(
         .focus(|style| style.border_2().border_color(theme.text))
 }
 
+pub(crate) fn composer_picker_trigger(
+    child: impl IntoElement,
+    focus: &gpui::FocusHandle,
+    window: &gpui::Window,
+    cx: &gpui::App,
+    radius: f32,
+) -> gpui::Div {
+    crate::theme::focus_ring(child, focus, window, cx)
+        .border_0()
+        .relative()
+        .rounded(px(radius))
+        .when(
+            focus.is_focused(window) && window.last_input_was_keyboard(),
+            |ring| {
+                ring.child(crate::theme::focus_outline(
+                    radius,
+                    0.,
+                    cx.hull_theme().focus,
+                ))
+            },
+        )
+}
+
+pub(crate) fn composer_menu_row(keyboard_highlight: bool, cx: &gpui::App) -> gpui::Div {
+    div()
+        .h(px(crate::theme::CONTROL_HEIGHT))
+        .w_full()
+        .flex()
+        .items_center()
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .text_size(px(crate::theme::BODY_SIZE))
+        .text_color(cx.hull_theme().text)
+        .when(keyboard_highlight, |row| {
+            row.shadow(vec![
+                gpui::BoxShadow::new(
+                    gpui::Pixels::ZERO,
+                    gpui::Pixels::ZERO,
+                    cx.hull_theme().focus.into(),
+                )
+                .spread_radius(px(crate::theme::spacing::XXXS))
+                .inset(),
+            ])
+        })
+}
+
 pub(crate) fn composer_menu_shell(
     id: &'static str,
     max_height: gpui::Pixels,
