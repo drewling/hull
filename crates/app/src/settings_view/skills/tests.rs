@@ -319,6 +319,31 @@ async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
         "Tab reaches all nine removable sources"
     );
     assert!(reached_done, "Tab reaches Done after the source actions");
+    let mut wrapped_to_add = false;
+    for _ in 0..6 {
+        window.simulate_keystrokes("tab");
+        let found = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let viewport = skills.read(cx).folder_scroll.bounds();
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Add folder") && item.focused() == Some(true))
+                .map(|item| (item.bounds(), viewport))
+        });
+        if let Some((bounds, viewport)) = found {
+            let inset = gpui::px(crate::theme::spacing::XXS);
+            assert!(
+                bounds.top() >= viewport.top() + inset
+                    && bounds.bottom() <= viewport.bottom() - inset,
+                "focused Add folder {bounds:?} outside scroll viewport {viewport:?}"
+            );
+            wrapped_to_add = true;
+            break;
+        }
+    }
+    assert!(wrapped_to_add, "Tab wraps from Done to Add folder");
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
