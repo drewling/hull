@@ -50,8 +50,6 @@ mod parakeet {
 
 pub(crate) const MAX_RECORDING: Duration = Duration::from_secs(60);
 const MODEL_POLL_INTERVAL: Duration = Duration::from_secs(2);
-const MICROPHONE_MESSAGE: &str =
-    "Microphone access or the input device is unavailable. Check system permission and try again.";
 
 pub(crate) fn hold_to_talk_enabled(cx: &App) -> bool {
     cx.try_global::<crate::voice_preferences::VoicePreferences>()
@@ -520,8 +518,16 @@ impl Dictation {
 
 fn error_message(error: &SpeechError) -> String {
     match error {
-        SpeechError::PermissionDenied | SpeechError::NoInputDevice | SpeechError::Input(_) => {
-            MICROPHONE_MESSAGE.to_owned()
+        SpeechError::PermissionDenied => {
+            "Microphone access is off for Hull. Allow access in System Settings, then try again."
+                .to_owned()
+        }
+        SpeechError::NoInputDevice => {
+            "No microphone is available. Connect or select an input device, then try again."
+                .to_owned()
+        }
+        SpeechError::Input(_) => {
+            "Could not start the microphone. Check your input device and try again.".to_owned()
         }
         SpeechError::Recognizer(_) | SpeechError::Unsupported => {
             "Voice capture or local transcription failed. Your text is unchanged. Try again."
