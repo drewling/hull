@@ -459,7 +459,7 @@ impl Composer {
             .on_key_down(move |event, window, cx| {
                 Self::handle_model_menu_key(event, open, can_open, &keyboard_open, window, cx);
             })
-            .child(crate::components::composer_picker_trigger(
+            .child(crate::components::inset_focus_control(
                 trigger,
                 focus,
                 window,

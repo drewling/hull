@@ -175,7 +175,7 @@ impl Composer {
         gpui_kit::base::Popover::new(format!("{id}.popover"))
             .anchor(Anchor::BottomLeft)
             .trigger_with(move |_, window, cx| {
-                crate::components::composer_picker_trigger(
+                crate::components::inset_focus_control(
                     trigger,
                     &trigger_focus,
                     window,

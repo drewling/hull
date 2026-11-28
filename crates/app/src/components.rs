@@ -98,7 +98,7 @@ pub(crate) fn primary_inline_retry(
         .focus(|style| style.border_2().border_color(theme.text))
 }
 
-pub(crate) fn composer_picker_trigger(
+pub(crate) fn inset_focus_control(
     child: impl IntoElement,
     focus: &gpui::FocusHandle,
     window: &gpui::Window,
