@@ -51,11 +51,15 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 - **P8 · finish unfinished page behavior** found in partly-compared rows. Each item is a source change with an owner; it closes when the change lands with proportionate checks.
   - **P8-01 · Runtime:** Voice model download, progress, installed and cancel states match page 12 (12).
-  - **P8-02 · Flow audit:** Learned refreshes a stale profile with truthful recovery (09).
+  - **P8-02 · Flow audit:** Learned refresh and rebuild failures say what actually happened, with truthful recovery (09).
   - **P8-03 · Review:** File viewer opens, resizes and moves focus with the shared motion and focus system (02a).
   - **P8-04 · Store:** Away briefing handles many Updates and long lists per page 01c (01c).
   - **P8-05 · App:** the Settings default model picker shows a trailing check on the saved model (06).
   - **P8-06 · Cleanup:** shared components match the page 00 component sheet (00).
-  - **P8-07 · Visual audit:** Composer states on page 04 render as designed (04).
+  - **P8-07 · Design:** Composer and skill command states on pages 04 and 05 render as designed (04, 05).
+  - **P8-08 · Cleanup:** the Skills Discover install destination menu uses the shared configured menu with a trailing check on the current source and reveals it (10).
+  - **P8-09 · FigCraft:** Skills install preview source matches the live frame without installing or calling the network (10).
+  - **P8-10 · Visual audit:** Project home and lifecycle frames match source composition (01a, 01b).
+  - **P8-11 · QA:** Seat header and work plan frames match source composition (03).
 
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
