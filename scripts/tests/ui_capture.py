@@ -39,6 +39,12 @@ if "--data-dir" in sys.argv:
     tmpdir = Path(os.environ["TMPDIR"]).resolve(strict=True)
     assert tmpdir.is_dir() and tmpdir in data.parents
     assert (data / "seeded").is_file()
+    if os.environ.get("CAPTURE_VERIFY_LONG_PLAN") == "1":
+        import sqlite3
+        with sqlite3.connect(data / "hull.sqlite") as db:
+            items = json.loads(db.execute("SELECT todo_items_json FROM seats WHERE name = 'Builder'").fetchone()[0])
+            assert len(items) == 16 and len({item["id"] for item in items}) == 16
+            assert items[-1]["title"] == "Verify plan step 12"
     if os.environ.get("CAPTURE_VERIFY_BACKUP_NOTICE") == "1":
         import sqlite3
         with sqlite3.connect(data / "hull.sqlite") as db:
@@ -78,6 +84,13 @@ if os.environ.get("CAPTURE_VERIFY_BACKUP_NOTICE") == "1" or "--project-home-fixt
     with sqlite3.connect(Path(sys.argv[-1], "hull.sqlite")) as db:
         db.execute("CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
         db.executemany("INSERT INTO projects VALUES (?, ?)", [("capture", "Capture project"), ("other", "Other project")])
+if os.environ.get("CAPTURE_VERIFY_LONG_PLAN") == "1":
+    import sqlite3
+    with sqlite3.connect(Path(sys.argv[-1], "hull.sqlite")) as db:
+        db.execute("CREATE TABLE seats (name TEXT, todo_items_json TEXT)")
+        db.execute("INSERT INTO seats VALUES (?, ?)", ("Builder", json.dumps([
+            {"id": str(i), "title": "Original", "status": "pending"} for i in range(4)
+        ])))
 Path(os.environ["CAPTURE_SEED_OBSERVATION"]).write_text(json.dumps(sys.argv[1:]))
 Path(os.environ["CAPTURE_SEED_ENV_OBSERVATION"]).write_text(json.dumps({
     "TMPDIR": os.environ.get("TMPDIR"),
@@ -301,6 +314,10 @@ elif sys.argv[1] in ("kill", "remove"):
                   "CAPTURE_VERIFY_BACKUP_NOTICE": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert "HULL_CAPTURE_BACKUP_NOTICE" not in json.loads((root / "observed").read_text())
+    result = run("dev.sh", ["shot", root / "long-plan", scenario],
+                 {"TMPDIR": str(scratch), "HULL_CAPTURE_WORK_PLAN": "long",
+                  "CAPTURE_VERIFY_LONG_PLAN": "1"})
+    assert result.returncode == 0, result.stdout + result.stderr
     inherited = {"HULL_VOICE_CAPTURE": "recording", "HULL_AWAY_CAPTURE": "error",
                  "HULL_USER_MODEL_CAPTURE_UPDATE_ERROR": "1", "HULL_DATA_DIR": str(owner),
                  "HULL_CAPTURE_CODE_BLOCK": "1"}
