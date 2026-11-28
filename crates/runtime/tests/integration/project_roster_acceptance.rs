@@ -557,25 +557,25 @@ async fn active_work_tool_keeps_work_when_seat_projection_exceeds_limit() {
         tool_turn("local", "project.list_active_work", serde_json::json!({})),
         text_turn("Inspected"),
     ]));
-    let (seat, task) = (SeatId::new(), TaskId::new());
-    let (runtime, project, route) = drain_fixture(
+    let (seat, task, project) = (SeatId::new(), TaskId::new(), ProjectId::new());
+    {
+        let path = root.path().canonicalize().unwrap();
+        let store = Store::open(path.join("hull.sqlite")).unwrap();
+        store.create_project(project, "Team", &path).unwrap();
+        for index in 0..500 {
+            store
+                .create_seat(project, SeatId::new(), &format!("Worker {index}"), "worker")
+                .unwrap();
+        }
+    }
+    let (runtime, project, route) = drain_fixture_at(
         &root,
         provider.clone(),
         |project| vec![ToolRegistration::project_list_active_work(project)],
-        (seat, task),
+        (seat, task, project),
+        None,
     )
     .await;
-    for index in 0..500 {
-        runtime
-            .create_seat(
-                project,
-                SeatId::new(),
-                format!("Worker {index}"),
-                "worker".into(),
-            )
-            .await
-            .unwrap();
-    }
     generate_work_inspection(&runtime, project, task, seat, route).await;
     let pages = active_work_tool_pages(&provider);
     let local = pages.first().unwrap();
