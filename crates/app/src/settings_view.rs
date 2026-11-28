@@ -509,7 +509,7 @@ impl SettingsView {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(spacing::XL))
+            .gap(px(spacing::XL + spacing::XS))
             .child(render_voice_preference(cx));
         #[cfg(feature = "voice")]
         let content = content.when_some(self.voice_install.clone(), |content, card| {
