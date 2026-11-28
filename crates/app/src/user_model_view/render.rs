@@ -47,14 +47,9 @@ impl Render for UserModelView {
                 (None, Some(reload)) => Some(reload.clone()),
                 (None, None) => None,
             };
-            let retry_change = self.retry_change.filter(|change| {
-                self.profile.as_ref().is_some_and(|profile| match change {
-                    ProfileChange::Learning { revision, .. }
-                    | ProfileChange::Forget { revision, .. }
-                    | ProfileChange::Reset { revision } => profile.revision == *revision,
-                    ProfileChange::Rewrite => false,
-                })
-            });
+            let retry_change = self
+                .retry_change
+                .filter(|change| self.matches_profile_revision(change));
             if let Some(error) =
                 error.filter(|_| self.reload_error.is_some() || retry_change.is_some())
             {
@@ -64,15 +59,7 @@ impl Render for UserModelView {
                     self.busy,
                     cx.listener(|this, _, window, cx| {
                         let retry = this.retry_change.take().filter(|change| {
-                            this.reload_error.is_none()
-                                && this.profile.as_ref().is_some_and(|profile| match change {
-                                    ProfileChange::Learning { revision, .. }
-                                    | ProfileChange::Forget { revision, .. }
-                                    | ProfileChange::Reset { revision } => {
-                                        profile.revision == *revision
-                                    }
-                                    ProfileChange::Rewrite => false,
-                                })
+                            this.reload_error.is_none() && this.matches_profile_revision(change)
                         });
                         if matches!(retry, Some(ProfileChange::Reset { .. })) {
                             this.begin_confirmation(window, cx);
@@ -84,8 +71,7 @@ impl Render for UserModelView {
                     }),
                     cx,
                 ));
-            } else if let Some(error) = self.notice.as_ref().filter(|_| self.reload_error.is_none())
-            {
+            } else if let Some(error) = &self.notice {
                 content = content.child(crate::components::error_message(
                     "profile-error".into(),
                     error.clone().into(),
@@ -161,6 +147,15 @@ impl Render for UserModelView {
 }
 
 impl UserModelView {
+    fn matches_profile_revision(&self, change: &ProfileChange) -> bool {
+        self.profile.as_ref().is_some_and(|profile| match change {
+            ProfileChange::Learning { revision, .. }
+            | ProfileChange::Forget { revision, .. }
+            | ProfileChange::Reset { revision } => profile.revision == *revision,
+            ProfileChange::Rewrite => false,
+        })
+    }
+
     fn render_profile(
         &self,
         profile: &UserProfileSnapshot,
