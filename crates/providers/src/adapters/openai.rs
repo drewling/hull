@@ -198,6 +198,11 @@ impl Provider for OpenAiAdapter {
                 .get("data")
                 .and_then(serde_json::Value::as_array)
                 .ok_or(ProviderError::Protocol)?;
+            let has_more = match value.get("has_more") {
+                None => false,
+                Some(Value::Bool(has_more)) => *has_more,
+                Some(_) => return Err(ProviderError::Protocol),
+            };
             Ok(crate::ProviderModelList {
                 model_ids: models
                     .iter()
@@ -210,9 +215,7 @@ impl Provider for OpenAiAdapter {
                             .ok_or(ProviderError::Protocol)
                     })
                     .collect::<Result<Vec<_>, _>>()?,
-                completeness: if base_url == "https://api.openai.com/v1"
-                    && value.get("has_more").and_then(Value::as_bool) != Some(true)
-                {
+                completeness: if base_url == "https://api.openai.com/v1" && !has_more {
                     crate::ModelListCompleteness::Complete
                 } else {
                     crate::ModelListCompleteness::Incomplete
