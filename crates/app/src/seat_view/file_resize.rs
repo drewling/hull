@@ -71,33 +71,40 @@ impl SeatView {
                 handle.border_l_1().border_color(cx.hull_theme().focus)
             })
             .child(
-                gpui_component::resizable::resize_handle::<FileResize, FileResize>(
-                    id,
-                    gpui::Axis::Horizontal,
-                )
-                .inside(gpui_component::resizable::HandleEdge::Leading)
-                .debug_selector(move || id.to_owned())
-                .key_context("FileDivider")
-                .role(gpui::Role::Splitter)
-                .aria_label(label)
-                .track_focus(&focus)
-                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                    focus.focus(window, cx)
-                })
-                .on_drag(FileResize { divider, start }, |drag, offset, window, cx| {
-                    drag.start.set(
-                        window.mouse_position().x - offset.x + px(FILE_DIVIDER_HIT_WIDTH / 2.),
-                    );
-                    cx.new(|_| drag.clone())
-                })
-                .on_action(cx.listener(move |view, _: &ResizeLeft, window, cx| {
-                    view.resize_file_divider(divider, -spacing::SM, window, cx);
-                }))
-                .on_action(cx.listener(
-                    move |view, _: &ResizeRight, window, cx| {
-                        view.resize_file_divider(divider, spacing::SM, window, cx);
-                    },
-                )),
+                div()
+                    .absolute()
+                    .left(px(FILE_DIVIDER_HIT_WIDTH / 2.))
+                    .top_0()
+                    .h_full()
+                    .child(
+                        gpui_component::resizable::resize_handle::<FileResize, FileResize>(
+                            id,
+                            gpui::Axis::Horizontal,
+                        )
+                        .debug_selector(move || id.to_owned())
+                        .key_context("FileDivider")
+                        .role(gpui::Role::Splitter)
+                        .aria_label(label)
+                        .track_focus(&focus)
+                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                            focus.focus(window, cx)
+                        })
+                        .on_drag(FileResize { divider, start }, |drag, offset, window, cx| {
+                            drag.start.set(
+                                window.mouse_position().x - offset.x
+                                    + px(FILE_DIVIDER_HIT_WIDTH / 2.),
+                            );
+                            cx.new(|_| drag.clone())
+                        })
+                        .on_action(cx.listener(move |view, _: &ResizeLeft, window, cx| {
+                            view.resize_file_divider(divider, -spacing::SM, window, cx);
+                        }))
+                        .on_action(cx.listener(
+                            move |view, _: &ResizeRight, window, cx| {
+                                view.resize_file_divider(divider, spacing::SM, window, cx);
+                            },
+                        )),
+                    ),
             )
     }
 
