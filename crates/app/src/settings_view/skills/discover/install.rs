@@ -95,6 +95,8 @@ fn open_install_dialog(
         };
         let display = install_dialog_display(view.read(app), &candidate);
         let footer = render_install_footer(&display, &candidate_key);
+        let action_destination = display.selected.clone();
+        let action_ready = matches!(display.status, InstallDialogStatus::Ready);
         let content_weak = weak.clone();
         let content_candidate = candidate.clone();
         let action_weak = weak.clone();
@@ -116,10 +118,11 @@ fn open_install_dialog(
                 action_weak
                     .update(app, |view, cx| {
                         let display = install_dialog_display(view, &action_candidate);
-                        let Some(destination) = display.selected else {
+                        let Some(destination) = action_destination.clone() else {
                             return;
                         };
                         if display.busy
+                            || display.selected.as_ref() != Some(&destination)
                             || matches!(
                                 display.status,
                                 InstallDialogStatus::Installing | InstallDialogStatus::Installed
@@ -127,8 +130,10 @@ fn open_install_dialog(
                         {
                             return;
                         }
-                        if matches!(display.status, InstallDialogStatus::Ready) {
-                            view.activate_install(action_candidate.clone(), destination, cx);
+                        if action_ready {
+                            if matches!(display.status, InstallDialogStatus::Ready) {
+                                view.activate_install(action_candidate.clone(), destination, cx);
+                            }
                         } else {
                             view.preview_install(action_candidate.clone(), destination, cx);
                         }

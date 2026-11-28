@@ -334,6 +334,16 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
                 )
         })
         .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Add skill") && item.disabled() != Some(true)),
+            "ready preview exposes explicit Add skill"
+        );
+    });
     let target_path_slot = Rc::new(RefCell::new(None));
     let target_path_for_check = target_path_slot.clone();
     window.update(|_, cx| {
@@ -353,6 +363,49 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
         .borrow()
         .clone()
         .expect("Runtime preview target path");
+    let (ready, data) = window.update(|window, cx| {
+        gpui_component::WindowExt::close_dialog(window, cx);
+        view.update(cx, |view, cx| {
+            let ready = view.install.take().unwrap();
+            let data = view.data.take();
+            cx.notify();
+            (ready, data)
+        })
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let add = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Add"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(add, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Check destination"))
+        );
+        view.update(cx, |view, cx| {
+            view.install = Some(ready);
+            cx.notify();
+        });
+        window.dispatch_action(
+            Box::new(gpui_component::dialog::Confirm { secondary: false }),
+            cx,
+        );
+        assert!(
+            matches!(
+                view.read(cx).install.as_ref().map(|install| &install.state),
+                Some(CandidateInstallState::Ready { .. })
+            ),
+            "a stale Check cannot become Add"
+        );
+        view.update(cx, |view, _| view.data = data);
+    });
     std::fs::create_dir(&target_path).unwrap();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
@@ -368,6 +421,17 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
                 )
         })
         .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Check destination"))
+        );
+        assert!(!items.iter().any(|item| item.label() == Some("Add skill")));
+    });
     assert!(std::fs::read_dir(&target_path).unwrap().next().is_none());
     executor
         .block_on(runtime.remove_github_skill_repository(repository))
