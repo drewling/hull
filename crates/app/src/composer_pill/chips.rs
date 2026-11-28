@@ -74,7 +74,13 @@ impl Composer {
                         .text_color(theme.text_muted),
                     )
                     .when(available && selected, |button| {
-                        button.border_color(theme.accent).bg(theme.selected)
+                        button
+                            .border_color(if self.focus.routine.is_focused(window) {
+                                theme.border
+                            } else {
+                                theme.accent
+                            })
+                            .bg(theme.selected)
                     })
                     .tooltip(if available {
                         "Schedule this message"
