@@ -1705,8 +1705,11 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
 }
 
 #[gpui::test]
-async fn failed_login_retry_runs_again_and_collapses_details(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
+async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let clock = test_cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell = controlled_shell(
         root.path(),
@@ -1731,14 +1734,41 @@ async fn failed_login_retry_runs_again_and_collapses_details(test_cx: &mut gpui:
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Retry")),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t start agents."))
+        },
     )
     .await;
-    let retry_bounds = snapshots
-        .iter()
-        .find(|item| item.label() == Some("Retry"))
-        .expect("visible retry action")
-        .bounds();
+    assert_eq!(
+        snapshots
+            .iter()
+            .filter(|item| item.label() == Some("Retry"))
+            .count(),
+        1
+    );
+    clock.advance_clock(std::time::Duration::from_secs(8));
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
+    let retry_bounds = window.update(|window, cx| {
+        assert!(view.read(cx).runtime_startup_error.is_some());
+        assert!(view.read(cx).runtime_bootstrap_task.is_none());
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let mut retry = snapshots
+            .iter()
+            .filter(|item| item.label() == Some("Retry"));
+        let content_retry = retry.next().expect("content Retry after expiry");
+        assert_eq!(
+            content_retry.path().last(),
+            Some(&gpui::ElementId::from("runtime-bootstrap-content-retry"))
+        );
+        assert!(retry.next().is_none());
+        content_retry.bounds()
+    });
+    assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
     window.simulate_click(retry_bounds.center(), Modifiers::default());
     window
         .condition(&view, |view, _| view.runtime_bootstrap_task.is_none())

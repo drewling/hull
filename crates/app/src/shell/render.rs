@@ -535,7 +535,7 @@ impl AppShell {
             if self.runtime_bootstrap_task.is_none()
                 && let Some(error) = self.runtime_startup_error.clone()
             {
-                return self.render_runtime_startup_details(error, cx);
+                return self.render_runtime_startup_details(error, window, cx);
             }
             if self.hull_conversation.is_none() && self.runtime_bootstrap_task.is_some() {
                 return div()
@@ -579,7 +579,7 @@ impl AppShell {
             );
         }
         if self.destination.is_inbox() {
-            return self.render_inbox_main_content(cx);
+            return self.render_inbox_main_content(window, cx);
         }
         if self.destination == AppDestination::AwayBriefing {
             return div()
@@ -637,11 +637,15 @@ impl AppShell {
         }
     }
 
-    fn render_inbox_main_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_inbox_main_content(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         if self.runtime_bootstrap_task.is_none()
             && let Some(error) = self.runtime_startup_error.clone()
         {
-            return self.render_runtime_startup_details(error, cx);
+            return self.render_runtime_startup_details(error, window, cx);
         }
         if let Some(inbox) = &self.inbox {
             return div()
@@ -707,11 +711,7 @@ impl AppShell {
                             move |_, window, cx| {
                                 // The window or failure may have gone away since this was drawn.
                                 drop(weak.update(cx, |shell, cx| {
-                                    if shell.show_runtime_startup_toast() {
-                                        window.remove_toast::<RuntimeStartupToast>(cx);
-                                        shell.runtime_startup_toast_visible = false;
-                                        shell.retry_runtime_host(cx);
-                                    }
+                                    shell.retry_startup_failure(window, cx);
                                 }));
                             },
                         )
@@ -721,11 +721,26 @@ impl AppShell {
         });
     }
 
+    fn retry_startup_failure(&mut self, window: &Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::ToastWindowExt as _;
+
+        if self.show_runtime_startup_toast() {
+            window.remove_toast::<RuntimeStartupToast>(cx);
+            self.runtime_startup_toast_visible = false;
+            self.retry_runtime_host(cx);
+        }
+    }
+
     fn render_runtime_startup_details(
         &self,
         error: String,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        use crate::toast_stack::ToastWindowExt as _;
+
+        let show_retry =
+            self.runtime_startup_toast_visible && !window.has_toast::<RuntimeStartupToast>(cx);
         let theme = cx.hull_theme();
         let details_expanded = self.runtime_startup_details_expanded;
         let details_shell = cx.entity().downgrade();
@@ -737,6 +752,15 @@ impl AppShell {
             .flex()
             .flex_col()
             .items_start()
+            .when(show_retry, |content| {
+                content.child(crate::components::error_state(
+                    "runtime-bootstrap-content-retry",
+                    "Couldn’t start agents.",
+                    false,
+                    cx.listener(|shell, _, window, cx| shell.retry_startup_failure(window, cx)),
+                    cx,
+                ))
+            })
             .child(
                 Button::new("runtime-bootstrap-error-details-toggle")
                     .accessibility_label("Details")
