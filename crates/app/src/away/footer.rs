@@ -1,12 +1,12 @@
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 
 #[cfg(test)]
 mod tests;
 use gpui::{App, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName, Sizable};
+use gpui_component::{Icon, IconName};
 
 use crate::sidebar::{
     SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X as ROW_PAD_X, SIDEBAR_STATUS_GAP as STATUS_GAP,
@@ -114,44 +114,44 @@ pub(crate) fn render(
         .when(briefing != AwayBriefingState::Hidden, |footer| {
             let keyboard_open = on_open.clone();
             footer.child(
-                Button::new("away-briefing-reopen")
-                    .small()
-                    .ghost()
-                    .w_full()
-                    .h(px(SEAT_ROW_HEIGHT))
-                    .px(px(ROW_PAD_X))
-                    .rounded(px(crate::theme::CONTROL_RADIUS))
-                    .accessibility_label(briefing_accessibility_label)
-                    .tooltip(briefing_tooltip)
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(STATUS_GAP))
-                            .child(
-                                div()
-                                    .w(px(STATUS_SLOT))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .justify_center()
-                                    .child(
-                                        Icon::new(IconName::FileText).size(px(INLINE_ICON_SIZE)),
-                                    ),
-                            )
-                            .child(briefing_label),
-                    )
-                    .on_click(move |_, window, cx| on_open(window, cx))
-                    .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-                        if !event.is_held
-                            && !event.keystroke.modifiers.modified()
-                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                        {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            keyboard_open(window, cx);
-                        }
-                    }),
+                action_button(
+                    "away-briefing-reopen",
+                    ActionVariant::Ghost,
+                    ActionSize::Small,
+                )
+                .w_full()
+                .h(px(SEAT_ROW_HEIGHT))
+                .px(px(ROW_PAD_X))
+                .rounded(px(crate::theme::CONTROL_RADIUS))
+                .accessibility_label(briefing_accessibility_label)
+                .tooltip(briefing_tooltip)
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(STATUS_GAP))
+                        .child(
+                            div()
+                                .w(px(STATUS_SLOT))
+                                .flex_shrink_0()
+                                .flex()
+                                .justify_center()
+                                .child(Icon::new(IconName::FileText).size(px(INLINE_ICON_SIZE))),
+                        )
+                        .child(briefing_label),
+                )
+                .on_click(move |_, window, cx| on_open(window, cx))
+                .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                    if !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        keyboard_open(window, cx);
+                    }
+                }),
             )
         })
         .into_any_element()

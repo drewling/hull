@@ -1,6 +1,7 @@
 //! Routine editor: the form, its schedule fields and the recurrence rules it edits.
 use super::labels::weekday_label;
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use gpui_component::ElementExt as _;
 use gpui_kit::TestSupportExt as _;
 
@@ -186,12 +187,12 @@ impl RoutinesView {
                     .child(
                         gpui_component::dialog::DialogFooter::new()
                             .child(
-                                crate::components::pill_button(
-                                    Button::new("routine-delete-cancel")
-                                        .label("Cancel")
-                                        .small()
-                                        .outline(),
+                                action_button(
+                                    "routine-delete-cancel",
+                                    ActionVariant::Outline,
+                                    ActionSize::Default,
                                 )
+                                .label("Cancel")
                                 .w(px(CANCEL_WIDTH))
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
@@ -201,12 +202,12 @@ impl RoutinesView {
                                 )),
                             )
                             .child(
-                                crate::components::pill_button(
-                                    Button::new("routine-delete-confirm")
-                                        .label("Delete routine")
-                                        .small()
-                                        .danger(),
+                                action_button(
+                                    "routine-delete-confirm",
+                                    ActionVariant::Destructive,
+                                    ActionSize::Default,
                                 )
+                                .label("Delete routine")
                                 .w(px(DELETE_WIDTH))
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
@@ -366,7 +367,11 @@ impl RoutinesView {
             let editing = editing.clone();
             let retry_id = gpui::ElementId::from("retry-routine-instruction");
             let retry = crate::components::primary_inline_retry(
-                Button::new(retry_id.clone()),
+                action_button(
+                    retry_id.clone(),
+                    ActionVariant::Primary,
+                    ActionSize::Default,
+                ),
                 false,
                 INLINE_RETRY_WIDTH,
                 cx,
@@ -599,12 +604,12 @@ impl RoutinesView {
             .justify_end()
             .gap(px(spacing::XS))
             .child(
-                crate::components::pill_button(
-                    Button::new("routine-editor-cancel")
-                        .label("Cancel")
-                        .small()
-                        .outline(),
+                action_button(
+                    "routine-editor-cancel",
+                    ActionVariant::Outline,
+                    ActionSize::Default,
                 )
+                .label("Cancel")
                 .w(px(CANCEL_WIDTH))
                 .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx))),
             )

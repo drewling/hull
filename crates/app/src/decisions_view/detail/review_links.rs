@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::transcript::links::{confirm_browser_open, review_web_destination};
 use hull_core::workflows::decision::ReviewLink;
 
@@ -21,14 +22,16 @@ pub(super) fn render(links: &[ReviewLink], cx: &gpui::App) -> gpui::Div {
             if let ReviewLink::Url { target, .. } = link
                 && let Some(destination) = review_web_destination(target)
             {
-                return Button::new(("inbox-review-link", index))
-                    .label(label)
-                    .ghost()
-                    .small()
-                    .on_click(move |_, window, cx| {
-                        confirm_browser_open(destination.clone(), window, cx);
-                    })
-                    .into_any_element();
+                return action_button(
+                    ("inbox-review-link", index),
+                    ActionVariant::Ghost,
+                    ActionSize::Small,
+                )
+                .label(label)
+                .on_click(move |_, window, cx| {
+                    confirm_browser_open(destination.clone(), window, cx);
+                })
+                .into_any_element();
             }
             div()
                 .text_color(theme.text_muted)

@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::components::{empty_state, loading_state};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{
@@ -283,19 +284,22 @@ impl DecisionsView {
                     )
                     .flex()
                     .child(
-                        Button::new("open-requesting-seat")
-                            .accessibility_label(format!("Open {requester}"))
-                            .tooltip(format!("Open {requester}"))
-                            .h(px(ICON_SIZE))
-                            .px_0()
-                            .ghost()
-                            .child(source)
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(OpenRequestingSeat {
-                                    project: project_id,
-                                    seat: requester_id,
-                                });
-                            })),
+                        action_button(
+                            "open-requesting-seat",
+                            ActionVariant::Ghost,
+                            ActionSize::Small,
+                        )
+                        .accessibility_label(format!("Open {requester}"))
+                        .tooltip(format!("Open {requester}"))
+                        .h(px(ICON_SIZE))
+                        .px_0()
+                        .child(source)
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(OpenRequestingSeat {
+                                project: project_id,
+                                seat: requester_id,
+                            });
+                        })),
                     ),
                 )
             } else {
@@ -400,22 +404,24 @@ impl DecisionsView {
             if requester_available {
                 content = content.child(
                     div().mt(px(spacing::MD)).flex().child(
-                        Button::new("open-requesting-seat")
-                            .label(if project_id.is_some() {
-                                "Open seat"
-                            } else {
-                                "Open Hull"
+                        action_button(
+                            "open-requesting-seat",
+                            ActionVariant::Outline,
+                            ActionSize::Small,
+                        )
+                        .label(if project_id.is_some() {
+                            "Open seat"
+                        } else {
+                            "Open Hull"
+                        })
+                        .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                        .accessibility_label(format!("Open {requester}"))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(OpenRequestingSeat {
+                                project: project_id,
+                                seat: requester_id,
                             })
-                            .w(px(INBOX_RETRY_BUTTON_WIDTH))
-                            .small()
-                            .outline()
-                            .accessibility_label(format!("Open {requester}"))
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(OpenRequestingSeat {
-                                    project: project_id,
-                                    seat: requester_id,
-                                })
-                            })),
+                        })),
                     ),
                 );
             }
@@ -800,16 +806,22 @@ impl DecisionsView {
             .gap_3()
             .child(
                 div().flex().items_center().gap_2().child(
-                    Button::new("answer-decision-footer")
-                        .debug_selector(|| "answer-decision-footer".to_owned())
-                        .label("Answer")
-                        .w(px(INBOX_RETRY_BUTTON_WIDTH))
-                        .h(px(CONTROL_HEIGHT))
-                        .rounded(px(CONTROL_RADIUS))
-                        .when(answer_disabled, |button| button.outline())
-                        .when(!answer_disabled, |button| button.primary())
-                        .disabled(answer_disabled)
-                        .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
+                    action_button(
+                        "answer-decision-footer",
+                        if answer_disabled {
+                            ActionVariant::Outline
+                        } else {
+                            ActionVariant::Primary
+                        },
+                        ActionSize::Default,
+                    )
+                    .debug_selector(|| "answer-decision-footer".to_owned())
+                    .label("Answer")
+                    .w(px(INBOX_RETRY_BUTTON_WIDTH))
+                    .h(px(CONTROL_HEIGHT))
+                    .rounded(px(CONTROL_RADIUS))
+                    .disabled(answer_disabled)
+                    .on_click(cx.listener(|this, _, _, cx| this.answer_footer(cx))),
                 ),
             );
         div()
@@ -888,10 +900,9 @@ impl DecisionsView {
                 "Retry",
             );
             content = content.child(
-                Button::new("retry-inbox")
+                action_button("retry-inbox", ActionVariant::Outline, ActionSize::Small)
                     .label("Retry")
                     .tooltip(tooltip)
-                    .small()
                     .disabled(self.state.answer_in_flight)
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
             );
