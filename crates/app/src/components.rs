@@ -151,6 +151,7 @@ pub(crate) enum ActionVariant {
     Destructive,
     Ghost,
     Icon,
+    IconSquare,
 }
 
 #[derive(Clone, Copy)]
@@ -174,10 +175,16 @@ pub(crate) fn action_button(
         ActionVariant::Secondary => button.secondary(),
         ActionVariant::Outline => button.outline(),
         ActionVariant::Destructive => button.danger(),
-        ActionVariant::Ghost | ActionVariant::Icon => button.ghost(),
+        ActionVariant::Ghost | ActionVariant::Icon | ActionVariant::IconSquare => button.ghost(),
     };
     if matches!(variant, ActionVariant::Icon) {
         button.size(px(height)).rounded_full()
+    } else if matches!(variant, ActionVariant::IconSquare) {
+        button
+            .xsmall()
+            .w(px(height))
+            .h(px(height))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
     } else {
         button
             .h(px(height))
