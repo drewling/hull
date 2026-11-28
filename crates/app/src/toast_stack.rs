@@ -146,33 +146,13 @@ impl Render for Notice {
                 .action_focus
                 .get_or_insert_with(|| cx.focus_handle())
                 .clone();
-            let action_focus = focus.clone();
-            let was_focused = self.action_was_focused.clone();
             div()
                 .track_focus(&focus)
-                .on_prepaint(move |bounds, window, cx| {
-                    let focused = action_focus.contains_focused(window, cx);
-                    if was_focused.replace(focused) || !focused {
-                        return;
-                    }
-                    let viewport = scroll.bounds();
-                    let delta = if bounds.top() < viewport.top() {
-                        viewport.top() - bounds.top()
-                    } else if bounds.bottom() > viewport.bottom() {
-                        viewport.bottom() - bounds.bottom()
-                    } else {
-                        px(0.)
-                    };
-                    if delta != px(0.) {
-                        let mut offset = scroll.offset();
-                        let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-                        if next != offset.y {
-                            offset.y = next;
-                            scroll.set_offset(offset);
-                            cx.refresh_windows();
-                        }
-                    }
-                })
+                .on_prepaint(crate::components::reveal_focused(
+                    scroll,
+                    focus,
+                    self.action_was_focused.clone(),
+                ))
                 .child(button)
                 .into_any_element()
         });

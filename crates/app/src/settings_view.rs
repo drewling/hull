@@ -81,6 +81,7 @@ pub(crate) struct SettingsView {
     focus: FocusHandle,
     list_focus: FocusHandle,
     chip_focus: HashMap<ActionId, FocusHandle>,
+    chip_was_focused: HashMap<ActionId, std::rc::Rc<std::cell::Cell<bool>>>,
     _focus_out: Subscription,
     recording: Option<ActionId>,
     selected: Option<ActionId>,
@@ -139,6 +140,10 @@ impl SettingsView {
             focus,
             list_focus: cx.focus_handle().tab_stop(true),
             chip_focus,
+            chip_was_focused: keymap::ACTION_BINDINGS
+                .iter()
+                .map(|binding| (binding.id, std::rc::Rc::default()))
+                .collect(),
             _focus_out: focus_out,
             recording: None,
             selected: None,

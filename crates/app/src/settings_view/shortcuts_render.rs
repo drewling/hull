@@ -1,6 +1,6 @@
 use gpui::{Context, FocusHandle, InteractiveElement, Keystroke, Window, div, prelude::*, px};
 use gpui_component::{
-    Sizable,
+    ElementExt as _, Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputState},
     kbd::Kbd,
@@ -168,6 +168,8 @@ pub(super) fn render_shortcut_groups(
                     &ChipFocus {
                         window,
                         chip: view.chip_focus.get(&binding.id),
+                        scroll: &view.scroll,
+                        was_focused: view.chip_was_focused.get(&binding.id),
                     },
                     cx,
                 )
@@ -450,6 +452,8 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> gpui::Div {
 struct ChipFocus<'a> {
     window: &'a Window,
     chip: Option<&'a FocusHandle>,
+    scroll: &'a gpui::ScrollHandle,
+    was_focused: Option<&'a std::rc::Rc<std::cell::Cell<bool>>>,
 }
 
 struct ShortcutChip<'a, 'window> {
@@ -479,11 +483,18 @@ fn render_conflict_detail(
 
 fn render_shortcut_chip(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> impl IntoElement + use<> {
     let button = render_shortcut_button(chip, cx);
-    let button = if let Some(chip_focus) = chip.focus.chip {
-        crate::theme::focus_ring(button, chip_focus, chip.focus.window, cx).into_any_element()
-    } else {
-        button
-    };
+    let button =
+        if let Some((chip_focus, was_focused)) = chip.focus.chip.zip(chip.focus.was_focused) {
+            crate::theme::focus_ring(button, chip_focus, chip.focus.window, cx)
+                .on_prepaint(crate::components::reveal_focused(
+                    chip.focus.scroll.clone(),
+                    chip_focus.clone(),
+                    was_focused.clone(),
+                ))
+                .into_any_element()
+        } else {
+            button
+        };
     div()
         .debug_selector(|| format!("shortcut-chip-{}", chip.binding.id.key()))
         .flex()
