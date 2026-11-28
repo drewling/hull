@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, CONTROL_RADIUS};
+use crate::theme::ActiveHullTheme as _;
 
 #[derive(Clone)]
 pub(super) struct SidebarResize;
