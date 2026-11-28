@@ -127,6 +127,58 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
 }
 
 #[gpui::test]
+async fn default_model_menu_reveals_the_saved_route_on_open(test_cx: &mut TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let routes: Vec<_> = ('a'..='l').map(|suffix| serde_json::json!({
+        "id": suffix.to_string(), "provider_id": format!("local-{suffix}"),
+        "provider": "chat_completions", "preset": "lmstudio", "model": format!("model-{suffix}")
+    })).collect();
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&serde_json::json!({"default_route":"l","routes":routes})).unwrap(),
+    )
+    .unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    click_label(&mut window, "Model L");
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let item = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.role() == Some(gpui::Role::MenuItemRadio) && item.label() == Some("Model L")
+            })
+            .expect("saved row is mounted");
+        assert_eq!(item.checked(), Some(true));
+        assert!(
+            item.visible(),
+            "saved row must be visible when menu opens: {:?}",
+            item.bounds()
+        );
+    });
+    let saved: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(hull_runtime::host_provider_routes_path(root.path())).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        saved["default_route"], "l",
+        "opening does not save a new default"
+    );
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
