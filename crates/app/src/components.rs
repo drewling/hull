@@ -128,13 +128,13 @@ pub(crate) fn settings_section(
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(crate::theme::spacing::XL))
+        .gap(px(crate::theme::spacing::LG))
         .child(
             div()
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(px(crate::theme::spacing::SM))
+                .gap(px(crate::theme::spacing::XS))
                 .child(
                     h_flex()
                         .w_full()
