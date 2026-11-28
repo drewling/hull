@@ -1,7 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, ElementId, FocusHandle, MouseMoveEvent, ParentElement,
-    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, MouseMoveEvent, ParentElement, RenderOnce,
+    SharedString, StyleRefinement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::StyledExt;
 use gpui_component::tooltip::ManagedTooltipExt as _;
@@ -163,7 +163,7 @@ impl RenderOnce for HullRow {
             row = row.on_mouse_move(move |event, window, cx| on_mouse_move(event, window, cx));
         }
         if self.keyboard_focused {
-            row = row.shadow(vec![keyboard_focus_ring(cx)]);
+            row = row.shadow(vec![crate::theme::inset_focus_shadow(cx, px(1.))]);
         }
         if self.focusable || self.focus_handle.is_some() {
             row = row.focusable().tab_stop(true);
@@ -171,10 +171,10 @@ impl RenderOnce for HullRow {
                 row = row.track_focus(&focus_handle);
             }
             row = if self.filled_focus {
-                let ring = keyboard_focus_ring(cx).spread_radius(px(crate::theme::spacing::XXXS));
+                let ring = crate::theme::inset_focus_shadow(cx, px(crate::theme::spacing::XXXS));
                 row.focus_visible(move |style| style.bg(theme.hover).shadow(vec![ring]))
             } else {
-                row.focus_visible(|style| style.shadow(vec![keyboard_focus_ring(cx)]))
+                row.focus_visible(crate::theme::inset_focus_ring(cx))
             };
         }
         if let Some(label) = self.accessibility_label {
@@ -205,13 +205,6 @@ impl RenderOnce for HullRow {
         }
         row.children(self.children)
     }
-}
-
-pub(crate) fn keyboard_focus_ring(cx: &gpui::App) -> BoxShadow {
-    let theme = cx.hull_theme();
-    BoxShadow::new(px(0.), px(0.), theme.focus.into())
-        .spread_radius(px(1.))
-        .inset()
 }
 
 #[cfg(test)]

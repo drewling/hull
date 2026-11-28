@@ -1,8 +1,6 @@
 use crate::theme::{ActiveHullTheme as _, spacing};
 use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
-};
+use gpui::{InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, tooltip::Tooltip};
 use hull_core::{RoutineId, SeatId};
