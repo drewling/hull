@@ -2,6 +2,40 @@ use crate::keymap::{ActionId, KeymapState};
 use crate::settings_view::{SettingsPage, SettingsView};
 
 #[gpui::test]
+async fn revealing_a_missing_keymap_explains_how_to_create_it_without_writing_it(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("keymap.json");
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::with_path(path.clone()));
+    });
+    let (settings, window) = test_cx.add_window_view(SettingsView::new);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(1000.)));
+    let reveal = window.update(|window, cx| {
+        settings.update(cx, |view, cx| view.select_page(SettingsPage::Shortcuts, cx));
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Show keymap file in Finder"))
+            .expect("keymap action is visible")
+            .bounds()
+    });
+    window.simulate_click(reveal.center(), gpui::Modifiers::default());
+    window
+        .condition(&settings, |view, _| {
+            view.notice.as_ref().is_some_and(|(action, message)| {
+                action.is_none() && message == "Change a shortcut first to create your keymap file."
+            })
+        })
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(window.debug_bounds("settings-notice").is_some());
+    assert!(!path.exists(), "revealing must not create a keymap");
+}
+
+#[gpui::test]
 async fn conflicting_shortcut_keeps_its_old_chord_and_names_the_actual_action(
     test_cx: &mut gpui::TestAppContext,
 ) {
