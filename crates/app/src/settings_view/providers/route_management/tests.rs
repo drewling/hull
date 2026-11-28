@@ -1048,6 +1048,14 @@ async fn adding_first_route_from_fresh_settings_preserves_default_and_uses_previ
     );
     server.join().expect("local model endpoint completes");
 
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let action = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|snapshot| snapshot.label() == Some("Add selected provider route"))
+            .expect("the preview keeps its Add action in the dialog footer");
+        assert_eq!(action.disabled(), Some(true), "selection must be explicit");
+    });
     let labels = rendered_labels(&mut window);
     assert!(labels.iter().any(|label| label == "Model Haiku 4.5"));
     assert!(labels.iter().any(|label| label == "Model Haiku 5.5"));
