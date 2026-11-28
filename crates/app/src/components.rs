@@ -42,32 +42,44 @@ pub(crate) fn reveal_focused(
         if was_focused.replace(focused) || !focused {
             return;
         }
-        let viewport = match &scroll {
-            RevealScroll::Container(scroll) => scroll.bounds(),
-            RevealScroll::List(list) => list.viewport_bounds(),
-        };
-        let inset = px(crate::theme::spacing::XXS);
-        let delta = if bounds.top() < viewport.top() + inset {
-            viewport.top() + inset - bounds.top()
-        } else if bounds.bottom() > viewport.bottom() - inset {
-            viewport.bottom() - inset - bounds.bottom()
-        } else {
-            px(0.)
-        };
-        if delta != px(0.) {
-            match scroll {
-                RevealScroll::Container(scroll) => {
-                    let mut offset = scroll.offset();
-                    let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-                    if next == offset.y {
-                        return;
+        let reveal = move |scroll: RevealScroll, cx: &mut gpui::App| {
+            let viewport = match &scroll {
+                RevealScroll::Container(scroll) => scroll.bounds(),
+                RevealScroll::List(list) => list.viewport_bounds(),
+            };
+            let inset = px(crate::theme::spacing::XXS);
+            let delta = if bounds.top() < viewport.top() + inset {
+                viewport.top() + inset - bounds.top()
+            } else if bounds.bottom() > viewport.bottom() - inset {
+                viewport.bottom() - inset - bounds.bottom()
+            } else {
+                px(0.)
+            };
+            if delta != px(0.) {
+                match scroll {
+                    RevealScroll::Container(scroll) => {
+                        let mut offset = scroll.offset();
+                        let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+                        if next == offset.y {
+                            return;
+                        }
+                        offset.y = next;
+                        scroll.set_offset(offset);
                     }
-                    offset.y = next;
-                    scroll.set_offset(offset);
+                    RevealScroll::List(list) => list.scroll_by(-delta),
                 }
-                RevealScroll::List(list) => list.scroll_by(-delta),
+                cx.refresh_windows();
             }
-            cx.refresh_windows();
+        };
+        if matches!(&scroll, RevealScroll::List(_)) {
+            // The list holds its layout borrow while its children prepaint.
+            window.defer(cx, move |window, cx| {
+                if focus.contains_focused(window, cx) {
+                    reveal(scroll, cx);
+                }
+            });
+        } else {
+            reveal(scroll, cx);
         }
     }
 }
