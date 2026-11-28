@@ -258,10 +258,12 @@ impl RoutinesView {
                             ),
                         )
                         .separator()
-                        .item(PopupMenuItem::new("Delete").on_click({
-                            let handler = Rc::clone(&delete_handler);
-                            move |event, window, app| handler(event, window, app)
-                        }))
+                        .item(
+                            crate::components::destructive_menu_item("Delete").on_click({
+                                let handler = Rc::clone(&delete_handler);
+                                move |event, window, app| handler(event, window, app)
+                            }),
+                        )
                     }),
             )
     }

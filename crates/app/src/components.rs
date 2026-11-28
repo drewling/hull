@@ -5,6 +5,7 @@ use gpui_component::{
     button::{Button, ButtonCustomVariant, ButtonVariants},
     h_flex,
     input::Input,
+    menu::PopupMenuItem,
 };
 
 /// Shared maximum width for chat-aligned surfaces.
@@ -96,6 +97,17 @@ pub(crate) fn primary_inline_retry(
         .border_color(theme.accent)
         .focus_ring(false)
         .focus(|style| style.border_2().border_color(theme.text))
+}
+
+pub(crate) fn destructive_menu_item(label: &'static str) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, cx| {
+        div()
+            .id(label)
+            .role(gpui::Role::Label)
+            .aria_label(label)
+            .text_color(cx.hull_theme().status_error)
+            .child(label)
+    })
 }
 
 pub(crate) fn composer_menu_shell(
