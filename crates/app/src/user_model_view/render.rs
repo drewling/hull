@@ -1,6 +1,6 @@
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants};
-use gpui_component::{Disableable, Sizable, h_flex};
+use gpui_component::{Colorize as _, Disableable, Sizable, h_flex};
 use hull_core::UserProfileSnapshot;
 
 use super::{ProfileChange, UserModelView};
