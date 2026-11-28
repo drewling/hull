@@ -54,7 +54,7 @@ pub(crate) fn round_focus_ring(
     cx: &gpui::App,
     (control_size, ring_size): (f32, f32),
 ) -> gpui::Div {
-    let inset = px((control_size - ring_size) / 2.0);
+    let inset = (control_size - ring_size) / 2.0;
     focus_ring(child, focus, window, cx)
         .size(px(control_size))
         .rounded_full()
@@ -62,19 +62,7 @@ pub(crate) fn round_focus_ring(
         .relative()
         .when(
             focus.is_focused(window) && window.last_input_was_keyboard(),
-            |ring| {
-                ring.child(
-                    div()
-                        .absolute()
-                        .top(inset)
-                        .bottom(inset)
-                        .left(inset)
-                        .right(inset)
-                        .rounded_full()
-                        .border_2()
-                        .border_color(cx.hull_theme().focus),
-                )
-            },
+            |ring| ring.child(focus_outline(ring_size / 2.0, inset, cx.hull_theme().focus)),
         )
 }
 
