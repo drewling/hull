@@ -320,6 +320,7 @@ fn project_home_header(
     project_home_title_focus: &gpui::FocusHandle,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
+    let theme = cx.hull_theme();
     let root_recovery = model.and_then(|model| {
         super::project_root_recovery::project_root_recovery_notice(model, shell, cx)
     });
@@ -364,12 +365,10 @@ fn project_home_header(
                 )
                 .child(
                     h_flex().items_center().gap(px(spacing::XS)).child(
-                        Button::new("project-home-message-lead")
+                        crate::components::primary_action("project-home-message-lead")
                             .label("Message lead")
-                            .small()
-                            .primary()
-                            .h(px(CONTROL_HEIGHT))
-                            .rounded(px(CONTROL_RADIUS))
+                            .bg(theme.accent)
+                            .text_color(theme.on_accent)
                             .when_some(
                                 new_work_shortcut
                                     .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
