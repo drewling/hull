@@ -4,7 +4,6 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputState},
     kbd::Kbd,
-    tooltip::Tooltip,
 };
 
 use crate::settings_view::SHORTCUT_ROW_HEIGHT;
@@ -326,39 +325,29 @@ fn render_row(
     } else {
         SHORTCUT_ROW_HEIGHT
     };
-    let mut row = theme.list_row(
-        div()
-            .id(format!("shortcut-row-{}", binding.id.key()))
-            .min_h(px(min_height))
-            .px(px(spacing::SM))
-            .py(px(spacing::SM))
-            .flex()
-            .items_start()
-            .gap(px(spacing::SM))
-            .border_color(theme.border)
-            .when(separator_before, gpui::Styled::border_t_1)
-            .when(row_selected, |style| style.bg(theme.selected))
-            .on_click({
-                let weak = (*weak).clone();
-                move |_, window, cx| {
-                    // The view or window may already be closed.
-                    weak.update(cx, |this, cx| this.start_recording(id, window, cx))
-                        .ok();
-                }
-            }),
-        row_selected,
-    );
-    if keyboard_focus == Some(id) {
-        row = row.shadow(vec![crate::hull_row::keyboard_focus_ring(cx)]);
-    }
-    let row = if let Some((first, second)) = conflict {
+    let mut row = crate::hull_row::HullRow::new(format!("shortcut-row-{}", binding.id.key()))
+        .selected(row_selected)
+        .keyboard_focused(keyboard_focus == Some(id))
+        .min_h(px(min_height))
+        .px(px(spacing::SM))
+        .py(px(spacing::SM))
+        .items_start()
+        .gap(px(spacing::SM))
+        .border_color(theme.border)
+        .when(separator_before, gpui::Styled::border_t_1)
+        .on_click({
+            let weak = (*weak).clone();
+            move |_, window, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |this, cx| this.start_recording(id, window, cx))
+                    .ok();
+            }
+        });
+    if let Some((first, second)) = conflict {
         let other = if id == first { second } else { first };
         let other_label = keymap::binding(other).map_or("Unknown action", |binding| binding.label);
-        let tooltip = format!("Also bound to {other_label}");
-        row.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-    } else {
-        row
-    };
+        row = row.tooltip(format!("Also bound to {other_label}"));
+    }
     // Detail rows keep their first line aligned with the resting row and grow below it.
     let result = row.child(description);
     // The controls share the label's centre line, so they stay level with the label while the hint line
