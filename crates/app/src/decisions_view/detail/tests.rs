@@ -31,6 +31,11 @@ fn focus_reveals_inbox_answer_in_a_short_window(test_cx: &mut gpui::TestAppConte
                 .response_options
                 .extend([option.clone(), option]);
             let decision = snapshot.request.id;
+            let project = snapshot.request.scope.project().unwrap();
+            let requester = snapshot.request.origin.requester;
+            view.state
+                .seat_names
+                .insert((project, requester), ("Reviewer".into(), None));
             view.state.rows = vec![snapshot];
             view.state.status = crate::decisions::InboxStatus::Ready;
             view.select(decision, true, window, cx);
@@ -54,6 +59,29 @@ fn focus_reveals_inbox_answer_in_a_short_window(test_cx: &mut gpui::TestAppConte
             answer.bounds()
         );
     });
+    let mut reached = false;
+    for _ in 0..30 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            if let Some(item) = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Open Reviewer") && item.focused() == Some(true))
+            {
+                assert!(
+                    item.visible() && item.bounds().top() >= gpui::px(0.),
+                    "focused requester clipped: {:?}",
+                    item.bounds()
+                );
+                reached = true;
+            }
+        });
+        if reached {
+            break;
+        }
+    }
+    assert!(reached, "Tab reaches requesting seat after answer");
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
