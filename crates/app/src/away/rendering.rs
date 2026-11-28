@@ -285,11 +285,7 @@ fn briefing_item(
     if let Some(actions) = briefing_item_actions(item, view, project, cx) {
         heading = heading.child(actions);
     }
-    focus_reveal_region(scroll.clone(), &focus.0, &focus.1)
-        .id(format!("away-briefing-item-{}", item.id))
-        .role(gpui::Role::Group)
-        .aria_label(item.summary.clone().unwrap_or_else(|| kind.to_owned()))
-        .test_support()
+    let row = focus_reveal_region(scroll.clone(), &focus.0, &focus.1)
         .flex()
         .flex_col()
         .gap(px(BRIEFING_ROW_GAP))
@@ -333,7 +329,13 @@ fn briefing_item(
                             .child(count),
                     )
                 }),
-        )
+        );
+    div()
+        .id(format!("away-briefing-item-{}", item.id))
+        .role(gpui::Role::Group)
+        .aria_label(item.summary.clone().unwrap_or_else(|| kind.to_owned()))
+        .test_support()
+        .child(row)
 }
 
 fn briefing_item_actions(
