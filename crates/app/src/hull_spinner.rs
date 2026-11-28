@@ -6,9 +6,8 @@ use std::time::Instant;
 use crate::theme::ActiveHullTheme as _;
 use gpui::{AnyElement, Hsla, IntoElement, Styled, canvas, px};
 
-use crate::hull_spinner_motion::{
-    MOVER_OPACITY, ORBIT_SECONDS, REDUCED_MOTION_OPACITY, TRAIL_SECONDS, mover_at, trail_at,
-};
+use crate::hull_spinner_motion::{MOVER_OPACITY, REDUCED_MOTION_OPACITY, mover_at, trail_at};
+use crate::interaction_motion::{LOADER_ORBIT, LOADER_TRAIL};
 
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 
@@ -75,8 +74,8 @@ pub(crate) fn hull_spinner_inked(
             crate::hull_spinner_grid::paint(
                 bounds,
                 crate::hull_spinner_grid::LoaderFrame {
-                    trail: trail_at((elapsed / TRAIL_SECONDS).fract()),
-                    mover: Some(mover_at((elapsed / ORBIT_SECONDS).fract())),
+                    trail: trail_at((elapsed / LOADER_TRAIL.as_secs_f32()).fract()),
+                    mover: Some(mover_at((elapsed / LOADER_ORBIT.as_secs_f32()).fract())),
                 },
                 crate::hull_spinner_grid::LoaderStyle {
                     cell_size,
