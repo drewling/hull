@@ -311,9 +311,7 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn failed_default_save_keeps_selection_and_retry_saves_that_route(
-    test_cx: &mut TestAppContext,
-) {
+async fn failed_default_save_keeps_retry_after_toast_expiry(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -345,7 +343,35 @@ async fn failed_default_save_keeps_selection_and_retry_saves_that_route(
     );
     assert!(labels.iter().any(|label| label == "Model B"));
     std::fs::write(&path, config).unwrap();
-    click_toast_retry(&mut window).await;
+    let clock = test_cx.executor();
+    clock.advance_clock(std::time::Duration::from_secs(8));
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        assert_eq!(
+            settings
+                .read(cx)
+                .provider_profiles
+                .default_retry
+                .as_ref()
+                .map(|route| route.as_str()),
+            Some("b"),
+            "expiry leaves the failed route available for explicit retry"
+        );
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let mut retries = items.iter().filter(|item| item.label() == Some("Retry"));
+        let retry = retries.next().expect("content Retry after expiry");
+        assert_eq!(
+            retry.path().last(),
+            Some(&gpui::ElementId::from(
+                "settings-default-model-content-retry"
+            ))
+        );
+        assert!(retries.next().is_none());
+    });
+    click_label(&mut window, "Retry");
     wait_for_route_management_state(&mut window, &settings, "default retry saves", |view| {
         !view.provider_profiles.default_saving
             && view.provider_profiles.default_retry.is_none()
