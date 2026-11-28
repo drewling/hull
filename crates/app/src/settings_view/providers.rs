@@ -39,6 +39,7 @@ struct DefaultModelToast;
 
 #[derive(Default)]
 pub(super) struct ProviderProfiles {
+    pub(super) scroll: gpui::ScrollHandle,
     data: Option<RuntimeHostData>,
     rows: Vec<ProviderProfileRow>,
     active_actions: HashSet<String>,

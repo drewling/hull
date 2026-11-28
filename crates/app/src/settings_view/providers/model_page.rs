@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, Icon, Sizable,
+    Disableable, ElementExt as _, Icon, Sizable,
     button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -125,6 +125,7 @@ fn render_provider_card(
             card.child(page.render(
                 profiles.model_drafts.values().any(|page| page.save_error),
                 glass,
+                &profiles.scroll,
                 cx,
             ))
         })
@@ -140,6 +141,8 @@ pub(super) struct ModelPage {
     saving: bool,
     pub(super) default_model: Option<String>,
     search: Entity<InputState>,
+    save_focus: gpui::FocusHandle,
+    save_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) loading: bool,
     load_error: Option<String>,
     cancellation: CancellationToken,
@@ -228,6 +231,8 @@ impl ProviderProfiles {
                     .find(|item| Some(&item.id) == settings.default_route.as_ref())
                     .map(|item| item.model.clone()),
                 search,
+                save_focus: cx.focus_handle().tab_stop(true),
+                save_was_focused: std::rc::Rc::default(),
                 loading: false,
                 load_error: None,
                 cancellation: CancellationToken::new(),
@@ -421,6 +426,7 @@ impl ModelPage {
         &self,
         has_save_error: bool,
         _glass: bool,
+        scroll: &gpui::ScrollHandle,
         cx: &mut Context<SettingsView>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
@@ -618,6 +624,7 @@ impl ModelPage {
         let radius = crate::theme::CONTROL_HEIGHT / 2.;
         let save = crate::components::primary_action("save-provider-models")
             .label("Save")
+            .track_focus(&self.save_focus)
             .disabled(self.saving)
             .bg(theme.accent)
             .text_color(theme.on_accent)
@@ -654,6 +661,11 @@ impl ModelPage {
                 h_flex()
                     .w_full()
                     .justify_between()
+                    .on_prepaint(crate::components::reveal_focused(
+                        scroll.clone(),
+                        self.save_focus.clone(),
+                        self.save_was_focused.clone(),
+                    ))
                     .child(
                         div()
                             .text_size(px(META_SIZE))
