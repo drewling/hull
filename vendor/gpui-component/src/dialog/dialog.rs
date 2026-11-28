@@ -725,7 +725,11 @@ impl RenderOnce for Dialog {
                                         .rounded(cx.theme().radius_lg)
                                         .min_h_24()
                                         .pt(paddings.top)
-                                        .pb(paddings.bottom)
+                                        .pb(if self.footer.is_some() {
+                                            px(0.)
+                                        } else {
+                                            paddings.bottom
+                                        })
                                         .gap(paddings.top.max(px(8.)))
                                         .refine_style(&self.style)
                                         .px_0()
