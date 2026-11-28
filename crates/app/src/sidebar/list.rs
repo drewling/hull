@@ -52,7 +52,13 @@ impl Sidebar {
             .track_scroll(&self.list_scroll)
             .flex()
             .flex_col()
-            .child(project_header(props.command_busy, loading, &weak, cx))
+            .child(project_header(
+                props.command_busy,
+                loading,
+                self.loaded_project_count() == Some(0),
+                &weak,
+                cx,
+            ))
             .children(empty);
         for project in &self.projects {
             rows = rows.child(self.project_row(project, props, width, &weak, cx));
@@ -318,6 +324,7 @@ impl Sidebar {
 fn project_header(
     busy: bool,
     loading: bool,
+    empty: bool,
     weak: &WeakEntity<Sidebar>,
     cx: &gpui::App,
 ) -> impl IntoElement {
@@ -344,9 +351,12 @@ fn project_header(
                     .tooltip("Add project")
                     .small()
                     .ghost()
-                    .opacity(0.)
-                    .group_hover("projects-header", |style| style.opacity(1.))
-                    .focus(|style| style.opacity(1.))
+                    .when(!empty, |button| {
+                        button
+                            .opacity(0.)
+                            .group_hover("projects-header", |style| style.opacity(1.))
+                            .focus(|style| style.opacity(1.))
+                    })
                     .disabled(busy)
                     .on_click(move |_, _, cx| Sidebar::send(&add, SidebarEvent::AddProject, cx)),
             )
