@@ -32,7 +32,6 @@ use hull_runtime::{ProviderRouteCredentialMode, ProviderRouteSummary};
 
 const OPENROUTER_LIGHT: u32 = 0x7624f4;
 const OPENROUTER_DARK: u32 = 0xa27cff;
-const ANTHROPIC_MARK: u32 = 0xd97757;
 
 fn provider_tile(provider: &str, cx: &Context<SettingsView>) -> gpui::AnyElement {
     let theme = cx.hull_theme();
@@ -45,7 +44,10 @@ fn provider_tile(provider: &str, cx: &Context<SettingsView>) -> gpui::AnyElement
             },
             theme.text,
         )),
-        "Anthropic" => Some(("provider/anthropic.svg", gpui::rgb(ANTHROPIC_MARK))),
+        "Anthropic" => Some((
+            "provider/anthropic.svg",
+            gpui::rgb(crate::assets::ANTHROPIC_MARK_COLOR),
+        )),
         "OpenRouter" => Some((
             "provider/openrouter.svg",
             gpui::rgb(if theme.dark {

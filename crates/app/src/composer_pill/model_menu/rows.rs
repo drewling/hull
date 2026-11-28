@@ -407,12 +407,15 @@ pub(super) fn choice_accessible_label(
 /// Approved FigCraft provider marks, shipped unmodified. Each mark is drawn in its exported fill colour.
 pub(in crate::composer_pill) fn provider_mark(
     provider: &str,
-    dark: bool,
-) -> Option<(&'static str, u32)> {
+    theme: crate::theme::Theme,
+) -> Option<(&'static str, gpui::Rgba)> {
     match provider {
-        "OpenAI" if dark => Some(("provider/openai-dark.svg", 0xECECEF)),
-        "OpenAI" => Some(("provider/openai-light.svg", 0x18181B)),
-        "Anthropic" => Some(("provider/anthropic.svg", 0xD97757)),
+        "OpenAI" if theme.dark => Some(("provider/openai-dark.svg", theme.text)),
+        "OpenAI" => Some(("provider/openai-light.svg", theme.text)),
+        "Anthropic" => Some((
+            "provider/anthropic.svg",
+            gpui::rgb(crate::assets::ANTHROPIC_MARK_COLOR),
+        )),
         _ => None,
     }
 }
