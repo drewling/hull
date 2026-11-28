@@ -231,7 +231,6 @@ impl ModelPicker {
                 window.push_toast(
                     crate::toast_stack::Notice::error()
                         .id::<Self>()
-                        .top()
                         .content(|| {
                             div()
                                 .id("model-picker-save-error")

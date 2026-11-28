@@ -683,7 +683,6 @@ impl AppShell {
             window.push_toast(
                 Notice::error()
                     .id::<RuntimeStartupToast>()
-                    .top()
                     .message("Couldn’t start agents.")
                     .action(move |_, _| {
                         let weak = weak.clone();
