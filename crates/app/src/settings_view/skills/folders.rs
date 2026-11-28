@@ -100,6 +100,7 @@ fn folder_dialog_content(
             .w_full()
             .flex_1()
             .overflow_y_scrollbar()
+            .scrollbar_trailing_clearance(px(spacing::XXS))
             .scroll_handle(&state.scroll)
             .child(
                 div()

@@ -70,6 +70,7 @@ pub struct Scrollable<E: InteractiveElement + Styled + ParentElement + Element> 
     axis: ScrollbarAxis,
     scroll_bounce: Option<bool>,
     scroll_handle: Option<ScrollHandle>,
+    trailing_clearance: Option<gpui::Pixels>,
 }
 
 impl<E> Scrollable<E>
@@ -84,6 +85,7 @@ where
             axis: axis.into(),
             scroll_bounce: None,
             scroll_handle: None,
+            trailing_clearance: None,
         }
     }
 
@@ -99,6 +101,12 @@ where
     /// Uses the caller's handle for both content scrolling and the scrollbar.
     pub fn scroll_handle(mut self, handle: &ScrollHandle) -> Self {
         self.scroll_handle = Some(handle.clone());
+        self
+    }
+
+    /// Reserves the vertical track and the caller's focus-ring spread in the content.
+    pub fn scrollbar_trailing_clearance(mut self, ring_spread: gpui::Pixels) -> Self {
+        self.trailing_clearance = Some(Scrollbar::width() + ring_spread);
         self
     }
 
@@ -181,13 +189,11 @@ where
             .flex()
             .track_scroll(&scroll_handle)
             .map(|this| match self.axis {
-                ScrollbarAxis::Vertical => this
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .pr(Scrollbar::width()),
+                ScrollbarAxis::Vertical => this.flex_col().overflow_y_scroll(),
                 ScrollbarAxis::Horizontal => this.flex_row().overflow_x_scroll(),
-                ScrollbarAxis::Both => this.overflow_scroll().pr(Scrollbar::width()),
+                ScrollbarAxis::Both => this.overflow_scroll(),
             })
+            .when_some(self.trailing_clearance, |this, clearance| this.pr(clearance))
             // On a single-axis area gpui otherwise remaps the other axis' delta
             // onto ours, so a purely horizontal swipe scrolls this vertically.
             .lock_scroll_axis()
