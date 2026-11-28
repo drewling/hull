@@ -428,6 +428,9 @@ impl Render for SettingsView {
                         div()
                             .w_full()
                             .max_w(px(SETTINGS_COLUMN_WIDTH))
+                            .when(self.page == SettingsPage::Learned, |body| {
+                                body.flex_1().flex().flex_col()
+                            })
                             .child(page_body),
                     ),
             )
