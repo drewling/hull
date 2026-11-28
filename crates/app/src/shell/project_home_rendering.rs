@@ -497,7 +497,6 @@ fn project_home_sections(
                 .track_focus(&focus)
                 .ghost()
                 .w_full()
-                .mt(-px(spacing::SM))
                 .px(px(spacing::MD))
                 .child(
                     h_flex()
