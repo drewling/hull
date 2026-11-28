@@ -481,12 +481,19 @@ impl RoutinesView {
         let (label, field, choices) = match self.frequency {
             Frequency::Weekly(day) => {
                 let days = (1..=7)
-                    .filter_map(|offset| jiff::civil::Weekday::from_monday_one_offset(offset).ok())
-                    .map(|day| {
-                        (
-                            weekday_label(day.to_monday_one_offset()).to_owned(),
-                            Frequency::Weekly(day),
-                        )
+                    .zip([
+                        "Monday",
+                        "Tuesday",
+                        "Wednesday",
+                        "Thursday",
+                        "Friday",
+                        "Saturday",
+                        "Sunday",
+                    ])
+                    .filter_map(|(offset, label)| {
+                        jiff::civil::Weekday::from_monday_one_offset(offset)
+                            .ok()
+                            .map(|day| (label.to_owned(), Frequency::Weekly(day)))
                     })
                     .collect::<Vec<_>>();
                 (
@@ -505,27 +512,34 @@ impl RoutinesView {
             _ => (String::new(), "Day", Vec::new()),
         };
         let weak = cx.weak_entity();
+        let selected = self.frequency;
         Button::new("routine-recurrence-day")
             .label(label)
             .accessibility_label(field)
             .dropdown_caret(true)
             .small()
             .outline()
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu(move |menu, window, _| {
                 choices
                     .iter()
-                    .fold(menu.scrollable(true), |menu, (label, frequency)| {
-                        let weak = weak.clone();
-                        let frequency = *frequency;
-                        menu.item(PopupMenuItem::new(label.clone()).on_click(
-                            move |_, window, cx| {
-                                weak.update(cx, |view, cx| {
-                                    view.select_frequency(frequency, window, cx)
-                                })
-                                .ok();
-                            },
-                        ))
-                    })
+                    .fold(
+                        routine_choice_menu(menu, window).scrollable(true),
+                        |menu, (label, frequency)| {
+                            let weak = weak.clone();
+                            let frequency = *frequency;
+                            menu.item(
+                                PopupMenuItem::new(label.clone())
+                                    .checked(frequency == selected)
+                                    .on_click(move |_, window, cx| {
+                                        weak.update(cx, |view, cx| {
+                                            view.select_frequency(frequency, window, cx)
+                                        })
+                                        .ok();
+                                    }),
+                            )
+                        },
+                    )
+                    .scroll_to_checked()
             })
     }
 
