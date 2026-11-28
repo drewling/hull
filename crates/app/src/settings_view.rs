@@ -13,7 +13,6 @@ use crate::{
 };
 use std::collections::HashMap;
 
-const SETTINGS_PROVIDER_COLUMN_SHIFT: f32 = 14.0;
 const COLUMN_SHIFT: f32 = 13.0;
 const HEADER_TITLE_TOP_SHIFT: f32 = -1.0;
 const HEADER_TITLE_LEFT_SHIFT: f32 = 1.0;
@@ -337,10 +336,6 @@ impl SettingsView {
         match self.page {
             SettingsPage::Providers => div()
                 .w_full()
-                .when(
-                    !self.inline_nav && window.bounds().size.width >= px(NARROW_WINDOW_BREAKPOINT),
-                    |page| page.relative().left(px(-SETTINGS_PROVIDER_COLUMN_SHIFT)),
-                )
                 .child(
                     self.provider_profiles
                         .render(self.runtime_starting, window, cx),
