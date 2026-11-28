@@ -11,6 +11,8 @@ use gpui_component::{
 pub(crate) const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
 /// Shared width for confirm and small-form dialogs.
 pub(crate) const DIALOG_WIDTH: f32 = 420.0;
+/// Shared width for standard dialogs.
+pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
 
 mod copy_button;
 mod list_state;
