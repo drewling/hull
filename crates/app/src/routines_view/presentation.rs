@@ -1,5 +1,6 @@
 use super::*;
 use crate::theme::ActiveHullTheme as _;
+use gpui_component::tooltip::ManagedTooltipExt as _;
 mod declared_result;
 mod editor;
 mod labels;
@@ -171,7 +172,9 @@ impl RoutinesView {
             .text_color(theme.text_muted)
             .child(next)
             .when_some(next_run_tooltip(routine), |element, reason| {
-                element.tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
+                element.managed_tooltip(move |window, cx| {
+                    Tooltip::new(reason.clone()).build(window, cx)
+                })
             })
             .into_any_element()
     }
