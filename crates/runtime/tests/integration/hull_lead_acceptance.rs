@@ -2007,56 +2007,35 @@ async fn hull_lists_a_projects_seats_and_messages_its_worker_directly() {
     });
 }
 
-async fn add_extra_seats(runtime: &Runtime, projects: [ProjectId; 2]) {
-    for _ in 0..500 {
-        for project in projects {
-            runtime
-                .create_seat(project, SeatId::new(), "Extra".into(), "worker".into())
-                .await
-                .unwrap();
-        }
-    }
-}
-
-async fn prepare_scoped_recipients(
-    garden: &Garden,
+fn seed_scoped_recipients(
     root: &std::path::Path,
+    project: ProjectId,
     other: ProjectId,
     worker: SeatId,
 ) {
-    let runtime = &garden.runtime;
-    std::fs::create_dir_all(root.join("other")).unwrap();
-    runtime
-        .create_project(other, "Other".into(), root.join("other"))
-        .await
+    let root = root.canonicalize().unwrap();
+    let store = Store::open(root.join("hull.sqlite")).unwrap();
+    for (project, name, folder) in [(project, "Garden", "garden"), (other, "Other", "other")] {
+        let path = root.join(folder);
+        std::fs::create_dir_all(&path).unwrap();
+        store.create_project(project, name, &path).unwrap();
+    }
+    store
+        .create_seat(project, worker, "Planter", "worker")
         .unwrap();
-    runtime
-        .create_seat(garden.project, worker, "Planter".into(), "worker".into())
-        .await
+    store
+        .create_seat(other, SeatId::new(), "Planter", "worker")
         .unwrap();
-    runtime
-        .create_seat(other, SeatId::new(), "Planter".into(), "worker".into())
-        .await
-        .unwrap();
-    add_extra_seats(runtime, [garden.project, other]).await;
-    runtime
-        .create_seat(other, SeatId::new(), "Planter".into(), "worker".into())
-        .await
-        .unwrap();
-    let revision = runtime
-        .seat_model_selection(garden.project, worker)
-        .await
-        .unwrap()
-        .selection
-        .revision;
-    runtime
-        .request_seat_model_change(
-            garden.project,
-            worker,
-            revision,
-            SeatModelRoute::new("lead-route").unwrap(),
-        )
-        .await
+    // Keep the over-limit rosters without rewriting their team files for every filler seat.
+    for project in [project, other] {
+        for _ in 0..500 {
+            store
+                .create_seat(project, SeatId::new(), "Extra", "worker")
+                .unwrap();
+        }
+    }
+    store
+        .create_seat(other, SeatId::new(), "Planter", "worker")
         .unwrap();
 }
 
@@ -2212,8 +2191,25 @@ async fn project_scoped_message_names_do_not_cross_projects_or_guess() {
     let (project, other, worker) = (ProjectId::new(), ProjectId::new(), SeatId::new());
     let hull_provider = scoped_message_provider(project, other, worker);
     let lead_provider = Arc::new(ScriptedProvider::new(vec![text_turn("Watering")]));
+    seed_scoped_recipients(root.path(), project, other, worker);
     let garden = garden_with_project(project, root.path(), hull_provider, lead_provider).await;
-    prepare_scoped_recipients(&garden, root.path(), other, worker).await;
+    let revision = garden
+        .runtime
+        .seat_model_selection(project, worker)
+        .await
+        .unwrap()
+        .selection
+        .revision;
+    garden
+        .runtime
+        .request_seat_model_change(
+            project,
+            worker,
+            revision,
+            SeatModelRoute::new("lead-route").unwrap(),
+        )
+        .await
+        .unwrap();
     let Garden {
         runtime,
         hull_provider,
