@@ -208,16 +208,18 @@ impl RuntimeProjectData {
     ) -> RoutineListLoadOutcome {
         let runtime = self.runtime.clone();
         let project = selection.project();
-        let result = self
-            .tracker
-            .try_read(&self.executor, async move {
-                runtime
-                    .list_routines(project, offset, ROUTINE_PAGE_SIZE)
-                    .await
-            })
-            .await
-            .map_err(ProjectLoadError::from)
-            .and_then(|result| result.map_err(ProjectLoadError::from));
+        let read = async move {
+            runtime
+                .list_routines(project, offset, ROUTINE_PAGE_SIZE)
+                .await
+        };
+        let result = if offset == 0 {
+            self.tracker.run_read(&self.executor, read).await
+        } else {
+            self.tracker.try_read(&self.executor, read).await
+        }
+        .map_err(ProjectLoadError::from)
+        .and_then(|result| result.map_err(ProjectLoadError::from));
         RoutineListLoadOutcome {
             selection,
             request,

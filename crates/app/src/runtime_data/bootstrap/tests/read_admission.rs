@@ -38,6 +38,44 @@ fn project_snapshot_waits_for_read_capacity_outside_tokio() {
 }
 
 #[test]
+fn routine_list_waits_for_foreground_read_capacity() {
+    let root = tempfile::tempdir().unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let data = super::super::test_support::create_host_project(&host);
+    let selection = ProjectSelection::new(data.project(), CommandId::new());
+    let loaded = block_on_without_tokio(async {
+        let mut held: Vec<_> = (0..MAX_ACTIVE_READS)
+            .map(|_| match data.tracker.begin() {
+                ReadAdmission::Acquired(guard) => guard,
+                _ => panic!("read slot is available"),
+            })
+            .collect();
+        let page = data.load_routines(selection, CommandId::new(), 50).await;
+        assert!(matches!(page.result, Err(ProjectLoadError::Busy)));
+        let mut abandoned = Box::pin(data.load_routines(selection, CommandId::new(), 0));
+        assert!(
+            futures_util::future::poll_immediate(&mut abandoned)
+                .await
+                .is_none()
+        );
+        drop(abandoned);
+        let mut load = Box::pin(data.load_routines(selection, CommandId::new(), 0));
+        assert!(
+            futures_util::future::poll_immediate(&mut load)
+                .await
+                .is_none(),
+            "list should wait rather than report Busy"
+        );
+        drop(held.pop());
+        load.await
+    });
+    assert!(loaded.result.is_ok());
+    drop(data);
+    host.shutdown_and_join();
+}
+
+#[test]
 fn dropping_an_executor_read_cancels_the_task_before_shutdown() {
     struct NotifyDrop(std::sync::mpsc::Sender<()>);
     impl Drop for NotifyDrop {

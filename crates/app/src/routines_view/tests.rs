@@ -203,6 +203,154 @@ async fn wait_for_routine_rows(
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises the mounted save failure and explicit retry through the routine list."
+)]
+async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::TestAppContext) {
+    use gpui::AppContext as _;
+    use hull_core::{
+        CreateRoutineInput, MissedRunPolicy, PinnedRoutineWork, ProjectId, RoutineDefinition,
+        RoutineId, RoutineRevision, Scope, SeatId, ValidatedZone,
+    };
+    use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    let project = ProjectId::new();
+    let seat = SeatId::new();
+    executor
+        .block_on(runtime.create_project(project, "Scratch".into(), root.path().to_owned()))
+        .unwrap();
+    executor
+        .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
+        .unwrap();
+    let payload = executor
+        .block_on(runtime.author_routine_input(project, "Original instruction".into()))
+        .unwrap();
+    let payload_path = root.path().join("artifacts").join(payload.path.as_str());
+    let original = RoutineId::new();
+    executor
+        .block_on(runtime.create_routine(CreateRoutineInput {
+            scheduled_at: Timestamp::now(),
+            definition: RoutineDefinition {
+                id: original,
+                revision: RoutineRevision::FIRST,
+                scope: Scope::of_project(project),
+                target: seat,
+                work: PinnedRoutineWork {
+                    outcome: "Original".into(),
+                    done_condition: "Done".into(),
+                    payload,
+                },
+                recurrence: Recurrence::Daily {
+                    at_local: jiff::civil::time(9, 0, 0, 0),
+                    zone: ValidatedZone::parse("Etc/UTC").unwrap(),
+                },
+                enabled: true,
+                missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+                paused_ranges: Vec::new(),
+                next_due: None,
+            },
+        }))
+        .unwrap();
+    executor
+        .block_on(
+            runtime.set_routine_paused(hull_core::SetRoutinePausedInput {
+                routine: original,
+                expected_revision: RoutineRevision::FIRST,
+                paused_at: Timestamp::now(),
+                paused: true,
+            }),
+        )
+        .unwrap();
+    std::fs::write(payload_path, b"corrupt scratch instruction").unwrap();
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection.execute_batch("CREATE TRIGGER capture_fail BEFORE INSERT ON routines BEGIN SELECT RAISE(ABORT, 'scratch save failure'); END").unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Scratch",
+    );
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".into(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    wait_for_routine_rows(window, &view, 1, Duration::from_secs(5)).await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_editor(None, window, cx);
+            view.frequency = Frequency::Daily;
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Retry check", window, cx));
+            view.instruction_input
+                .update(cx, |input, cx| input.set_value("Do the work", window, cx));
+            view.time_input
+                .update(cx, |input, cx| input.set_value("09:00", window, cx));
+            view.begin_save(window, cx);
+        })
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Retry")),
+    )
+    .await;
+    connection
+        .execute_batch("DROP TRIGGER capture_fail")
+        .unwrap();
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    wait_for_routine_rows(window, &view, 2, Duration::from_secs(5)).await;
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            !view.state.error,
+            "successful retry must leave a readable list"
+        );
+        assert!(!view.editor_open);
+    });
+    assert_eq!(
+        executor
+            .block_on(runtime.list_routines(project, 0, 20))
+            .unwrap()
+            .routines
+            .len(),
+        2
+    );
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn failed_routine_save_allows_editing_but_does_not_survive_a_project_switch(
     test_cx: &mut gpui::TestAppContext,
 ) {
