@@ -340,15 +340,38 @@ impl Render for SeatView {
                 }
             }))
             .when(!narrow || !viewer_open, |view| view.child(chat))
-            .when(viewer_open && !narrow, |view| {
-                view.child(self.file_resize_handle(
-                    super::file_resize::FileDivider::Viewer,
+            .when(narrow && viewer_open, |view| {
+                view.child(self.render_file_viewer(true, window, cx))
+            })
+            .when(!narrow, |view| {
+                let (duration, easing) = crate::interaction_motion::smooth();
+                let progress = gpui_kit::base::motion::transition(
+                    "file-viewer-split",
+                    if viewer_open { 1.0_f32 } else { 0.0 },
+                    gpui_kit::base::motion::Transition::new(duration).ease(move |t| easing(t)),
                     window,
                     cx,
-                ))
-            })
-            .when(viewer_open, |view| {
-                view.child(self.render_file_viewer(narrow, window, cx))
+                )
+                .clamp(0., 1.);
+                let divider = super::file_resize::FileDivider::Viewer;
+                let width =
+                    self.file_panel_width(divider, window) + crate::theme::FILE_DIVIDER_HIT_WIDTH;
+                view.when(viewer_open || progress > 0., |view| {
+                    view.child(
+                        div()
+                            .w(px(width * progress))
+                            .min_w_0()
+                            .h_full()
+                            .flex_none()
+                            .flex()
+                            .justify_end()
+                            .overflow_hidden()
+                            .when(viewer_open, |clip| {
+                                clip.child(self.file_resize_handle(divider, window, cx))
+                                    .child(self.render_file_viewer(false, window, cx))
+                            }),
+                    )
+                })
             })
     }
 }
