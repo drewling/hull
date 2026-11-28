@@ -114,7 +114,17 @@ async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppCon
             !skills.loading && skills.snapshot.is_some()
         })
         .await;
-    let mut found = false;
+    window.update(|window, cx| {
+        use gpui::Focusable as _;
+        skills
+            .read(cx)
+            .filter
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    let mut found_folders = false;
+    let mut found_install = false;
     for _ in 0..30 {
         window.simulate_keystrokes("tab");
         let result = window.update(|window, cx| {
@@ -125,22 +135,28 @@ async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppCon
                 .into_iter()
                 .find(|item| {
                     item.focused() == Some(true)
-                        && item
-                            .label()
-                            .is_some_and(|label| label.starts_with("Manage skill folders"))
+                        && item.label().is_some_and(|label| {
+                            label.starts_with("Manage skill folders")
+                                || label == "Allow Hull and teammates to install skills"
+                        })
                 })
-                .map(|item| (viewport, item.bounds()))
+                .map(|item| (viewport, item.bounds(), item.label().unwrap().to_owned()))
         });
-        if let Some((viewport, bounds)) = result {
+        if let Some((viewport, bounds, label)) = result {
             assert!(
                 bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
-                "focused folder control {bounds:?} outside {viewport:?}"
+                "focused {label} at {bounds:?} outside {viewport:?}"
             );
-            found = true;
-            break;
+            if label.starts_with("Manage skill folders") {
+                found_folders = true;
+            } else {
+                found_install = true;
+                break;
+            }
         }
     }
-    assert!(found, "Tab reaches Manage skill folders");
+    assert!(found_folders, "Tab reaches Manage skill folders");
+    assert!(found_install, "Tab reaches the install switch");
     fixture
         .executor
         .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
