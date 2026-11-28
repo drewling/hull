@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{META_SIZE, spacing};
 use gpui::{
@@ -142,39 +143,40 @@ fn add_folder_button(
     project: Option<hull_core::ProjectId>,
     busy: bool,
 ) -> impl IntoElement {
-    Button::new("add-skill-folder")
-        .label("Add folder")
-        .small()
-        .outline()
-        .map(crate::components::pill_button)
-        .dropdown_menu(move |menu, _, _| {
-            let project_weak = weak.clone();
-            let user_weak = weak.clone();
-            menu.item(
-                PopupMenuItem::new("Add project folder…")
-                    .disabled(busy || project.is_none())
-                    .on_click(move |_, _, app| {
-                        if let Some(project) = project {
-                            project_weak
-                                .update(app, |view, cx| {
-                                    view.register_folder(SkillSourceScope::Project(project), cx)
-                                })
-                                .ok();
-                        }
-                    }),
-            )
-            .item(
-                PopupMenuItem::new("Add user folder…")
-                    .disabled(busy)
-                    .on_click(move |_, _, app| {
-                        user_weak
+    action_button(
+        "add-skill-folder",
+        ActionVariant::Outline,
+        ActionSize::Default,
+    )
+    .label("Add folder")
+    .dropdown_menu(move |menu, _, _| {
+        let project_weak = weak.clone();
+        let user_weak = weak.clone();
+        menu.item(
+            PopupMenuItem::new("Add project folder…")
+                .disabled(busy || project.is_none())
+                .on_click(move |_, _, app| {
+                    if let Some(project) = project {
+                        project_weak
                             .update(app, |view, cx| {
-                                view.register_folder(SkillSourceScope::User, cx)
+                                view.register_folder(SkillSourceScope::Project(project), cx)
                             })
                             .ok();
-                    }),
-            )
-        })
+                    }
+                }),
+        )
+        .item(
+            PopupMenuItem::new("Add user folder…")
+                .disabled(busy)
+                .on_click(move |_, _, app| {
+                    user_weak
+                        .update(app, |view, cx| {
+                            view.register_folder(SkillSourceScope::User, cx)
+                        })
+                        .ok();
+                }),
+        )
+    })
 }
 
 fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &App) -> AnyElement {
@@ -212,20 +214,21 @@ fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &A
         )
         .when(source.can_unregister, |row| {
             row.child(
-                Button::new(format!("remove-skill-source-{}", source_id.0))
-                    .icon(gpui_kit::assets::IconName::CircleMinus)
-                    .small()
-                    .ghost()
-                    .rounded_full()
-                    .accessibility_label(format!("Remove {scope} skill folder"))
-                    .tooltip(format!("Remove {scope} skill folder"))
-                    .disabled(state.busy)
-                    .on_click(move |_, _, app| {
-                        let source = remove_source.clone();
-                        remove_weak
-                            .update(app, |view, cx| view.unregister_folder(source, cx))
-                            .ok();
-                    }),
+                action_button(
+                    format!("remove-skill-source-{}", source_id.0),
+                    ActionVariant::Icon,
+                    ActionSize::Small,
+                )
+                .icon(gpui_kit::assets::IconName::CircleMinus)
+                .accessibility_label(format!("Remove {scope} skill folder"))
+                .tooltip(format!("Remove {scope} skill folder"))
+                .disabled(state.busy)
+                .on_click(move |_, _, app| {
+                    let source = remove_source.clone();
+                    remove_weak
+                        .update(app, |view, cx| view.unregister_folder(source, cx))
+                        .ok();
+                }),
             )
         })
         .into_any_element();
