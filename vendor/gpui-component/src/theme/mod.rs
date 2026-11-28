@@ -146,6 +146,11 @@ fn scrollbar_motion(mode: ScrollbarMode) -> gpui_base::ScrollbarMotion {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Theme {
     pub colors: ThemeColor,
+    /// Neutral surface and text for disabled primary buttons, when supplied by the host.
+    #[serde(default)]
+    pub disabled_primary_surface: Option<Hsla>,
+    #[serde(default)]
+    pub disabled_primary_foreground: Option<Hsla>,
     /// Component-specific resolved tokens retained for legacy compatibility.
     ///
     /// New application-owned presentation should use [`Self::semantic_tokens`]
@@ -783,6 +788,8 @@ impl From<&ThemeColor> for Theme {
             notification: NotificationSettings::default(),
             list: ListSettings::default(),
             colors: *colors,
+            disabled_primary_surface: None,
+            disabled_primary_foreground: None,
             tokens: ThemeTokens::from(colors),
             light_theme: Rc::new(ThemeConfig::default()),
             dark_theme: Rc::new(ThemeConfig::default()),
