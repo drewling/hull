@@ -17,7 +17,7 @@ pub(crate) mod control_glass;
 mod effort;
 mod focus;
 mod model_chip;
-mod model_menu;
+pub(crate) mod model_menu;
 mod model_warning;
 mod outline;
 mod status;

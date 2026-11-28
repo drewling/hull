@@ -2,14 +2,11 @@ use crate::theme::ActiveHullTheme as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AppContext, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{
-    Disableable, Sizable, h_flex,
-    menu::{DropdownMenu, PopupMenuItem},
-};
+use gpui_component::{Disableable, Sizable, h_flex, popover::Popover};
 
 mod completion;
 mod model_page;
@@ -32,8 +29,6 @@ use hull_runtime::{
 };
 
 const SETTINGS_DEFAULT_MODEL_WIDTH: f32 = 320.0;
-const SETTINGS_DEFAULT_MENU_WIDTH: f32 = 280.0;
-const SETTINGS_DEFAULT_MENU_HEIGHT: f32 = 314.0;
 
 struct DefaultModelToast;
 
@@ -240,7 +235,11 @@ impl ProviderProfiles {
             )
     }
 
-    fn render_default_model(&self, cx: &mut Context<SettingsView>) -> impl gpui::IntoElement {
+    fn render_default_model(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) -> impl gpui::IntoElement {
         let theme = cx.hull_theme();
         let settings = self
             .data
@@ -301,8 +300,6 @@ impl ProviderProfiles {
                     })
             })
             .collect();
-        let weak = cx.weak_entity();
-        let selected_menu = selected.clone();
         let disabled = options.is_empty() || self.default_saving;
         let select =
             crate::components::settings_select(Button::new("settings-default-model"), disabled, cx)
@@ -312,32 +309,107 @@ impl ProviderProfiles {
                 .outline()
                 .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
                 .h(px(crate::theme::CONTROL_HEIGHT))
-                .disabled(disabled)
-                .dropdown_menu(move |menu, _, _| {
-                    let mut menu = menu
-                        .min_w(px(SETTINGS_DEFAULT_MENU_WIDTH))
-                        .max_w(px(SETTINGS_DEFAULT_MENU_WIDTH))
-                        .max_h(px(SETTINGS_DEFAULT_MENU_HEIGHT))
-                        .scrollable(true);
-                    let mut group = String::new();
-                    for (provider, id, model) in options.clone() {
-                        if group != provider {
-                            group.clone_from(&provider);
-                            menu = menu.label(provider);
-                        }
-                        let weak = weak.clone();
-                        let checked = selected_menu.as_ref() == Some(&id);
-                        menu = menu.item(PopupMenuItem::new(model).checked(checked).on_click(
-                            move |_, window, cx| {
-                                weak.update(cx, |view, cx| {
-                                    view.provider_profiles.save_default(id.clone(), window, cx)
-                                })
-                                .ok();
+                .disabled(disabled);
+        let select = if disabled {
+            select.into_any_element()
+        } else {
+            let mut group = String::new();
+            let choices = options
+                .into_iter()
+                .map(|(provider, id, model)| {
+                    let heading = (group != provider).then(|| provider.clone());
+                    group = provider;
+                    crate::composer_pill::ModelPickerChoice {
+                        heading,
+                        label: model,
+                        selected: selected.as_ref() == Some(&id),
+                        target: Some(crate::composer_pill::ModelChoiceTarget::Configured(
+                            hull_core::SeatModelRoute {
+                                route_id: id.to_string(),
                             },
-                        ));
+                        )),
+                        ..Default::default()
                     }
-                    menu
+                })
+                .collect::<Vec<_>>();
+            let focus = window
+                .use_keyed_state("settings-default-model-focus", cx, |_, cx| {
+                    cx.focus_handle()
+                })
+                .read(cx)
+                .clone();
+            let menu = window
+                .use_keyed_state("settings-default-model-menu", cx, |_, _| {
+                    std::rc::Rc::new(std::cell::RefCell::<
+                        Option<gpui::Entity<crate::composer_pill::model_menu::ModelMenu>>,
+                    >::new(None))
+                })
+                .read(cx)
+                .clone();
+            let on_close = menu.clone();
+            let weak = cx.weak_entity();
+            let handler: crate::composer_pill::ModelChoiceListener =
+                std::rc::Rc::new(move |target, window, cx| {
+                    if let crate::composer_pill::ModelChoiceTarget::Configured(route) = target {
+                        weak.update(cx, |view, cx| {
+                            view.provider_profiles.save_default(
+                                hull_runtime::RouteId::from(route.route_id.as_str()),
+                                window,
+                                cx,
+                            );
+                        })
+                        .ok();
+                    }
                 });
+            let return_focus = focus.clone();
+            div()
+                .track_focus(&focus)
+                .tab_stop(false)
+                .child(
+                    Popover::new("settings-default-model-popover")
+                        .appearance(false)
+                        .trigger(select)
+                        .on_open_change(move |open, _, _| {
+                            if !open {
+                                *on_close.borrow_mut() = None;
+                            }
+                        })
+                        .content(move |_, window, cx| {
+                            if let Some(menu) = menu.borrow().clone() {
+                                return menu;
+                            }
+                            let instance = cx.new(|cx| {
+                                crate::composer_pill::model_menu::ModelMenu::new(
+                                    (choices.clone(), None, false),
+                                    Some(handler.clone()),
+                                    return_focus.clone(),
+                                    window,
+                                    cx,
+                                )
+                            });
+                            let focus_menu = instance.clone();
+                            window.on_next_frame(move |window, cx| {
+                                focus_menu.focus_handle(cx).focus(window, cx)
+                            });
+                            let popover = cx.entity().downgrade();
+                            window
+                                .subscribe(
+                                    &instance,
+                                    cx,
+                                    move |_, _: &gpui::DismissEvent, window, cx| {
+                                        if let Some(popover) = popover.upgrade() {
+                                            popover
+                                                .update(cx, |state, cx| state.dismiss(window, cx));
+                                        }
+                                    },
+                                )
+                                .detach();
+                            *menu.borrow_mut() = Some(instance.clone());
+                            instance
+                        }),
+                )
+                .into_any_element()
+        };
         let mut content = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
             h_flex()
                 .w_full()
@@ -488,7 +560,7 @@ impl ProviderProfiles {
                         ),
                 );
             }
-            content = content.child(self.render_default_model(cx));
+            content = content.child(self.render_default_model(_window, cx));
             if !self.rows.is_empty() || has_route {
                 content = content.child(render_connection_list(self, routes, glass, cx));
             } else if self.route_management.is_loaded() {
