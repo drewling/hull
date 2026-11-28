@@ -199,7 +199,7 @@ fn render_add_content(
     } else {
         render_provider_choices(&weak, cx)
     };
-    content.child(
+    content.min_h_0().overflow_hidden().child(
         div()
             .w_full()
             .flex_1()

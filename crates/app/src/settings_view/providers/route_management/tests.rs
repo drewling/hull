@@ -301,8 +301,8 @@ async fn tab_reveals_provider_model_save_in_a_short_window(test_cx: &mut TestApp
                 "Tab reaches the enabled model checkbox first"
             );
             assert!(
-                bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
-                "focused Save {bounds:?} outside {viewport:?}"
+                bounds.top() >= viewport.top() && bounds.bottom() + px(2.) <= viewport.bottom(),
+                "focused Save {bounds:?} has no focus-ring room inside {viewport:?}"
             );
             found = true;
             break;
