@@ -1,0 +1,5 @@
+# 760x480, HULL_CAPTURE_INBOX_READ_ERROR=1. Scratch decision data only.
+click:24,98
+wait-for-button Retry
+shot inbox-read-error
+# Retry is not activated.
