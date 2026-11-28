@@ -469,13 +469,15 @@ impl RoutinesView {
     pub(crate) fn set_target(
         &mut self,
         data: RuntimeProjectData,
-        seat_names: HashMap<SeatId, (String, Option<String>)>,
+        seat_names: Option<HashMap<SeatId, (String, Option<String>)>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let changed = self.selection.project() != data.project();
         self.data = data;
-        if changed || !seat_names.is_empty() {
+        if changed {
+            self.seat_names = seat_names.unwrap_or_default();
+        } else if let Some(seat_names) = seat_names {
             self.seat_names = seat_names;
         }
         if changed {
