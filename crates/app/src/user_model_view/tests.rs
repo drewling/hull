@@ -224,16 +224,32 @@ async fn retry_changes_only_a_profile_with_the_same_revision(test_cx: &mut gpui:
                 .iter()
                 .find(|item| item.label() == Some("Retry"))
                 .map(|item| item.bounds().center())
-                .expect("Retry is available")
         });
-        window.simulate_click(retry, gpui::Modifiers::default());
-        window
-            .condition(&view, |view, _| {
-                !view.loading && !view.busy && view.notice.is_none()
-            })
-            .await;
-        let profile = executor.block_on(runtime.user_profile()).unwrap();
-        assert_eq!(profile.learning_enabled, pending_revision != revision);
+        if pending_revision != revision {
+            assert!(retry.is_none(), "a stale change cannot be retried");
+            assert!(
+                executor
+                    .block_on(runtime.user_profile())
+                    .unwrap()
+                    .learning_enabled
+            );
+        } else {
+            window.simulate_click(
+                retry.expect("valid change offers Retry"),
+                gpui::Modifiers::default(),
+            );
+            window
+                .condition(&view, |view, _| {
+                    !view.loading && !view.busy && view.notice.is_none()
+                })
+                .await;
+            assert!(
+                !executor
+                    .block_on(runtime.user_profile())
+                    .unwrap()
+                    .learning_enabled
+            );
+        }
     }
 }
 
