@@ -30,7 +30,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 00 Design system | `64424514014` | Cleanup | partly compared: Select hover border and focus under pointer, Appearance menu (`b46243994`); needs: Select pressed state, menu icon slot after #4935, disabled Primary after #4936 |
 | 01 Shell & navigation | `1` | Design | partly compared: sidebar, switcher 259 pt (`3f4ce8f60`), durable backup notice centred and persistent, keyboard Dismiss (`aa3976289`); needs: mixed durable and transient stack (#4983), entry clip after #4976 |
 | 01a Project home | `90194326061` | FigCraft | partly compared: loaded page, muted team-file notice (`3f4ce8f60`), Message lead (`f28fb72c2`); needs: loading state, folder-loss recovery |
-| 01b Project lifecycle | `90194326062` | Store | partly compared: rename default/empty, footer, height (`043734959`); needs: disabled Save neutral after #4936, save failure, preserved recovery, delete |
+| 01b Project lifecycle | `90194326062` | Store | partly compared: rename default/empty, footer, height (`043734959`), disabled Save neutral with outline (`eaf4080c0`), rename save failure with inline Retry (`9265da7bf`); needs: preserved-screen recovery, delete |
 | 01c Away & briefing | `90194326063` | FigCraft | visually compared: loaded briefing, Done/Open (`51f8babc2`), failure with Retry (`eea6b1083`); Retry activation unobserved |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice (`3bd6d11ad`), composer at rest; needs: provider-check failure with Retry, transcript states |
 | 02a File viewer | `128849023456` | Review | partly compared: outer divider hover (`021e9937d`), source gutter 43 pt and code fences (`183a93bb4`), fence label left (`043734959`); needs: inner tree handle, drag |
@@ -45,7 +45,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 11 Settings / MCP targets | `68719480618` | Runtime | differences being fixed: P7-04b (#4907 landed; populated row recheck pending) |
 | 12 Settings / Voice & shortcuts | `68719480619` | App | partly compared: Voice card, key chips (`d8ec2923d`); needs: Shortcuts error notice, row focus |
 | 13 Inbox | `55834574999` | FigCraft | differences being fixed: P7-04c (#4906 landed; trailing "?" recheck pending) |
-| 13a Routines | `85899390739` | Store | partly compared: editor and Seat dropdown (`d8ec2923d`), red menu Delete (`b46243994`), rename failure inline Retry (`9265da7bf`); needs: Seat/Schedule 200 pt menus after #4981, Delete confirmation footer after #4980 |
+| 13a Routines | `85899390739` | Store | partly compared: editor and Seat dropdown (`d8ec2923d`), red menu Delete (`b46243994`); needs: Seat/Schedule 200 pt menus after #4981, Delete confirmation footer after #4980, routine save failure |
 | 14 Onboarding | `55834574910` | FigCraft | partly compared: first-run cards at rest (`51f8babc2`); needs: card hover/focus, startup failure with Retry |
 | 15 References | `64424514015` | — | reference-only (learn-only references) |
 
