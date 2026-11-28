@@ -42,6 +42,13 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
     window.update(|window, cx| view.update(cx, |view, cx| view.open_editor(None, window, cx)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.role() == Some(gpui::Role::ComboBox)
+                    && item.label() == Some("Date")),
+            "the date picker has a stable accessible name"
+        );
         view.read(cx)
             .outcome_input
             .read(cx)
