@@ -74,5 +74,11 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P8-22 · Visual audit:** Away briefing Loading uses the same spacing with or without a known interval (01c).
   - **P8-23 · App:** every toast auto-dismisses after 8 seconds without resolving its underlying state, and two-line toasts keep one fixed height with equal action insets.
   - **P8-24 · Cleanup:** every action button uses one shared button primitive with explicit variants; old less-rounded button builders and bespoke button styles are deleted.
+  - **P8-25 · Visual audit:** inputs, selects, text areas and search fields use one shared core each; duplicate styles are deleted.
+  - **P8-26 · Store:** menus and popups use the shared configured menu or the approved specialized lists; duplicate styles are deleted.
+  - **P8-27 · QA:** toggles, switches and checkboxes use one shared core; duplicate styles are deleted.
+  - **P8-28 · Runtime:** dialogs and their footers use the shared dialog builder and DialogFooter; duplicate layouts are deleted.
+  - **P8-29 · App:** cards, rows and notices use shared treatments; duplicate styles are deleted.
+  - **P8-30 · Flow audit:** tooltips and focus rings use the shared tooltip and focus ring; duplicates are deleted.
 
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
