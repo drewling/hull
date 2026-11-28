@@ -245,10 +245,7 @@ impl UserModelView {
         let confirm_focus = self.confirm_focus.clone();
         window.open_dialog(cx, move |dialog, window, app| {
             use gpui::ParentElement as _;
-            use gpui_component::{
-                button::{Button, ButtonVariants as _},
-                dialog::DialogFooter,
-            };
+            use gpui_component::{button::Button, dialog::DialogFooter};
 
             let cancel_view = view.clone();
             let confirm_view = view.clone();
