@@ -79,12 +79,10 @@ impl Render for UserModelView {
                     ),
             );
         }
-        if self.loading || self.busy {
-            content = content.child(div().child(if self.busy {
-                "Updating profile…"
-            } else {
-                "Loading profile…"
-            }));
+        if self.busy {
+            content = content.child(div().child("Updating profile…"));
+        } else if self.loading {
+            content = content.child(crate::components::loading_state("Loading profile…", cx));
         }
         if let Some(profile) = &self.profile {
             content = content.child(self.render_profile(profile, window, cx));
