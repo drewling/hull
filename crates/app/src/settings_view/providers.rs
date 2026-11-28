@@ -595,6 +595,9 @@ impl ProviderProfiles {
                 _window,
                 cx,
             ));
+            if let Some(recovery) = self.model_content_recovery(_window, cx) {
+                content = content.child(recovery);
+            }
         }
         settings_section(
             "Providers",

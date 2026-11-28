@@ -636,7 +636,7 @@ async fn provider_model_page_saves_checkbox_selection_without_deleting_routes(
 }
 
 #[gpui::test]
-async fn failed_model_discovery_shows_new_models_after_retry(test_cx: &mut TestAppContext) {
+async fn failed_model_discovery_keeps_retry_after_toast_expiry(test_cx: &mut TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (root, runtime, executor, project_data) =
@@ -677,7 +677,23 @@ async fn failed_model_discovery_shows_new_models_after_retry(test_cx: &mut TestA
         },
     )
     .await;
-    click_toast_retry(&mut window).await;
+    let clock = test_cx.executor();
+    clock.advance_clock(Duration::from_secs(8));
+    window.run_until_parked();
+    clock.advance_clock(Duration::from_millis(300));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let mut retries = items.iter().filter(|item| item.label() == Some("Retry"));
+        let retry = retries.next().expect("catalog Retry after expiry");
+        assert_eq!(
+            retry.path().last(),
+            Some(&gpui::ElementId::from("provider-model-content-retry"))
+        );
+        assert!(retries.next().is_none());
+    });
+    click_label(&mut window, "Retry");
     wait_for_route_management_state(
         &mut window,
         &settings,

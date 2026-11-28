@@ -290,8 +290,7 @@ impl ProviderProfiles {
         cx.notify();
     }
 
-    fn refresh_model_toast(&self, window: &mut Window, cx: &mut Context<SettingsView>) {
-        use crate::toast_stack::ToastWindowExt as _;
+    fn failed_model_operation(&self) -> Option<(RouteId, String, bool)> {
         let failed = self
             .model_page
             .as_ref()
@@ -310,15 +309,67 @@ impl ProviderProfiles {
                 .filter(|(_, page)| page.load_error.is_some())
                 .map(|(route, page)| (route, page, false))
         });
-        let Some((route, page, save)) = failed else {
-            window.remove_toast::<ProviderProfiles>(cx);
-            return;
-        };
-        let route = route.clone();
+        let (route, page, save) = failed?;
         let message = if save {
             format!("Couldn’t save {} models.", page.name)
         } else {
-            page.load_error.clone().unwrap_or_default()
+            page.load_error.clone()?
+        };
+        Some((route.clone(), message, save))
+    }
+
+    fn retry_model_operation(
+        &mut self,
+        route: &RouteId,
+        save: bool,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        if save
+            && self
+                .model_drafts
+                .get(route)
+                .is_some_and(|page| page.save_error)
+        {
+            self.submit_model_save(route.clone(), window, cx);
+        } else if !save
+            && self.model_page.as_ref() == Some(route)
+            && self
+                .model_drafts
+                .get(route)
+                .is_some_and(|page| page.load_error.is_some())
+        {
+            self.find_models(window, cx);
+        }
+    }
+
+    pub(super) fn model_content_recovery(
+        &self,
+        window: &Window,
+        cx: &mut Context<SettingsView>,
+    ) -> Option<impl IntoElement> {
+        use crate::toast_stack::ToastWindowExt as _;
+        if window.has_toast::<Self>(cx) {
+            return None;
+        }
+        let (route, message, save) = self.failed_model_operation()?;
+        Some(crate::components::error_state(
+            "provider-model-content-retry",
+            message,
+            false,
+            cx.listener(move |view, _, window, cx| {
+                view.provider_profiles
+                    .retry_model_operation(&route, save, window, cx);
+            }),
+            cx,
+        ))
+    }
+
+    fn refresh_model_toast(&self, window: &mut Window, cx: &mut Context<SettingsView>) {
+        use crate::toast_stack::ToastWindowExt as _;
+        let Some((route, message, save)) = self.failed_model_operation() else {
+            window.remove_toast::<Self>(cx);
+            return;
         };
         let weak = cx.weak_entity();
         window.push_toast(
@@ -340,15 +391,8 @@ impl ProviderProfiles {
                     crate::theme::toast_retry("provider-model-save-retry").on_click(
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
-                                if save {
-                                    view.provider_profiles.submit_model_save(
-                                        route.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                } else {
-                                    view.provider_profiles.find_models(window, cx);
-                                }
+                                view.provider_profiles
+                                    .retry_model_operation(&route, save, window, cx);
                             })
                             .ok();
                         },
