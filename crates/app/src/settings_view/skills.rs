@@ -15,7 +15,6 @@ struct SkillDetail {
     name: String,
     description: String,
     body: String,
-    status: SkillDefinitionStatus,
     can_delete: bool,
     mode: SkillDetailMode,
 }

@@ -91,6 +91,92 @@ fn loaded_source(view: &SkillsView, source_id: &SkillSourceId) -> SkillSourceVie
 }
 
 #[gpui::test]
+async fn skill_detail_toggle_preserves_the_definition_and_shows_its_source(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let fixture = skills_test_fixture();
+    let directory = fixture.source.path.as_ref().unwrap().join("sample");
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = directory.join("SKILL.md");
+    std::fs::write(
+        &file,
+        "---\nname: sample\ndescription: Sample skill\n---\nKeep this body.",
+    )
+    .unwrap();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let data = fixture.data.clone();
+    let project = fixture.project_a;
+    let (_root, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| SkillsView::new(Some(data), Some(project), window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window
+        .real_condition(&view, "sample skill loaded", |view, _| {
+            view.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot
+                    .definitions
+                    .iter()
+                    .any(|item| item.name == "sample")
+            })
+        })
+        .await;
+    let target = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("View sample skill details"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(target, gpui::Modifiers::default());
+    window
+        .real_condition(&view, "skill detail opened", |view, _| {
+            view.detail.is_some()
+        })
+        .await;
+    let toggle = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Disable sample"))
+            .expect("detail has enabled toggle")
+            .bounds()
+            .center()
+    });
+    window.simulate_click(toggle, gpui::Modifiers::default());
+    window
+        .real_condition(&view, "skill disabled", |view, _| {
+            !view.busy
+                && !view.loading
+                && view.snapshot.as_ref().is_some_and(|snapshot| {
+                    snapshot.definitions.iter().any(|item| {
+                        item.name == "sample" && item.status == SkillDefinitionStatus::Disabled
+                    })
+                })
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Enable sample"))
+        );
+    });
+    assert!(file.exists(), "disable leaves the definition intact");
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {

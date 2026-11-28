@@ -238,7 +238,7 @@ fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &A
     }
 }
 
-fn display_folder_path(path: &Path, user_scope: bool) -> String {
+pub(super) fn display_folder_path(path: &Path, user_scope: bool) -> String {
     let components = path
         .components()
         .filter_map(|component| component.as_os_str().to_str())

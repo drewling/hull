@@ -3,15 +3,17 @@ use crate::components::focus_reveal_region;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    WeakEntity, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
+    tooltip::Tooltip,
 };
+use gpui_kit::TestSupportExt as _;
 use hull_runtime::SkillDefinitionView;
 
 impl Render for SkillsView {
@@ -32,8 +34,22 @@ impl SkillsView {
             return div().into_any_element();
         };
         let theme = cx.hull_theme();
-        let source = detail_source_label(&detail.identity);
-        let status = skill_status_text(detail.status);
+        let definition = self.snapshot.as_ref().and_then(|snapshot| {
+            snapshot.definitions.iter().find(|definition| {
+                definition.identity == detail.identity && definition.revision == detail.revision
+            })
+        });
+        let status = definition.map_or(SkillDefinitionStatus::Indeterminate, |item| item.status);
+        let enabled = definition.map(|item| {
+            render_skill_toggle(item, self.busy, cx.weak_entity(), cx).into_any_element()
+        });
+        let scope = definition.map_or_else(
+            || "Unavailable".to_owned(),
+            |item| skill_source_scope(self, item),
+        );
+        let (source, full_source) = detail_source_label(&detail.identity);
+        let source_label = format!("{scope} · {full_source}");
+        let tooltip = source_label.clone();
         let reveal_enabled = matches!(detail.identity, SkillDefinitionIdentity::File { .. });
         div()
             .w_full()
@@ -51,8 +67,46 @@ impl SkillsView {
                     .text_size(px(BODY_SIZE))
                     .child(detail.description.clone()),
             )
-            .child(h_flex().justify_between().child("Status").child(status))
-            .child(h_flex().justify_between().child("Source").child(source))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child("Enabled")
+                    .child(enabled.unwrap_or_else(|| {
+                        crate::components::toggle("skill-detail-unavailable", false, true, cx)
+                            .accessibility_label("Enabled status unavailable")
+                            .into_any_element()
+                    })),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child("Status")
+                    .child(skill_status_text(status)),
+            )
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child(skill_status_explanation(status)),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap(px(spacing::SM))
+                    .child("Source")
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .role(gpui::Role::Label)
+                            .aria_label(source_label)
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(tooltip.clone()).build(window, cx)
+                            })
+                            .child(format!("{scope} · {source}"))
+                            .test_support(),
+                    ),
+            )
             .child(self.render_detail_actions(reveal_enabled, cx))
             .when(detail.mode == SkillDetailMode::Expanded, |page| {
                 page.child(
@@ -76,7 +130,7 @@ impl SkillsView {
                 },
             )
             .when(detail.mode == SkillDetailMode::ConfirmDelete, |page| {
-                page.child(render_delete_confirmation(self.busy, cx))
+                page.child(render_delete_confirmation(&detail.identity, self.busy, cx))
             })
             .child(
                 Button::new("skills-detail-back")
@@ -454,7 +508,6 @@ fn render_skill_primary(
         name: name.clone(),
         description: description.clone(),
         body: String::new(),
-        status: definition.status,
         can_delete: definition.can_delete,
         mode: SkillDetailMode::Summary,
     };
@@ -586,16 +639,35 @@ fn skill_status_text(status: SkillDefinitionStatus) -> &'static str {
     }
 }
 
-fn detail_source_label(identity: &SkillDefinitionIdentity) -> String {
-    match identity {
-        SkillDefinitionIdentity::File { canonical_path, .. } => {
-            canonical_path.display().to_string()
+fn skill_status_explanation(status: SkillDefinitionStatus) -> &'static str {
+    match status {
+        SkillDefinitionStatus::Active => "This definition is used for this skill.",
+        SkillDefinitionStatus::Shadowed => "Another definition is used for this skill.",
+        SkillDefinitionStatus::Disabled => "This definition is disabled.",
+        SkillDefinitionStatus::Indeterminate => {
+            "The status of this definition could not be determined."
         }
-        SkillDefinitionIdentity::BuiltIn { key } => format!("Built in · {key}"),
     }
 }
 
-fn render_delete_confirmation(busy: bool, cx: &mut Context<SkillsView>) -> impl IntoElement {
+fn detail_source_label(identity: &SkillDefinitionIdentity) -> (String, String) {
+    match identity {
+        SkillDefinitionIdentity::File { canonical_path, .. } => {
+            let full = discover::safe_path_text(canonical_path);
+            let tail = folders::display_folder_path(std::path::Path::new(&full), false);
+            (format!("…/{tail}"), full)
+        }
+        SkillDefinitionIdentity::BuiltIn { key } => {
+            (discover::safe_text(key), discover::safe_text(key))
+        }
+    }
+}
+
+fn render_delete_confirmation(
+    identity: &SkillDefinitionIdentity,
+    busy: bool,
+    cx: &mut Context<SkillsView>,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -603,6 +675,7 @@ fn render_delete_confirmation(busy: bool, cx: &mut Context<SkillsView>) -> impl 
         .child(
             "Delete only this SKILL.md definition? Other files in the folder will stay in place.",
         )
+        .child(detail_source_label(identity).1)
         .child(
             h_flex()
                 .gap(px(spacing::XS))
