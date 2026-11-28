@@ -309,7 +309,7 @@ fn render_code_viewport(
         let border_color = if focus.is_focused(context.window) {
             context.cx.hull_theme().focus
         } else {
-            gpui::transparent_black()
+            gpui::rgba(0)
         };
         let left = control.scroll.clone();
         let right = control.scroll.clone();
