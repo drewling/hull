@@ -132,9 +132,6 @@ impl Composer {
         if config.show_routine {
             order.push(handles.routine.clone());
         }
-        if config.show_schedule {
-            order.push(handles.schedule.clone());
-        }
         match self.voice_state(cx) {
             VoiceControlState::Hidden => {}
             // Also reachable with no model: the button then opens Settings > Voice.
