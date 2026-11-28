@@ -2,6 +2,7 @@ use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::Sizable;
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use std::path::Path;
 
 impl AppShell {
@@ -268,7 +269,7 @@ fn project_root_recovery_details(
                 .truncate()
                 .text_color(theme.text_muted)
                 .child(project_root_folder_name(&path))
-                .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)),
+                .managed_tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)),
         )
         .child(
             div()

@@ -2,6 +2,7 @@
 
 use crate::theme::ActiveHullTheme as _;
 use gpui::{App, Context, IntoElement, div, prelude::*, px};
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{Icon, IconName, ThemeStyled as _, tooltip::Tooltip};
 use gpui_kit::TestSupportExt;
 
@@ -295,7 +296,7 @@ fn model_choice_label(
         .text_ellipsis()
         .whitespace_nowrap()
         .child(label)
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .managed_tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
 
 fn model_tag(tag: &ModelTag, cx: &Context<ModelMenu>) -> impl IntoElement {

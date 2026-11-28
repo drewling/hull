@@ -324,21 +324,12 @@ pub(crate) fn focus_style<T: Styled + ParentElement>(
     // the element's own corners.
     let radius =
         corner_radii(element.style(), rem_size).map(|value| (*value - inset).max(Pixels::ZERO));
-    element.child(
-        div()
-            .when(cfg!(test), |this| {
-                this.debug_selector(|| "focus-ring".into())
-            })
-            .flex_none()
-            .absolute()
-            .top(inset)
-            .left(inset)
-            .right(inset)
-            .bottom(inset)
-            .border_1()
-            .border_color(color)
-            .refine_style(&corner_radii_refinement(radius)),
-    )
+    element.child(focus_ring_outline(
+        Edges::all(inset),
+        radius,
+        px(1.),
+        color,
+    ))
 }
 
 /// Paint only the outside band, preserving translucent control backgrounds.
@@ -350,22 +341,30 @@ pub(crate) fn focus_ring<T: Styled + ParentElement>(
     let rem_size = window.rem_size();
     let border_widths = border_widths(element.style(), rem_size);
     let radius = corner_radii(element.style(), rem_size).map(|value| *value + FOCUS_RING_WIDTH);
-    let ring_style = corner_radii_refinement(radius);
-    let inset = FOCUS_RING_WIDTH;
+    element.child(focus_ring_outline(
+        border_widths.map(|width| -(FOCUS_RING_WIDTH + *width)),
+        radius,
+        FOCUS_RING_WIDTH,
+        color,
+    ))
+}
 
-    element.child(
-        div()
-            .when(cfg!(test), |this| {
-                this.debug_selector(|| "focus-ring".into())
-            })
-            .flex_none()
-            .absolute()
-            .top(-(inset + border_widths.top))
-            .left(-(inset + border_widths.left))
-            .right(-(inset + border_widths.right))
-            .bottom(-(inset + border_widths.bottom))
-            .border(FOCUS_RING_WIDTH)
-            .border_color(color)
-            .refine_style(&ring_style),
-    )
+/// Shared outline painter for compound controls that supply their own ring geometry.
+pub fn focus_ring_outline(
+    insets: Edges<Pixels>,
+    radius: Corners<Pixels>,
+    width: Pixels,
+    color: Hsla,
+) -> gpui::Div {
+    div()
+        .when(cfg!(test), |this| this.debug_selector(|| "focus-ring".into()))
+        .flex_none()
+        .absolute()
+        .top(insets.top)
+        .left(insets.left)
+        .right(insets.right)
+        .bottom(insets.bottom)
+        .border(width)
+        .border_color(color)
+        .refine_style(&corner_radii_refinement(radius))
 }

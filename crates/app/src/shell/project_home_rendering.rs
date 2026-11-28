@@ -3,6 +3,7 @@ use super::*;
 use crate::components::{error_state_with_button, page_title, section_heading};
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::ElementExt as _;
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_kit::TestSupportExt as _;
 
 pub(super) struct ProjectHomeViewInput<'a> {
@@ -272,7 +273,7 @@ fn mission_usage_header(
         .min_h(px(CONTROL_HEIGHT_SM))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .tooltip(|window, cx| {
+        .managed_tooltip(|window, cx| {
             Tooltip::new("Includes this mission and its slices.").build(window, cx)
         })
         .child(usage_content);
