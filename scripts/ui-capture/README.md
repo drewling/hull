@@ -36,6 +36,8 @@ For other Away briefing states, `HULL_AWAY_CAPTURE` also accepts `long`, `empty`
 
 For completed-result evidence, set `HULL_CAPTURE_COMPLETED_RESULTS=1` and use `completed-results-evidence.scn` at 1280x1000. It restores scratch Project Home, opens the completed result, expands its conversation evidence and selects an unsupported ZIP.
 
+For the unsupported Sign in with ChatGPT model catalog, set `HULL_CAPTURE_CONFIGURED_MODEL=siwc-catalog` and use `model-picker-siwc-catalog.scn` at 1280×800. Scratch metadata names a nonexistent session in the isolated capture Keychain namespace; no token is written. The SIWC adapter rejects model listing before credential lookup or network access. Do not send a model request or attempt sign-in with this fixture. The Retry gate confirms a rendered error action, not its activation or a real account state.
+
 For Skills discovery, set `HULL_CAPTURE_SKILLS_DISCOVERY=1` and use `skills-discover.scn` at 1280×800. It captures the delayed repository list, then waits for Manage repositories. Open Manage to inspect `capture/skills`, choose its Scan action, and close Manage to inspect the retained `available` skill and Retry notice. Retrying reads the same local fixture again; the `broken/SKILL.md` file is deliberately absent. This uses only a marked scratch folder, never the GitHub scan client, and exposes no install destination.
 
 For the routine instruction read failure, set `HULL_CAPTURE_ROUTINE_INSTRUCTION_ERROR=1` and use `routine-instruction-error.scn`. It opens Edit on a paused routine whose pinned instruction was deliberately corrupted in scratch data.

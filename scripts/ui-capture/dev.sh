@@ -252,6 +252,10 @@ PYTHON
       printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"anthropic","provider":"chat_completions","preset":"lmstudio","model":"claude-haiku-4-5","effort":"medium"}]}' > "$DATA/provider-routes.json"
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == 2 ]]; then
       printf '%s\n' '{"default_route":"capture","routes":[{"id":"capture","provider_id":"first","provider":"chat_completions","preset":"lmstudio","model":"claude-haiku-4-5"},{"id":"second","provider_id":"second","provider":"chat_completions","preset":"lmstudio","model":"gpt-5-1"}]}' > "$DATA/provider-routes.json"
+    elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == siwc-catalog ]]; then
+      # Metadata is synthetic and names no saved session; model discovery rejects SIWC before credential lookup.
+      printf '%s\n' '{"default_route":"capture-siwc","routes":[{"id":"capture-siwc","provider_id":"capture-siwc","provider":"openai","auth":"openai_siwc","endpoint":"https://api.openai.com/v1","model":"gpt-5-1"}]}' > "$DATA/provider-routes.json"
+      printf '%s\n' '{"version":1,"profiles":{"capture-siwc":{"provider":"openai","credential_ref":"capture-missing-session"}}}' > "$DATA/provider-auth.json"
     elif [[ ${HULL_CAPTURE_CONFIGURED_MODEL:-} == discovery-error ]]; then
       # Reserve a valid loopback port without listening, so discovery gets a local connection error.
       python3 - "$DATA/discovery-port" <<'PYTHON' &

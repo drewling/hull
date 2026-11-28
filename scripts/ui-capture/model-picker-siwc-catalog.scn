@@ -1,0 +1,6 @@
+# Use 1280x800 with HULL_CAPTURE_CONFIGURED_MODEL=siwc-catalog.
+# Simulated Tab/Enter opens the picker; Retry positively gates the discovery result.
+tab tab
+enter
+wait-for-button Retry
+shot siwc-catalog
