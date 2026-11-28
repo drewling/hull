@@ -193,7 +193,7 @@ impl SkillsView {
                 )
             })
             .when(!has_rows && !self.busy && self.snapshot.is_some(), |page| {
-                page.child(empty_skills_message(&query, complete))
+                page.child(empty_skills_message(&query, complete, count))
             })
             .when(has_rows, |page| page.child(list))
             .child(super::folders::render_folder_dialog(self, cx))
@@ -240,11 +240,13 @@ impl SkillsView {
     }
 }
 
-fn empty_skills_message(query: &str, complete: bool) -> &'static str {
-    match (query.is_empty(), complete) {
-        (true, true) => "No skills found. Add a folder to make its skills available.",
-        (_, false) => "No candidates were returned.",
-        (false, true) => "No skills match your search.",
+fn empty_skills_message(query: &str, complete: bool, count: usize) -> &'static str {
+    if !complete && count == 0 {
+        "No candidates were returned."
+    } else if query.is_empty() {
+        "No skills found. Add a folder to make its skills available."
+    } else {
+        "No skills match your search."
     }
 }
 
