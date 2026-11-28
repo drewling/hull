@@ -46,12 +46,14 @@ impl SeatView {
             .tooltip("Seat actions")
             .dropdown_menu(move |menu, _, _| {
                 menu.min_w(px(SEAT_ACTIONS_MENU_WIDTH)).item(
-                    PopupMenuItem::new("Copy seat ID").on_click({
-                        let seat_id = seat_id.clone();
-                        move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
-                        }
-                    }),
+                    PopupMenuItem::new("Copy seat ID")
+                        .icon(IconName::Copy)
+                        .on_click({
+                            let seat_id = seat_id.clone();
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
+                            }
+                        }),
                 )
             });
         crate::theme::focus_ring(div().child(overflow), &self.overflow_focus, window, cx)
