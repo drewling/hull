@@ -179,6 +179,16 @@ impl Provider for OpenAiAdapter {
                 .as_ref()
                 .ok_or(ProviderError::Authentication)?;
             let secret = credentials.resolve_access_token(credential_ref).await?;
+            if base_url == crate::DEFAULT_OPENROUTER_API_ENDPOINT {
+                return super::model_list::list_compatible_models(
+                    &client?,
+                    &base_url,
+                    Some(&secret),
+                    true,
+                    &cancellation,
+                )
+                .await;
+            }
             let url = if base_url.ends_with("/v1") {
                 format!("{base_url}/models")
             } else {
