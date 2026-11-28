@@ -259,7 +259,7 @@ fn empty_skills_message(query: &str, complete: bool, count: usize) -> &'static s
     if !complete && count == 0 {
         "No candidates were returned."
     } else if query.is_empty() {
-        "No skills found. Add a folder to make its skills available."
+        "No skills found. Add a folder in Manage skill folders to make its skills available."
     } else {
         "No skills match your search."
     }
