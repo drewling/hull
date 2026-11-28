@@ -302,7 +302,6 @@ impl Render for CommandPalette {
             .max_h(px(max_height))
             .flex()
             .flex_col()
-            .overflow_hidden()
             .rounded(px(SURFACE_RADIUS))
             .border_1()
             .border_color(theme.border)
@@ -330,8 +329,15 @@ impl Render for CommandPalette {
                     .child(
                         div()
                             .rounded(px(crate::theme::CONTROL_RADIUS))
+                            .border_1()
+                            .border_color(theme.border)
                             .when(search_focused, |row| {
-                                row.border_1().border_color(theme.focus)
+                                row.shadow(vec![
+                                    gpui::BoxShadow::new(px(0.), px(0.), theme.focus.into())
+                                        .spread_radius(px(crate::theme::spacing::XXS)),
+                                    gpui::BoxShadow::new(px(0.), px(0.), theme.raised.into())
+                                        .spread_radius(px(crate::theme::spacing::XXXS)),
+                                ])
                             })
                             .child(
                                 Input::new(&self.search)
