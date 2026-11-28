@@ -181,7 +181,7 @@ impl DecisionsView {
                         ))
                 },
             );
-            segments = segments.child(inbox_button_tooltip(button, "Switch tabs · ←/→".to_owned()));
+            segments = segments.child(button.tooltip("Switch tabs · ←/→"));
         }
         tabs.child(segments)
     }
