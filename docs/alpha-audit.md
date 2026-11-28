@@ -31,5 +31,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P6-04 · App:** Composer (`68719480652`).
   - **P6-05 · App:** Models & skill commands (`64424514012`).
   - **P6-06 · FigCraft:** Settings / Providers (`64424514013`).
+  - **P6-07 · Runtime:** Settings / Provider forms (`77309420719`).
 
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
