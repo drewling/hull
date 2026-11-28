@@ -84,7 +84,7 @@ pub(super) fn render_titlebar(
     let theme = cx.hull_theme();
     let toggle = sidebar_toggle(shell, layout, window, cx);
     let switcher = (layout.narrow || layout.sidebar_visible).then(|| {
-        let width = if layout.narrow || layout.sidebar_collapsed {
+        let width = if layout.narrow {
             crate::sidebar::SIDEBAR_RAIL_WIDTH
         } else {
             TITLEBAR_SWITCHER_WIDTH
