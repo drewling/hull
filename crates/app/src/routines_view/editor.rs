@@ -190,21 +190,6 @@ impl RoutinesView {
         );
     }
 
-    pub(super) fn cycle_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.discard_failed_save(window, cx);
-        let mut targets = self.seat_names.keys().copied().collect::<Vec<_>>();
-        targets.sort();
-        if targets.is_empty() {
-            return;
-        }
-        let next = self
-            .selected_target
-            .and_then(|target| targets.iter().position(|id| *id == target))
-            .map_or(0, |index| (index + 1) % targets.len());
-        self.selected_target = targets.get(next).copied();
-        cx.notify();
-    }
-
     pub(super) fn select_frequency(
         &mut self,
         frequency: Frequency,
