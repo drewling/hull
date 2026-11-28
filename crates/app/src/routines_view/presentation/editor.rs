@@ -243,16 +243,20 @@ impl RoutinesView {
                     .text_color(crate::seat_symbol::seat_tone(&theme, tone)),
             );
         }
-        let button = Button::new("routine-target")
-            .accessibility_label("Seat")
-            .dropdown_caret(true)
-            .small()
-            .outline()
-            .w(px(SEAT_SELECT_WIDTH))
-            .max_w_full()
-            .h(px(crate::theme::CONTROL_HEIGHT))
-            .disabled(targets.is_empty())
-            .child(content.min_w_0().child(target_name.to_owned()));
+        let button = crate::components::select_trigger(
+            Button::new("routine-target"),
+            targets.is_empty(),
+            cx,
+        )
+        .accessibility_label("Seat")
+        .dropdown_caret(true)
+        .small()
+        .outline()
+        .w(px(SEAT_SELECT_WIDTH))
+        .max_w_full()
+        .h(px(crate::theme::CONTROL_HEIGHT))
+        .disabled(targets.is_empty())
+        .child(content.min_w_0().child(target_name.to_owned()));
         div()
             .flex()
             .flex_col()
@@ -414,32 +418,36 @@ impl RoutinesView {
                             .child("Schedule"),
                     )
                     .child(
-                        Button::new("routine-frequency")
-                            .label(self.frequency.label())
-                            .dropdown_caret(true)
-                            .small()
-                            .outline()
-                            .w(px(SCHEDULE_SELECT_WIDTH))
-                            .max_w_full()
-                            .h(px(crate::theme::CONTROL_HEIGHT))
-                            .dropdown_menu(move |menu, window, _| {
-                                choices.into_iter().fold(
-                                    routine_choice_menu(menu, window),
-                                    |menu, frequency| {
-                                        let weak = weak.clone();
-                                        menu.item(
-                                            PopupMenuItem::new(frequency.label())
-                                                .checked(frequency == selected)
-                                                .on_click(move |_, window, cx| {
-                                                    weak.update(cx, |view, cx| {
-                                                        view.select_frequency(frequency, window, cx)
-                                                    })
-                                                    .ok();
-                                                }),
-                                        )
-                                    },
-                                )
-                            }),
+                        crate::components::select_trigger(
+                            Button::new("routine-frequency"),
+                            false,
+                            cx,
+                        )
+                        .label(self.frequency.label())
+                        .dropdown_caret(true)
+                        .small()
+                        .outline()
+                        .w(px(SCHEDULE_SELECT_WIDTH))
+                        .max_w_full()
+                        .h(px(crate::theme::CONTROL_HEIGHT))
+                        .dropdown_menu(move |menu, window, _| {
+                            choices.into_iter().fold(
+                                routine_choice_menu(menu, window),
+                                |menu, frequency| {
+                                    let weak = weak.clone();
+                                    menu.item(
+                                        PopupMenuItem::new(frequency.label())
+                                            .checked(frequency == selected)
+                                            .on_click(move |_, window, cx| {
+                                                weak.update(cx, |view, cx| {
+                                                    view.select_frequency(frequency, window, cx)
+                                                })
+                                                .ok();
+                                            }),
+                                    )
+                                },
+                            )
+                        }),
                     ),
             )
             .when(self.frequency == Frequency::Once, |row| {
@@ -513,12 +521,13 @@ impl RoutinesView {
         };
         let weak = cx.weak_entity();
         let selected = self.frequency;
-        Button::new("routine-recurrence-day")
+        crate::components::select_trigger(Button::new("routine-recurrence-day"), false, cx)
             .label(label)
             .accessibility_label(field)
             .dropdown_caret(true)
             .small()
             .outline()
+            .h(px(crate::theme::CONTROL_HEIGHT))
             .dropdown_menu(move |menu, window, _| {
                 choices
                     .iter()
