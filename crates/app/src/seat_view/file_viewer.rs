@@ -72,7 +72,7 @@ impl SeatView {
                 if this.target != target {
                     return;
                 }
-                if this.file_viewer.is_none() {
+                if this.file_viewer.is_none() && this.file_viewer_focus.is_none() {
                     this.file_viewer_focus = focus;
                 }
                 match result {
@@ -138,11 +138,16 @@ impl SeatView {
         }
         self.file_tree = None;
         self.file_viewer = None;
-        if let Some(focus) = self.file_viewer_focus.take() {
+        if self.file_viewer_focus.is_some() {
             let target = self.target;
             cx.on_next_frame(window, move |_, window, cx| {
                 cx.on_next_frame(window, move |this, window, cx| {
-                    if this.target == target && this.file_viewer.is_none() {
+                    // A reopen can win before narrow chat is mounted again.
+                    if this.target == target
+                        && this.file_viewer.is_none()
+                        && this.file_request_task.is_none()
+                        && let Some(focus) = this.file_viewer_focus.take()
+                    {
                         focus.focus(window, cx);
                     }
                 });
