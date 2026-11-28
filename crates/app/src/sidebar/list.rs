@@ -19,8 +19,8 @@ use crate::sidebar::{
     PROJECT_LIST_ROW_HEIGHT, SEAT_ROW_HEIGHT, SIDEBAR_ROW_PAD_X, SIDEBAR_STATUS_GAP,
 };
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, INLINE_ICON_SIZE, LABEL_SIZE, META_SIZE,
-    spacing,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, ICON_SIZE_SM, INLINE_ICON_SIZE, LABEL_SIZE,
+    META_SIZE, spacing,
 };
 
 const SIDEBAR_DETAIL_ROW_HEIGHT: f32 = 28.0;
@@ -376,7 +376,7 @@ fn project_tree(
                 .text_color(theme.status_waiting)
                 .child(
                     Icon::new(IconName::TriangleAlert)
-                        .size(px(12.))
+                        .size(px(ICON_SIZE_SM))
                         .text_color(theme.status_waiting),
                 )
                 .child(div().min_w_0().truncate().child(message))
