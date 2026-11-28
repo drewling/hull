@@ -275,21 +275,29 @@ impl DecisionsView {
                 .child(format!("{requester} · {project}"));
             content = if requester_available && !answered {
                 content.child(
-                    div().flex().child(
-                        Button::new("open-requesting-seat")
-                            .accessibility_label(format!("Open {requester}"))
-                            .tooltip(format!("Open {requester}"))
-                            .h(px(ICON_SIZE))
-                            .px_0()
-                            .ghost()
-                            .child(source)
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(OpenRequestingSeat {
-                                    project: project_id,
-                                    seat: requester_id,
-                                });
-                            })),
-                    ),
+                    div()
+                        .flex()
+                        .track_focus(&self.requester_focus)
+                        .on_prepaint(crate::components::reveal_focused(
+                            self.detail_scroll.clone(),
+                            self.requester_focus.clone(),
+                            self.requester_was_focused.clone(),
+                        ))
+                        .child(
+                            Button::new("open-requesting-seat")
+                                .accessibility_label(format!("Open {requester}"))
+                                .tooltip(format!("Open {requester}"))
+                                .h(px(ICON_SIZE))
+                                .px_0()
+                                .ghost()
+                                .child(source)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(OpenRequestingSeat {
+                                        project: project_id,
+                                        seat: requester_id,
+                                    });
+                                })),
+                        ),
                 )
             } else {
                 content.child(source)
