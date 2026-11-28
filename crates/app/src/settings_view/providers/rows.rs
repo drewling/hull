@@ -21,8 +21,8 @@ use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Disableable, Sizable, h_flex};
+use gpui_component::button::Button;
+use gpui_component::{Disableable, h_flex};
 use gpui_kit::TestSupportExt;
 use hull_runtime::auth::{
     AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
@@ -198,23 +198,25 @@ pub(super) fn render_profile_row(
         .when(is_saved, |content| {
             let route = row.option.route_id.clone();
             content.child(
-                Button::new(format!("{row_id}-models"))
-                    .icon(if expanded {
-                        gpui_component::IconName::ChevronDown
-                    } else {
-                        gpui_component::IconName::ChevronRight
-                    })
-                    .ghost()
-                    .small()
-                    .accessibility_label(format!(
-                        "Manage {} models",
-                        provider_label(row.option.provider)
-                    ))
-                    .tooltip("Manage models")
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.provider_profiles
-                            .open_models(route.clone(), window, cx)
-                    })),
+                crate::components::action_button(
+                    format!("{row_id}-models"),
+                    crate::components::ActionVariant::IconSquare,
+                    crate::components::ActionSize::Small,
+                )
+                .icon(if expanded {
+                    gpui_component::IconName::ChevronDown
+                } else {
+                    gpui_component::IconName::ChevronRight
+                })
+                .accessibility_label(format!(
+                    "Manage {} models",
+                    provider_label(row.option.provider)
+                ))
+                .tooltip("Manage models")
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.provider_profiles
+                        .open_models(route.clone(), window, cx)
+                })),
             )
         });
 
@@ -292,20 +294,22 @@ pub(super) fn render_saved_route_row(
         )
         .child({
             let route_id = route.route_id.clone();
-            Button::new(format!("{row_id}-models"))
-                .icon(if expanded {
-                    gpui_component::IconName::ChevronDown
-                } else {
-                    gpui_component::IconName::ChevronRight
-                })
-                .ghost()
-                .small()
-                .accessibility_label(format!("Manage {} models", route.display_name))
-                .tooltip("Manage models")
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.provider_profiles
-                        .open_models(route_id.clone(), window, cx)
-                }))
+            crate::components::action_button(
+                format!("{row_id}-models"),
+                crate::components::ActionVariant::IconSquare,
+                crate::components::ActionSize::Small,
+            )
+            .icon(if expanded {
+                gpui_component::IconName::ChevronDown
+            } else {
+                gpui_component::IconName::ChevronRight
+            })
+            .accessibility_label(format!("Manage {} models", route.display_name))
+            .tooltip("Manage models")
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.provider_profiles
+                    .open_models(route_id.clone(), window, cx)
+            }))
         });
     let label = if route.is_default {
         format!(
