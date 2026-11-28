@@ -61,7 +61,7 @@ Follow `docs/RUST.md`. In particular:
 
 ## Gotchas
 
-- Before a focused check, touch the files your branch changes; verify the filter selected tests.
+- Before a focused check, touch your branch's changed files (`git diff --name-only --diff-filter=d origin/main...HEAD | xargs touch`); verify the filter selected tests.
 
 - `cd` into the worktree and check `git rev-parse --show-toplevel`; `CARGO_TARGET_DIR` and `git -C` don't choose the source checkout.
 - `cargo -p` takes the `Cargo.toml` package name (`hull-store`); `hull-app` is binary-only. `gh api` has no `--repo`; use `repos/OWNER/REPO/...`.
