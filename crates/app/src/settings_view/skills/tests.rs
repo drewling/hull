@@ -91,6 +91,84 @@ fn loaded_source(view: &SkillsView, source_id: &SkillSourceId) -> SkillSourceVie
 }
 
 #[gpui::test]
+async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::default());
+    });
+    let fixture = skills_test_fixture();
+    let (settings, window) = cx.add_window_view(super::super::SettingsView::new);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        settings.update(cx, |settings, cx| {
+            settings.set_project_context(Some(fixture.project_a), cx);
+            settings.set_runtime_state(Some(fixture.data.clone()), false, cx);
+            settings.select_page(super::super::SettingsPage::Skills, cx);
+            settings.focus_page_entry(window, cx);
+        })
+    });
+    let skills = window.update(|_, cx| settings.read(cx).skills.clone().unwrap());
+    window
+        .real_condition(&skills, "skills loaded", |skills, _| {
+            !skills.loading && skills.snapshot.is_some()
+        })
+        .await;
+    window.update(|window, cx| {
+        use gpui::Focusable as _;
+        skills
+            .read(cx)
+            .filter
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    let mut found_row = false;
+    let mut found_folders = false;
+    let mut found_install = false;
+    for _ in 0..30 {
+        window.simulate_keystrokes("tab");
+        let result = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            let viewport = settings.read(cx).scroll.bounds();
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| {
+                    item.focused() == Some(true)
+                        && item.label().is_some_and(|label| {
+                            label.starts_with("View ") && label.ends_with(" skill details")
+                                || label.starts_with("Manage skill folders")
+                                || label == "Allow Hull and teammates to install skills"
+                        })
+                })
+                .map(|item| (viewport, item.bounds(), item.label().unwrap().to_owned()))
+        });
+        if let Some((viewport, bounds, label)) = result {
+            assert!(
+                bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+                "focused {label} at {bounds:?} outside {viewport:?}"
+            );
+            if label.starts_with("View ") {
+                found_row = true;
+            } else if label.starts_with("Manage skill folders") {
+                found_folders = true;
+            } else {
+                found_install = true;
+                break;
+            }
+        }
+    }
+    assert!(found_row, "Tab reaches a skill row");
+    assert!(found_folders, "Tab reaches Manage skill folders");
+    assert!(found_install, "Tab reaches the install switch");
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn project_switch_clears_old_sources_before_refresh_and_rejects_stale_removal(
     cx: &mut gpui::TestAppContext,
 ) {
