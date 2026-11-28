@@ -112,13 +112,7 @@ impl Render for Notice {
         #[cfg(target_os = "macos")]
         let glass_id = (self.front && crate::composer_pill::control_glass::enabled(window))
             .then(|| format!("hull-toast-glass-{:?}", cx.entity_id()));
-        let row = div().w_full().flex();
-        let row = if self.top {
-            row.justify_end()
-        } else {
-            row.justify_center()
-        };
-        row.child(
+        div().w_full().flex().justify_center().child(
             card.flex()
                 .items_center()
                 .max_w_full()
@@ -292,21 +286,16 @@ impl Render for ToastLayer {
             let width = (viewport.width - px(2. * gutter))
                 .max(px(0.))
                 .min(px(WIDE_TOAST_WIDTH));
-            let stack = lane
-                .render(id, anchor)
+            lane.render(id, anchor)
                 .absolute()
                 .w(width)
-                .max_h(viewport.height);
-            if anchor == Anchor::TopRight {
-                stack.right(px(gutter))
-            } else {
-                stack.left((viewport.width - width) / 2.)
-            }
+                .max_h(viewport.height)
+                .left((viewport.width - width) / 2.)
         };
         div()
             .size_full()
             .children((!self.top.notices.is_empty()).then(|| {
-                stack(&self.top, "hull-toasts-top", Anchor::TopRight, spacing::LG).top(
+                stack(&self.top, "hull-toasts-top", Anchor::TopCenter, spacing::LG).top(
                     gpui_component::notification::NotificationSettings::default()
                         .margins
                         .top
