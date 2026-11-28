@@ -278,7 +278,7 @@ impl Theme {
     /// (list items, tooltips) draw in Hull colours and on the macOS type scale.
     /// `Theme::update` keeps colors, tokens and the Base projection in step.
     fn apply_to_kit(self, cx: &mut gpui::App) {
-        use gpui_component::{Theme as KitTheme, ThemeMode};
+        use gpui_component::{Colorize as _, Theme as KitTheme, ThemeMode};
         let mode = if self.dark {
             ThemeMode::Dark
         } else {
