@@ -660,6 +660,9 @@ impl RenderOnce for Button {
 
         let rounding = match self.rounded {
             ButtonRounded::Small => cx.theme().radius * 0.5,
+            ButtonRounded::Medium if self.dropdown_caret => {
+                cx.theme().input_radius.unwrap_or(cx.theme().radius)
+            }
             ButtonRounded::Medium => cx.theme().radius,
             ButtonRounded::Large => cx.theme().radius * 2.0,
             ButtonRounded::Size(px) => px,

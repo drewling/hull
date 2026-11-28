@@ -154,6 +154,13 @@ pub trait ThemeStyled: Styled + Sized {
     /// drift apart. See [`popover_shadow`] for what the shadow is modelled on.
     fn popover_style(self, cx: &App) -> Self;
 
+    /// Apply the shared menu surface and row geometry.
+    fn menu_surface_style(self, cx: &App) -> Self;
+    /// Apply the shared menu content inset.
+    fn menu_content_style(self) -> Self;
+    /// Apply the shared menu row radius and horizontal inset.
+    fn menu_row_style(self, cx: &App) -> Self;
+
     /// Round this element as far as its size allows — a circle if it is square,
     /// a pill if it is not — unless the theme squares its corners.
     ///
@@ -181,6 +188,24 @@ impl<T: Styled + Sized> ThemeStyled for T {
         Self: ParentElement,
     {
         focus_style(self, FocusLine::Edge, window, cx)
+    }
+
+    fn menu_surface_style(self, cx: &App) -> Self {
+        self.popover_style(cx)
+            .rounded(cx.theme().popup_menu_radius.unwrap_or(cx.theme().radius))
+    }
+
+    fn menu_content_style(self) -> Self {
+        self.p_1()
+    }
+
+    fn menu_row_style(self, cx: &App) -> Self {
+        let theme = cx.theme();
+        let radius = theme
+            .popup_menu_radius
+            .map(|radius| (radius - px(4.)).max(px(0.)))
+            .unwrap_or_else(|| theme.radius.min(px(8.)));
+        self.rounded(radius).px_2()
     }
 
     fn popover_style(self, cx: &App) -> Self {
