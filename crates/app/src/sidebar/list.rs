@@ -228,7 +228,19 @@ impl Sidebar {
         let active = project.archived_at.is_none();
         let current = active && props.selected_project == Some(id);
         let selected = current && props.active == Active::Project;
-        let label = accessibility_label(&project.name, props.root_issue.filter(|_| current));
+        let label = if active {
+            accessibility_label(&project.name, props.root_issue.filter(|_| current))
+        } else {
+            format!("Project {}. Archived", project.name)
+        };
+        let status = if active {
+            props
+                .needs_you
+                .filter(|count| *count > 0 && current)
+                .map(|count| count.to_string())
+        } else {
+            Some("Archived".to_owned())
+        };
         let group = format!("project-row-group-{id:?}");
         let select = weak.clone();
         let name = project.name.clone();
@@ -278,17 +290,15 @@ impl Sidebar {
                                     .child(project.name.clone())
                                     .when(!active, |name| name.text_color(theme.text_muted)),
                             )
-                            .when_some(
-                                props.needs_you.filter(|count| *count > 0 && current),
-                                |row, count| {
-                                    row.child(
-                                        div()
-                                            .text_size(px(META_SIZE))
-                                            .text_color(theme.text_muted)
-                                            .child(count.to_string()),
-                                    )
-                                },
-                            ),
+                            .when_some(status, |row, status| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(META_SIZE))
+                                        .text_color(theme.text_muted)
+                                        .child(status),
+                                )
+                            }),
                     )
                     .on_click(move |event, _, cx| {
                         let event = if event.click_count() == 2 {

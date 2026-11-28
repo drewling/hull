@@ -232,6 +232,7 @@ fn home_outcome(
         }),
         lead_designation: Err(ProjectLoadError::Busy),
         needs_you: Err(ProjectLoadError::Busy),
+        archived: None,
         folder_issue: None,
         folder_health_confirmed: false,
         recovery_issue: None,

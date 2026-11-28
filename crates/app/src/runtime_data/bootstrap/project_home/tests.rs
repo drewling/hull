@@ -173,6 +173,14 @@ async fn project_home_keeps_archived_project_root_failure_unclassified() {
 
     assert_eq!(outcome.folder_issue, None);
     assert_eq!(outcome.recovery_issue, None);
+    assert_eq!(outcome.archived, Some(true));
+    fs::create_dir_all(&secondary_root).unwrap();
+    data.runtime
+        .archive_project(secondary_project, false)
+        .await
+        .unwrap();
+    let restored = secondary.load_project_home(selection).await;
+    assert_eq!(restored.archived, Some(false));
     host.shutdown_and_join();
 }
 
