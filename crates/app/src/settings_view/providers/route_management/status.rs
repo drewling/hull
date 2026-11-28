@@ -8,7 +8,7 @@ use crate::{
 
 use super::RouteManagement;
 
-pub(super) fn render_status(
+pub(in crate::settings_view::providers) fn render_status(
     route_management: &RouteManagement,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {

@@ -448,7 +448,7 @@ impl ProviderProfiles {
         #[cfg(not(target_os = "macos"))]
         let glass = false;
         let theme = cx.hull_theme();
-        let add_provider = self.route_management.render_add_dialog(glass, cx);
+        let add_provider = route_management::render_add_dialog(&self.route_management, glass, cx);
         let routes = self.route_management.routes().unwrap_or(&[]);
         let has_route = routes.iter().any(|route| {
             route.credential_mode != hull_runtime::ProviderRouteCredentialMode::Subscription
@@ -498,7 +498,7 @@ impl ProviderProfiles {
                         .child("No provider routes are configured yet. Add a provider or connect a subscription below."),
                 );
             }
-            content = content.child(self.route_management.render_status(cx));
+            content = content.child(route_management::render_status(&self.route_management, cx));
         }
         settings_section(
             "Providers",
