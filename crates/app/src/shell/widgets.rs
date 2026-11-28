@@ -330,20 +330,25 @@ pub(super) fn no_project_empty_state(
                 .flex()
                 .justify_center()
                 .child(
-                    Button::new(NO_PROJECT_OPEN_FOLDER_BUTTON_ID)
-                        .key_context("OpenFolderButton")
-                        .label("Open folder")
-                        .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
-                            button.child(Kbd::new(shortcut))
-                        })
-                        .primary()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.create_project_from_picker(cx);
-                        }))
-                        .on_action(cx.listener(|this, _: &OpenFolder, window, cx| {
+                    crate::components::action_button(
+                        NO_PROJECT_OPEN_FOLDER_BUTTON_ID,
+                        crate::components::ActionVariant::Primary,
+                        crate::components::ActionSize::Default,
+                    )
+                    .key_context("OpenFolderButton")
+                    .label("Open folder")
+                    .when_some(Keystroke::parse("secondary-o").ok(), |button, shortcut| {
+                        button.child(Kbd::new(shortcut))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.create_project_from_picker(cx);
+                    }))
+                    .on_action(cx.listener(
+                        |this, _: &OpenFolder, window, cx| {
                             window.prevent_default();
                             this.create_project_from_picker(cx);
-                        })),
+                        },
+                    )),
                 ),
         )
         .when_some(project_notice, |state, notice| {
@@ -356,18 +361,21 @@ pub(super) fn no_project_empty_state(
         })
         .child({
             let settings = cx.entity().downgrade();
-            Button::new("no-project-provider-settings")
-                .label("Connect a provider")
-                .ghost()
-                .text_color(theme.accent)
-                .on_click(move |_, window, cx| {
-                    // The view or window may already be closed.
-                    settings
-                        .update(cx, |shell, cx| {
-                            shell.open_settings(window, cx);
-                        })
-                        .ok();
-                })
+            crate::components::action_button(
+                "no-project-provider-settings",
+                crate::components::ActionVariant::Ghost,
+                crate::components::ActionSize::Default,
+            )
+            .label("Connect a provider")
+            .text_color(theme.accent)
+            .on_click(move |_, window, cx| {
+                // The view or window may already be closed.
+                settings
+                    .update(cx, |shell, cx| {
+                        shell.open_settings(window, cx);
+                    })
+                    .ok();
+            })
         })
 }
 
@@ -435,12 +443,14 @@ pub(super) fn detail_header(
                 .child("Unavailable"),
         )
         .child(
-            Button::new("seat-control-unavailable")
-                .label("Control")
-                .small()
-                .outline()
-                .disabled(true)
-                .accessibility_label("Control unavailable without a live seat"),
+            crate::components::action_button(
+                "seat-control-unavailable",
+                crate::components::ActionVariant::Outline,
+                crate::components::ActionSize::Small,
+            )
+            .label("Control")
+            .disabled(true)
+            .accessibility_label("Control unavailable without a live seat"),
         )
 }
 
