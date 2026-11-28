@@ -402,6 +402,7 @@ fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::T
         view.read(cx).editor.focus_handle(cx).focus(window, cx);
     });
     window.simulate_input("keep this draft");
+    window.simulate_input(" and keep the latest edit");
     let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(
@@ -416,14 +417,16 @@ fn seat_composer_retries_draft_persistence_without_sending(test_cx: &mut gpui::T
                         && snapshot.label() == Some(DRAFT_SAVE_ERROR)
                 })
         );
-        assert_eq!(view.read(cx).editor.read(cx).value(), "keep this draft");
+        assert_eq!(
+            view.read(cx).editor.read(cx).value(),
+            "keep this draft and keep the latest edit"
+        );
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
             .find(|item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Retry"))
             .expect("draft save failure offers Retry")
             .bounds()
     });
-    window.simulate_input(" and keep the latest edit");
     std::fs::remove_dir(&preferences_path).unwrap();
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window.update(|_, cx| {
