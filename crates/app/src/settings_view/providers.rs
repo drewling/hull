@@ -313,7 +313,7 @@ impl ProviderProfiles {
                 .h(px(crate::theme::CONTROL_HEIGHT))
                 .disabled(disabled)
                 .dropdown_menu(move |menu, _, _| {
-                    let mut menu = menu
+                    let mut menu = crate::components::settings_select_menu(menu)
                         .min_w(px(SETTINGS_DEFAULT_MENU_WIDTH))
                         .max_w(px(SETTINGS_DEFAULT_MENU_WIDTH))
                         .max_h(px(SETTINGS_DEFAULT_MENU_HEIGHT))
