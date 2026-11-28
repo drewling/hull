@@ -115,6 +115,60 @@ async fn model_discovery_uses_the_connected_route_credentials_and_returns_offere
 }
 
 #[tokio::test]
+async fn model_discovery_distinguishes_empty_from_malformed_catalogs() {
+    for (body, valid) in [
+        (r#"{"data":[]}"#, true),
+        (r#"{"data":[{"id":"gpt-test"},{}]}"#, false),
+        (r#"{"data":[{"id":""}]}"#, false),
+    ] {
+        let (endpoint, _received, server) = fixture("200 OK", "", body);
+        let adapter = OpenAiAdapter::new(
+            ProviderId::from("openai"),
+            endpoint.clone(),
+            Arc::new(FixtureCredentials),
+        );
+        let result = adapter
+            .list_models(&route(endpoint, "openai"), CancellationToken::new())
+            .await;
+        server.join().expect("fixture joins");
+        if valid {
+            let catalog = result.expect("empty catalog is valid");
+            assert!(catalog.model_ids.is_empty());
+            assert_eq!(
+                catalog.completeness,
+                crate::ModelListCompleteness::Incomplete
+            );
+        } else {
+            assert!(matches!(result, Err(ProviderError::Protocol)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn model_discovery_does_not_claim_a_partial_response_is_complete() {
+    let (endpoint, _received, server) = fixture(
+        "200 OK",
+        "",
+        r#"{"data":[{"id":"gpt-test"}],"has_more":true}"#,
+    );
+    let adapter = OpenAiAdapter::new(
+        ProviderId::from("openai"),
+        endpoint.clone(),
+        Arc::new(FixtureCredentials),
+    );
+    let catalog = adapter
+        .list_models(&route(endpoint, "openai"), CancellationToken::new())
+        .await
+        .expect("partial catalog is explicit");
+    server.join().expect("fixture joins");
+    assert_eq!(catalog.model_ids, ["gpt-test"]);
+    assert_eq!(
+        catalog.completeness,
+        crate::ModelListCompleteness::Incomplete
+    );
+}
+
+#[tokio::test]
 async fn flat_response_error_event_preserves_safe_rate_limit_reason() {
     let body = sse(&json!({
         "type": "error",

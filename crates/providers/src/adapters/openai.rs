@@ -171,6 +171,9 @@ impl Provider for OpenAiAdapter {
             if cancellation.is_cancelled() {
                 return Err(ProviderError::Cancelled);
             }
+            if matches!(credentials, OpenAiCredentials::Siwc(_)) {
+                return Err(ProviderError::UnsupportedCapability);
+            }
             let credential_ref = route
                 .credential
                 .as_ref()
@@ -198,15 +201,22 @@ impl Provider for OpenAiAdapter {
             Ok(crate::ProviderModelList {
                 model_ids: models
                     .iter()
-                    .filter_map(|model| {
+                    .map(|model| {
                         model
                             .get("id")
                             .and_then(serde_json::Value::as_str)
+                            .filter(|id| !id.is_empty())
                             .map(str::to_owned)
+                            .ok_or(ProviderError::Protocol)
                     })
-                    .collect(),
-                // This adapter consumes one response and does not exhaust a pagination protocol.
-                completeness: crate::ModelListCompleteness::Incomplete,
+                    .collect::<Result<Vec<_>, _>>()?,
+                completeness: if base_url == "https://api.openai.com/v1"
+                    && value.get("has_more").and_then(Value::as_bool) != Some(true)
+                {
+                    crate::ModelListCompleteness::Complete
+                } else {
+                    crate::ModelListCompleteness::Incomplete
+                },
             })
         })
     }
