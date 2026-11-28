@@ -277,6 +277,7 @@ fn render_code_block(
                 .when(large, |header| {
                     header.child(
                         div()
+                            .id(format!("transcript-code-large-{suffix}-{code_index}"))
                             .role(gpui::Role::Label)
                             .aria_label("Large block shown as plain text")
                             .text_size(px(crate::theme::META_SIZE))
