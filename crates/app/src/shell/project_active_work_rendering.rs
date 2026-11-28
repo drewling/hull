@@ -10,8 +10,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{ElementExt as _, Sizable, h_flex};
+use gpui_component::{ElementExt as _, h_flex};
 
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
