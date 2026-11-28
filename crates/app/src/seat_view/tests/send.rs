@@ -369,6 +369,11 @@ async fn choosing_a_discovered_command_inserts_it_without_starting_a_run(
         });
         window.draw(cx).clear(cx);
     });
+    window
+        .condition(&view, |view, _| {
+            view.command_registry.as_ref().is_some_and(Result::is_ok)
+        })
+        .await;
     let mut focused = false;
     for _ in 0..7 {
         window.simulate_keystrokes("shift-tab");
@@ -406,7 +411,13 @@ async fn choosing_a_discovered_command_inserts_it_without_starting_a_run(
         });
         window.draw(cx).clear(cx);
     });
-    let skill = window.update(|window, _| {
+    window
+        .condition(&view, |view, _| {
+            view.command_registry.as_ref().is_some_and(Result::is_ok)
+        })
+        .await;
+    let skill = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()
             .find(|item| {
