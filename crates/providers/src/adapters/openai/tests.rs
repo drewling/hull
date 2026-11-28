@@ -120,6 +120,11 @@ async fn model_discovery_distinguishes_empty_from_malformed_catalogs() {
         (r#"{"data":[]}"#, true),
         (r#"{"data":[{"id":"gpt-test"},{}]}"#, false),
         (r#"{"data":[{"id":""}]}"#, false),
+        (
+            r#"{"data":[{"id":"gpt-test"}],"has_more":"unknown"}"#,
+            false,
+        ),
+        (r#"{"data":[],"has_more":null}"#, false),
     ] {
         let (endpoint, _received, server) = fixture("200 OK", "", body);
         let adapter = OpenAiAdapter::new(
