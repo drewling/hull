@@ -1184,7 +1184,7 @@ impl PopupMenu {
         checked: bool,
         icon: Option<Icon>,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         if !has_icon {
             return None;
@@ -1198,7 +1198,11 @@ impl PopupMenu {
             Icon::empty()
         };
 
-        Some(icon.small())
+        Some(icon.with_size(if cx.theme().popup_menu_radius.is_some() {
+            crate::Size::Size(px(14.))
+        } else {
+            crate::Size::Small
+        }))
     }
 
     #[inline]
@@ -1235,7 +1239,13 @@ impl PopupMenu {
         let has_left_icon = options.has_left_icon;
         let is_left_check = options.check_side.is_left() && item.is_checked();
         let right_check_icon = if options.check_side.is_right() && item.is_checked() {
-            Some(Icon::new(IconName::Check).small())
+            Some(
+                Icon::new(IconName::Check).with_size(if cx.theme().popup_menu_radius.is_some() {
+                    crate::Size::Size(px(14.))
+                } else {
+                    crate::Size::Small
+                }),
+            )
         } else {
             None
         };
@@ -1292,7 +1302,7 @@ impl PopupMenu {
                 h_flex()
                     .cursor_default()
                     .items_center()
-                    .gap_x_2()
+                    .menu_icon_gap(cx)
                     .children(Self::render_icon(has_left_icon, false, None, window, cx))
                     .child(div().flex_1().child(label.clone())),
             ),
@@ -1313,7 +1323,7 @@ impl PopupMenu {
                         .flex_1()
                         .min_h(item_height)
                         .items_center()
-                        .gap_x_2()
+                        .menu_icon_gap(cx)
                         .children(Self::render_icon(
                             has_left_icon,
                             is_left_check,
@@ -1344,7 +1354,7 @@ impl PopupMenu {
                 })
                 .disabled(*disabled)
                 .h(item_height)
-                .gap_x_2()
+                .menu_icon_gap(cx)
                 .children(Self::render_icon(
                     has_left_icon,
                     is_left_check,
@@ -1399,7 +1409,7 @@ impl PopupMenu {
                         .min_h(item_height)
                         .size_full()
                         .items_center()
-                        .gap_x_2()
+                        .menu_icon_gap(cx)
                         .children(Self::render_icon(
                             has_left_icon,
                             false,
@@ -1523,8 +1533,11 @@ impl Render for PopupMenu {
             .child(
                 v_flex()
                     .id("items")
-                    .menu_content_style()
+                    .menu_content_style(cx)
                     .gap_y_1()
+                    .when(cx.theme().popup_menu_radius.is_some(), |this| {
+                        this.gap_y(px(4.))
+                    })
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
                     .max_w(max_width)
