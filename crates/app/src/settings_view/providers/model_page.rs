@@ -658,7 +658,10 @@ impl ModelPage {
                         div()
                             .text_size(px(META_SIZE))
                             .text_color(theme.text_muted)
-                            .child(format!("{count} models")),
+                            .child(format!(
+                                "{count} {}",
+                                if count == 1 { "model" } else { "models" }
+                            )),
                     )
                     .child(save)
                     .into_any_element(),
