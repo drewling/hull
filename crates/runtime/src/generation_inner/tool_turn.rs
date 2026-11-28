@@ -209,7 +209,7 @@ pub(super) async fn run(
         if completed_work_tool_succeeded {
             *completed_work_landing = true;
         }
-        let feedback = runtime
+        let (feedback, post_hooks_succeeded) = runtime
             .run_post_tool_use_hooks(
                 context,
                 attempt,
@@ -236,8 +236,10 @@ pub(super) async fn run(
                 assistant_message: assistant_message_id,
                 call: effective_call.id(),
             };
-            crate::ask_user::route_away_question(runtime, context.project(), source, decision)
-                .await;
+            if post_hooks_succeeded {
+                crate::ask_user::route_away_question(runtime, context.project(), source, decision)
+                    .await;
+            }
             *awaiting_user_answer = true;
             final_text.clear();
             final_text.push_str("Waiting for your answer before continuing this work.");

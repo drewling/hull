@@ -50,6 +50,15 @@ fn empty_successful_stdout_is_no_output_but_nonempty_invalid_json_is_rejected() 
         }],
     };
     assert!(user_prompt_submit_decision(&invalid).is_err());
+    assert_eq!(post_tool_use_feedback(&empty).unwrap(), None);
+    for document in ["null", "[]", "42", "\"text\""] {
+        let malformed = ToolOutcome::Success {
+            content: vec![ContentBlock::Text {
+                text: format!("stdout:\n{document}\nstderr:\n"),
+            }],
+        };
+        assert!(post_tool_use_feedback(&malformed).is_err());
+    }
 }
 
 #[test]
