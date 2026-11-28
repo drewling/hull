@@ -1,5 +1,5 @@
 use super::PROJECT_PAGE_SIZE;
-use crate::{runtime_data::RuntimeProjectData, sidebar::Sidebar};
+use crate::{runtime_data::RuntimeProjectData, sidebar::Sidebar, test_wait::RealCondition as _};
 use gpui::AppContext as _;
 use hull_core::ProjectId;
 use hull_runtime::{ShutdownMode, open_project_free_host_runtime};
@@ -62,6 +62,59 @@ fn empty_project_sidebar_has_one_empty_state_and_a_named_add_control(
         assert!(snapshots.iter().any(|item| {
             item.role() == Some(gpui::Role::Button) && item.label() == Some("Add project")
         }));
+    });
+}
+
+#[gpui::test]
+async fn reloading_projects_replaces_an_in_flight_page_from_the_previous_host(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    crate::theme::prepare_test_app_context(test_cx);
+    let (_previous_root, _previous_runtime, _previous_executor, previous) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let (_root, _runtime, _executor, current) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let (sidebar, window) = test_cx.add_window_view(|_, _| Sidebar::new(Vec::new()));
+    use crate::runtime_data::test_support::occupy_read_slots;
+    let previous_reads = occupy_read_slots(&previous, window).await;
+    let current_reads = occupy_read_slots(&current, window).await;
+    window
+        .update(|_, cx| sidebar.update(cx, |sidebar, cx| sidebar.reload(previous.host_data(), cx)));
+    window.run_until_parked();
+    window.update(|_, cx| {
+        sidebar.update(cx, |sidebar, cx| {
+            assert!(sidebar.loading && sidebar.projects().is_empty());
+            sidebar.reload(current.host_data(), cx);
+        });
+    });
+    drop(current_reads);
+    window
+        .real_condition(
+            &sidebar,
+            "project list from the current host",
+            |sidebar, _| {
+                sidebar
+                    .projects()
+                    .iter()
+                    .any(|project| project.id == current.project())
+            },
+        )
+        .await;
+    drop(previous_reads);
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let projects = sidebar.read(cx).projects();
+        assert!(
+            projects
+                .iter()
+                .any(|project| project.id == current.project())
+        );
+        assert!(
+            projects
+                .iter()
+                .all(|project| project.id != previous.project())
+        );
     });
 }
 

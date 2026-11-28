@@ -21,10 +21,12 @@ enum Refresh {
 impl Sidebar {
     /// Reads the first page again and keeps following the project list from there.
     pub(crate) fn reload(&mut self, data: RuntimeHostData, cx: &mut Context<Self>) {
+        // An earlier page or refresh may still be reading from the previous host.
+        drop(self.page_task.take());
+        drop(self.event_task.take());
+        self.refreshing = false;
         self.data = Some(data.clone());
-        if self.event_task.is_none() {
-            self.follow_changes(data, cx);
-        }
+        self.follow_changes(data, cx);
         self.request_page(0, cx);
     }
 
