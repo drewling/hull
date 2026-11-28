@@ -2,6 +2,7 @@ use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{error_state_with_button, page_title, section_heading};
 use crate::theme::ActiveHullTheme as _;
+use gpui_kit::TestSupportExt as _;
 
 pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) model: Option<&'a ProjectHomeModel>,
@@ -22,8 +23,8 @@ pub(super) fn project_home_view(
     let ProjectHomeViewInput {
         model,
         fallback_project_name,
-        project_id,
         completed_results,
+        ..
     } = *input;
     let project_name = model
         .map(ProjectHomeModel::project_name)
@@ -43,8 +44,7 @@ pub(super) fn project_home_view(
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(project_home_header(
             project_name,
-            project_id,
-            model,
+            input,
             shell,
             new_work_shortcut,
             project_home_title_focus,
@@ -318,13 +318,15 @@ fn mission_usage_header(
 
 fn project_home_header(
     project_name: &str,
-    project_id: Option<ProjectId>,
-    model: Option<&ProjectHomeModel>,
+    input: &ProjectHomeViewInput<'_>,
     shell: &gpui::WeakEntity<AppShell>,
     new_work_shortcut: Option<String>,
     project_home_title_focus: &gpui::FocusHandle,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
+    let ProjectHomeViewInput {
+        project_id, model, ..
+    } = *input;
     let theme = cx.hull_theme();
     let root_recovery = model.and_then(|model| {
         super::project_root_recovery::project_root_recovery_notice(model, shell, cx)
@@ -386,6 +388,21 @@ fn project_home_header(
                             }),
                     ),
                 ),
+        )
+        .when(
+            model.is_some_and(|model| model.archived == Some(true)),
+            |header| {
+                header.child(
+                    div()
+                        .id("project-home-archive-status")
+                        .role(gpui::Role::Status)
+                        .aria_label("Archived")
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Archived")
+                        .test_support(),
+                )
+            },
         )
         .when(
             !model.is_some_and(ProjectHomeModel::shows_unavailable_folder_recovery),

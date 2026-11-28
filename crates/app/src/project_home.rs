@@ -138,6 +138,7 @@ pub(crate) struct ProjectHomeModel {
     pub project: ProjectId,
     pub fallback_name: String,
     pub metadata: ProjectHomeSection<ProjectRecord>,
+    pub archived: Option<bool>,
     pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
@@ -192,6 +193,7 @@ impl ProjectHomeModel {
             project: selection.project(),
             fallback_name: project_name.into(),
             metadata: ProjectHomeSection::Loading,
+            archived: None,
             pods: ProjectHomeSection::Loading,
             mission_tree: ProjectHomeSection::Loading,
             active_work: ProjectHomeSection::Loading,
@@ -376,6 +378,7 @@ impl ProjectHomeModel {
             completed_work: _,
             lead_designation,
             needs_you,
+            archived,
             folder_issue: _,
             folder_health_confirmed: _,
             recovery_issue,
@@ -383,6 +386,9 @@ impl ProjectHomeModel {
             mcp_failures,
             ..
         } = outcome;
+        if let Some(archived) = archived {
+            self.archived = Some(archived);
+        }
         if let Some(rejected) = team_file_rejected {
             self.team_file_rejected = rejected;
         }

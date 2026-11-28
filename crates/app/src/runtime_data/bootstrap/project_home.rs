@@ -23,6 +23,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub completed_work: Result<ProjectCompletedWorkPage, ProjectLoadError>,
     pub lead_designation: Result<ProjectLeadDesignation, ProjectLoadError>,
     pub needs_you: Result<usize, ProjectLoadError>,
+    pub archived: Option<bool>,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     /// False when the Store root or filesystem health could not be conclusively observed.
     pub folder_health_confirmed: bool,
@@ -181,6 +182,7 @@ async fn load_project_home_sources(
         completed_work,
         lead_designation,
         needs_you,
+        archived,
         folder_health,
         suppress_folder_issues,
         team_file_rejected,
@@ -209,6 +211,9 @@ async fn load_project_home_sources(
         completed_work: completed_work.map_err(ProjectLoadError::from),
         lead_designation: lead_designation.map_err(ProjectLoadError::from),
         needs_you: needs_you.map_err(ProjectLoadError::from),
+        archived: archived
+            .inspect_err(|error| tracing::warn!(%error, "project archive status unavailable"))
+            .ok(),
         folder_issue,
         folder_health_confirmed,
         recovery_issue,
@@ -230,6 +235,7 @@ impl ProjectHomeLoadOutcome {
             completed_work: Err(ProjectLoadError::ExecutorStopped),
             lead_designation: Err(ProjectLoadError::ExecutorStopped),
             needs_you: Err(ProjectLoadError::ExecutorStopped),
+            archived: None,
             folder_issue: None,
             folder_health_confirmed: false,
             recovery_issue: None,
@@ -248,6 +254,7 @@ impl ProjectHomeLoadOutcome {
             completed_work: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             lead_designation: Err(ProjectLoadError::TaskFailed(Arc::clone(&error))),
             needs_you: Err(ProjectLoadError::TaskFailed(error)),
+            archived: None,
             folder_issue: None,
             folder_health_confirmed: false,
             recovery_issue: None,
