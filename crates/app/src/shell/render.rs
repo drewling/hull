@@ -94,16 +94,7 @@ impl Render for AppShell {
                         .id::<DataResetToast>()
                         .top()
                         .message(message)
-                        .action(|_, cx| {
-                            crate::components::pill_button(
-                                Button::new("data-reset-dismiss")
-                                    .label("Dismiss")
-                                    .flex_shrink_0(),
-                            )
-                            .on_click(
-                                cx.listener(|notice, _, window, cx| notice.dismiss(window, cx)),
-                            )
-                        }),
+                        .with_dismiss("data-reset-dismiss"),
                     cx,
                 );
             });
