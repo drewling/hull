@@ -6,7 +6,10 @@ use super::{
 };
 use crate::{
     settings_view::SettingsView,
-    theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, STATUS_DOT_SIZE, spacing},
+    theme::{
+        ActiveHullTheme as _, BODY_SIZE, META_SIZE, SETTINGS_ROW_META_LINE_HEIGHT,
+        SETTINGS_ROW_TEXT_GAP, STATUS_DOT_SIZE, spacing,
+    },
 };
 
 /// Provider-card geometry from the live Providers frame.
@@ -248,7 +251,7 @@ pub(super) fn render_saved_route_row(
                 .flex_1()
                 .flex()
                 .flex_col()
-                .gap(px(spacing::XXXS))
+                .gap(px(SETTINGS_ROW_TEXT_GAP))
                 .child(
                     div()
                         .min_w_0()
@@ -261,6 +264,7 @@ pub(super) fn render_saved_route_row(
                     h_flex()
                         .gap(px(spacing::XS))
                         .text_size(px(META_SIZE))
+                        .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                         .text_color(theme.text_muted)
                         .child("Route saved")
                         .child("·")
