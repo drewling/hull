@@ -169,6 +169,118 @@ async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::default());
+    });
+    let fixture = skills_test_fixture();
+    for index in 0..8 {
+        let path = fixture
+            ._root
+            .path()
+            .join("project-a")
+            .join(format!("extra-skills-{index}"));
+        std::fs::create_dir(&path).unwrap();
+        fixture
+            .executor
+            .block_on(
+                fixture
+                    .runtime
+                    .register_skill_source(SkillSourceScope::Project(fixture.project_a), &path),
+            )
+            .unwrap();
+    }
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let settings = cx.new(|cx| super::super::SettingsView::new(window, cx));
+        *capture.borrow_mut() = Some(settings.clone());
+        gpui_kit::base::Root::new(settings, window, cx)
+    });
+    let settings = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        settings.update(cx, |settings, cx| {
+            settings.set_project_context(Some(fixture.project_a), cx);
+            settings.set_runtime_state(Some(fixture.data.clone()), false, cx);
+            settings.select_page(super::super::SettingsPage::Skills, cx);
+            settings.focus_page_entry(window, cx);
+        });
+    });
+    let skills = window.update(|_, cx| settings.read(cx).skills.clone().unwrap());
+    window
+        .real_condition(&skills, "skill sources loaded", |view, _| {
+            !view.loading
+                && view
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.sources.len() >= 9)
+        })
+        .await;
+    window.update(|window, cx| {
+        use gpui::Focusable as _;
+        skills
+            .read(cx)
+            .filter
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    let mut opened = false;
+    for _ in 0..30 {
+        window.simulate_keystrokes("tab");
+        let focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| {
+                    item.focused() == Some(true)
+                        && item
+                            .label()
+                            .is_some_and(|label| label.starts_with("Manage skill folders"))
+                })
+                .map(|item| item.bounds())
+        });
+        if let Some(bounds) = focused {
+            window.simulate_click(bounds.center(), gpui::Modifiers::default());
+            opened = true;
+            break;
+        }
+    }
+    assert!(opened, "Tab reaches Manage skill folders");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| items.iter().any(|item| item.label() == Some("Add folder")),
+    )
+    .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let done = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Done"))
+            .expect("dialog footer is rendered");
+        assert!(
+            done.bounds().bottom() <= window.bounds().size.height,
+            "Done {:?} is below the short window",
+            done.bounds()
+        );
+    });
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn project_switch_clears_old_sources_before_refresh_and_rejects_stale_removal(
     cx: &mut gpui::TestAppContext,
 ) {
