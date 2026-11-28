@@ -562,15 +562,14 @@ impl ModelPage {
                     .gap(px(spacing::SM))
                     .child(
                         Styled::h(
-                            Input::new(&self.search).aria_label("Search models").small(),
+                            crate::components::search_input(Input::new(&self.search), cx)
+                                .aria_label("Search models")
+                                .small(),
                             px(crate::theme::CONTROL_HEIGHT),
                         )
                         .px(px(spacing::XS + spacing::XXXS))
                         .gap(px(spacing::XS + spacing::XXXS))
                         .text_size(px(BODY_SIZE))
-                        .prefix(
-                            Icon::new(IconName::Search).size(px(crate::theme::INLINE_ICON_SIZE)),
-                        )
                         .flex_1(),
                     )
                     .when(self.loading && (has_save_error || count > 0), |row| {

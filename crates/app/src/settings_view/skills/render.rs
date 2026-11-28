@@ -52,15 +52,10 @@ impl SkillsView {
                     .w_full()
                     .items_center()
                     .gap(px(spacing::SM))
-                    .child(
-                        div().flex_1().child(
-                            Input::new(&self.filter).prefix(
-                                Icon::new(IconName::Search)
-                                    .size(px(crate::theme::INLINE_ICON_SIZE))
-                                    .text_color(theme.text_muted),
-                            ),
-                        ),
-                    )
+                    .child(div().flex_1().child(crate::components::search_input(
+                        Input::new(&self.filter),
+                        cx,
+                    )))
                     .child(
                         crate::components::pill_button(
                             Button::new("discover-skills")

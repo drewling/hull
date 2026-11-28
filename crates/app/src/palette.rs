@@ -17,7 +17,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::list::{List, ListEvent, ListState};
-use gpui_component::{Icon, IconName, IndexPath, Sizable};
+use gpui_component::{IndexPath, Sizable};
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
 
 use crate::runtime_data::RuntimeProjectData;
@@ -334,7 +334,7 @@ impl Render for CommandPalette {
                             .border_1()
                             .border_color(theme.border)
                             .child(
-                                Input::new(&self.search)
+                                crate::components::search_input(Input::new(&self.search), cx)
                                     .aria_label("Search seats and actions")
                                     .small()
                                     .h_full()
@@ -344,12 +344,7 @@ impl Render for CommandPalette {
                                     )
                                     .text_size(px(crate::theme::BODY_SIZE))
                                     .appearance(false)
-                                    .cleanable(false)
-                                    .prefix(
-                                        Icon::new(IconName::Search)
-                                            .size(px(crate::theme::INLINE_ICON_SIZE))
-                                            .text_color(theme.text_muted),
-                                    ),
+                                    .cleanable(false),
                             )
                             .when(search_focused, |row| {
                                 row.child(crate::theme::focus_outline(

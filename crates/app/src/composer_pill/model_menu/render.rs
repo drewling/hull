@@ -2,7 +2,7 @@ use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, META_SIZE, 
 use gpui::{Context, DismissEvent, Render, Window, div, prelude::*, px};
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
-    Icon, IconName, Sizable, ThemeStyled as _,
+    Icon, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
     input::Input,
     tooltip::Tooltip,
@@ -107,15 +107,10 @@ impl Render for ModelMenu {
                         .border_b_1()
                         .border_color(cx.hull_theme().border)
                         .child(
-                            Input::new(&self.search)
+                            crate::components::search_input(Input::new(&self.search), cx)
                                 .appearance(false)
                                 .bordered(false)
                                 .focus_bordered(false)
-                                .prefix(
-                                    Icon::new(IconName::Search)
-                                        .size(px(MODEL_ICON_SIZE))
-                                        .text_color(cx.hull_theme().text_muted),
-                                )
                                 .small()
                                 .gap(px(spacing::ICON_GAP))
                                 .text_size(px(crate::theme::BODY_SIZE))
