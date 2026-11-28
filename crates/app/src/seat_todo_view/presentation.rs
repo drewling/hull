@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::{Sizable, h_flex};
+use gpui_component::{ElementExt as _, Sizable, h_flex};
 
 pub(super) fn render_expanded_plan(
     view: &SeatTodoView,
@@ -42,6 +42,11 @@ fn render_ready_plan(
     let continuation = render_plan_continuation(plan, cx).map(|control| {
         div()
             .track_focus(&view.continuation_focus)
+            .on_prepaint(crate::components::reveal_focused(
+                view.plan_scroll.clone(),
+                view.continuation_focus.clone(),
+                view.continuation_was_focused.clone(),
+            ))
             .tab_stop(false)
             .child(control)
     });
@@ -60,22 +65,7 @@ fn render_ready_plan(
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }))
         .on_key_down(
-            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "tab"
-                    && event.keystroke.modifiers == gpui::Modifiers::none()
-                    && this.plan_scroll_focus.is_focused(window)
-                    && matches!(&this.state, super::TodoPlanLoadState::Ready(plan) if plan.next_cursor.is_some() || plan.continuation_error)
-                {
-                    this.plan_scroll.scroll_to_bottom();
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    cx.on_next_frame(window, |this, window, cx| {
-                        if this.plan_scroll_focus.is_focused(window) {
-                            window.focus_next(cx);
-                        }
-                    });
-                    return;
-                }
+            cx.listener(|_this, event: &gpui::KeyDownEvent, window, cx| {
                 if matches!(
                     event.keystroke.key.as_str(),
                     "up" | "down" | "pageup" | "pagedown" | "home" | "end" | "space"
