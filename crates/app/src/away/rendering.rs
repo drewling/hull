@@ -283,10 +283,13 @@ fn briefing_item(
                 }),
         );
     if let Some(actions) = briefing_item_actions(item, view, project, cx) {
-        heading =
-            heading.child(focus_reveal_region(scroll.clone(), &focus.0, &focus.1).child(actions));
+        heading = heading.child(actions);
     }
-    div()
+    focus_reveal_region(scroll.clone(), &focus.0, &focus.1)
+        .id(format!("away-briefing-item-{}", item.id))
+        .role(gpui::Role::Group)
+        .aria_label(item.summary.clone().unwrap_or_else(|| kind.to_owned()))
+        .test_support()
         .flex()
         .flex_col()
         .gap(px(BRIEFING_ROW_GAP))
