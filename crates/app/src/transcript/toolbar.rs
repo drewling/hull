@@ -2,6 +2,7 @@
 
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE};
 use gpui::{Context, div, prelude::*, px};
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -71,7 +72,7 @@ impl TranscriptView {
         let glass: Option<gpui::AnyElement> = None;
         let button = BaseButton::new("transcript-follow-latest")
             .accessibility_label("Follow latest")
-            .tooltip(|window, cx| Tooltip::new("Follow latest").build(window, cx))
+            .managed_tooltip(|window, cx| Tooltip::new("Follow latest").build(window, cx))
             .w(px(FOLLOW_LATEST_WIDTH))
             .h(px(crate::theme::LIST_ROW_HEIGHT))
             .rounded_full()

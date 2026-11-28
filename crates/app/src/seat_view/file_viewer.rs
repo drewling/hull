@@ -8,7 +8,7 @@ use gpui_component::{
     Icon, Selectable as _, Sizable,
     button::{Button, ButtonVariants},
     input::{Editor, EditorState},
-    tooltip::Tooltip,
+    tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 use gpui_kit::{
     assets::IconName,
@@ -229,7 +229,7 @@ impl SeatView {
                             .id("file-viewer-path")
                             .role(gpui::Role::Label)
                             .aria_label(label.clone())
-                            .tooltip(move |window, cx| {
+                            .managed_tooltip(move |window, cx| {
                                 Tooltip::new(tooltip.clone()).build(window, cx)
                             })
                             .flex_1()

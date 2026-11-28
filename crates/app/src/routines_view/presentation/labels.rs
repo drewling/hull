@@ -1,6 +1,7 @@
 //! Routine labels: recurrence, time zone, next run and last run text.
 use super::editor::weekly_pattern_label;
 use super::*;
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use jiff::tz::TimeZone;
 
 pub(in crate::routines_view) fn recurrence_label(recurrence: &hull_core::Recurrence) -> String {
@@ -218,7 +219,9 @@ pub(in crate::routines_view) fn render_last_run(
                 })
                 .child(label)
                 .when_some(full_tooltip, |element, full| {
-                    element.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                    element.managed_tooltip(move |window, cx| {
+                        Tooltip::new(full.clone()).build(window, cx)
+                    })
                 }),
         )
 }

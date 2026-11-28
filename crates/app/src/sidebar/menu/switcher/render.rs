@@ -2,6 +2,7 @@ use gpui::{
     Context, DismissEvent, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
     div, prelude::*, px,
 };
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{Icon, IconName, Sizable, ThemeStyled as _, tooltip::Tooltip};
 
 use gpui_kit::TestSupportExt;
@@ -110,7 +111,7 @@ impl SwitcherMenu {
                 .flex_1()
                 .truncate()
                 .child(label)
-                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
+                .managed_tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
         )
         .when(
             choice == Choice::Add && self.data.add == AddState::Busy,

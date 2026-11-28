@@ -4,6 +4,7 @@ use crate::theme::{
     LABEL_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
 };
 use gpui::AnyElement;
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     Disableable, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -193,7 +194,7 @@ impl Composer {
             .text_size(px(crate::theme::BODY_SIZE))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.text)
-            .tooltip(move |window, cx| {
+            .managed_tooltip(move |window, cx| {
                 Tooltip::new(tooltip_name.clone())
                     .min_h(px(CONTROL_HEIGHT_SM + spacing::XXXS))
                     .items_center()
