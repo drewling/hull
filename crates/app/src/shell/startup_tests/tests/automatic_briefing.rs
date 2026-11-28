@@ -36,7 +36,7 @@ fn keyboard_focus_reveals_briefing_decisions(cx: &mut gpui::TestAppContext) {
             evidence: Vec::new(),
         })
         .collect();
-    let (_view, mut window) = cx.add_window_view(move |window, cx| {
+    let (_view, window) = cx.add_window_view(move |window, cx| {
         let view = cx.new(|_| fixture);
         gpui_kit::base::Root::new(view, window, cx)
     });
