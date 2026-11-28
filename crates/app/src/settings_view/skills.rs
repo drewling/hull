@@ -6,7 +6,7 @@ use hull_runtime::skills::SkillDefinitionIdentity;
 use hull_runtime::{
     SkillDefinitionStatus, SkillManagementSnapshot, SkillSourceScope, SkillSourceView,
 };
-use std::fmt::Display;
+use std::{cell::Cell, collections::HashMap, fmt::Display, rc::Rc};
 
 #[derive(Clone)]
 struct SkillDetail {
@@ -31,6 +31,12 @@ pub(super) struct SkillsView {
     data: Option<RuntimeHostData>,
     project: Option<ProjectId>,
     filter: Entity<InputState>,
+    pub(super) scroll: gpui::ScrollHandle,
+    row_focus: HashMap<SkillDefinitionIdentity, (gpui::FocusHandle, Rc<Cell<bool>>)>,
+    folders_focus: gpui::FocusHandle,
+    folders_was_focused: Rc<Cell<bool>>,
+    install_focus: gpui::FocusHandle,
+    install_was_focused: Rc<Cell<bool>>,
     snapshot: Option<SkillManagementSnapshot>,
     error: Option<String>,
     busy: bool,
@@ -63,6 +69,12 @@ impl SkillsView {
             data,
             project,
             filter,
+            scroll: gpui::ScrollHandle::new(),
+            row_focus: HashMap::new(),
+            folders_focus: cx.focus_handle(),
+            folders_was_focused: Rc::default(),
+            install_focus: cx.focus_handle(),
+            install_was_focused: Rc::default(),
             snapshot: None,
             error: None,
             busy: false,
@@ -155,6 +167,14 @@ impl SkillsView {
                 view.refresh_task = None;
                 match result {
                     Ok(snapshot) => {
+                        view.row_focus.retain(|id, _| {
+                            snapshot.definitions.iter().any(|item| &item.identity == id)
+                        });
+                        for item in &snapshot.definitions {
+                            view.row_focus
+                                .entry(item.identity.clone())
+                                .or_insert_with(|| (cx.focus_handle(), Rc::default()));
+                        }
                         view.snapshot = Some(snapshot);
                         view.error = None;
                     }
