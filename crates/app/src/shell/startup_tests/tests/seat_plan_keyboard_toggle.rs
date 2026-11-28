@@ -372,10 +372,14 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
             "focused continuation must be visible: {:?}",
             more.bounds()
         );
+        let first_unloaded = gpui::ElementId::from(gpui::SharedString::from(format!(
+            "seat-plan-item-title-{}",
+            steps[8]
+        )));
         assert!(
-            items
+            !items
                 .iter()
-                .any(|item| item.label() == Some("Showing 8 of 20 saved steps")),
+                .any(|item| item.path().last() == Some(&first_unloaded)),
             "Tab must not load another page"
         );
     });

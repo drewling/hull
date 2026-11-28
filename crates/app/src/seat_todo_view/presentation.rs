@@ -62,14 +62,18 @@ fn render_ready_plan(
         .on_key_down(
             cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "tab"
-                    && !event.keystroke.modifiers.shift
+                    && event.keystroke.modifiers == gpui::Modifiers::none()
                     && this.plan_scroll_focus.is_focused(window)
                     && matches!(&this.state, super::TodoPlanLoadState::Ready(plan) if plan.next_cursor.is_some() || plan.continuation_error)
                 {
                     this.plan_scroll.scroll_to_bottom();
                     window.prevent_default();
                     cx.stop_propagation();
-                    cx.on_next_frame(window, |_, window, cx| window.focus_next(cx));
+                    cx.on_next_frame(window, |this, window, cx| {
+                        if this.plan_scroll_focus.is_focused(window) {
+                            window.focus_next(cx);
+                        }
+                    });
                     return;
                 }
                 if matches!(

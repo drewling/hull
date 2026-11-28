@@ -75,7 +75,7 @@ impl SeatTodoView {
             state: TodoPlanLoadState::Loading,
             expanded: false,
             plan_scroll: ScrollHandle::new(),
-            plan_scroll_focus: cx.focus_handle(),
+            plan_scroll_focus: cx.focus_handle().tab_stop(true),
             continuation_focus,
             load_task: None,
             attention,
