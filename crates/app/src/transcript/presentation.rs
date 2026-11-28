@@ -625,6 +625,8 @@ impl TranscriptView {
                         TranscriptCodeScrollControl {
                             scroll: ScrollHandle::new(),
                             focus: cx.focus_handle().tab_stop(true),
+                            copy_focus: cx.focus_handle(),
+                            copy_was_focused: std::rc::Rc::default(),
                             block,
                             line_numbers: numbers.into(),
                             large,

@@ -102,6 +102,113 @@ fn tab_reveals_a_clipped_transcript_copy_action(test_cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
+fn tab_reveals_code_copy_above_the_transcript_viewport(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let body = format!("```rust\n{}\n```", "let value = 42;\n".repeat(30));
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text { text: body }],
+    );
+    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), vec![message]);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        view.read(cx).list.set_follow_mode(gpui::FollowMode::Normal);
+        view.read(cx).list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: gpui::px(100.),
+        });
+        window.draw(cx).clear(cx);
+        let focus = view
+            .read(cx)
+            .code_scroll_controls
+            .values()
+            .next()
+            .unwrap()
+            .focus
+            .clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| window.focus_prev(cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let viewport = view.read(cx).list.viewport_bounds();
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let copy = snapshots
+            .iter()
+            .find(|item| {
+                item.label() == Some("Copy code block 1 from Hull") && item.focused() == Some(true)
+            })
+            .expect("Shift-Tab focuses code Copy");
+        let bounds = copy.bounds();
+        assert!(
+            bounds.top() >= viewport.top() + gpui::px(crate::theme::spacing::XXS)
+                && bounds.bottom() <= viewport.bottom() - gpui::px(crate::theme::spacing::XXS),
+            "focused code Copy {bounds:?} outside transcript {viewport:?}"
+        );
+    });
+}
+
+#[gpui::test]
+fn tab_reveals_code_copy_below_the_transcript_viewport(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let body = format!(
+        "{}\n```rust\nlet value = 42;\n```",
+        "Visible lead text.\n\n".repeat(30)
+    );
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::Text { text: body }],
+    );
+    let (_executor, view, window) = mount_tool_history(test_cx, root.path(), vec![message]);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        view.read(cx).list.set_follow_mode(gpui::FollowMode::Normal);
+        view.read(cx).list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: gpui::px(0.),
+        });
+        window.draw(cx).clear(cx);
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| window.focus_next(cx));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let viewport = view.read(cx).list.viewport_bounds();
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let copy = snapshots
+            .iter()
+            .find(|item| {
+                item.label() == Some("Copy code block 1 from Hull") && item.focused() == Some(true)
+            })
+            .expect("Tab focuses code Copy");
+        let bounds = copy.bounds();
+        assert!(
+            bounds.top() >= viewport.top() + gpui::px(crate::theme::spacing::XXS)
+                && bounds.bottom() <= viewport.bottom() - gpui::px(crate::theme::spacing::XXS),
+            "focused code Copy {bounds:?} outside transcript {viewport:?}"
+        );
+    });
+}
+
+#[gpui::test]
 fn code_fences_number_lines_and_highlight_supported_languages(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
