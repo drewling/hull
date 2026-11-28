@@ -95,16 +95,19 @@ pub(crate) fn component_code_block_highlighter(
         let Some(lang) = block.lang() else {
             return Vec::new();
         };
+        let registry = LanguageRegistry::singleton();
+        let Some(config) = registry.language(lang.as_ref()) else {
+            return Vec::new();
+        };
+        let language = registry.editing_language_name(lang.as_ref());
         let code = block.code();
         HIGHLIGHTERS.with(|cache| {
             let mut cache = cache.borrow_mut();
             let highlighter = cache
-                .entry(lang.clone())
-                .or_insert_with(|| SyntaxHighlighter::new(lang.as_ref()));
-            if let Some(config) = LanguageRegistry::singleton().language(lang.as_ref())
-                && highlighter.language() != &config.name
-            {
-                *highlighter = SyntaxHighlighter::new(lang.as_ref());
+                .entry(language.clone())
+                .or_insert_with(|| SyntaxHighlighter::new(language.as_ref()));
+            if highlighter.language() != &config.name {
+                *highlighter = SyntaxHighlighter::new(language.as_ref());
             }
 
             let old_end_byte = highlighter.text().len();

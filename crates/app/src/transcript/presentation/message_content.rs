@@ -244,6 +244,7 @@ fn render_code_block(
         context.cx,
     );
     let scroll = context.code_scroll_controls.get(&target);
+    let large = code.len() > super::super::MAX_HIGHLIGHTED_CODE_BYTES;
     let code_view = render_code_viewport(key, code_index, role, code, scroll, context);
 
     div()
@@ -273,6 +274,17 @@ fn render_code_block(
                         .child(language)
                         .test_support(),
                 )
+                .when(large, |header| {
+                    header.child(
+                        div()
+                            .role(gpui::Role::Label)
+                            .aria_label("Large block shown as plain text")
+                            .text_size(px(crate::theme::META_SIZE))
+                            .text_color(context.cx.hull_theme().text_muted)
+                            .child("Large block shown as plain text")
+                            .test_support(),
+                    )
+                })
                 .child(copy_action),
         )
         .child(code_view)
@@ -292,6 +304,7 @@ fn render_code_viewport(
 ) -> gpui::Div {
     let suffix = key.suffix();
     let syntax = control
+        .filter(|control| !control.large)
         .and_then(|control| {
             gpui_kit::base::text::TextViewDefaults::global(context.cx)
                 .code_block_highlighter()
@@ -366,7 +379,7 @@ fn render_code_viewport(
         .w_full()
         .flex()
         .items_start()
-        .children(control.map(|control| {
+        .children(control.filter(|control| !control.large).map(|control| {
             div()
                 .flex_shrink_0()
                 .min_w(px(crate::theme::spacing::XL))
