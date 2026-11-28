@@ -136,9 +136,13 @@ impl SeatView {
         if self.file_browser_visible() {
             cx.emit(super::SeatViewEvent::FileBrowserVisibilityChanged);
         }
+        let closing_focus = window.focused(cx).filter(|_| {
+            self.file_panel_focus.contains_focused(window, cx)
+                || self.file_viewer_resize_focus.is_focused(window)
+        });
         self.file_tree = None;
         self.file_viewer = None;
-        if self.file_viewer_focus.is_some() {
+        if let Some(closing_focus) = closing_focus {
             let target = self.target;
             cx.on_next_frame(window, move |_, window, cx| {
                 cx.on_next_frame(window, move |this, window, cx| {
@@ -146,12 +150,23 @@ impl SeatView {
                     if this.target == target
                         && this.file_viewer.is_none()
                         && this.file_request_task.is_none()
-                        && let Some(focus) = this.file_viewer_focus.take()
                     {
-                        focus.focus(window, cx);
+                        let opener = this.file_viewer_focus.take();
+                        if window
+                            .focused(cx)
+                            .is_none_or(|focus| focus == closing_focus)
+                        {
+                            if let Some(opener) = opener {
+                                opener.focus(window, cx);
+                            } else {
+                                this.focus_composer(window, cx);
+                            }
+                        }
                     }
                 });
             });
+        } else {
+            self.file_viewer_focus = None;
         }
         cx.notify();
     }
