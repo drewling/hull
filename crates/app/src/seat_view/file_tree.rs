@@ -129,7 +129,9 @@ impl SeatView {
             return;
         }
         if self.file_viewer.is_none() {
-            self.file_viewer_focus = window.focused(cx);
+            if self.file_viewer_focus.is_none() {
+                self.file_viewer_focus = window.focused(cx);
+            }
             self.file_viewer = Some(FileViewer {
                 path: PathBuf::new(),
                 content: FileContent::Browse,
