@@ -497,6 +497,7 @@ fn project_home_sections(
         sections = sections.child(
             div()
                 .w_full()
+                .track_focus(&focus)
                 .on_prepaint(crate::components::reveal_focused(
                     input.scroll.clone(),
                     focus.clone(),
@@ -506,7 +507,6 @@ fn project_home_sections(
                     Button::new("project-home-inbox")
                         .debug_selector(|| "project-home-inbox".to_owned())
                         .accessibility_label(label.clone())
-                        .track_focus(&focus)
                         .ghost()
                         .w_full()
                         .px(px(spacing::MD))
