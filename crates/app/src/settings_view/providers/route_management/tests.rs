@@ -139,7 +139,21 @@ async fn choosing_a_default_model_saves_it(test_cx: &mut TestAppContext) {
         view.provider_profiles.route_management.is_loaded()
     })
     .await;
-    click_label(&mut window, "Model A");
+    let mut trigger_focused = false;
+    for _ in 0..30 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            trigger_focused = gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Model A") && item.focused() == Some(true));
+        });
+        if trigger_focused {
+            break;
+        }
+    }
+    assert!(trigger_focused, "default trigger is keyboard reachable");
+    window.simulate_keystrokes("enter");
     let labels = rendered_labels(&mut window);
     assert!(
         labels
