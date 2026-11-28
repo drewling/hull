@@ -1337,16 +1337,15 @@ async fn project_switcher_keyboard_reveals_long_menu_without_activating(
     let mut quit_revealed = false;
     for _ in 0..PROJECT_PAGE_SIZE + 5 {
         window.simulate_keystrokes("down");
-        quit_revealed = window.update(|window, cx| {
+        let snapshots = window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            let menu = window.debug_bounds("project-switcher-menu").unwrap();
             gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| {
-                    item.label() == Some("Quit Hull")
-                        && item.bounds().top() >= menu.top()
-                        && item.bounds().bottom() <= menu.bottom()
-                })
+        });
+        let menu = window.debug_bounds("project-switcher-menu").unwrap();
+        quit_revealed = snapshots.iter().any(|item| {
+            item.label() == Some("Quit Hull")
+                && item.bounds().top() >= menu.top()
+                && item.bounds().bottom() <= menu.bottom()
         });
         if quit_revealed {
             break;
@@ -1356,12 +1355,10 @@ async fn project_switcher_keyboard_reveals_long_menu_without_activating(
         quit_revealed,
         "keyboard navigation must reveal the last menu action"
     );
-    window.update(|window, _| {
-        assert!(
-            window.debug_bounds("project-switcher-menu").is_some(),
-            "navigation must not activate an item"
-        )
-    });
+    assert!(
+        window.debug_bounds("project-switcher-menu").is_some(),
+        "navigation must not activate an item"
+    );
 }
 
 #[gpui::test]
