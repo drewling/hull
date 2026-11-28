@@ -207,6 +207,10 @@ impl RuntimeHostData {
             .map_err(|error| error.to_string())
     }
 
+    pub(crate) fn same_host(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.project_contexts, &other.project_contexts)
+    }
+
     pub(crate) async fn builtin_tool_names(&self) -> Result<Vec<String>, String> {
         let runtime = self.runtime.clone();
         self.executor
