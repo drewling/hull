@@ -135,6 +135,7 @@ impl AppShell {
                             || SeatRoster::load_error(project_name.clone()),
                             |snapshot| SeatRoster::from_runtime(project_name.clone(), snapshot),
                         );
+                        shell.sync_routines_roster(cx);
                         shell.selected_index = selected_seat.and_then(|id| {
                             shell.snapshot.seats.iter().position(|seat| seat.seat == id)
                         });

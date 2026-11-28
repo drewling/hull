@@ -405,6 +405,7 @@ impl AppShell {
         let window_handle = self.window_handle;
         self.load_in_flight = true;
         self.snapshot = SeatRoster::loading(data.project_name().to_owned());
+        self.sync_routines_roster(cx);
         let task = cx.spawn(async move |this, cx| {
             let outcome = data.load_project(selection).await;
             cx.update_window(window_handle, |_, window, app| {
@@ -445,6 +446,7 @@ impl AppShell {
                         .map_or_else(|| "Hull".to_owned(), |data| data.project_name().to_owned()),
                 )
             };
+            self.sync_routines_roster(cx);
             self.selected_index = selected_seat_position(
                 &self.snapshot.seats,
                 &mut self.started_seat_to_select,
