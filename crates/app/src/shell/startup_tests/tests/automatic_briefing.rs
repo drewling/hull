@@ -71,6 +71,57 @@ fn keyboard_focus_reveals_briefing_decisions(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn tab_wrap_reveals_done_after_many_briefing_updates(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let mut fixture = AwayView::default();
+    fixture.interval = Some(AwayInterval {
+        id: AwayIntervalId::new(),
+        policy_revision: AwayPolicyRevision::FIRST,
+        started_at: Timestamp::now(),
+        ended: None,
+    });
+    fixture.items = (0..12)
+        .map(|index| BriefingItem {
+            id: format!("update-{index}"),
+            occurred_at: Timestamp::now(),
+            project: None,
+            kind: BriefingKind::DecisionAnswered,
+            task: None,
+            decision: Some(DecisionId::new()),
+            run: None,
+            seat: None,
+            summary: Some(format!("Update {index}")),
+            detail: None,
+            reason: None,
+            evidence: Vec::new(),
+        })
+        .collect();
+    let (_view, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|_| fixture);
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        for _ in 0..14 {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        }
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let done = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Done") && item.focused() == Some(true))
+            .expect("Tab wraps to Done");
+        assert!(
+            done.bounds().top() >= gpui::px(0.) && done.bounds().bottom() <= gpui::px(480.),
+            "focused Done outside viewport: {:?}",
+            done.bounds()
+        );
+    });
+}
+
+#[gpui::test]
 fn answered_decision_briefing_opens_its_target(cx: &mut gpui::TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let decision = DecisionId::new();
