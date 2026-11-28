@@ -1,11 +1,13 @@
 use super::*;
-use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::{
-    components::{empty_state, empty_state_note, loading_state, page_title, pill_button},
+    components::{
+        CHAT_COLUMN_MAX_WIDTH, empty_state, empty_state_note, focus_reveal_region, loading_state,
+        page_title, pill_button,
+    },
     theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
 };
 use gpui::{Entity, FontWeight, IntoElement, Render, Window, div, px};
-use gpui_component::{ElementExt as _, Icon, IconName, Sizable, button::Button};
+use gpui_component::{Icon, IconName, Sizable, button::Button};
 use hull_core::BriefingKind;
 
 const BRIEFING_ROW_GAP: f32 = 5.0;
@@ -281,16 +283,8 @@ fn briefing_item(
                 }),
         );
     if let Some(actions) = briefing_item_actions(item, view, project, cx) {
-        heading = heading.child(
-            div()
-                .track_focus(&focus.0)
-                .on_prepaint(crate::components::reveal_focused(
-                    scroll.clone(),
-                    focus.0.clone(),
-                    focus.1.clone(),
-                ))
-                .child(actions),
-        );
+        heading =
+            heading.child(focus_reveal_region(scroll.clone(), &focus.0, &focus.1).child(actions));
     }
     div()
         .flex()
