@@ -22,8 +22,6 @@ fn show_screen_persistence_error(window: &Window, cx: &mut gpui::App, message: S
     window.push_toast(
         Notice::error()
             .id::<ScreenPersistenceToast>()
-            .top()
-            .durable()
             .message(message),
         cx,
     );
@@ -151,7 +149,6 @@ impl AppShell {
                                 window.push_toast(
                                     Notice::default()
                                         .id::<ScreenBackupToast>()
-                                        .top()
                                         .message(format!("Previous screen file preserved. Hull moved the unreadable file in its data folder: {backup}"))
                                         .with_dismiss("screen-backup-dismiss"),
                                     cx,
