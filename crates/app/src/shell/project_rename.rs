@@ -39,18 +39,24 @@ pub(super) fn project_rename_overlay(
                 .text_color(theme.text)
                 .child(
                     div()
-                        .p(px(spacing::LG))
+                        .px(px(spacing::LG))
+                        .pt(px(spacing::LG))
+                        .pb(px(spacing::MD + spacing::XXS))
                         .flex()
                         .flex_col()
-                        .gap(px(spacing::SM))
                         .child(
                             div()
                                 .text_size(px(TITLE_SIZE))
+                                .line_height(px(18.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .mb(px(spacing::SM + spacing::XXXS))
                                 .child("Rename project"),
                         )
                         .child(crate::components::text_input_state(
-                            Input::new(input).w_full(),
+                            gpui::Styled::h(
+                                Input::new(input).w_full(),
+                                px(crate::theme::CONTROL_HEIGHT),
+                            ),
                             saving,
                             empty,
                             cx,
@@ -58,7 +64,9 @@ pub(super) fn project_rename_overlay(
                         .when_some(error, |content, message| {
                             content.child(
                                 div()
+                                    .mt(px(spacing::XS))
                                     .text_size(px(META_SIZE))
+                                    .line_height(px(16.0))
                                     .text_color(theme.status_error)
                                     .child(message.to_owned()),
                             )
