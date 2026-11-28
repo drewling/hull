@@ -339,18 +339,19 @@ fn render_discard(props: &VoiceControlProps<'_>) -> Option<AnyElement> {
         "Discard draft"
     };
     let id = format!("{}.voice-discard", props.id_prefix);
-    let control = Button::new(id.clone())
-        .accessibility_id(id)
-        .accessibility_label(label)
-        .label(label)
-        .small()
-        .ghost()
-        .rounded(px(CONTROL_RADIUS))
-        .tab_stop(false)
-        .when_some(handler.clone(), |button, handler| {
-            button.on_click(move |event, window, cx| handler(event, window, cx))
-        })
-        .into_any_element();
+    let control = crate::components::action_button(
+        id.clone(),
+        crate::components::ActionVariant::Ghost,
+        crate::components::ActionSize::Small,
+    )
+    .accessibility_id(id)
+    .accessibility_label(label)
+    .label(label)
+    .tab_stop(false)
+    .when_some(handler.clone(), |button, handler| {
+        button.on_click(move |event, window, cx| handler(event, window, cx))
+    })
+    .into_any_element();
     Some(focusable(
         control,
         props
