@@ -20,7 +20,7 @@ First result is selected on open and after each keystroke. Enter chip reads Run,
 | State | What shows |
 |---|---|
 | Empty query | All rows; the first one is selected. |
-| No match | Centred "No matches for "{query}"" (query cut to 32 characters with an ellipsis) and "Try a seat, command, skill or action name." No rows, nothing selected, footer "0 results" with no Enter action. Search keeps focus and the query. |
+| No match | Centred "No results" and "Try a different search." No rows, nothing selected, footer "0 results" with no Enter action. Search keeps focus and the query. |
 | Unavailable command | Stays listed, muted, with its reason as second text, never hidden. Enter chip reads "Unavailable" and Enter does nothing. |
 | Skipped definitions | One muted row, "{n} definition(s) skipped", second text "Check the command and skill definitions." Enter chip "Details". |
 | Details open | Enter expands lines inline under the row: file path (cut in the middle, full text in tooltip), then stored reason after a dot. Only stored text, no inferred reasons or raw errors. Chip reads "Hide"; Enter again or Left collapses. Up and Down skip the detail lines. |

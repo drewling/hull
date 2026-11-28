@@ -35,7 +35,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 01c Away & briefing | `90194326063` | FigCraft | visually compared: loaded briefing, Done/Open (`51f8babc2`), failure with Retry (`eea6b1083`); Retry activation unobserved |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice (`3bd6d11ad`), composer at rest; needs: provider-check failure with Retry, transcript states |
 | 02a File viewer | `128849023456` | Review | partly compared: outer divider hover (`021e9937d`), source gutter 43 pt and code fences (`183a93bb4`), fence label left (`043734959`); needs: inner tree handle, drag |
-| 03 Seat header & work plan | `77309427660` | Review | partly compared: open plan Working/Done/Next (`3bd6d11ad`); needs: Loading, narrow view |
+| 03 Seat header & work plan | `77309427660` | Review | partly compared: open plan Working/Done/Next (`3bd6d11ad`), 760×800 narrow open plan with long step wrap (`9265da7bf`); needs: 760×480 scrolling, Loading |
 | 04 Composer | `68719480652` | App | partly compared: Model/Effort focus closed and open (`ef10beb84`, `7ffbacc25`), Schedule toggle off/on/focused (`043734959`); needs: ready draft with Send enabled |
 | 05 Models & skill commands | `64424514012` | App | partly compared: palette ring (`f28fb72c2`), failed lookup with Retry and saved model (`b90889eed`), ready draft with selected model (`9265da7bf`); needs: Skill menu |
 | 06 Settings / Providers | `64424514013` | FigCraft | partly compared: saved route (`deb284129`); needs: populated catalog search, catalog failure with Retry, Sign in with ChatGPT unsupported state |
