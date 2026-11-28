@@ -1,4 +1,4 @@
-use crate::components::empty_state_note;
+use crate::components::{empty_state_note, error_state_with_button, loading_state};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
@@ -43,26 +43,15 @@ fn render_declared_result_body(
     detail: &DeclaredResultDetail,
     cx: &mut Context<RoutinesView>,
 ) -> gpui::AnyElement {
-    let theme = cx.hull_theme();
     let last_run = detail.last_run;
     match &detail.load {
-        DeclaredResultLoad::Loading => div()
-            .text_size(px(META_SIZE))
-            .text_color(theme.text_muted)
-            .child("Loading result…")
-            .into_any_element(),
-        DeclaredResultLoad::Loaded(Err(_)) => div()
-            .flex()
-            .items_center()
-            .gap(px(spacing::XS))
-            .child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Couldn't load result."),
-            )
-            .child(
-                Button::new(format!("routine-result-retry-{routine}"))
+        DeclaredResultLoad::Loading => loading_state("Loading result…", cx).into_any_element(),
+        DeclaredResultLoad::Loaded(Err(_)) => {
+            let retry_id = gpui::ElementId::from(format!("routine-result-retry-{routine}"));
+            error_state_with_button(
+                retry_id.clone(),
+                "Couldn't load result.",
+                Button::new(retry_id)
                     .label("Retry")
                     .small()
                     .ghost()
@@ -70,8 +59,11 @@ fn render_declared_result_body(
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.retry_declared_result(routine, last_run, cx);
                     })),
+                cx,
             )
-            .into_any_element(),
+            .text_size(px(META_SIZE))
+            .into_any_element()
+        }
         DeclaredResultLoad::Loaded(Ok(pages)) => {
             render_declared_result_pages(routine, last_run, pages, cx)
         }
