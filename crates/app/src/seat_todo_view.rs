@@ -49,6 +49,7 @@ pub(crate) struct SeatTodoView {
     plan_scroll: ScrollHandle,
     plan_scroll_focus: FocusHandle,
     continuation_focus: FocusHandle,
+    continuation_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     load_task: Option<Task<()>>,
     attention: SeatAttention,
 }
@@ -63,12 +64,6 @@ impl SeatTodoView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let continuation_focus = cx.focus_handle();
-        cx.on_focus_in(&continuation_focus, window, |view, _, cx| {
-            view.plan_scroll.scroll_to_bottom();
-            cx.notify();
-        })
-        .detach();
         let mut view = Self {
             data,
             target,
@@ -76,7 +71,8 @@ impl SeatTodoView {
             expanded: false,
             plan_scroll: ScrollHandle::new(),
             plan_scroll_focus: cx.focus_handle().tab_stop(true),
-            continuation_focus,
+            continuation_focus: cx.focus_handle(),
+            continuation_was_focused: std::rc::Rc::default(),
             load_task: None,
             attention,
         };
