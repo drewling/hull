@@ -4,6 +4,78 @@ use super::{
 };
 use hull_core::{Recurrence, Timestamp};
 
+#[gpui::test]
+async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, Focusable as _};
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(crate::keymap::KeymapState::default()));
+    let (root, runtime, executor, project_data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let seat = hull_core::SeatId::new();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project_data.project(),
+        "Scratch",
+        root.path().to_path_buf(),
+    );
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".to_owned(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().expect("view");
+    window.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(442.0)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    wait_for_routine_view_idle(window, &view).await;
+    window.update(|window, cx| view.update(cx, |view, cx| view.open_editor(None, window, cx)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.read(cx)
+            .outcome_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    });
+    let mut reached = false;
+    for _ in 0..10 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+        });
+        let result = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Once") && item.focused() == Some(true))
+                .map(|item| item.bounds())
+        });
+        if let Some(bounds) = result {
+            assert!(
+                bounds.bottom() <= gpui::px(362.0),
+                "focused schedule clipped: {bounds:?}"
+            );
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab reaches Schedule");
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
 async fn wait_for_routine_view_idle(
     window: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::RoutinesView>,
