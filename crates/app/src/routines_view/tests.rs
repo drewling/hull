@@ -84,6 +84,10 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises both mounted recurrence menus and their selected rows."
+)]
 async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -160,11 +164,50 @@ async fn routine_day_menus_check_and_reveal_the_selected_day(test_cx: &mut gpui:
                 .find(|item| item.role() == Some(gpui::Role::Menu))
                 .expect("day menu")
                 .bounds();
-            let row = snapshots
+            let mut rows = snapshots
                 .iter()
-                .find(|item| {
-                    item.role() == Some(gpui::Role::MenuItem) && item.label() == Some(selected)
-                })
+                .filter(|item| item.role() == Some(gpui::Role::MenuItem))
+                .collect::<Vec<_>>();
+            rows.sort_by(|left, right| {
+                left.bounds()
+                    .top()
+                    .partial_cmp(&right.bounds().top())
+                    .unwrap()
+            });
+            let labels = rows
+                .iter()
+                .filter_map(|item| item.label())
+                .collect::<Vec<_>>();
+            let expected = if field == "Day of week" {
+                [
+                    "Monday",
+                    "Tuesday",
+                    "Wednesday",
+                    "Thursday",
+                    "Friday",
+                    "Saturday",
+                    "Sunday",
+                ]
+                .iter()
+                .map(|label| (*label).to_owned())
+                .collect::<Vec<_>>()
+            } else {
+                (1..=31).map(|day| day.to_string()).collect::<Vec<_>>()
+            };
+            assert_eq!(
+                labels,
+                expected.iter().map(String::as_str).collect::<Vec<_>>()
+            );
+            assert_eq!(menu.size.width, gpui::px(200.));
+            assert_eq!(
+                rows.iter()
+                    .filter(|item| item.checked() == Some(true))
+                    .count(),
+                1
+            );
+            let row = rows
+                .into_iter()
+                .find(|item| item.label() == Some(selected))
                 .expect("selected day");
             assert_eq!(row.checked(), Some(true), "selected day is checked");
             assert!(
