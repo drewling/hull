@@ -21,7 +21,8 @@ use crate::{GlobalState, TextSelection, text::TextViewStyle};
 pub(crate) type CodeBlockActionsFn =
     dyn Fn(&CodeBlock, &mut Window, &mut App) -> AnyElement + Send + Sync;
 
-pub(crate) type CodeBlockHighlighterFn =
+/// Syntax styles for a code block, indexed by UTF-8 byte range.
+pub type CodeBlockHighlighterFn =
     dyn Fn(&CodeBlock) -> Vec<(Range<usize>, gpui::HighlightStyle)> + Send + Sync;
 
 /// Application-wide defaults for TextViews that do not provide explicit
@@ -53,7 +54,7 @@ impl TextViewDefaults {
     }
 
     /// The syntax highlighter for fenced code blocks, when set.
-    pub(crate) fn code_block_highlighter(&self) -> Option<Arc<CodeBlockHighlighterFn>> {
+    pub fn code_block_highlighter(&self) -> Option<Arc<CodeBlockHighlighterFn>> {
         self.code_block_highlighter.clone()
     }
 
