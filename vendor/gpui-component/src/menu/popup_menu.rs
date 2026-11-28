@@ -1242,7 +1242,11 @@ impl PopupMenu {
         const EDGE_PADDING: Pixels = px(4.);
         let is_submenu = matches!(item, PopupMenuItem::Submenu { .. });
 
-        let item_height = px(30.);
+        let item_height = if cx.theme().popup_menu_radius.is_some() {
+            px(28.)
+        } else {
+            px(30.)
+        };
 
         let this = MenuItemElement::new(ix)
             .relative()
@@ -1521,7 +1525,7 @@ impl Render for PopupMenu {
                     .menu_content_style(cx)
                     .gap_y_1()
                     .when(cx.theme().popup_menu_radius.is_some(), |this| {
-                        this.gap_y(px(4.))
+                        this.gap_y(px(0.))
                     })
                     .min_w(rems(8.))
                     .when(cx.theme().popup_menu_radius.is_some(), |this| {
