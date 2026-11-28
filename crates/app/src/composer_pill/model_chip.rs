@@ -80,6 +80,7 @@ fn model_trigger(
             theme.border
         })
         .dropdown_caret(true)
+        .focus_ring(false)
         .tab_stop(false)
 }
 
@@ -464,7 +465,10 @@ impl Composer {
                 focus,
                 window,
                 cx,
-                model_trigger_radius(self, &self.model_chip_presentation().label),
+                (
+                    model_trigger_radius(self, &self.model_chip_presentation().label),
+                    !open,
+                ),
             ))
             .when_some(legend, |column, legend| column.child(legend))
             .into_any_element()

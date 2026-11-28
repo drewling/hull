@@ -103,14 +103,14 @@ pub(crate) fn inset_focus_control(
     focus: &gpui::FocusHandle,
     window: &gpui::Window,
     cx: &gpui::App,
-    radius: f32,
+    (radius, show_focus): (f32, bool),
 ) -> gpui::Div {
     crate::theme::focus_ring(child, focus, window, cx)
         .border_0()
         .relative()
         .rounded(px(radius))
         .when(
-            focus.is_focused(window) && window.last_input_was_keyboard(),
+            show_focus && focus.is_focused(window) && window.last_input_was_keyboard(),
             |ring| {
                 ring.child(crate::theme::focus_outline(
                     radius,

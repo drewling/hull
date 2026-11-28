@@ -370,7 +370,7 @@ impl UserModelView {
                 &self.reset_focus,
                 window,
                 cx,
-                crate::theme::CONTROL_HEIGHT_SM / 2.,
+                (crate::theme::CONTROL_HEIGHT_SM / 2., true),
             )
             .top(px(-RESET_BUTTON_Y_SHIFT))
             .into_any_element()
@@ -522,7 +522,7 @@ impl UserModelView {
                 focus,
                 window,
                 cx,
-                crate::theme::CONTROL_HEIGHT_SM / 2.,
+                (crate::theme::CONTROL_HEIGHT_SM / 2., true),
             ));
         }
         row
