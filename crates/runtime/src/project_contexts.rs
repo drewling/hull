@@ -230,6 +230,16 @@ impl ProjectRuntimeContexts {
                 .await;
             return ProjectRootRecoveryOutcome::CouldNotFinishRecovery;
         };
+        if self
+            .root_runtime
+            .restore_unpinned_project_root(project, &project_root)
+            .await
+            .is_err()
+        {
+            self.record_reconciliation(project, Some(ProjectRecoveryIssue::RootUnavailable))
+                .await;
+            return ProjectRootRecoveryOutcome::StillUnavailable;
+        }
         let registration = self
             .root_runtime
             .register_observed_project_context(data_dir, project, &project_root)
@@ -410,6 +420,12 @@ mod tests {
             .unwrap();
         let moved_root = temp.path().join("moved-project");
         std::fs::rename(&project_root, &moved_root).unwrap();
+        runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+        let runtime =
+            open_project_free_host_runtime(&data_dir, scratch_shell_environment(&data_dir))
+                .await
+                .unwrap()
+                .runtime;
         let contexts = ProjectRuntimeContexts::new(
             Some(data_dir),
             None,
@@ -424,6 +440,10 @@ mod tests {
         );
 
         std::fs::rename(&moved_root, &project_root).unwrap();
+        assert!(
+            contexts.ensure(project).await.is_err(),
+            "restoration alone must not rebind the root"
+        );
 
         assert!(matches!(
             contexts.retry_project_root_recovery(project).await,
@@ -431,6 +451,40 @@ mod tests {
         ));
         assert_eq!(contexts.recovery_issue(project).await, None);
         assert_eq!(contexts.opened().await.len(), 1);
+        contexts.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn explicit_retry_does_not_rebind_an_existing_root_to_a_replacement() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let project_root = temp.path().join("project");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(&project_root).unwrap();
+        let project = ProjectId::new();
+        let runtime =
+            open_project_free_host_runtime(&data_dir, scratch_shell_environment(&data_dir))
+                .await
+                .unwrap()
+                .runtime;
+        runtime
+            .create_project(project, "Project".to_owned(), project_root.clone())
+            .await
+            .unwrap();
+        runtime.pin_project_roots().await.unwrap();
+        std::fs::rename(&project_root, temp.path().join("original")).unwrap();
+        std::fs::create_dir(&project_root).unwrap();
+        let contexts = ProjectRuntimeContexts::new(
+            Some(data_dir),
+            None,
+            runtime,
+            HostProviderRouteSettings::default(),
+        );
+        assert!(matches!(
+            contexts.retry_project_root_recovery(project).await,
+            ProjectRootRecoveryOutcome::StillUnavailable
+        ));
+        assert!(contexts.opened().await.is_empty());
         contexts.shutdown().await;
     }
 
