@@ -243,9 +243,8 @@ impl SkillsView {
 fn empty_skills_message(query: &str, complete: bool) -> &'static str {
     match (query.is_empty(), complete) {
         (true, true) => "No skills found. Add a folder to make its skills available.",
-        (true, false) => "No skills found in scanned folders. Results may be incomplete.",
+        (_, false) => "No candidates were returned.",
         (false, true) => "No skills match your search.",
-        (false, false) => "No matches in scanned folders. Results may be incomplete.",
     }
 }
 
