@@ -14,8 +14,6 @@ use empty::render_empty_state_body;
 use evidence_text::format_evidence_text;
 
 const LEARNING_HELPER_TOP_SHIFT: f32 = 1.0;
-const LEARNING_SWITCH_TOP_SHIFT: f32 = -5.0;
-const LEARNING_SWITCH_LEFT_SHIFT: f32 = 1.0;
 const BODY_TOP_SHIFT: f32 = 19.0;
 const EVIDENCE_ROW_HEIGHT: f32 = 60.0;
 const EVIDENCE_TEXT_INSET: f32 = 20.0;
@@ -236,9 +234,6 @@ impl UserModelView {
             .child(
                 crate::components::toggle("profile-learning", learning, self.busy, cx)
                     .self_start()
-                    .relative()
-                    .top(px(LEARNING_SWITCH_TOP_SHIFT))
-                    .left(px(LEARNING_SWITCH_LEFT_SHIFT))
                     .accessibility_label("Learn from answers and overrides")
                     .on_change(move |_, _, _, cx| {
                         weak.update(cx, |view, cx| {

@@ -1,2 +1,4 @@
-# Static Project Home frame; the requested loading/error state comes from the offscreen capture override.
-shot SIMULATED-project-home-state
+# 1280x1000, HULL_CAPTURE_PROJECT_HOME_FIXTURE=1.
+click:51,158
+wait-for-button Message lead
+shot project-home

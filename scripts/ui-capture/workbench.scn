@@ -1,8 +1,7 @@
-# Workbench at rest, a selected seat, and the palette states.
+# 1280x1000. Workbench at rest, a selected seat, and the palette states.
 shot base
-down
-down
-enter
+click:75,186
+wait-for-button Show work plan
 shot seat-detail
 cmd+k
 shot palette-empty

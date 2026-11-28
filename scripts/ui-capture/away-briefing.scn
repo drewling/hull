@@ -1,4 +1,4 @@
-# Opens the sidebar Briefing row. Pair with HULL_AWAY_CAPTURE=rows|long|empty|partial|loading|failed.
-click:63,744
-sleep:1000
+# 1280x1000. Pair with HULL_AWAY_CAPTURE=rows|long|empty|partial|loading|failed.
+click:63,944
+wait-for-button Done
 shot briefing
