@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, Sizable,
-    button::{Button, ButtonVariants},
+    button::Button,
     h_flex,
     menu::{DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement as _,

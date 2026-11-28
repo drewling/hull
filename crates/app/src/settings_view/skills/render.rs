@@ -7,7 +7,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
+    Disableable, Icon, IconName,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
