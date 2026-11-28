@@ -167,14 +167,17 @@ impl SkillsView {
                 view.refresh_task = None;
                 match result {
                     Ok(snapshot) => {
-                        view.row_focus.retain(|id, _| {
-                            snapshot.definitions.iter().any(|item| &item.identity == id)
-                        });
-                        for item in &snapshot.definitions {
-                            view.row_focus
-                                .entry(item.identity.clone())
-                                .or_insert_with(|| (cx.focus_handle(), Rc::default()));
-                        }
+                        let mut previous = std::mem::take(&mut view.row_focus);
+                        view.row_focus = snapshot
+                            .definitions
+                            .iter()
+                            .map(|item| {
+                                let focus = previous
+                                    .remove(&item.identity)
+                                    .unwrap_or_else(|| (cx.focus_handle(), Rc::default()));
+                                (item.identity.clone(), focus)
+                            })
+                            .collect();
                         view.snapshot = Some(snapshot);
                         view.error = None;
                     }
