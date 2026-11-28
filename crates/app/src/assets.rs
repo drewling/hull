@@ -2,6 +2,8 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, SharedString};
 
+pub(crate) const ANTHROPIC_MARK_COLOR: u32 = 0xd97757;
+
 gpui_kit::assets::icon_assets!(
     HullIcons,
     [

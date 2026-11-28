@@ -48,9 +48,9 @@ fn model_trigger(
         .icon(if no_model {
             Icon::new(gpui_kit::assets::IconName::Box)
         } else if let Some((path, ink)) =
-            provider.and_then(|name| model_menu::provider_mark(name, theme.dark))
+            provider.and_then(|name| model_menu::provider_mark(name, theme))
         {
-            Icon::empty().path(path).text_color(gpui::rgb(ink))
+            Icon::empty().path(path).text_color(ink)
         } else {
             Icon::new(IconName::Cpu)
         })
