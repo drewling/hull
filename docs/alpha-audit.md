@@ -49,4 +49,17 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 14 Onboarding | `55834574910` | FigCraft | visually compared: first-run cards at rest (`51f8babc2`), card focus rings (`f60519934`), card hover and 760×480 side-by-side cards (`18a8c98d5`), startup failure "Couldn't start agents." with Retry and Details (`f60519934`); Retry and Details activation unobserved |
 | 15 References | `64424514015` | — | reference-only (learn-only references) |
 
+- **P8 · finish unfinished page behavior** found in partly-compared rows. Each item is a source change with an owner; it closes when the change lands with proportionate checks.
+  - **P8-01 · Runtime:** Voice model download, progress, installed and cancel states match page 12 (12).
+  - **P8-02 · Flow audit:** Learned refresh and rebuild failures say what actually happened, with truthful recovery (09).
+  - **P8-03 · Review:** File viewer opens, resizes and moves focus with the shared motion and focus system (02a).
+  - **P8-04 · Store:** Away briefing handles many Updates and long lists per page 01c (01c).
+  - **P8-05 · App:** the Settings default model picker shows a trailing check on the saved model (06).
+  - **P8-06 · Cleanup:** shared components match the page 00 component sheet (00).
+  - **P8-07 · Design:** Composer and skill command states on pages 04 and 05 render as designed (04, 05).
+  - **P8-08 · Cleanup:** the Skills Discover install destination menu uses the shared configured menu with a trailing check on the current source and reveals it (10).
+  - **P8-09 · FigCraft:** Skills install preview source matches the live frame without installing or calling the network (10).
+  - **P8-10 · Visual audit:** Project home and lifecycle frames match source composition (01a, 01b).
+  - **P8-11 · QA:** Seat header and work plan frames match source composition (03).
+
 Retired by ruling: the Hull chat project selector (thread `128849038356`).
