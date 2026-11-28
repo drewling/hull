@@ -1,0 +1,12 @@
+# Use 1280x800 with HULL_CAPTURE_CONFIGURED_MODEL=ready and the default successful catalog.
+cmd+,
+wait-for-button Add provider
+click:1076,234
+# Find models returns only after the list finishes loading.
+wait-for-button Find models
+click:650,326
+text:mini
+wait-for-input-value Search models = mini
+# Save appears only with a matching row; never activate it.
+wait-for-button Save
+shot providers-catalog-search

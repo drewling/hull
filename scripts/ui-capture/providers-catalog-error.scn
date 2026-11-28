@@ -1,0 +1,7 @@
+# Use 1280x800 with HULL_CAPTURE_CONFIGURED_MODEL=ready and HULL_CAPTURE_MODEL_RESPONSE=500.
+cmd+,
+wait-for-button Add provider
+click:1076,234
+# Gate on the settled failure action; do not activate Retry or Save.
+wait-for-button Retry
+shot providers-catalog-error
