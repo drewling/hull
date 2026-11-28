@@ -106,15 +106,10 @@ impl Render for ModelMenu {
                         .border_b_1()
                         .border_color(cx.hull_theme().border)
                         .child(
-                            Input::new(&self.search)
+                            crate::components::search_input(Input::new(&self.search), cx)
                                 .appearance(false)
                                 .bordered(false)
                                 .focus_bordered(false)
-                                .prefix(
-                                    Icon::new(IconName::Search)
-                                        .size(px(MODEL_ICON_SIZE))
-                                        .text_color(cx.hull_theme().text_muted),
-                                )
                                 .small()
                                 .gap(px(spacing::ICON_GAP))
                                 .text_size(px(crate::theme::BODY_SIZE))

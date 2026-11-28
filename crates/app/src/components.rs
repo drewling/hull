@@ -123,6 +123,14 @@ pub(crate) fn text_input_state(
         })
 }
 
+pub(crate) fn search_input(input: Input, cx: &gpui::App) -> Input {
+    input.prefix(
+        gpui_component::Icon::new(gpui_component::IconName::Search)
+            .size(px(crate::theme::INLINE_ICON_SIZE))
+            .text_color(cx.hull_theme().text_muted),
+    )
+}
+
 pub(crate) fn settings_select(button: Button, disabled: bool, cx: &gpui::App) -> Button {
     let theme = cx.hull_theme();
     button.focus_ring(false).when(!disabled, |button| {
