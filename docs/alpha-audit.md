@@ -21,7 +21,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 ## 3. Remaining work
 
-- **P7-03 · Design:** The data-backup notice uses the shared durable toast (user-observed: the old full-width "Previous Hull data is preserved … hull.sqlite.vNN.bak" strip with Dismiss). Replace the bespoke strip (`shell/widgets.rs` data_reset_strip and its two render paths) with one centred durable notice that keeps the truthful backup message and an explicit Dismiss with a keyboard path; it never auto-hides. Delete the strip, its extra render paths and tests that only pin its layout. Done: the shared notice is captured on a signed scratch build with a synthetic backup state; exceptional and recovery notices are part of the control-family review.
 - **P5-07 · QA:** Configured-provider journeys with the existing authorized accounts (no new credentials): Settings catalog save and reopen for OpenAI, Anthropic and an OpenAI-compatible route with an older selected model still visible, and image sends (Hull JPEG, seat-chat PNG and JPEG). Fix any defect found. Done: each journey observed working on a current build, or the PR records which journey had no authorized account available.
 
 - **P6 · page coverage.** Every page of the live FigCraft "Hull · Product design" document stays listed here with its comparison status; rows are never removed. Status words: *visually compared* (every product state on the page seen in a signed scratch build), *partly compared* (the named states seen, the rest still needed), *differences being fixed* (linked item), *needs visual comparison*, *difference recorded* (a known mismatch that is neither fixed nor accepted by the user), *reference-only* (no product UI). Code-checked is not visually compared. The page owner keeps one plain-language status comment on the FigCraft page; reviews end with a finding sent to `dev-figcraft`, which updates that comment.
@@ -29,9 +28,9 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | Page | FigCraft id | Owner | Status |
 | --- | --- | --- | --- |
 | 00 Design system | `64424514014` | Cleanup | partly compared: Select hover border and focus under pointer, Appearance menu (`b46243994`); needs: Select pressed state, menu icon slot after #4935, disabled Primary after #4936 |
-| 01 Shell & navigation | `1` | Design | differences being fixed: P7-03 |
+| 01 Shell & navigation | `1` | Design | partly compared: sidebar, switcher 259 pt (`3f4ce8f60`), durable backup notice centred and persistent, keyboard Dismiss (`aa3976289`); needs: mixed durable and transient stack (#4983), entry clip after #4976 |
 | 01a Project home | `90194326061` | FigCraft | partly compared: loaded page, muted team-file notice (`3f4ce8f60`), Message lead (`f28fb72c2`); needs: loading state, folder-loss recovery |
-| 01b Project lifecycle | `90194326062` | Store | partly compared: rename default/empty, footer, height (`043734959`); needs: disabled Save neutral after #4936, save failure, preserved recovery, delete |
+| 01b Project lifecycle | `90194326062` | Store | partly compared: rename default/empty, footer, height (`043734959`), disabled Save neutral with outline (`eaf4080c0`), rename save failure with inline Retry (`9265da7bf`); needs: preserved-screen recovery, delete |
 | 01c Away & briefing | `90194326063` | FigCraft | visually compared: loaded briefing, Done/Open (`51f8babc2`), failure with Retry (`eea6b1083`); Retry activation unobserved |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice (`3bd6d11ad`), composer at rest; needs: provider-check failure with Retry, transcript states |
 | 02a File viewer | `128849023456` | Review | partly compared: outer divider hover (`021e9937d`), source gutter 43 pt and code fences (`183a93bb4`), fence label left (`043734959`); needs: inner tree handle, drag |
@@ -41,17 +40,16 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 06 Settings / Providers | `64424514013` | FigCraft | partly compared: saved route (`deb284129`); needs: populated catalog search, catalog failure with Retry, Sign in with ChatGPT unsupported state |
 | 07 Settings / Provider forms | `77309420719` | Runtime | partly compared: add failure toast (source), provider focus tests; needs: add-route preview with full catalog |
 | 09 Settings / Learned | `68719480614` | QA | partly compared: empty and populated, Reset (`d8ec2923d`); needs: Reset/Forget keyboard focus |
-| 10 Settings / Skills | `68719480617` | QA | partly compared: library, dark switch, Discover header (`183a93bb4`); needs: Discover polish after #4920, Manage populated, loading, partial-scan Retry |
+| 10 Settings / Skills | `68719480617` | QA | partly compared: library, dark switch, Discover (`183a93bb4`), Repositories dialog with footer (`aa3976289`); needs: partial-scan Retry after scan, footer inset after #4979 |
 | 10a Settings / Tools and Appearance | `85899356348` | QA | partly compared: Tools (`06c88fa08`), Appearance select focus (`d8ec2923d`), outlined trigger and 14 pt-radius menu (`043734959`); needs: menu icon slot and label inset after #4935 |
 | 11 Settings / MCP targets | `68719480618` | Runtime | differences being fixed: P7-04b (#4907 landed; populated row recheck pending) |
 | 12 Settings / Voice & shortcuts | `68719480619` | App | partly compared: Voice card, key chips (`d8ec2923d`); needs: Shortcuts error notice, row focus |
 | 13 Inbox | `55834574999` | FigCraft | differences being fixed: P7-04c (#4906 landed; trailing "?" recheck pending) |
-| 13a Routines | `85899390739` | Store | partly compared: editor composition and Seat dropdown (`d8ec2923d`), red menu Delete (`b46243994`); needs: Delete confirmation scrim after #4931, save failure |
+| 13a Routines | `85899390739` | Store | partly compared: editor and Seat dropdown (`d8ec2923d`), red menu Delete (`b46243994`); needs: Seat/Schedule 200 pt menus after #4981, Delete confirmation footer after #4980, routine save failure |
 | 14 Onboarding | `55834574910` | FigCraft | partly compared: first-run cards at rest (`51f8babc2`); needs: card hover/focus, startup failure with Retry |
 | 15 References | `64424514015` | — | reference-only (learn-only references) |
 
 - **P7-04 · fix the recorded differences** (fix is the default; a toolkit limit or team ruling is not user acceptance). Use existing seams first; where the toolkit lacks one, make one small pinned and reviewed `gpui-component` patch for all toolkit items together, not copied controls or per-screen overlays. A page row moves off *difference recorded* only after fix and recheck.
-  - **P7-04a · Cleanup (toolkit patch):** Select hover/pressed border (00), Appearance menu size and outlined trigger (10a), named destructive menu item so Routines Delete is red and keeps its accessible name (13a), editor gutter and code-block inset (02a).
   - **P7-04b · Runtime:** MCP rows match the frame's first-row position and pitch (11).
   - **P7-04c · FigCraft:** Inbox titles never leave trailing punctuation alone on a line (13).
 
