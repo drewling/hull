@@ -10,6 +10,7 @@ const SCHEDULE_SELECT_WIDTH: f32 = 148.0;
 const TIME_INPUT_WIDTH: f32 = 100.0;
 const CANCEL_WIDTH: f32 = 68.0;
 const SAVE_WIDTH: f32 = 144.0;
+const DELETE_WIDTH: f32 = 136.0;
 
 impl RoutinesView {
     pub(in crate::routines_view) fn render_editor(
@@ -112,54 +113,68 @@ impl RoutinesView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(DIALOG_WIDTH))
+                    .max_w(px(crate::components::STANDARD_DIALOG_WIDTH))
                     .mx(px(spacing::LG))
-                    .p(px(spacing::LG))
                     .flex()
                     .flex_col()
-                    .gap(px(spacing::MD))
                     .rounded(px(SURFACE_RADIUS))
                     .border_1()
                     .border_color(theme.border)
-                    .bg(theme.surface)
+                    .bg(theme.raised)
                     .text_color(theme.text)
                     .shadow_lg()
                     .child(
                         div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Delete routine?"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(BODY_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(format!(
-                                "\"{}\" will be removed from this project.",
-                                routine.work.outcome
+                            .px(px(spacing::LG))
+                            .pt(px(spacing::LG))
+                            .pb(px(spacing::MD))
+                            .flex()
+                            .flex_col()
+                            .gap(px(spacing::MD))
+                            .child(
+                                div()
+                                    .text_size(px(TITLE_SIZE))
+                                    .line_height(px(20.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child("Delete routine?"),
+                            )
+                            .child(div().text_size(px(META_SIZE)).line_height(px(15.0)).child(
+                                format!(
+                                    "\"{}\" will be removed from this project.",
+                                    routine.work.outcome
+                                ),
                             )),
                     )
                     .child(
-                        h_flex()
-                            .justify_end()
-                            .gap(px(spacing::XS))
+                        gpui_component::dialog::DialogFooter::new()
                             .child(
-                                Button::new("routine-delete-cancel")
-                                    .label("Cancel")
-                                    .small()
-                                    .ghost()
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                crate::components::pill_button(
+                                    Button::new("routine-delete-cancel")
+                                        .label("Cancel")
+                                        .small()
+                                        .outline(),
+                                )
+                                .w(px(CANCEL_WIDTH))
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         this.confirm_delete = None;
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             )
                             .child(
-                                Button::new("routine-delete-confirm")
-                                    .label("Delete")
-                                    .small()
-                                    .danger()
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                crate::components::pill_button(
+                                    Button::new("routine-delete-confirm")
+                                        .label("Delete routine")
+                                        .small()
+                                        .danger(),
+                                )
+                                .w(px(DELETE_WIDTH))
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
                                         this.confirm_delete(cx);
-                                    })),
+                                    },
+                                )),
                             ),
                     ),
             )
