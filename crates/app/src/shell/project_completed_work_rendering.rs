@@ -1,6 +1,4 @@
-use super::project_home_rendering::{
-    project_home_loading_section, project_home_raised_group, project_home_section,
-};
+use super::project_home_rendering::{project_home_raised_group, project_home_section};
 use super::{
     BODY_SIZE, META_SIZE, ProjectHomeSection, completed_results::CompletedResults, spacing,
 };
@@ -51,7 +49,11 @@ fn render_loading(
         .clone()
         .unwrap_or_else(|| "Loading results…".to_owned());
     div()
-        .child(project_home_loading_section("Completed results", 3, cx))
+        .child(super::widgets::loading_section_placeholder(
+            "Completed results",
+            3,
+            cx,
+        ))
         .child(completed_work_status(status, &model.focus, window, cx))
         .into_any_element()
 }
