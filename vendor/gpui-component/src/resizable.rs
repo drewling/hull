@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Axis, ElementId, IntoElement, Render, Styled as _, Window, div,
+    AnyElement, App, Axis, ElementId, IntoElement, Render, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState};
@@ -42,15 +42,11 @@ pub fn resize_handle<T: 'static, E: 'static + Render>(
 /// This design system's divider appearance, for a handle that base does not
 /// already hand it — a dock edge, or a hand-rolled handle in an application.
 pub fn resize_handle_appearance() -> ResizeHandleRenderer {
-    Rc::new(|handle, window, cx| Some(render_resize_handle(handle, window, cx)))
+    Rc::new(|handle, _, cx| Some(render_resize_handle(handle, cx)))
 }
 
 /// The shared divider hairline.
-pub(crate) fn render_resize_handle(
-    handle: &ResizeHandleContext,
-    _: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+pub(crate) fn render_resize_handle(handle: &ResizeHandleContext, cx: &mut App) -> AnyElement {
     let color = if handle.state() == ResizeHandleState::Idle {
         cx.theme().border
     } else {
