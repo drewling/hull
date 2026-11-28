@@ -149,7 +149,7 @@ fn add_folder_button(
             let project_weak = weak.clone();
             let user_weak = weak.clone();
             menu.item(
-                PopupMenuItem::new("Add project folder")
+                PopupMenuItem::new("Add project folder…")
                     .disabled(busy || project.is_none())
                     .on_click(move |_, _, app| {
                         if let Some(project) = project {
@@ -162,7 +162,7 @@ fn add_folder_button(
                     }),
             )
             .item(
-                PopupMenuItem::new("Add user folder")
+                PopupMenuItem::new("Add user folder…")
                     .disabled(busy)
                     .on_click(move |_, _, app| {
                         user_weak
