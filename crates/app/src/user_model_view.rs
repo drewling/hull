@@ -46,6 +46,7 @@ pub(crate) struct UserModelView {
     loading: bool,
     busy: bool,
     notice: Option<String>,
+    retry_change: Option<ProfileChange>,
     confirmation: bool,
     focus: FocusHandle,
     evidence_focus: HashMap<EventId, FocusHandle>,
@@ -71,6 +72,7 @@ impl UserModelView {
             loading: false,
             busy: false,
             notice: None,
+            retry_change: None,
             confirmation: false,
             focus: cx.focus_handle().tab_stop(true),
             evidence_focus: HashMap::new(),
@@ -89,6 +91,8 @@ impl UserModelView {
         if self.data.data_dir() != data.data_dir() {
             self.data = data;
             self.profile = None;
+            self.notice = None;
+            self.retry_change = None;
             self.confirmation = false;
             self.reload(None, cx);
         }
@@ -154,6 +158,7 @@ impl UserModelView {
                             this.profile = Some(profile);
                         }
                         Err(_) => {
+                            this.retry_change = None;
                             this.reload_error = Some(if this.profile.is_some() {
                                 "Could not refresh the profile. This is the last one that loaded."
                                     .into()
@@ -342,6 +347,7 @@ impl UserModelView {
         }
         self.busy = true;
         self.notice = None;
+        self.retry_change = None;
         self.confirmation = false;
         let data = self.data.clone();
         let forgotten = matches!(change, ProfileChange::Forget { .. });
@@ -350,9 +356,14 @@ impl UserModelView {
             // The view may have closed while the mutation was running.
             this.update(cx, |this, cx| {
                 this.busy = false;
-                this.notice = result
-                    .err()
-                    .map(|error| profile_change_error_copy(error, forgotten));
+                if let Err(error) = result {
+                    if matches!(error, ProfileChangeError::Runtime(_))
+                        && !matches!(change, ProfileChange::Rewrite)
+                    {
+                        this.retry_change = Some(change);
+                    }
+                    this.notice = Some(profile_change_error_copy(error, forgotten));
+                }
                 this.reload(focus_after, cx);
             })
             .ok();

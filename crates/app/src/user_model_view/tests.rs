@@ -166,6 +166,22 @@ async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::T
         );
         assert!(view.read(cx).notice.is_some(), "the change outcome is kept");
     });
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry"))
+            .map(|item| item.bounds().center())
+            .expect("combined failure offers read Retry")
+    });
+    window.simulate_click(retry, gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            !view.loading && view.reload_error.is_none()
+        })
+        .await;
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).notice.as_deref(), Some("Learning paused."));
+    });
     // Put the view in the state a failed first read leaves it in.
     let retry = window.update(|window, cx| {
         view.update(cx, |view, _| {
@@ -195,6 +211,62 @@ async fn a_failed_load_offers_retry_that_loads_the_profile(test_cx: &mut gpui::T
             "Retry goes away once the profile loads"
         );
     });
+}
+
+#[gpui::test]
+async fn retry_changes_only_a_profile_with_the_same_revision(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        UserModelView::new(data.host_data(), window.window_handle(), cx)
+    });
+    window
+        .condition(&view, |view, _| view.profile.is_some())
+        .await;
+    let revision = executor.block_on(runtime.user_profile()).unwrap().revision;
+    for pending_revision in [revision + 1, revision] {
+        let retry = window.update(|window, cx| {
+            view.update(cx, |view, _| {
+                view.notice = Some("Could not change learning.".into());
+                view.retry_change = Some(ProfileChange::Learning {
+                    revision: pending_revision,
+                    enabled: false,
+                });
+            });
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|item| item.label() == Some("Retry"))
+                .map(|item| item.bounds().center())
+        });
+        if pending_revision != revision {
+            assert!(retry.is_none(), "a stale change cannot be retried");
+            assert!(
+                executor
+                    .block_on(runtime.user_profile())
+                    .unwrap()
+                    .learning_enabled
+            );
+        } else {
+            window.simulate_click(
+                retry.expect("valid change offers Retry"),
+                gpui::Modifiers::default(),
+            );
+            window
+                .condition(&view, |view, _| {
+                    !view.loading && !view.busy && view.notice.is_none()
+                })
+                .await;
+            assert!(
+                !executor
+                    .block_on(runtime.user_profile())
+                    .unwrap()
+                    .learning_enabled
+            );
+        }
+    }
 }
 
 #[gpui::test]

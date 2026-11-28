@@ -19,7 +19,8 @@ pub(crate) use toggle::toggle;
 
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
-    empty_state, empty_state_note, error_state, error_state_with_button, loading_state,
+    empty_state, empty_state_note, error_message, error_state, error_state_with_button,
+    loading_state,
 };
 
 pub(crate) fn text_input_state(
