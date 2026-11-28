@@ -497,6 +497,57 @@ fn mount_seat_project(
 }
 
 #[gpui::test]
+async fn project_mission_row_opens_with_keyboard(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let project = seat.project;
+    let mission = hull_core::MissionId::new();
+    let scope = hull_core::Scope::new(project, Some(mission), None).unwrap();
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            let home = shell.project_home.as_mut().unwrap();
+            home.active_work = crate::project_home::ProjectHomeSection::Ready(
+                hull_runtime::ProjectActiveWorkSnapshot {
+                    project,
+                    items: Vec::new(),
+                    has_more: false,
+                    seat_snapshot: Err(hull_core::ViewError::Unavailable),
+                },
+            );
+            home.mission_tree =
+                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectMissionSnapshot {
+                    project,
+                    missions: vec![hull_core::ProjectMission {
+                        id: mission,
+                        name: "Release".into(),
+                        goal: None,
+                        done_condition: None,
+                        needs_you_count: 0,
+                        slices: Vec::new(),
+                    }],
+                });
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            shell.focus_handle.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(focus_visible_label(window, "Mission: Release").await);
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
+        assert_eq!(
+            shell.read(cx).destination,
+            AppDestination::ProjectScope(scope)
+        );
+    });
+}
+
+#[gpui::test]
 async fn failed_seat_mount_does_not_relabel_the_previous_view(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

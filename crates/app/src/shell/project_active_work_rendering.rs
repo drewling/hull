@@ -4,6 +4,7 @@ use super::{
 };
 use crate::components::empty_state_note;
 use crate::components::section_heading;
+use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -15,7 +16,8 @@ use gpui_component::{Sizable, h_flex};
 pub(super) fn project_home_active_work(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
 ) -> gpui::AnyElement {
     match &model.active_work {
         ProjectHomeSection::Loading => {
@@ -25,7 +27,7 @@ pub(super) fn project_home_active_work(
             project_home_error_section("Active work", shell, cx).into_any_element()
         }
         ProjectHomeSection::Ready(snapshot) => {
-            let missions = mission_rows(model, shell, cx);
+            let missions = mission_rows(model, shell, window, cx);
             let content = if snapshot.items.is_empty() && missions.is_none() {
                 empty_state_note("Nothing running here yet", cx).into_any_element()
             } else {
@@ -54,7 +56,8 @@ pub(super) fn project_home_active_work(
 fn mission_rows(
     model: &ProjectHomeModel,
     shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
 ) -> Option<gpui::AnyElement> {
     let theme = cx.hull_theme();
     let ProjectHomeSection::Ready(tree) = &model.mission_tree else {
@@ -68,9 +71,19 @@ fn mission_rows(
         let scope = hull_core::Scope::new(model.project, Some(mission.id), None).ok()?;
         let weak = shell.clone();
         let waiting = mission.needs_you_count;
+        let focus = window
+            .use_keyed_state(
+                format!("project-home-mission-focus-{}", mission.id),
+                cx,
+                |_, cx| cx.focus_handle().tab_stop(true),
+            )
+            .read(cx)
+            .clone();
         list = list.child(
-            h_flex()
-                .id(format!("project-home-mission-{}", mission.id))
+            HullRow::new(format!("project-home-mission-{}", mission.id))
+                .track_focus(&focus)
+                .accessibility_label(format!("Mission: {}", mission.name))
+                .hover_background(theme.hover)
                 .w_full()
                 .items_center()
                 .justify_between()
@@ -78,7 +91,6 @@ fn mission_rows(
                 .px(px(spacing::MD))
                 .py(px(spacing::SM))
                 .cursor_pointer()
-                .hover(|row| row.bg(theme.hover))
                 .when(index > 0, |row| row.border_t_1().border_color(theme.border))
                 .child(
                     div()
