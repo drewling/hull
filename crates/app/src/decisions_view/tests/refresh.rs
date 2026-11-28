@@ -611,7 +611,24 @@ async fn failed_reload_keeps_loaded_inbox_rows_and_warns(cx: &mut gpui::TestAppC
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .expect("stop isolated Runtime after loading Inbox");
-    window.update(|_, cx| view.update(cx, |view, cx| view.reload(false, cx)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.reload(false, cx));
+        let question = &view.read(cx).state.selected().unwrap().request.question;
+        let question = question.clone();
+        assert_eq!(view.read(cx).state.status, InboxStatus::Loading);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some(question.as_str()))
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Loading questions"))
+        );
+    });
     window
         .condition(&view, |view, _| {
             view.state.status == crate::decisions::InboxStatus::Failed
