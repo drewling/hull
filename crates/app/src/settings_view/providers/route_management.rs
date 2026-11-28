@@ -1,4 +1,4 @@
-use gpui::{AnyElement, AppContext, Context, Entity, Task, Window};
+use gpui::{AppContext, Context, Entity, Task, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_runtime::{
     ModelListCompleteness, ProviderConnectionError, ProviderRouteDraftHandle,
@@ -17,6 +17,9 @@ mod dialog;
 mod status;
 #[cfg(test)]
 mod tests;
+
+pub(super) use dialog::render_add_dialog;
+pub(super) use status::render_status;
 
 #[derive(Default)]
 pub(super) struct RouteManagement {
@@ -110,18 +113,6 @@ impl RouteManagement {
 
     fn can_add_route(&self) -> bool {
         self.data.is_some() && self.snapshot.is_some() && !self.is_loading() && !self.is_adding()
-    }
-
-    pub(super) fn render_add_dialog(
-        &self,
-        glass: bool,
-        cx: &mut Context<SettingsView>,
-    ) -> AnyElement {
-        dialog::render_add_dialog(self, glass, cx)
-    }
-
-    pub(super) fn render_status(&self, cx: &mut Context<SettingsView>) -> AnyElement {
-        status::render_status(self, cx)
     }
 
     fn dialog_display(&self) -> AddDialogDisplay {
