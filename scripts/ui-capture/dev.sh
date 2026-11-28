@@ -167,6 +167,24 @@ shot|recording)
     fi
     SEED_ARGS=(${FIXTURES[@]+"${FIXTURES[@]}"})
     run_capture_seed "${SEED_ARGS[@]}"
+    if [[ ${HULL_CAPTURE_RENAME_FAILURE:-} == 1 ]]; then
+      if [[ ${HULL_CAPTURE_PROJECT_HOME_FIXTURE:-} != 1 ]]; then
+        echo 'rename failure requires the Project Home scratch fixture' >&2
+        exit 2
+      fi
+      python3 - "$DATA/hull.sqlite" <<'PYTHON'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    rows = db.execute("SELECT id FROM projects WHERE name = 'Capture project'").fetchall()
+    if len(rows) != 1:
+        raise SystemExit('rename failure requires exactly one Capture project')
+    project = db.execute('SELECT quote(?)', (rows[0][0],)).fetchone()[0]
+    db.execute(f"""CREATE TRIGGER capture_rename_failure BEFORE UPDATE OF name ON projects
+        WHEN OLD.id = {project} AND NEW.name <> OLD.name
+        BEGIN SELECT RAISE(ABORT, 'scratch rename failure'); END""")
+PYTHON
+    fi
+    unset HULL_CAPTURE_RENAME_FAILURE
     if [[ ${HULL_CAPTURE_SKILLS_DISCOVERY:-} == 1 ]]; then
       mkdir -p "$DATA/capture-skill-repository/available"
       printf '%s\n' '---' 'name: available' 'description: Synthetic local skill for capture' '---' 'Use only in scratch.' > "$DATA/capture-skill-repository/available/SKILL.md"
