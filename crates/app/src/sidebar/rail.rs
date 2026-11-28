@@ -204,7 +204,7 @@ fn seat_rail_labels(seat: &hull_core::SeatView) -> (String, String) {
     let status = app_seat_status_for_view(seat);
     (
         format!("{name}, {} status", status.label().to_lowercase()),
-        name.to_owned(),
+        format!("{name} · {}", status.label()),
     )
 }
 
