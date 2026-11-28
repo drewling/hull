@@ -53,14 +53,25 @@ fn render_ready_plan(
         .min_h_0()
         .max_h(px(super::TODO_PLAN_SCROLL_MAX_HEIGHT))
         .track_scroll(&view.plan_scroll)
-        .focusable()
+        .track_focus(&view.plan_scroll_focus)
         .tab_stop(true)
         .overflow_y_scroll()
         .on_scroll_wheel(cx.listener(|_this, _, window, cx| {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }))
         .on_key_down(
-            cx.listener(|_this, event: &gpui::KeyDownEvent, window, cx| {
+            cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "tab"
+                    && !event.keystroke.modifiers.shift
+                    && this.plan_scroll_focus.is_focused(window)
+                    && matches!(&this.state, super::TodoPlanLoadState::Ready(plan) if plan.next_cursor.is_some() || plan.continuation_error)
+                {
+                    this.plan_scroll.scroll_to_bottom();
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    cx.on_next_frame(window, |_, window, cx| window.focus_next(cx));
+                    return;
+                }
                 if matches!(
                     event.keystroke.key.as_str(),
                     "up" | "down" | "pageup" | "pagedown" | "home" | "end" | "space"

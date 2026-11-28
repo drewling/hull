@@ -334,6 +334,60 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
             "{label} stays in bounds with the long breadcrumb"
         );
     }
+    let trigger = header
+        .iter()
+        .find(|item| item.label() == Some("Show work plan"))
+        .unwrap()
+        .bounds()
+        .center();
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Close work plan"))
+        },
+    )
+    .await;
+    for _ in 0..3 {
+        dispatch_matched_platform_key(window, "tab");
+    }
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let more = items
+            .iter()
+            .find(|item| item.label() == Some("Load more saved steps"))
+            .expect("continuation remains mounted");
+        assert_eq!(
+            more.focused(),
+            Some(true),
+            "click-opened plan must Tab to continuation"
+        );
+        assert!(
+            more.visible() && more.bounds().bottom() <= gpui::px(480.),
+            "focused continuation must be visible: {:?}",
+            more.bounds()
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Showing 8 of 20 saved steps")),
+            "Tab must not load another page"
+        );
+    });
+    let close = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Close work plan"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(close, gpui::Modifiers::default());
     let (_subscription, sends) =
         window.update(|_, cx| crate::seat_view::tests::observe_composer_send(&chat, cx));
     window.update(|window, cx| chat.update(cx, |chat, cx| chat.focus_composer(window, cx)));
