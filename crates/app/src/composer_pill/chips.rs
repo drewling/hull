@@ -221,7 +221,7 @@ impl Composer {
             .bg(if glass {
                 gpui::transparent_black()
             } else {
-                cx.hull_theme().surface
+                cx.hull_theme().surface.into()
             })
             .disabled(disabled)
             .tab_stop(false)
