@@ -2,11 +2,11 @@ use super::*;
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    WeakEntity, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
+    Disableable, ElementExt as _, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
@@ -196,8 +196,18 @@ impl SkillsView {
                 page.child(empty_skills_message(&query, complete, count))
             })
             .when(has_rows, |page| page.child(list))
-            .child(super::folders::render_folder_dialog(self, cx))
-            .child(render_agent_install_setting(self, cx))
+            .child(reveal_region(
+                self,
+                &self.folders_focus,
+                &self.folders_was_focused,
+                super::folders::render_folder_dialog(self, cx),
+            ))
+            .child(reveal_region(
+                self,
+                &self.install_focus,
+                &self.install_was_focused,
+                render_agent_install_setting(self, cx),
+            ))
             .into_any_element()
     }
 
@@ -390,7 +400,7 @@ fn render_skill_row(
     let weak = cx.weak_entity();
     let primary = render_skill_primary(definition, &scope, &status_label, theme, weak.clone());
     let toggle = render_skill_toggle(definition, view.busy, weak, cx);
-    h_flex()
+    let row = h_flex()
         .w_full()
         .items_center()
         .gap(px(spacing::MD))
@@ -402,6 +412,28 @@ fn render_skill_row(
         .child(primary)
         .child(toggle)
         .child(Icon::new(IconName::ChevronRight).size(px(crate::theme::ICON_SIZE_SM)))
+        .into_any_element();
+    if let Some((focus, was_focused)) = view.row_focus.get(&definition.identity) {
+        reveal_region(view, focus, was_focused, row)
+    } else {
+        row
+    }
+}
+
+fn reveal_region(
+    view: &SkillsView,
+    focus: &gpui::FocusHandle,
+    was_focused: &std::rc::Rc<std::cell::Cell<bool>>,
+    child: AnyElement,
+) -> AnyElement {
+    div()
+        .track_focus(focus)
+        .on_prepaint(crate::components::reveal_focused(
+            view.scroll.clone(),
+            focus.clone(),
+            was_focused.clone(),
+        ))
+        .child(child)
         .into_any_element()
 }
 
