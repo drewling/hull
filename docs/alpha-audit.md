@@ -33,7 +33,7 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 | 00 Design system | `64424514014` | Cleanup | difference recorded: Select hover/pressed border (toolkit) |
 | 01 Shell & navigation | `1` | Design | differences being fixed: P7-03 |
 | 01a Project home | `90194326061` | FigCraft | partly compared: loaded page, muted team-file notice (`3f4ce8f60`), Message lead (`f28fb72c2`); needs: loading state, folder-loss recovery |
-| 01b Project lifecycle | `90194326062` | Store | partly compared: rename default and empty (`eea6b1083`); needs: save failure, preserved recovery, delete |
+| 01b Project lifecycle | `90194326062` | Store | differences being fixed: rename footer (divider, outlined Cancel, wide pill Save) by Store; rename default and empty seen (`eea6b1083`); needs: save failure, preserved recovery, delete |
 | 01c Away & briefing | `90194326063` | FigCraft | visually compared: loaded briefing, Done/Open (`51f8babc2`), failure with Retry (`eea6b1083`); Retry activation unobserved |
 | 02 Chat & transcript | `68719480651` | Store | partly compared: interrupted notice (`3bd6d11ad`), composer at rest; needs: provider-check failure with Retry, transcript states |
 | 02a File viewer | `128849023456` | Review | difference recorded: editor gutter and code-block inset (toolkit) |
