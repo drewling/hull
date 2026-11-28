@@ -108,7 +108,7 @@ impl RoutinesView {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui::rgba(0x0000_0033))
+            .bg(theme.overlay_scrim)
             .child(
                 div()
                     .w_full()
