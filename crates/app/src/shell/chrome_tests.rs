@@ -80,6 +80,23 @@ async fn project_home_tab_reveals_missions_and_inbox_in_short_window(
     }
     assert_eq!(missions, 10, "Tab reaches every mission");
     assert!(inbox, "Tab reaches Inbox");
+    let before = window.debug_bounds("project-home-inbox").unwrap();
+    window.simulate_mouse_move(point(px(200.), px(210.)), None, Modifiers::default());
+    window.update(|window, cx| {
+        let event = gpui::ScrollWheelEvent {
+            position: point(px(200.), px(210.)),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(500.))),
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::InputEvent::to_platform_input(event), cx);
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let after = window.debug_bounds("project-home-inbox").unwrap();
+    assert!(
+        after.top() > before.top(),
+        "wheel remains free while Inbox is focused"
+    );
 }
 
 #[gpui::test]
