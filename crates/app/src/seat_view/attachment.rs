@@ -195,6 +195,7 @@ impl SeatView {
         let weak = cx.weak_entity();
         let note = crate::toast_stack::Notice::error()
             .id1::<Self>("attachment")
+            .top()
             .content(move || {
                 div()
                     .id("attachment-error-message")
