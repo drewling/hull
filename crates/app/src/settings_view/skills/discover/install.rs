@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::{
     Disableable, Icon, IconName, Sizable, WindowExt,
     button::{Button, ButtonVariants},
-    dialog::{Dialog, DialogAction, DialogClose, DialogContent, DialogFooter},
+    dialog::{DialogAction, DialogClose, DialogContent, DialogFooter},
     menu::{DropdownMenu, PopupMenuItem},
 };
 use hull_runtime::skills::discovery::{GitHubSkillCandidate, GitHubSkillInstallIssue};
@@ -53,44 +53,95 @@ pub(super) fn render_candidate_install_dialog(
             .join("")
     );
     let weak = cx.weak_entity();
-    let content_weak = weak.clone();
-    let action_weak = weak;
-    let content_candidate = (*candidate).clone();
-    let action_candidate = (*candidate).clone();
-    let action_destination = display.selected.clone();
-    let ready = matches!(display.status, InstallDialogStatus::Ready);
-    let trigger = render_install_trigger(&display, &candidate_key);
-    let footer = render_install_footer(&display, &candidate_key);
-    Dialog::new(cx)
-        .trigger(trigger)
-        .title("Add skill")
-        .width(px(crate::components::DIALOG_WIDTH))
-        .content(move |content, _, cx| {
-            render_install_content(
-                content,
-                &display,
-                &content_candidate,
-                content_weak.clone(),
-                cx,
-            )
-        })
-        .footer(footer)
-        .on_ok(move |_, _, app| {
-            let Some(destination) = action_destination.clone() else {
-                return false;
-            };
-            action_weak
-                .update(app, |view, cx| {
-                    if ready {
-                        view.activate_install(action_candidate.clone(), destination, cx);
-                    } else {
-                        view.preview_install(action_candidate.clone(), destination, cx);
-                    }
-                })
-                .ok();
-            true
+    let keyboard_weak = weak.clone();
+    let keyboard_candidate = candidate.clone();
+    let keyboard_key = candidate_key.clone();
+    let trigger =
+        render_install_trigger(&display, &candidate_key).on_click(move |event, window, app| {
+            if matches!(event, gpui::ClickEvent::Keyboard(_)) && !window.has_active_dialog(app) {
+                open_install_dialog(
+                    window,
+                    app,
+                    keyboard_weak.clone(),
+                    keyboard_candidate.clone(),
+                    keyboard_key.clone(),
+                );
+            }
+        });
+    let candidate = candidate.clone();
+    gpui_kit::base::DialogTrigger::new(trigger)
+        .on_open(move |window, app| {
+            open_install_dialog(
+                window,
+                app,
+                weak.clone(),
+                candidate.clone(),
+                candidate_key.clone(),
+            );
         })
         .into_any_element()
+}
+
+fn open_install_dialog(
+    window: &mut gpui::Window,
+    app: &mut gpui::App,
+    weak: WeakEntity<DiscoverSkillsView>,
+    candidate: GitHubSkillCandidate,
+    candidate_key: String,
+) {
+    window.open_dialog(app, move |dialog, _, app| {
+        let Some(view) = weak.upgrade() else {
+            return dialog;
+        };
+        let display = install_dialog_display(view.read(app), &candidate);
+        let footer = render_install_footer(&display, &candidate_key);
+        let action_destination = display.selected.clone();
+        let action_ready = matches!(display.status, InstallDialogStatus::Ready);
+        let content_weak = weak.clone();
+        let content_candidate = candidate.clone();
+        let action_weak = weak.clone();
+        let action_candidate = candidate.clone();
+        dialog
+            .title("Add skill")
+            .width(px(crate::components::DIALOG_WIDTH))
+            .content(move |content, _, app| {
+                render_install_content(
+                    content,
+                    &display,
+                    &content_candidate,
+                    content_weak.clone(),
+                    app,
+                )
+            })
+            .footer(footer)
+            .on_ok(move |_, _, app| {
+                action_weak
+                    .update(app, |view, cx| {
+                        let display = install_dialog_display(view, &action_candidate);
+                        let Some(destination) = action_destination.clone() else {
+                            return;
+                        };
+                        if display.busy
+                            || display.selected.as_ref() != Some(&destination)
+                            || matches!(
+                                display.status,
+                                InstallDialogStatus::Installing | InstallDialogStatus::Installed
+                            )
+                        {
+                            return;
+                        }
+                        if action_ready {
+                            if matches!(display.status, InstallDialogStatus::Ready) {
+                                view.activate_install(action_candidate.clone(), destination, cx);
+                            }
+                        } else {
+                            view.preview_install(action_candidate.clone(), destination, cx);
+                        }
+                    })
+                    .ok();
+                false
+            })
+    });
 }
 
 fn install_dialog_display(
@@ -101,11 +152,18 @@ fn install_dialog_display(
         .install
         .as_ref()
         .filter(|install| install.candidate == *candidate);
-    let state = matching.map(|install| &install.state);
     let sources = view.destinations.clone();
     let selected = matching
-        .map(|install| install.destination.clone())
+        .and_then(|install| {
+            sources
+                .iter()
+                .find(|source| source.id == install.destination.id)
+                .cloned()
+        })
         .or_else(|| sources.first().cloned());
+    let state = matching
+        .filter(|install| selected.as_ref() == Some(&install.destination))
+        .map(|install| &install.state);
     let status = match state {
         Some(CandidateInstallState::Previewing) => InstallDialogStatus::Checking,
         Some(CandidateInstallState::Ready { .. }) => InstallDialogStatus::Ready,
@@ -373,12 +431,11 @@ fn render_destination_picker(
                             PopupMenuItem::new(destination_label(&source))
                                 .checked(checked)
                                 .disabled(busy)
-                                .on_click(move |_, window, app| {
+                                .on_click(move |_, _, app| {
                                     weak.update(app, |view, cx| {
                                         view.preview_install(candidate.clone(), source.clone(), cx)
                                     })
                                     .ok();
-                                    window.close_dialog(app);
                                 }),
                         )
                     },
