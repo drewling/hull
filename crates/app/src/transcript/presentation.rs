@@ -469,6 +469,7 @@ impl TranscriptView {
                                                     .id(format!("run-failure-{}", row.run))
                                                     .role(gpui::Role::Status)
                                                     .aria_label(*notice)
+                                                    .px(px(crate::theme::spacing::MD))
                                                     .when(*interrupted, |notice| {
                                                         notice
                                                             .h(px(crate::theme::CONTROL_HEIGHT))
@@ -482,14 +483,12 @@ impl TranscriptView {
                                                             )
                                                     })
                                                     .when(!*interrupted, |notice| {
-                                                        notice
-                                                            .px(px(crate::theme::spacing::MD))
-                                                            .text_color(
-                                                                render_context
-                                                                    .cx
-                                                                    .hull_theme()
-                                                                    .status_error,
-                                                            )
+                                                        notice.text_color(
+                                                            render_context
+                                                                .cx
+                                                                .hull_theme()
+                                                                .status_error,
+                                                        )
                                                     })
                                                     .text_size(px(crate::theme::META_SIZE))
                                                     .child(*notice)
