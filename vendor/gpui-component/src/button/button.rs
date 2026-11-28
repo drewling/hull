@@ -656,6 +656,7 @@ impl RenderOnce for Button {
             .read(cx)
             .clone();
         let is_focused = focus_handle.is_focused(window);
+        let keyboard_focus = is_focused && window.last_input_was_keyboard();
 
         let rounding = match self.rounded {
             ButtonRounded::Small => cx.theme().radius * 0.5,
@@ -745,7 +746,9 @@ impl RenderOnce for Button {
                                 .bg(active_style.bg)
                                 .border_color(active_style.border)
                                 .text_color(active_style.fg);
-                            if let Some((_, pressed, surface)) = pointer_border {
+                            if let Some((_, pressed, surface)) =
+                                pointer_border.filter(|_| !keyboard_focus)
+                            {
                                 this.bg(surface).shadow(vec![
                                     gpui::BoxShadow::new(px(0.), px(0.), pressed.into())
                                         .spread_radius(px(1.)),
@@ -777,7 +780,7 @@ impl RenderOnce for Button {
                     .bg(hover_style.bg)
                     .border_color(hover_style.border)
                     .text_color(hover_style.fg);
-                if let Some((hover, _, surface)) = pointer_border {
+                if let Some((hover, _, surface)) = pointer_border.filter(|_| !keyboard_focus) {
                     this.bg(surface).shadow(vec![
                         gpui::BoxShadow::new(px(0.), px(0.), hover.into()).spread_radius(px(1.)),
                     ])
@@ -1452,6 +1455,53 @@ mod tests {
             Some("Save"),
             "and must not change what is drawn"
         );
+    }
+
+    #[gpui::test]
+    fn keyboard_focus_ring_wins_over_stationary_pointer_border(cx: &mut gpui::TestAppContext) {
+        use crate::FocusableExt as _;
+        use gpui::{Context, Modifiers, Render, point, rgb};
+
+        struct Harness;
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .tab_group()
+                    .size(px(100.))
+                    .p(px(10.))
+                    .bg(rgb(0xffffff))
+                    .child(
+                        Button::new("select")
+                            .label("Select")
+                            .w(px(80.))
+                            .h(px(40.))
+                            .focus_ring(false)
+                            .pointer_border(rgb(0xff0000), rgb(0xff0000), rgb(0xffffff))
+                            .focus_visible(|style| {
+                                style.shadow(vec![
+                                    gpui::BoxShadow::new(px(0.), px(0.), rgb(0x0000ff).into())
+                                        .spread_radius(px(2.)),
+                                ])
+                            }),
+                    )
+            }
+        }
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| Harness);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_mouse_move(point(px(30.), px(30.)), None, Modifiers::default());
+        cx.simulate_keystrokes("tab");
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.focused(cx).is_some());
+            let scale = window.scale_factor();
+            let image = window.render_to_image().unwrap();
+            let pixel = image.get_pixel((9. * scale) as u32, (30. * scale) as u32);
+            assert!(
+                pixel[2] > pixel[0],
+                "keyboard focus must remain blue: {pixel:?}"
+            );
+        });
     }
 
     #[gpui::test]
