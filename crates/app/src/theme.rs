@@ -321,8 +321,10 @@ impl Theme {
             colors.primary_foreground = self.on_accent.into();
             colors.button_primary = accent;
             colors.button_primary_foreground = self.on_accent.into();
-            colors.button_primary_hover = accent.mix_oklab(self.text.into(), 0.08);
-            colors.button_primary_active = accent.mix_oklab(self.text.into(), 0.16);
+            colors.button_primary_hover =
+                accent.mix_oklab(self.text.into(), BUTTON_HOVER_BASE_WEIGHT);
+            colors.button_primary_active =
+                accent.mix_oklab(self.text.into(), BUTTON_ACTIVE_BASE_WEIGHT);
             colors.ring = self.focus.into();
             colors.selection = selection.into();
             colors.skeleton = self.hover.into();
@@ -332,8 +334,10 @@ impl Theme {
             colors.danger = danger;
             colors.button_danger = danger.opacity(0.85);
             colors.button_danger_foreground = self.on_accent.into();
-            colors.button_danger_hover = danger.mix_oklab(self.text.into(), 0.08);
-            colors.button_danger_active = danger.mix_oklab(self.text.into(), 0.16);
+            colors.button_danger_hover =
+                danger.mix_oklab(self.text.into(), BUTTON_HOVER_BASE_WEIGHT);
+            colors.button_danger_active =
+                danger.mix_oklab(self.text.into(), BUTTON_ACTIVE_BASE_WEIGHT);
             kit.disabled_primary_surface = Some(self.disabled_surface.into());
             kit.disabled_primary_foreground = Some(self.disabled_text.into());
             let gutter = Some(self.surface.into());
@@ -388,6 +392,8 @@ impl Theme {
 
 pub const BODY_SIZE: f32 = 13.0;
 pub const META_SIZE: f32 = 12.0;
+pub(crate) const BUTTON_HOVER_BASE_WEIGHT: f32 = 0.92;
+pub(crate) const BUTTON_ACTIVE_BASE_WEIGHT: f32 = 0.84;
 pub(crate) const META_LINE_HEIGHT: f32 = 14.0;
 pub(crate) const SETTINGS_ROW_META_LINE_HEIGHT: f32 = 15.0;
 pub(crate) const SETTINGS_ROW_TEXT_GAP: f32 = 5.0;

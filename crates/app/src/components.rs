@@ -91,8 +91,10 @@ pub(crate) fn primary_inline_retry(
             ButtonCustomVariant::new(cx)
                 .color(accent)
                 .foreground(theme.on_accent.into())
-                .hover(accent.mix_oklab(theme.text.into(), 0.08))
-                .active(accent.mix_oklab(theme.text.into(), 0.16)),
+                .hover(accent.mix_oklab(theme.text.into(), crate::theme::BUTTON_HOVER_BASE_WEIGHT))
+                .active(
+                    accent.mix_oklab(theme.text.into(), crate::theme::BUTTON_ACTIVE_BASE_WEIGHT),
+                ),
         )
         // GPUI's custom resting fill blends with transparency by default.
         .when(!checking, |button| button.bg(theme.accent))

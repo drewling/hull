@@ -372,8 +372,8 @@ impl UserModelView {
                     ButtonCustomVariant::new(cx)
                         .color(color)
                         .foreground(theme.on_accent.into())
-                        .hover(color.mix_oklab(text, 0.08))
-                        .active(color.mix_oklab(text, 0.16)),
+                        .hover(color.mix_oklab(text, crate::theme::BUTTON_HOVER_BASE_WEIGHT))
+                        .active(color.mix_oklab(text, crate::theme::BUTTON_ACTIVE_BASE_WEIGHT)),
                 )
                 .bg(fill);
             crate::components::inset_focus_control(
