@@ -133,8 +133,7 @@ pub(crate) struct SeatView {
     command_selected_index: Option<usize>,
     command_scroll: gpui::ScrollHandle,
     welcome_scroll: gpui::ScrollHandle,
-    welcome_examples_focus: FocusHandle,
-    welcome_examples_were_focused: std::rc::Rc<std::cell::Cell<bool>>,
+    welcome_example_focus: [(FocusHandle, std::rc::Rc<std::cell::Cell<bool>>); 3],
     transcript: Entity<crate::transcript::TranscriptView>,
     file_viewer: Option<file_viewer::FileViewer>,
     file_viewer_task: Option<Task<()>>,
@@ -445,8 +444,9 @@ impl SeatView {
             command_selected_index: None,
             command_scroll: gpui::ScrollHandle::new(),
             welcome_scroll: gpui::ScrollHandle::new(),
-            welcome_examples_focus: cx.focus_handle(),
-            welcome_examples_were_focused: std::rc::Rc::default(),
+            welcome_example_focus: std::array::from_fn(|_| {
+                (cx.focus_handle(), std::rc::Rc::default())
+            }),
             transcript,
             file_viewer: None,
             file_viewer_task: None,
