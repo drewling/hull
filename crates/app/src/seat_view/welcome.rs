@@ -7,7 +7,7 @@ use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{Context, Focusable, Render, Window, div, prelude::*, px, svg};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Enter, Escape, MoveDown, MoveUp};
-use gpui_component::{Icon, Sizable};
+use gpui_component::{ElementExt as _, Icon, Sizable};
 use gpui_kit::TestSupportExt;
 use gpui_kit::assets::IconName;
 
@@ -119,6 +119,7 @@ impl SeatView {
             });
         div()
             .id("hull-welcome-scroll")
+            .track_scroll(&self.welcome_scroll)
             .flex_1()
             .min_h_0()
             .w_full()
@@ -158,6 +159,12 @@ impl SeatView {
             .child(
                 div()
                     .w_full()
+                    .track_focus(&self.welcome_examples_focus)
+                    .on_prepaint(crate::components::reveal_focused(
+                        self.welcome_scroll.clone(),
+                        self.welcome_examples_focus.clone(),
+                        self.welcome_examples_were_focused.clone(),
+                    ))
                     .flex()
                     .flex_wrap()
                     .gap(px(spacing::SM))

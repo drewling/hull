@@ -98,6 +98,7 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
         window.debug_bounds("hull-welcome-example-0").is_some(),
         "closing find restores welcome"
     );
+    window.simulate_resize(gpui::size(gpui::px(760.0), gpui::px(442.0)));
     window.update(|window, cx| window.blur(cx));
     let mut focused = false;
     for _ in 0..20 {
@@ -116,6 +117,18 @@ async fn welcome_examples_fill_a_draft_without_sending_or_overwriting(
         }
     }
     assert!(focused, "example is keyboard reachable");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let example = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Review priorities: What needs my attention?"))
+            .expect("focused example");
+        assert!(
+            example.visible() && example.bounds().bottom() <= gpui::px(442.0),
+            "focused example must be fully visible: {:?}",
+            example.bounds()
+        );
+    });
     let enter = gpui::Keystroke::parse("enter").unwrap();
     window.simulate_event(gpui::KeyDownEvent {
         keystroke: enter.clone(),
