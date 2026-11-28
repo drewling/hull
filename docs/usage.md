@@ -30,7 +30,7 @@ Open **Inbox** (⌘I). Rows are grouped by project. Select one to see the questi
 
 ## Leave and come back
 
-Away mode's switch (sidebar footer) and return briefing exist; automatic decisions are not built yet, so seats still wait for your answers. The briefing lists results, failures and anything still waiting.
+Turn on Away with the switch in the sidebar footer. While it is on, Hull can answer a seat's question for you once the question is confirmed ready; you can still answer questions waiting on you in the Inbox yourself. When you return, the briefing lists results, failures and anything still waiting.
 
 Unattended work has no turn cap by default. To cap one seat, run `hull seat SEAT_ID turn-limit N`; after N tool rounds the seat makes one final reply without tools. Use `unlimited` or `default` to remove the cap.
 
@@ -63,7 +63,7 @@ Put `hooks.json` in the data directory or project root. Hull also reads the `hoo
 
 ## Add MCP servers
 
-A project's `.mcp.json` holds an `mcpServers` object. Each entry is a local `stdio` process (the default) or a Streamable `http` server. HTTP entries may carry one `Bearer` authorization header. Hull does not expand `${VARS}` there, so keep credentials out of the file. A bad entry fails alone.
+A project's `.mcp.json` holds an `mcpServers` object. Each entry is a local `stdio` process (the default) or a Streamable `http` server. HTTP entries may carry one `Bearer` authorization header. Hull does not expand `${VARS}` there, so keep credentials out of the file. A bad entry fails alone. After editing `.mcp.json` in the project folder, quit and reopen Hull, then open the project to register the new configuration; Settings shows each server's status as of that project open.
 
 ```json
 { "mcpServers": {
