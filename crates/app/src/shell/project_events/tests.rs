@@ -68,6 +68,40 @@ pub(crate) async fn wait_for_request(project: ProjectId, kind: RequestKind) {
     }
 }
 
+#[cfg(feature = "offscreen-capture")]
+#[gpui::test]
+async fn project_home_loading_capture_survives_event_refresh(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let executor = event_executor();
+    let runtime = executor.block_on(Runtime::open_local(root.path())).unwrap();
+    let project = open_test_project(&executor, &runtime, root.path(), "Capture project");
+    let data = runtime_data(runtime, &executor, project, "Capture project");
+    test_cx.update(crate::theme::init_test_app);
+    let (harness, window) = test_cx.add_window_view(shell_harness_view);
+    wait_for_shell_restore(&harness, window).await;
+    window.update(|window, cx| {
+        cx.set_global(crate::offscreen_capture::CaptureScenario {
+            project_home: Some(crate::offscreen_capture::ProjectHomeState::Loading),
+            ..Default::default()
+        });
+        harness.read(cx).shell.clone().update(cx, |shell, cx| {
+            shell.runtime_data = Some(data.clone());
+            shell.request_project_home_load(cx);
+            shell.refresh_change_home(data, window.window_handle(), cx);
+            assert!(shell.project_home_task.is_none());
+            assert!(matches!(
+                shell.project_home.as_ref().unwrap().active_work,
+                crate::project_home::ProjectHomeSection::Loading
+            ));
+            assert!(matches!(
+                shell.completed_results.as_ref().unwrap().read(cx).items,
+                crate::project_home::ProjectHomeSection::Loading
+            ));
+        });
+    });
+}
+
 #[test]
 fn notification_tag_names_the_project_and_decision_to_open() {
     let (project, decision) = (ProjectId::new(), DecisionId::new());
