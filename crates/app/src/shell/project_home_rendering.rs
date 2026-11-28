@@ -1,6 +1,7 @@
 use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{error_state_with_button, page_title, section_heading};
+use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::ElementExt as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
@@ -496,18 +497,19 @@ fn project_home_sections(
         sections = sections.child(
             div()
                 .w_full()
-                .track_focus(&focus)
+                .debug_selector(|| "project-home-inbox".to_owned())
                 .on_prepaint(crate::components::reveal_focused(
                     input.scroll.clone(),
                     focus.clone(),
                     was_focused,
                 ))
                 .child(
-                    Button::new("project-home-inbox")
-                        .debug_selector(|| "project-home-inbox".to_owned())
+                    HullRow::new("project-home-inbox")
+                        .track_focus(&focus)
                         .accessibility_label(label.clone())
-                        .ghost()
                         .w_full()
+                        .h(px(crate::theme::CONTROL_HEIGHT))
+                        .items_center()
                         .px(px(spacing::MD))
                         .child(
                             h_flex()
