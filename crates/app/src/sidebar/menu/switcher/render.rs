@@ -2,14 +2,12 @@ use gpui::{
     Context, DismissEvent, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
     div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, Sizable, ThemeStyled as _, tooltip::Tooltip};
+use gpui_component::{Icon, IconName, Sizable, tooltip::Tooltip};
 
 use gpui_kit::TestSupportExt;
 
 use super::{Activate, AddState, Choice, Next, Previous, ProjectStatus, SwitcherMenu};
-use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, META_SIZE, SURFACE_RADIUS, spacing,
-};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, CONTROL_RADIUS, META_SIZE, spacing};
 
 const MENU_WIDTH: f32 = 240.0;
 const ROW_HEIGHT: f32 = 30.0;
@@ -212,51 +210,48 @@ impl SwitcherMenu {
 
     fn menu_header(&self, window: &Window, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
-        div()
-            .id("project-switcher-menu")
-            .debug_selector(|| "project-switcher-menu".into())
-            .role(gpui::Role::Menu)
-            .aria_label("Switch project")
-            .track_focus(&self.focus)
-            .w(px(MENU_WIDTH))
-            .max_h(window.viewport_size().height * 0.8)
-            .p(px(spacing::XXS))
-            .flex()
-            .flex_col()
-            .overflow_y_scroll()
-            .popover_style(cx)
-            .rounded(px(SURFACE_RADIUS))
-            .map(|panel| navigation(panel, cx.entity()))
-            .on_mouse_down_out(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
+        crate::components::composer_menu_shell(
+            "project-switcher-menu",
+            window.viewport_size().height * 0.8,
+            cx,
+        )
+        .debug_selector(|| "project-switcher-menu".into())
+        .role(gpui::Role::Menu)
+        .aria_label("Switch project")
+        .track_focus(&self.focus)
+        .w(px(MENU_WIDTH))
+        .overflow_y_scroll()
+        .map(|panel| navigation(panel, cx.entity()))
+        .on_mouse_down_out(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
+            cx.emit(DismissEvent);
+        }))
+        .on_action(
+            cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                this.return_focus.focus(window, cx);
                 cx.emit(DismissEvent);
-            }))
-            .on_action(
-                cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
-                    this.return_focus.focus(window, cx);
-                    cx.emit(DismissEvent);
-                }),
-            )
-            .child(
-                div()
-                    .px(px(spacing::XS))
-                    .h(px(ROW_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .text_size(px(BODY_SIZE))
-                    .text_color(theme.text_muted)
-                    .child("Local"),
-            )
-            .child(div().border_b_1().border_color(theme.border))
-            .child(
-                div()
-                    .px(px(spacing::XS))
-                    .h(px(ROW_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.text_faint)
-                    .child("Projects"),
-            )
+            }),
+        )
+        .child(
+            div()
+                .px(px(spacing::XS))
+                .h(px(ROW_HEIGHT))
+                .flex()
+                .items_center()
+                .text_size(px(BODY_SIZE))
+                .text_color(theme.text_muted)
+                .child("Local"),
+        )
+        .child(div().border_b_1().border_color(theme.border))
+        .child(
+            div()
+                .px(px(spacing::XS))
+                .h(px(ROW_HEIGHT))
+                .flex()
+                .items_center()
+                .text_size(px(META_SIZE))
+                .text_color(theme.text_faint)
+                .child("Projects"),
+        )
     }
 }
 
