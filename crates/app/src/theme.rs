@@ -66,6 +66,13 @@ pub(crate) fn round_focus_ring(
         )
 }
 
+pub(crate) fn outer_focus_shadow(focus: Rgba, surface: Rgba) -> Vec<gpui::BoxShadow> {
+    vec![
+        gpui::BoxShadow::new(px(0.), px(0.), focus.into()).spread_radius(px(spacing::XXS)),
+        gpui::BoxShadow::new(px(0.), px(0.), surface.into()).spread_radius(px(spacing::XXXS)),
+    ]
+}
+
 /// Inset keyboard-focus ring for sidebar rows that are buttons.
 pub(crate) fn inset_focus_ring(
     cx: &gpui::App,
