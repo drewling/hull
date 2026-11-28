@@ -59,7 +59,7 @@ pub(super) fn inbox_button(active: bool, focus: &FocusHandle, cx: &gpui::App) ->
                 active,
                 false,
                 Icon::new(IconName::Inbox)
-                    .size(px(16.))
+                    .size(px(ICON_SIZE))
                     .text_color(theme.text_muted),
             )
             .track_focus(focus)
