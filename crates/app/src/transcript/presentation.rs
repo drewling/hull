@@ -1,6 +1,7 @@
 use super::*;
+use crate::components::focus_reveal_region;
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::{ElementExt as _, Sizable};
+use gpui_component::Sizable;
 use gpui_kit::TestSupportExt;
 
 mod credential_redaction;
@@ -863,14 +864,12 @@ fn render_plain_message_row(
                 render_context,
             ))
             .child(
-                div()
-                    .track_focus(render_context.copy_focus)
-                    .on_prepaint(crate::components::reveal_focused(
-                        render_context.list.clone(),
-                        render_context.copy_focus.clone(),
-                        render_context.copy_was_focused.clone(),
-                    ))
-                    .child(message_copy),
+                focus_reveal_region(
+                    render_context.list.clone(),
+                    render_context.copy_focus,
+                    render_context.copy_was_focused,
+                )
+                .child(message_copy),
             ),
     )
     .child(rendered_message)
