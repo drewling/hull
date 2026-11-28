@@ -112,6 +112,10 @@ fn large_code_stays_complete_and_has_a_plain_text_notice(test_cx: &mut gpui::Tes
         assert!(control.large);
         assert!(control.line_numbers.is_empty());
         assert_eq!(control.block.code().as_ref(), code);
+        let highlighter = gpui_kit::base::text::TextViewDefaults::global(cx)
+            .code_block_highlighter()
+            .unwrap();
+        assert!(control.block.highlighted_styles(&highlighter).is_empty());
         assert!(control.scroll.max_offset().x > gpui::px(0.));
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(

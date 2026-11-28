@@ -420,9 +420,6 @@ impl TranscriptCopyTarget {
     }
 }
 
-// Debug first-paint measurements exceed 50 ms at 47 KiB; keep synchronous parsing smaller.
-const MAX_HIGHLIGHTED_CODE_BYTES: usize = 16 * 1024;
-
 #[derive(Clone)]
 struct TranscriptCodeScrollControl {
     scroll: ScrollHandle,

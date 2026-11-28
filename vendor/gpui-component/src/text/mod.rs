@@ -30,6 +30,9 @@ use ropey::Rope;
 #[cfg(feature = "tree-sitter")]
 use crate::highlighter::{LanguageRegistry, SyntaxHighlighter};
 
+/// Bound synchronous highlighting; larger code blocks remain fully visible as plain text.
+pub const MAX_CODE_BLOCK_HIGHLIGHT_BYTES: usize = 16 * 1024;
+
 #[cfg(test)]
 mod window_selection;
 
@@ -95,12 +98,15 @@ pub(crate) fn component_code_block_highlighter(
         let Some(lang) = block.lang() else {
             return Vec::new();
         };
+        let code = block.code();
+        if code.len() > MAX_CODE_BLOCK_HIGHLIGHT_BYTES {
+            return Vec::new();
+        }
         let registry = LanguageRegistry::singleton();
         let Some(config) = registry.language(lang.as_ref()) else {
             return Vec::new();
         };
         let language = registry.editing_language_name(lang.as_ref());
-        let code = block.code();
         HIGHLIGHTERS.with(|cache| {
             let mut cache = cache.borrow_mut();
             let highlighter = cache
