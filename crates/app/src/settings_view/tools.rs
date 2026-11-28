@@ -1,4 +1,8 @@
-use gpui::{Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, px};
+use gpui::{
+    Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, prelude::*, px,
+};
+use gpui_component::{Disableable as _, button::Button};
+use gpui_kit::TestSupportExt as _;
 
 use super::SettingsView;
 use crate::components::settings_section;
@@ -13,6 +17,29 @@ const PAGE_SHIFT_X: f32 = -14.0;
 const CONTENT_SHIFT_Y: f32 = -9.0;
 
 impl SettingsView {
+    pub(super) fn load_builtin_tools(&mut self, cx: &mut Context<Self>) {
+        if self.builtin_tools_task.is_some() {
+            return;
+        }
+        let Some(host) = self.runtime_data.clone() else {
+            return;
+        };
+        self.builtin_tools_task = Some(cx.spawn(async move |this, cx| {
+            let result = host.builtin_tool_names().await;
+            this.update(cx, |view, cx| {
+                view.builtin_tools_task = None;
+                view.builtin_tools_failed = result.is_err();
+                match result {
+                    Ok(names) => view.builtin_tools = Some(names),
+                    Err(error) => tracing::warn!(%error, "built-in tools unavailable"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     pub(super) fn render_tools(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let files_order = [
@@ -60,6 +87,8 @@ impl SettingsView {
         ];
         let (mut files, mut team): (Vec<_>, Vec<_>) = self
             .builtin_tools
+            .as_deref()
+            .unwrap_or_default()
             .iter()
             .partition(|name| files_order.contains(&name.as_str()));
         files.sort_by_key(|name| files_order.iter().position(|item| *item == name.as_str()));
@@ -120,7 +149,34 @@ impl SettingsView {
                     .text_color(theme.text_muted)
                     .child("Tools available to Hull and seats. MCP tools add or remove project servers."),
             )
-            .child(
+            .when(self.builtin_tools_failed, |content| {
+                let loading = self.builtin_tools_task.is_some();
+                content.child(
+                    gpui_component::h_flex()
+                        .gap(px(spacing::SM))
+                        .child(
+                            div()
+                                .id("builtin-tools-error")
+                                .role(gpui::Role::Status)
+                                .aria_label("Couldn’t load built-in tools.")
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.status_error)
+                                .child("Couldn’t load built-in tools.")
+                                .test_support(),
+                        )
+                        .child(
+                            crate::components::primary_inline_retry(
+                                Button::new("retry-builtin-tools"),
+                                loading,
+                                crate::theme::WIDE_RETRY_WIDTH,
+                                cx,
+                            )
+                            .disabled(loading)
+                            .on_click(cx.listener(|view, _, _, cx| view.load_builtin_tools(cx))),
+                        ),
+                )
+            })
+            .when(self.builtin_tools.is_some(), |content| content.child(
                 div()
                     .w_full()
                     .max_w(px(CONTENT_WIDTH))
@@ -129,7 +185,7 @@ impl SettingsView {
                     .gap(px(spacing::XS))
                     .child(column("Files, shell and web", FILES_COLUMN_WIDTH, files))
                     .child(column("Hull and projects", COLUMN_WIDTH, team)),
-            );
+            ));
         settings_section("Tools", "Explore Hull’s built-in tools.", None, content, cx)
             .relative()
             .left(px(
@@ -140,5 +196,87 @@ impl SettingsView {
                 },
             ))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings_view::SettingsPage;
+
+    #[gpui::test]
+    async fn tools_refresh_failure_retains_catalog_only_for_same_host(
+        test_cx: &mut gpui::TestAppContext,
+    ) {
+        test_cx.executor().allow_parking();
+        test_cx.update(crate::theme::init_test_app);
+        let (_root, runtime, executor, data) =
+            crate::runtime_data::test_support::routed_question_runtime_fixture();
+        let host = data.host_data();
+        let (settings, window) = test_cx.add_window_view(|window, cx| {
+            let mut view = SettingsView::new(window, cx);
+            view.page = SettingsPage::Tools;
+            view.set_runtime_state(Some(host.clone()), false, cx);
+            view
+        });
+        window
+            .condition(&settings, |view, _| {
+                view.builtin_tools
+                    .as_ref()
+                    .is_some_and(|names| !names.is_empty())
+                    && view.builtin_tools_task.is_none()
+            })
+            .await;
+        let loaded = window.update(|_, cx| settings.read(cx).builtin_tools.clone());
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+        drop(executor);
+        window.update(|_, cx| {
+            settings.update(cx, |view, cx| view.set_runtime_state(Some(host), false, cx));
+        });
+        window
+            .condition(&settings, |view, _| view.builtin_tools_failed)
+            .await;
+        window.update(|_, cx| {
+            settings.update(cx, |view, cx| {
+                assert_eq!(view.builtin_tools, loaded);
+                view.set_runtime_state(None, false, cx);
+                assert!(view.builtin_tools.is_none());
+                assert!(!view.builtin_tools_failed);
+            });
+        });
+    }
+
+    #[gpui::test]
+    async fn tools_read_failure_offers_retry(test_cx: &mut gpui::TestAppContext) {
+        test_cx.executor().allow_parking();
+        test_cx.update(crate::theme::init_test_app);
+        let (_root, runtime, executor, data) =
+            crate::runtime_data::test_support::routed_question_runtime_fixture();
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+        drop(executor);
+        let (_, window) = test_cx.add_window_view(move |window, cx| {
+            let settings = cx.new(|cx| {
+                let mut view = SettingsView::new(window, cx);
+                view.page = SettingsPage::Tools;
+                view.set_runtime_state(Some(data.host_data()), false, cx);
+                view
+            });
+            gpui_kit::base::Root::new(settings, window, cx)
+        });
+        crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| {
+                items
+                    .iter()
+                    .any(|item| item.label() == Some("Couldn’t load built-in tools."))
+                    && items.iter().any(|item| item.label() == Some("Retry"))
+            },
+        )
+        .await;
     }
 }

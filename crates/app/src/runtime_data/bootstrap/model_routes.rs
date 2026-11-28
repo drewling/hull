@@ -28,7 +28,7 @@ impl RuntimeModelData {
     }
 
     pub(crate) fn same_host(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.host.project_contexts, &other.host.project_contexts)
+        self.host.same_host(&other.host)
     }
 
     pub(super) async fn resolve_seat_route(
