@@ -218,7 +218,9 @@ pub(in crate::routines_view) fn render_last_run(
                 })
                 .child(label)
                 .when_some(full_tooltip, |element, full| {
-                    element.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                    element.managed_tooltip(move |window, cx| {
+                        Tooltip::new(full.clone()).build(window, cx)
+                    })
                 }),
         )
 }

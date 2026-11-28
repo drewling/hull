@@ -1,4 +1,5 @@
 use crate::theme::ActiveHullTheme as _;
+use gpui_component::tooltip::ManagedTooltipExt as _;
 
 #[cfg(test)]
 mod tests;
@@ -73,7 +74,7 @@ pub(crate) fn render(
     let on_open = std::rc::Rc::new(on_open);
     let switch = crate::components::toggle("away-mode", checked, disabled, cx)
         .accessibility_label(label)
-        .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+        .managed_tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
         .on_change(move |checked, _, window, cx| on_change(&checked, window, cx));
 
     div()

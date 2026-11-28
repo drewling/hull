@@ -1,5 +1,6 @@
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, META_SIZE, spacing};
 use gpui::{Context, DismissEvent, Render, Window, div, prelude::*, px};
+use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
     Icon, IconName, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
@@ -175,7 +176,7 @@ impl Render for ModelMenu {
                                 .text_size(px(META_SIZE))
                                 .text_color(cx.hull_theme().text_muted)
                                 .child(div().min_w_0().whitespace_normal().child(status.clone()))
-                                .tooltip(move |window, cx| {
+                                .managed_tooltip(move |window, cx| {
                                     Tooltip::new(status.clone()).build(window, cx)
                                 }),
                         ),
