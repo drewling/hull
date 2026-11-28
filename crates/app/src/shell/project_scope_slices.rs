@@ -9,7 +9,8 @@ pub(super) fn project_scope_slices(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
     shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
 ) -> Option<gpui::AnyElement> {
     let theme = cx.hull_theme();
     let model = model.filter(|model| model.project == scope.project())?;
@@ -43,8 +44,16 @@ pub(super) fn project_scope_slices(
                 format!("Open slice {}, {waiting} waiting on you", slice.name)
             };
             let weak = shell.clone();
+            let focus = window
+                .use_keyed_state(
+                    format!("project-scope-slice-focus-{}", slice.id),
+                    cx,
+                    |_, cx| cx.focus_handle().tab_stop(true),
+                )
+                .read(cx)
+                .clone();
             let row = HullRow::new(format!("project-scope-slice-open-{}", slice.id))
-                .focusable()
+                .track_focus(&focus)
                 .w_full()
                 .h(px(PROJECT_SCOPE_SLICE_ROW_HEIGHT))
                 .items_center()

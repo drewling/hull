@@ -597,6 +597,7 @@ impl AppShell {
                 self.project_home.as_ref(),
                 scope,
                 &cx.entity().downgrade(),
+                window,
                 cx,
             );
         }
