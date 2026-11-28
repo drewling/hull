@@ -568,18 +568,41 @@ impl TranscriptView {
         }
         let mut code_index = 0;
         for segment in transcript_segments(&message_text(body)) {
-            if matches!(segment, TranscriptSegment::Code { .. }) {
+            if let TranscriptSegment::Code { text, language } = segment {
                 let target = TranscriptCopyTarget::Code {
                     message,
                     index: code_index,
                 };
-                self.code_scroll_controls.entry(target).or_insert_with(|| {
-                    TranscriptCodeScrollControl {
-                        scroll: ScrollHandle::new(),
-                        focus: cx.focus_handle().tab_stop(true),
-                    }
-                });
                 code_index += 1;
+                let block = gpui_kit::base::text::CodeBlock::from_code(text, language);
+                if self
+                    .code_scroll_controls
+                    .get(&target)
+                    .is_some_and(|control| control.block == block)
+                {
+                    continue;
+                }
+                let mut numbers = String::new();
+                for number in 1..=block.code().split('\n').count() {
+                    if number > 1 {
+                        numbers.push('\n');
+                    }
+                    numbers.push_str(&number.to_string());
+                }
+                if let Some(control) = self.code_scroll_controls.get_mut(&target) {
+                    control.block = block;
+                    control.line_numbers = numbers.into();
+                } else {
+                    self.code_scroll_controls.insert(
+                        target,
+                        TranscriptCodeScrollControl {
+                            scroll: ScrollHandle::new(),
+                            focus: cx.focus_handle().tab_stop(true),
+                            block,
+                            line_numbers: numbers.into(),
+                        },
+                    );
+                }
             }
         }
     }
