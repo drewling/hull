@@ -8,6 +8,8 @@ use hull_runtime::{
 };
 use std::{cell::Cell, collections::HashMap, fmt::Display, rc::Rc};
 
+struct SkillToggleToast;
+
 #[derive(Clone)]
 struct SkillDetail {
     identity: SkillDefinitionIdentity,
@@ -286,9 +288,9 @@ impl SkillsView {
 
     fn set_enabled(
         &mut self,
-        identity: SkillDefinitionIdentity,
-        revision: Option<hull_core::ContentHash>,
+        (identity, revision): (SkillDefinitionIdentity, Option<hull_core::ContentHash>),
         enabled: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.busy {
@@ -297,8 +299,12 @@ impl SkillsView {
         let Some(data) = self.data.clone() else {
             return;
         };
+        use crate::toast_stack::ToastWindowExt as _;
+        window.remove_toast::<SkillToggleToast>(cx);
         self.busy = true;
         let project = self.project;
+        let window_handle = window.window_handle();
+        let retry = (identity.clone(), revision.clone());
         cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
@@ -307,15 +313,57 @@ impl SkillsView {
                         .await
                 })
                 .await;
-            this.update(cx, |view, cx| {
-                view.busy = false;
-                view.error = result.err().map(|error| error.to_string());
-                view.refresh(cx);
-                cx.notify();
+            cx.update_window(window_handle, |_, window, cx| {
+                this.update(cx, |view, cx| {
+                    view.busy = false;
+                    if view.project != project {
+                        cx.notify();
+                        return;
+                    }
+                    if result.is_ok() {
+                        view.refresh(cx);
+                    } else {
+                        view.show_toggle_error(retry, enabled, window, cx);
+                    }
+                    cx.notify();
+                })
+                .ok();
             })
             .ok();
         })
         .detach();
+    }
+
+    fn show_toggle_error(
+        &self,
+        retry: (SkillDefinitionIdentity, Option<hull_core::ContentHash>),
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::toast_stack::ToastWindowExt as _;
+        let weak = cx.weak_entity();
+        let project = self.project;
+        window.push_toast(
+            crate::toast_stack::Notice::error()
+                .id::<SkillToggleToast>()
+                .message("Couldn’t save the skill setting.")
+                .action(move |_, _| {
+                    let weak = weak.clone();
+                    let retry = retry.clone();
+                    crate::theme::toast_retry("retry-skill-enabled").on_click(
+                        move |_, window, cx| {
+                            weak.update(cx, |view, cx| {
+                                if view.project == project {
+                                    view.set_enabled(retry.clone(), enabled, window, cx);
+                                }
+                            })
+                            .ok();
+                        },
+                    )
+                }),
+            cx,
+        );
     }
 
     fn read_definition(&mut self, mut detail: SkillDetail, cx: &mut Context<Self>) {
@@ -539,6 +587,7 @@ where
     }
 }
 
+mod detail;
 mod discover;
 mod folders;
 mod render;
