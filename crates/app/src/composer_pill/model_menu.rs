@@ -76,6 +76,12 @@ impl ModelMenu {
             scroll: ScrollHandle::new(),
         };
         menu.reveal_selected(cx);
+        if !show_settings {
+            cx.on_next_frame(window, |menu, _, cx| {
+                menu.reveal_selected(cx);
+                cx.notify();
+            });
+        }
         menu
     }
 
