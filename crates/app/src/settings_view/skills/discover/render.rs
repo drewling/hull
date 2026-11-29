@@ -182,7 +182,7 @@ fn render_empty_repositories(
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .child("Suggested repositories"),
                 )
-                .child(render_suggestion_list(rows, theme))
+                .child(super::super::render::skill_list(rows, theme))
                 .child(
                     div()
                         .text_size(px(META_SIZE))
@@ -224,19 +224,6 @@ fn render_suggestion(
             }),
         )
         .into_any_element()
-}
-
-fn render_suggestion_list(
-    rows: impl Iterator<Item = AnyElement>,
-    theme: crate::theme::Theme,
-) -> impl IntoElement {
-    div()
-        .w_full()
-        .rounded(px(crate::theme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(theme.border)
-        .overflow_hidden()
-        .children(rows)
 }
 
 fn render_no_scans(cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
@@ -311,18 +298,13 @@ fn render_candidates(
             .child(message)
             .into_any_element();
     }
-    div()
-        .w_full()
-        .rounded(px(crate::theme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(theme.border)
-        .overflow_hidden()
-        .children(
-            candidates
-                .into_iter()
-                .map(|candidate| render_candidate(view, &candidate, theme, cx)),
-        )
-        .into_any_element()
+    super::super::render::skill_list(
+        candidates
+            .into_iter()
+            .map(|candidate| render_candidate(view, &candidate, theme, cx)),
+        theme,
+    )
+    .into_any_element()
 }
 
 fn render_candidate(
