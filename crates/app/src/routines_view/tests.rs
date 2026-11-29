@@ -197,6 +197,99 @@ async fn no_seats_disables_routine_creation(test_cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
+fn date_picker_calendar_scrolls_in_a_short_window(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, div, prelude::*};
+    struct Root(gpui::Entity<gpui_component::date_picker::DatePickerState>);
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div().size_full().child(
+                gpui_component::date_picker::DatePicker::new(&self.0).placeholder("Choose date"),
+            )
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let date = cx.new(|cx| gpui_component::date_picker::DatePickerState::new(window, cx));
+        *capture.borrow_mut() = Some(date.clone());
+        let root = cx.new(|_| Root(date));
+        gpui_kit::base::Root::new(root, window, cx)
+    });
+    let state = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(100.)));
+    let trigger = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Date"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    let last = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let dates = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .filter(|item| {
+                item.label().is_some_and(|label| {
+                    label.len() == 10
+                        && label.as_bytes().get(4) == Some(&b'-')
+                        && label.as_bytes().get(7) == Some(&b'-')
+                })
+            })
+            .collect::<Vec<_>>();
+        assert!(!dates.is_empty(), "calendar is open");
+        dates
+            .iter()
+            .max_by(|left, right| {
+                left.bounds()
+                    .bottom()
+                    .partial_cmp(&right.bounds().bottom())
+                    .unwrap()
+            })
+            .unwrap()
+            .label()
+            .unwrap()
+            .to_owned()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(150.), gpui::px(60.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    let target = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let date = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some(last.as_str()))
+            .unwrap();
+        let bounds = date.bounds();
+        assert!(
+            bounds.top() >= gpui::px(0.) && bounds.bottom() <= window.viewport_size().height,
+            "last date remains clipped: {bounds:?}"
+        );
+        bounds.center()
+    });
+    window.simulate_click(target, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(
+            state.read(cx).date().is_some(),
+            "choosing a visible date updates the picker"
+        )
+    });
+}
+
+#[gpui::test]
 async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext as _, Focusable as _};
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
