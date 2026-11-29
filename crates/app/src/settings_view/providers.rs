@@ -554,30 +554,22 @@ impl ProviderProfiles {
             content = content.child(Self::render_runtime_unavailable(runtime_starting, cx));
         } else {
             if self.load_error {
-                content = content.child(
+                content = content.child(crate::components::error_row(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(spacing::SM))
-                        .child(
-                            div()
-                                .text_size(px(BODY_SIZE))
-                                .text_color(theme.status_error)
-                                .child("Subscription provider profiles could not be loaded."),
-                        )
-                        .child(
-                            action_button(
-                                "settings-provider-profiles-retry-load",
-                                ActionVariant::Outline,
-                                ActionSize::Small,
-                            )
-                            .label("Retry")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let data = this.provider_profiles.data.clone();
-                                this.provider_profiles.set_data(data, cx);
-                            })),
-                        ),
-                );
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.status_error)
+                        .child("Subscription provider profiles could not be loaded."),
+                    action_button(
+                        "settings-provider-profiles-retry-load",
+                        ActionVariant::Outline,
+                        ActionSize::Small,
+                    )
+                    .label("Retry")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let data = this.provider_profiles.data.clone();
+                        this.provider_profiles.set_data(data, cx);
+                    })),
+                ));
             }
             content = content.child(self.render_default_model(_window, cx));
             if !self.rows.is_empty() || has_route {
