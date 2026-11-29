@@ -19,7 +19,7 @@ use crate::{
     launch::AppLaunch,
     palette::CommandPalette,
     theme::{
-        BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, META_SIZE,
+        BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, META_SIZE,
         SURFACE_RADIUS, TITLE_SIZE, spacing,
     },
     view_model::{AppSeatStatus, SeatRoster},
