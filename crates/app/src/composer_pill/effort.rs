@@ -20,6 +20,7 @@ const EFFORT_CHOICES: [(Option<ProviderEffort>, &str); 4] = [
 
 struct EffortMenu {
     focus: FocusHandle,
+    scroll: gpui::ScrollHandle,
     highlighted: Option<usize>,
     effort: Option<ProviderEffort>,
     route: RouteId,
@@ -81,6 +82,11 @@ impl EffortMenu {
             "escape" => cx.emit(DismissEvent),
             _ => return,
         }
+        if matches!(event.keystroke.key.as_str(), "up" | "down")
+            && let Some(index) = self.highlighted
+        {
+            self.scroll.scroll_to_item(index);
+        }
         window.prevent_default();
         cx.stop_propagation();
     }
@@ -90,6 +96,8 @@ impl Render for EffortMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         crate::components::composer_menu_shell("effort-menu", window.viewport_size().height, cx)
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .w(px(EFFORT_MENU_WIDTH))
             .gap(px(spacing::XXS))
             .role(gpui::Role::Menu)
@@ -176,6 +184,7 @@ impl Composer {
         let trigger_focus = self.focus.effort.clone();
         let return_focus = trigger_focus.clone();
         gpui_kit::base::Popover::new(format!("{id}.popover"))
+            .constrain_height(true)
             .anchor(Anchor::BottomLeft)
             .trigger_with(move |_, window, cx| {
                 crate::components::inset_focus_control(
@@ -193,6 +202,7 @@ impl Composer {
                     .use_keyed_state(format!("{id}.menu"), cx, |window, cx| {
                         let menu = cx.new(|cx| EffortMenu {
                             focus: cx.focus_handle(),
+                            scroll: gpui::ScrollHandle::new(),
                             highlighted: None,
                             effort,
                             route,

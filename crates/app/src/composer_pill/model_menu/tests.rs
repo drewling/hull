@@ -1040,6 +1040,57 @@ fn tiny_model_picker_reveals_footer_without_undoing_wheel(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.props.effort = Some((hull_runtime::RouteId::from("fixture"), None));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let trigger = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Effort: Default"))
+            .expect("effort trigger")
+            .bounds()
+    });
+    window.simulate_click(trigger.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(80.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("down down down down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let high = snapshots
+            .iter()
+            .find(|item| item.label() == Some("High"))
+            .expect("High effort")
+            .bounds();
+        assert!(
+            high.top() >= gpui::px(0.) && high.bottom() <= window.viewport_size().height,
+            "highlighted effort must be visible: {high:?}"
+        );
+        assert!(view.read(cx).selected.is_none());
+        assert_eq!(view.read(cx).sends, 0);
+    });
+    window.simulate_keystrokes("escape");
+}
+
+#[gpui::test]
 fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut TestAppContext) {
     let (view, window) = long_model_menu(cx);
     for _ in 0..16 {
