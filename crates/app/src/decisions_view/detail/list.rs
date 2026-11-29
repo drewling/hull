@@ -178,7 +178,11 @@ impl DecisionsView {
         )
     }
 
-    pub(in crate::decisions_view) fn render_list(&self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(in crate::decisions_view) fn render_list(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let theme = cx.hull_theme();
         let mut list = div()
             .w(px(INBOX_LIST_WIDTH))
@@ -223,7 +227,7 @@ impl DecisionsView {
                     guidance,
                     cx,
                 )))
-                .when_some(self.render_handling_group(cx), |list, group| {
+                .when_some(self.render_handling_group(window, cx), |list, group| {
                     list.child(group)
                 });
             list = list.child(scroll_list);
@@ -243,7 +247,7 @@ impl DecisionsView {
                 .track_scroll(&self.list_scroll)
                 .pt(px(spacing::SM))
                 .children(rows)
-                .when_some(self.render_handling_group(cx), |list, group| {
+                .when_some(self.render_handling_group(window, cx), |list, group| {
                     list.child(group)
                 });
             list = list.child(scroll_list);
@@ -261,7 +265,11 @@ impl DecisionsView {
         list
     }
 
-    fn render_handling_group(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn render_handling_group(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         if self.state.filter != InboxTab::NeedsYou {
             return None;
         }
@@ -289,7 +297,7 @@ impl DecisionsView {
             ),
         );
         if expanded {
-            group = group.children(self.render_handling_rows(cx));
+            group = group.children(self.render_handling_rows(window, cx));
         }
         Some(group.into_any_element())
     }
@@ -309,7 +317,11 @@ impl DecisionsView {
         cx.notify();
     }
 
-    fn render_handling_rows(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+    fn render_handling_rows(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
         let mut rows: Vec<_> = self
             .state
             .handling_rows
@@ -319,7 +331,21 @@ impl DecisionsView {
                 self.render_decision_row(row.request.id, self.state.rows.len() + index, cx)
             })
             .collect();
-        if self.state.handling_next.is_some() && !self.state.handling_load.error {
+        use crate::toast_stack::ToastWindowExt as _;
+        if self.state.handling_load.error
+            && !window.has_toast1::<DecisionsView>("Couldn’t load more questions.", cx)
+        {
+            rows.push(
+                crate::components::error_state(
+                    "retry-more-handling",
+                    "Couldn’t load more questions.",
+                    self.state.handling_load.loading,
+                    cx.listener(|this, _, _, cx| this.load_more_handling(cx)),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        } else if self.state.handling_next.is_some() && !self.state.handling_load.error {
             rows.push(
                 Button::new("more-handling-inbox")
                     .label("Load more")

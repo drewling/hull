@@ -218,7 +218,7 @@ impl Render for DecisionsView {
             .border_color(theme.border)
             .child(Self::render_header())
             .child(self.render_tabs(window, cx))
-            .child(self.render_list(cx).w_full().flex_1().min_h_0());
+            .child(self.render_list(window, cx).w_full().flex_1().min_h_0());
         let detail = self.render_detail(window, cx);
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
         let content = if narrow && self.detail_open {
