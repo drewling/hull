@@ -4,8 +4,8 @@ use gpui::{
     Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
+use gpui_component::ElementExt as _;
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::{ElementExt as _, h_flex};
 
 pub(super) fn render_expanded_plan(
     view: &SeatTodoView,
@@ -104,32 +104,27 @@ fn render_plan_continuation(
     let theme = cx.hull_theme();
     if plan.continuation_error {
         return Some(
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap(px(spacing::SM))
-                .child(
-                    div()
-                        .id("seat-todo-plan-continuation-error")
-                        .flex_1()
-                        .text_size(px(META_SIZE))
-                        .text_color(theme.status_error)
-                        .role(gpui::Role::Status)
-                        .child("Couldn't load more steps. Loaded steps are still shown."),
+            crate::components::error_row(
+                div()
+                    .id("seat-todo-plan-continuation-error")
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .role(gpui::Role::Status)
+                    .child("Couldn't load more steps. Loaded steps are still shown."),
+                crate::components::action_button(
+                    "retry-seat-todo-plan-page",
+                    crate::components::ActionVariant::Ghost,
+                    crate::components::ActionSize::Small,
                 )
-                .child(
-                    crate::components::action_button(
-                        "retry-seat-todo-plan-page",
-                        crate::components::ActionVariant::Ghost,
-                        crate::components::ActionSize::Small,
-                    )
-                    .label("Retry")
-                    .accessibility_label("Retry loading more saved steps")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.load_more(window, cx);
-                    })),
-                )
-                .into_any_element(),
+                .label("Retry")
+                .accessibility_label("Retry loading more saved steps")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.load_more(window, cx);
+                })),
+            )
+            .w_full()
+            .justify_between()
+            .into_any_element(),
         );
     }
     plan.next_cursor.as_ref()?;
