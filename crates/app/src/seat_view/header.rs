@@ -156,7 +156,7 @@ impl SeatView {
         Some(
             Popover::new("seat-work-plan-popover")
                 .constrain_height(true)
-                .minimum_chrome_height(px(crate::seat_todo_view::WORK_PLAN_HEADER_HEIGHT))
+                .minimum_chrome_height(px(open_content.read(cx).minimum_chrome_height()))
                 .fallback_active(open_content.read(cx).fallback_scroll.1.clone())
                 .appearance(false)
                 .trigger(button)
