@@ -209,7 +209,6 @@ impl SwitcherMenu {
     }
 
     fn menu_header(&self, window: &Window, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let theme = cx.hull_theme();
         crate::components::composer_menu_shell(
             "project-switcher-menu",
             window.viewport_size().height * 0.8,
@@ -220,8 +219,6 @@ impl SwitcherMenu {
         .aria_label("Switch project")
         .track_focus(&self.focus)
         .w(px(MENU_WIDTH))
-        .overflow_y_scroll()
-        .track_scroll(&self.scroll)
         .map(|panel| navigation(panel, cx.entity()))
         .on_mouse_down_out(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
             cx.emit(DismissEvent);
@@ -232,54 +229,65 @@ impl SwitcherMenu {
                 cx.emit(DismissEvent);
             }),
         )
-        .child(
-            div()
-                .px(px(spacing::XS))
-                .h(px(ROW_HEIGHT))
-                .flex()
-                .items_center()
-                .text_size(px(BODY_SIZE))
-                .text_color(theme.text_muted)
-                .child("Local"),
-        )
-        .child(div().border_b_1().border_color(theme.border))
-        .child(
-            div()
-                .px(px(spacing::XS))
-                .h(px(ROW_HEIGHT))
-                .flex()
-                .items_center()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_faint)
-                .child("Projects"),
-        )
     }
 }
 
 impl Render for SwitcherMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let mut menu = self.menu_header(window, cx);
-        for (id, name) in &self.data.projects {
-            menu = menu.child(self.row(Choice::Project(*id), name.clone(), cx));
-        }
-        menu.child(self.project_status(cx))
-            .child(div().border_b_1().border_color(theme.border))
+        let mut list = div()
+            .id("project-switcher-list")
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .child(
-                self.row(
-                    Choice::Add,
-                    if self.data.add == AddState::Busy {
-                        "Adding project…"
-                    } else {
-                        "Add project…"
-                    }
-                    .into(),
-                    cx,
-                ),
+                div()
+                    .px(px(spacing::XS))
+                    .h(px(ROW_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .text_size(px(BODY_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Local"),
             )
             .child(div().border_b_1().border_color(theme.border))
-            .child(self.row(Choice::About, "About Hull".into(), cx))
-            .child(div().border_b_1().border_color(theme.border))
-            .child(self.row(Choice::Quit, "Quit Hull".into(), cx))
+            .child(
+                div()
+                    .px(px(spacing::XS))
+                    .h(px(ROW_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_faint)
+                    .child("Projects"),
+            );
+        for (id, name) in &self.data.projects {
+            list = list.child(self.row(Choice::Project(*id), name.clone(), cx));
+        }
+        self.menu_header(window, cx)
+            .child(list.child(self.project_status(cx)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .child(div().border_b_1().border_color(theme.border))
+                    .child(
+                        self.row(
+                            Choice::Add,
+                            if self.data.add == AddState::Busy {
+                                "Adding project…"
+                            } else {
+                                "Add project…"
+                            }
+                            .into(),
+                            cx,
+                        ),
+                    )
+                    .child(div().border_b_1().border_color(theme.border))
+                    .child(self.row(Choice::About, "About Hull".into(), cx))
+                    .child(div().border_b_1().border_color(theme.border))
+                    .child(self.row(Choice::Quit, "Quit Hull".into(), cx)),
+            )
     }
 }
