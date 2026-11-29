@@ -202,10 +202,6 @@ pub(crate) fn pill_button(button: Button) -> Button {
         .px(px(spacing::SM))
 }
 
-pub(crate) fn primary_action(id: &'static str) -> Button {
-    action_button(id, ActionVariant::Primary, ActionSize::Default)
-}
-
 pub(crate) fn inset_focus_control(
     child: impl IntoElement,
     focus: &gpui::FocusHandle,
