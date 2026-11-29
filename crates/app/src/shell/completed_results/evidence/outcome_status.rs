@@ -11,7 +11,7 @@ pub(in crate::shell) fn render_outcome_status(
     item: &ProjectCompletedWorkItem,
     detail: &OutcomeContinuation,
     model: &CompletedResults,
-    shell: &gpui::WeakEntity<CompletedResults>,
+    window: &gpui::Window,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
@@ -52,7 +52,7 @@ pub(in crate::shell) fn render_outcome_status(
         let Ok(index) = u64::try_from(index) else {
             continue;
         };
-        status = status.child(model.render_evidence_reference(item, (index, artifact), shell, cx));
+        status = status.child(model.render_evidence_reference(item, (index, artifact), window, cx));
     }
     status.into_any_element()
 }

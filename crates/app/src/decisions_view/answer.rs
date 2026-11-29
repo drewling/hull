@@ -22,7 +22,7 @@ use std::rc::Rc;
 const INBOX_PENDING_VOICE_OPACITY: f32 = 0.45;
 
 pub(super) const CHOOSE_ANSWER_HINT: &str = "Choose an answer";
-const ANSWER_FAILURE_STATUS: &str = "Couldn’t send your answer.";
+pub(super) const ANSWER_FAILURE_STATUS: &str = "Couldn’t send your answer.";
 
 impl DecisionsView {
     pub(super) fn cancel_answer_recording(&mut self, cx: &mut Context<Self>) {

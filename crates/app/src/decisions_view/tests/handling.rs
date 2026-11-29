@@ -173,6 +173,27 @@ async fn handling_group_is_collapsed_and_its_questions_cannot_be_answered(
         use crate::toast_stack::ToastWindowExt as _;
         assert_eq!(view.read(cx).state.handling_next, Some(cursor));
         assert_eq!(window.toasts(cx).len(), 1);
+        view.update(cx, |view, cx| {
+            view.state.handling_count = Some(1);
+            view.state.handling_expanded = true;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        window.draw(cx).clear(cx);
+        assert!(!window.has_toast1::<DecisionsView>("Couldn’t load more questions.", cx));
+        assert_eq!(view.read(cx).state.handling_next, Some(cursor));
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Retry"))
+        );
     });
 }
 

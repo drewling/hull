@@ -315,12 +315,11 @@ fn update_discovered_models(
     this.status =
         incomplete.then(|| "This endpoint did not confirm the model list is complete.".to_owned());
     if let Some((window, message)) = error_window {
-        this.discovery_error = true;
+        this.discovery_error = Some(message);
         let weak = cx.weak_entity();
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id::<DiscoveryToast>()
-                .top()
                 .content(move || {
                     div()
                         .id("model-picker-discovery-error")
@@ -337,13 +336,8 @@ fn update_discovered_models(
                         .outline()
                         .bg(cx.hull_theme().bg)
                         .on_click(move |_, window, cx| {
-                            window.remove_toast::<DiscoveryToast>(cx);
-                            weak.update(cx, |picker, cx| {
-                                picker.discovery_error = false;
-                                picker.set_open(false, window, cx);
-                                picker.reload_selection(true, Some(window.window_handle()), cx);
-                            })
-                            .ok();
+                            weak.update(cx, |picker, cx| picker.retry_discovery(window, cx))
+                                .ok();
                         })
                 }),
             cx,

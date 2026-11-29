@@ -39,7 +39,7 @@ impl ScanSource {
     }
 }
 
-struct PartialSkillScan;
+pub(super) struct PartialSkillScan;
 
 impl DiscoverSkillsView {
     pub(super) fn apply_scan(

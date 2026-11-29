@@ -34,7 +34,7 @@ fn show_save_error(
 }
 
 impl RoutinesView {
-    fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
+    pub(super) fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
         self.outcome_input.read(cx).value().trim() == author.title
             && self.instruction_input.read(cx).value() == author.instruction
             && self.selected_target == Some(author.target)
@@ -305,6 +305,17 @@ impl RoutinesView {
             }
         })
         .detach();
+    }
+
+    pub(super) fn editor_retry_matches(&self, cx: &Context<Self>) -> bool {
+        match self.pending_command.as_ref() {
+            Some(PendingCommand::Edit(input)) => self.matches_edit_draft(input, cx),
+            Some(PendingCommand::Create(_)) | None => self
+                .pending_author
+                .as_ref()
+                .is_some_and(|author| self.matches_author_draft(author, cx)),
+            _ => false,
+        }
     }
 
     pub(super) fn retry_command(&mut self, cx: &mut Context<Self>) {

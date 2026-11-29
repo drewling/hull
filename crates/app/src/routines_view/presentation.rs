@@ -270,7 +270,9 @@ impl RoutinesView {
             )
     }
 
-    fn render_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_content(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::toast_stack::ToastWindowExt as _;
+
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD));
         if self.state.loading && self.state.rows.is_empty() {
             content = content.child(loading_state("Loading routines…", cx));
@@ -324,7 +326,9 @@ impl RoutinesView {
         }
         if let Some(notice) = self.revision_conflict {
             content = content.child(Self::render_revision_conflict_notice(notice, cx));
-        } else if let Some(error) = self.mutation_error {
+        } else if let Some(error) = self.mutation_error
+            && !window.has_toast::<Self>(cx)
+        {
             content = content.child(error_state(
                 "routine-mutation-retry",
                 error,
@@ -532,8 +536,8 @@ impl Render for RoutinesView {
         let theme = cx.hull_theme();
         let content_max_width = px(ROUTINES_MAX_WIDTH);
         let header = self.render_page_header(cx);
-        let content = self.render_content(cx);
-        let editor = self.render_editor(cx);
+        let content = self.render_content(window, cx);
+        let editor = self.render_editor(window, cx);
         let delete_confirmation = self.render_delete_confirmation(cx);
 
         div()

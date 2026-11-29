@@ -1,15 +1,17 @@
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
 
 use crate::{
     components::{error_state, loading_state},
     settings_view::SettingsView,
     theme::{ActiveHullTheme as _, META_SIZE, spacing},
+    toast_stack::ToastWindowExt as _,
 };
 
-use super::RouteManagement;
+use super::{ProviderAddError, RouteManagement, RouteOperation};
 
 pub(in crate::settings_view::providers) fn render_status(
     route_management: &RouteManagement,
+    window: &Window,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let theme = cx.hull_theme();
@@ -24,6 +26,22 @@ pub(in crate::settings_view::providers) fn render_status(
             false,
             cx.listener(|view, _, _, cx| {
                 view.provider_profiles.route_management.retry_load(cx);
+            }),
+            cx,
+        ));
+    }
+    if route_management.operation == RouteOperation::Idle
+        && route_management.retry_add.is_some()
+        && !window.has_toast::<ProviderAddError>(cx)
+    {
+        status = status.child(error_state(
+            "settings-provider-add-content-retry",
+            "Couldn’t save provider.",
+            false,
+            cx.listener(|view, _, window, cx| {
+                view.provider_profiles
+                    .route_management
+                    .retry_add(window, cx);
             }),
             cx,
         ));

@@ -19,7 +19,7 @@ use hull_runtime::skills::discovery::{
 };
 
 impl Render for DiscoverSkillsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let query = self.filter.read(cx).value().to_string();
         let candidates = self.filtered_candidates(&query);
         let no_sources = self
@@ -58,7 +58,7 @@ impl Render for DiscoverSkillsView {
                 |page| page.child(render_no_scans(cx)),
             )
             .when(has_scans, |page| {
-                page.child(render_scan_statuses(&self.scans, cx))
+                page.child(render_scan_statuses(&self.scans, self.busy, window, cx))
                     .child(render_candidates(self, candidates, &self.scans, cx))
             })
             .into_any_element()
@@ -261,6 +261,8 @@ fn render_no_scans(cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
 
 fn render_scan_statuses(
     scans: &[GitHubSkillScan],
+    busy: bool,
+    window: &Window,
     cx: &Context<DiscoverSkillsView>,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
@@ -280,11 +282,36 @@ fn render_scan_statuses(
         .flex_col()
         .gap(px(spacing::XS))
         .children(incomplete.into_iter().map(|(scan, issue)| {
-            div().text_color(theme.status_waiting).child(format!(
-                "{} scan incomplete: {} Returned candidates are available; more skills may exist.",
-                repository_label(&scan.repository),
-                scan_issue_text(issue),
-            ))
+            use crate::toast_stack::ToastWindowExt as _;
+            let repository = scan.repository.id.clone();
+            let key = format!("{}/{}", repository.owner, repository.repo);
+            let show_retry = !window.has_toast1::<super::scan_feedback::PartialSkillScan>(key.clone(), cx);
+            div()
+                .text_color(theme.status_waiting)
+                .child(format!(
+                    "{} scan incomplete: {} Returned candidates are available; more skills may exist.",
+                    repository_label(&scan.repository),
+                    scan_issue_text(issue),
+                ))
+                .when(show_retry, |row| {
+                    row.child(
+                        crate::components::action_button(
+                            format!("retry-incomplete-scan-{key}"),
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Small,
+                        )
+                            .label("Retry")
+                            .disabled(busy)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                if !view.busy && view.scans.iter().any(|scan| {
+                                    scan.repository.id == repository
+                                        && matches!(scan.status, GitHubSkillScanStatus::Incomplete(_))
+                                }) {
+                                    view.scan_repository(repository.clone(), window, cx);
+                                }
+                            })),
+                    )
+                })
         }))
         .into_any_element()
 }

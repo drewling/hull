@@ -750,10 +750,44 @@ async fn failed_model_save_toast_retries_without_changing_the_selected_model(
             .selection,
         before
     );
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(!window.has_toast::<crate::model_picker::ModelPicker>(cx));
+        let id = gpui::ElementId::from("composer-model-save-content-retry");
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible()
+                    && item.label() == Some("Retry")
+                    && item.path().contains(&id))
+        );
+    });
+    assert_eq!(
+        executor
+            .block_on(runtime.seat_model_selection(target.project, target.seat))
+            .unwrap()
+            .selection,
+        before,
+        "expiry must not change the selected model"
+    );
     window.update(|window, cx| {
         picker.update(cx, |picker, cx| {
             picker.set_target(hull_data, Some(hull_core::SeatId::HULL_LEAD), window, cx);
         });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let id = gpui::ElementId::from("composer-model-save-content-retry");
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible() && item.path().contains(&id))
+        );
     });
     crate::notification_test_support::wait_for_rendered_view(
         window,

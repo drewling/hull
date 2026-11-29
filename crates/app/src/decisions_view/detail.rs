@@ -78,7 +78,7 @@ impl DecisionsView {
                 }
             }))
             .child(content)
-            .children(self.render_triage_retry(cx))
+            .children(self.render_triage_retry(window, cx))
     }
 
     fn render_inline_answer_content(
@@ -116,7 +116,7 @@ impl DecisionsView {
         if self.answer_entry_visible() {
             content = content.child(self.render_answer_footer(cx));
         }
-        self.render_detail_status(content, cx)
+        self.render_detail_status(content, window, cx)
     }
 
     pub(super) fn render_detail(
@@ -180,7 +180,7 @@ impl DecisionsView {
                     .child(loading_state("Loading decision…", cx)),
             );
         }
-        content = self.render_detail_status(content, cx);
+        content = self.render_detail_status(content, window, cx);
         if self.answer_entry_visible() {
             content = content.child(self.render_answer_footer(cx));
         }
@@ -210,7 +210,7 @@ impl DecisionsView {
             .child(body)
             .when(
                 self.answer_entry_visible() && self.state.can_answer(),
-                |detail| detail.children(self.render_triage_retry(cx)),
+                |detail| detail.children(self.render_triage_retry(window, cx)),
             )
     }
 
@@ -827,6 +827,7 @@ impl DecisionsView {
     fn render_detail_status(
         &self,
         mut content: gpui::Stateful<gpui::Div>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = cx.hull_theme();
@@ -859,13 +860,26 @@ impl DecisionsView {
                     .child(error.clone()),
             );
         }
-        if (self.state.error.is_some()
-            && (self.inline
-                || !matches!(
-                    self.state.status,
-                    InboxStatus::Failed | InboxStatus::Disconnected
-                )))
-            || self.notices.error.is_some()
+        use crate::toast_stack::ToastWindowExt as _;
+        if self.state.can_retry_answer()
+            && !window.has_toast1::<DecisionsView>(super::answer::ANSWER_FAILURE_STATUS, cx)
+        {
+            content = content.child(crate::components::error_state(
+                "retry-answer",
+                super::answer::ANSWER_FAILURE_STATUS,
+                self.state.answer_in_flight,
+                cx.listener(|this, _, _, cx| this.retry(cx)),
+                cx,
+            ));
+        }
+        if !self.state.can_retry_answer()
+            && ((self.state.error.is_some()
+                && (self.inline
+                    || !matches!(
+                        self.state.status,
+                        InboxStatus::Failed | InboxStatus::Disconnected
+                    )))
+                || self.notices.error.is_some())
         {
             let tooltip = inbox_shortcut_label(
                 cx.try_global::<crate::keymap::KeymapState>(),

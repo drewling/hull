@@ -273,7 +273,7 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
                 picker.status.as_deref(),
                 Some("This endpoint did not confirm the model list is complete.")
             );
-            assert!(!picker.discovery_error);
+            assert!(picker.discovery_error.is_none());
             assert_eq!(
                 picker.discovered_models,
                 vec![(route("a"), "partial".to_owned())]
@@ -312,7 +312,10 @@ async fn discovery_failure_keeps_partial_models_and_retry_reloads(test_cx: &mut 
     window.update(|window, cx| {
         picker.update(cx, |picker, cx| picker.set_open(false, window, cx));
         let picker = picker.read(cx);
-        assert!(!picker.discovery_error, "Retry clears the discovery error");
+        assert!(
+            picker.discovery_error.is_none(),
+            "Retry clears the discovery error"
+        );
         assert!(picker.reload_task.is_some(), "Retry starts a model reload");
     });
     drop(picker);
