@@ -118,7 +118,10 @@ impl DecisionsView {
                         this.clone(),
                         TRIAGE_ERROR,
                         move |view, _, cx| {
-                            if view.state.selected == Some(decision) {
+                            if view.state.selected().is_some_and(|snapshot| {
+                                snapshot.request.id == decision
+                                    && snapshot.request.revision == revision
+                            }) {
                                 view.retry_selected_triage(cx);
                             }
                         },
