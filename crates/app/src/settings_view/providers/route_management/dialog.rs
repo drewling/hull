@@ -5,7 +5,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, Sizable,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     dialog::{Confirm, Dialog, DialogClose, DialogContent, DialogFooter},
     h_flex,
     input::{Input, InputContentType},
