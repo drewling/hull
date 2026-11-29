@@ -425,7 +425,10 @@ impl DiscoverSkillsView {
                         .child("Add a public GitHub repository to scan for skills."),
                 )
                 .child(div().text_size(px(BODY_SIZE)).child("Repository"))
-                .child(Input::new(&input).w_full())
+                .child(gpui::Styled::h(
+                    Input::new(&input).w_full(),
+                    px(crate::theme::CONTROL_HEIGHT),
+                ))
                 .child(
                     div()
                         .text_size(px(META_SIZE))
