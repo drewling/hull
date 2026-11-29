@@ -169,7 +169,6 @@ impl AppShell {
             collapsed: roster.wide_sidebar_visibility == super::WideSidebarVisibility::Hidden
                 && !roster.sidebar_overlay,
             wide_focus: match roster.wide_focus_target {
-                Some(WideFocusTarget::ProjectSwitcher) => WideFocus::Switcher,
                 Some(WideFocusTarget::Roster) => WideFocus::Roster,
                 _ => WideFocus::Other,
             },

@@ -87,7 +87,7 @@ pub(super) fn render_titlebar(
             TITLEBAR_SWITCHER_WIDTH
         };
         shell.sidebar.update(cx, |sidebar, cx| {
-            sidebar.titlebar_switcher(width, &shell.sidebar_switcher_focus, cx)
+            sidebar.titlebar_switcher(width, &shell.sidebar_switcher_focus, window, cx)
         })
     });
     div()
