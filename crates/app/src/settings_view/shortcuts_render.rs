@@ -1,7 +1,7 @@
 use gpui::{Context, FocusHandle, InteractiveElement, Keystroke, Window, div, prelude::*, px};
 use gpui_component::{
     ElementExt as _, Sizable,
-    button::{Button, ButtonVariants},
+    button::Button,
     input::{Input, InputState},
     kbd::Kbd,
 };
@@ -24,7 +24,7 @@ use super::{
     SettingsView,
     shortcuts_input::{normalize_query, row_matches_query},
 };
-use crate::components::settings_section;
+use crate::components::{ActionVariant, apply_action_variant, settings_section};
 use gpui::AnyElement;
 
 /// P3-20 shortcut field geometry from the live FigCraft values sheet.
@@ -516,7 +516,13 @@ fn render_shortcut_chip(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> impl Int
 fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let action = chip.binding.id;
-    Button::new(format!("shortcut-chip-{}", action.key()))
+    let variant = if chip.recording || chip.keystroke.is_some() {
+        ActionVariant::Outline
+    } else {
+        ActionVariant::Ghost
+    };
+    let button = Button::new(format!("shortcut-chip-{}", action.key()));
+    apply_action_variant(button, variant)
         .small()
         .compact()
         .tab_stop(chip.focus.chip.is_none())
@@ -537,7 +543,6 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
             chip.keystroke.filter(|_| !chip.recording),
             |button, stroke| {
                 button
-                    .outline()
                     .min_w(px(SHORTCUT_KEY_MIN_WIDTH))
                     .h(px(CONTROL_HEIGHT_SM))
                     .rounded(px(SHORTCUT_FIELD_RADIUS))
@@ -563,12 +568,7 @@ fn render_shortcut_button(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> gpui::
             )
         })
         .tooltip(format!("Change shortcut for {}", chip.binding.label))
-        .when(chip.recording, |button| {
-            button.outline().border_color(theme.focus)
-        })
-        .when(!chip.recording && chip.keystroke.is_none(), |button| {
-            button.ghost()
-        })
+        .when(chip.recording, |button| button.border_color(theme.focus))
         .on_click({
             let weak = chip.weak.clone();
             move |_, window, cx| {
