@@ -108,6 +108,81 @@ async fn held_file_read_centers_loading_until_content_arrives(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+async fn viewer_highlights_small_source_and_keeps_large_and_plain_files_readable(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::test_wait::RealCondition as _;
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    for (name, text, expected_language) in [
+        (
+            "small.RS",
+            "fn main() { println!(\"hello\"); }\n".to_owned(),
+            "rust",
+        ),
+        (
+            "large.rs",
+            "x".repeat(gpui_component::text::MAX_CODE_BLOCK_HIGHLIGHT_BYTES + 1),
+            "",
+        ),
+        (
+            "plain.txt",
+            "fn main() { not highlighted }\n".to_owned(),
+            "",
+        ),
+    ] {
+        let path = root.path().join(name);
+        std::fs::write(&path, &text).unwrap();
+        window.update(|_, cx| {
+            view.read(cx).transcript.clone().update(cx, |_, cx| {
+                cx.emit(crate::transcript::TranscriptEvent::OpenFileRequested {
+                    target,
+                    path: path.clone(),
+                });
+            });
+        });
+        window
+            .real_condition(&view, "source file loaded", |view, _| {
+                view.file_viewer.as_ref().is_some_and(|viewer| {
+                    viewer.path == path && matches!(viewer.content, FileContent::Source(_))
+                })
+            })
+            .await;
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let FileContent::Source(editor) = &view.read(cx).file_viewer.as_ref().unwrap().content
+            else {
+                panic!("source content");
+            };
+            assert_eq!(editor.read(cx).value().as_ref(), text);
+            assert_eq!(
+                editor.read(cx).language_name().as_ref(),
+                expected_language,
+                "{name}"
+            );
+        });
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "Exercises one mounted narrow viewer journey."
