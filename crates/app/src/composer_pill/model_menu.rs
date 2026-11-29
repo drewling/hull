@@ -27,6 +27,8 @@ use gpui_component::input::{InputEvent, InputState};
 
 use super::{ModelChoiceListener, ModelChoiceTarget, ModelMenuNotice, ModelPickerChoice};
 
+type FallbackScroll = (ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>);
+
 pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
     status: Option<ModelMenuNotice>,
@@ -38,11 +40,19 @@ pub(crate) struct ModelMenu {
     settings_highlighted: bool,
     show_settings: bool,
     scroll: ScrollHandle,
+    pub(crate) fallback_scroll: FallbackScroll,
+    fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
+    was_fallback: bool,
 }
 
 impl ModelMenu {
     pub(crate) fn new(
-        (choices, status, show_settings): (Vec<ModelPickerChoice>, Option<ModelMenuNotice>, bool),
+        (choices, status, show_settings, fallback_scroll): (
+            Vec<ModelPickerChoice>,
+            Option<ModelMenuNotice>,
+            bool,
+            FallbackScroll,
+        ),
         handler: Option<ModelChoiceListener>,
         return_focus: Option<FocusHandle>,
         window: &mut Window,
@@ -58,6 +68,9 @@ impl ModelMenu {
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.select_visible(cx);
+                if this.fallback_scroll.1.get() {
+                    this.fallback_reveal_pending.set(true);
+                }
                 this.reveal_selected(cx);
                 cx.notify();
             }
@@ -74,6 +87,9 @@ impl ModelMenu {
             settings_highlighted: false,
             show_settings,
             scroll: ScrollHandle::new(),
+            fallback_scroll,
+            fallback_reveal_pending: std::rc::Rc::new(std::cell::Cell::new(false)),
+            was_fallback: false,
         };
         menu.reveal_selected(cx);
         if !show_settings {
@@ -92,6 +108,7 @@ impl ModelMenu {
         cx: &mut Context<Self>,
     ) {
         let contents_changed = self.choices != choices || self.status != status;
+        let previous_selection = self.selected;
         let highlighted_target = self
             .choices
             .get(self.selected)
@@ -119,6 +136,9 @@ impl ModelMenu {
         };
         self.select_visible(cx);
         if contents_changed {
+            if self.fallback_scroll.1.get() && self.selected != previous_selection {
+                self.fallback_reveal_pending.set(true);
+            }
             self.reveal_selected(cx);
         }
         cx.notify();
@@ -196,6 +216,7 @@ impl ModelMenu {
         let current = indices.iter().position(|index| *index == self.selected);
         if let Some(next) = crate::list_nav::step_wrapping(current, indices.len(), forward) {
             self.selected = indices[next];
+            self.fallback_reveal_pending.set(true);
             self.settings_highlighted = settings_index == Some(self.selected);
             self.reveal_selected(cx);
             cx.notify();
@@ -203,7 +224,7 @@ impl ModelMenu {
     }
 
     fn reveal_selected(&self, cx: &App) {
-        if self.selected > self.choices.len() {
+        if self.fallback_scroll.1.get() || self.selected >= self.choices.len() {
             return;
         }
         let visible: Vec<_> = self
@@ -222,12 +243,7 @@ impl ModelMenu {
             .iter()
             .position(|(index, _)| *index == self.selected)
             .unwrap_or(visible.len());
-        let index = if self.selected == self.choices.len() {
-            prefix + visible.len() + 1
-        } else {
-            prefix + row
-        };
-        self.scroll.scroll_to_item(index);
+        self.scroll.scroll_to_item(prefix + row);
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
