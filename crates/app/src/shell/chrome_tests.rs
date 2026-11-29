@@ -1337,14 +1337,25 @@ async fn project_actions_trigger_is_a_compact_square(test_cx: &mut gpui::TestApp
                     archived_at: None,
                 }])
             });
+            shell.sync_sidebar(cx);
             cx.notify();
         });
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         let action = snapshots
             .iter()
             .find(|item| item.label() == Some("Project actions"))
-            .expect("project actions");
+            .unwrap_or_else(|| {
+                panic!(
+                    "project actions; visible labels: {:?}",
+                    snapshots
+                        .iter()
+                        .filter_map(|item| item.label())
+                        .collect::<Vec<_>>()
+                )
+            });
         assert_eq!(
             action.bounds().size,
             size(
