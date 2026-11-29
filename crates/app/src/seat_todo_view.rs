@@ -22,7 +22,7 @@ use crate::{
 use paging::{TodoPlanLoadState, TodoPlanPages};
 
 const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 19.0;
-pub(crate) const WORK_PLAN_HEADER_HEIGHT: f32 = 48.0;
+const WORK_PLAN_HEADER_HEIGHT: f32 = 48.0;
 const WORK_PLAN_HEADER_TOP: f32 = 10.0;
 const WORK_PLAN_TITLE_LINE_HEIGHT: f32 = 16.0;
 const WORK_PLAN_COUNT_LINE_HEIGHT: f32 = 15.0;
@@ -51,6 +51,9 @@ pub(crate) struct SeatTodoView {
     pub(crate) fallback_scroll: (ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
     close_focus: FocusHandle,
     close_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
+    retry_focus: FocusHandle,
+    retry_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
+    was_fallback: bool,
     plan_scroll_focus: FocusHandle,
     continuation_focus: FocusHandle,
     continuation_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
@@ -77,6 +80,9 @@ impl SeatTodoView {
             fallback_scroll: Default::default(),
             close_focus: cx.focus_handle(),
             close_was_focused: Default::default(),
+            retry_focus: cx.focus_handle(),
+            retry_was_focused: Default::default(),
+            was_fallback: false,
             plan_scroll_focus: cx.focus_handle().tab_stop(true),
             continuation_focus: cx.focus_handle(),
             continuation_was_focused: std::rc::Rc::default(),
@@ -85,6 +91,15 @@ impl SeatTodoView {
         };
         view.load(window, cx);
         view
+    }
+
+    pub(crate) fn minimum_chrome_height(&self) -> f32 {
+        WORK_PLAN_HEADER_HEIGHT
+            + if matches!(self.state, TodoPlanLoadState::Failed) {
+                WORK_PLAN_ERROR_HEIGHT
+            } else {
+                WORK_PLAN_LOADING_BODY_MIN_HEIGHT
+            }
     }
 
     pub(crate) fn set_target(
@@ -227,17 +242,29 @@ impl SeatTodoView {
                     .test_support(),
             )
             .child(
-                crate::components::action_button(
-                    "refresh-seat-todo-plan",
-                    crate::components::ActionVariant::Primary,
-                    crate::components::ActionSize::Default,
-                )
-                .label("Retry")
-                .w(px(WORK_PLAN_RETRY_WIDTH))
-                .h(px(WORK_PLAN_RETRY_HEIGHT))
-                .rounded(px(CONTROL_RADIUS))
-                .accessibility_label("Retry loading the work plan")
-                .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
+                div()
+                    .id("work-plan-retry-region")
+                    .track_focus(&self.retry_focus)
+                    .when(self.fallback_scroll.1.get(), |region| {
+                        region.on_prepaint(crate::components::reveal_focused(
+                            self.fallback_scroll.0.clone(),
+                            self.retry_focus.clone(),
+                            self.retry_was_focused.clone(),
+                        ))
+                    })
+                    .child(
+                        crate::components::action_button(
+                            "refresh-seat-todo-plan",
+                            crate::components::ActionVariant::Primary,
+                            crate::components::ActionSize::Default,
+                        )
+                        .label("Retry")
+                        .w(px(WORK_PLAN_RETRY_WIDTH))
+                        .h(px(WORK_PLAN_RETRY_HEIGHT))
+                        .rounded(px(CONTROL_RADIUS))
+                        .accessibility_label("Retry loading the work plan")
+                        .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
+                    ),
             )
     }
 }
@@ -253,6 +280,13 @@ fn seat_needs_restart(attention: SeatAttention) -> bool {
 
 impl Render for SeatTodoView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let fallback = self.fallback_scroll.1.get();
+        if fallback != self.was_fallback {
+            self.close_was_focused.set(false);
+            self.retry_was_focused.set(false);
+            self.continuation_was_focused.set(false);
+            self.was_fallback = fallback;
+        }
         let theme = cx.hull_theme();
         let mut panel = div()
             .id("seat-work-plan-panel")
