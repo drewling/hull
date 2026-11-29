@@ -3,7 +3,7 @@ use gpui::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, WeakEntity, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::Button;
 use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
 use gpui_kit::TestSupportExt;
@@ -264,59 +264,61 @@ impl Sidebar {
             .items_center()
             .rounded(px(CONTROL_RADIUS))
             .child(
-                Button::new(format!("project-row-{id:?}"))
-                    .ghost()
-                    .rounded(px(CONTROL_RADIUS))
-                    .h(px(PROJECT_LIST_ROW_HEIGHT))
-                    .flex_1()
-                    .min_w_0()
-                    .px(px(SIDEBAR_ROW_PAD_X - spacing::XXXS / 2.0))
-                    .text_size(px(BODY_SIZE))
-                    .justify_start()
-                    .focus_visible(crate::theme::inset_focus_ring(cx))
-                    .accessibility_label(label)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(px(SIDEBAR_STATUS_GAP + spacing::XXXS / 2.0))
-                            .child(
-                                Icon::new(IconName::Folder)
-                                    .size(px(INLINE_ICON_SIZE))
-                                    .text_color(theme.text_faint),
-                            )
-                            .child(
+                crate::components::apply_action_variant(
+                    Button::new(format!("project-row-{id:?}")),
+                    crate::components::ActionVariant::Ghost,
+                )
+                .rounded(px(CONTROL_RADIUS))
+                .h(px(PROJECT_LIST_ROW_HEIGHT))
+                .flex_1()
+                .min_w_0()
+                .px(px(SIDEBAR_ROW_PAD_X - spacing::XXXS / 2.0))
+                .text_size(px(BODY_SIZE))
+                .justify_start()
+                .focus_visible(crate::theme::inset_focus_ring(cx))
+                .accessibility_label(label)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(SIDEBAR_STATUS_GAP + spacing::XXXS / 2.0))
+                        .child(
+                            Icon::new(IconName::Folder)
+                                .size(px(INLINE_ICON_SIZE))
+                                .text_color(theme.text_faint),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::NORMAL)
+                                .child(project.name.clone())
+                                .when(!active, |name| name.text_color(theme.text_muted)),
+                        )
+                        .when_some(status, |row, status| {
+                            row.child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::NORMAL)
-                                    .child(project.name.clone())
-                                    .when(!active, |name| name.text_color(theme.text_muted)),
+                                    .flex_none()
+                                    .text_size(px(META_SIZE))
+                                    .text_color(theme.text_muted)
+                                    .child(status),
                             )
-                            .when_some(status, |row, status| {
-                                row.child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(px(META_SIZE))
-                                        .text_color(theme.text_muted)
-                                        .child(status),
-                                )
-                            }),
-                    )
-                    .on_click(move |event, _, cx| {
-                        let event = if event.click_count() == 2 {
-                            SidebarEvent::RenameProject(id)
-                        } else if active {
-                            SidebarEvent::OpenProject {
-                                id,
-                                name: name.clone(),
-                            }
-                        } else {
-                            return;
-                        };
-                        Self::send(&select, event, cx);
-                    }),
+                        }),
+                )
+                .on_click(move |event, _, cx| {
+                    let event = if event.click_count() == 2 {
+                        SidebarEvent::RenameProject(id)
+                    } else if active {
+                        SidebarEvent::OpenProject {
+                            id,
+                            name: name.clone(),
+                        }
+                    } else {
+                        return;
+                    };
+                    Self::send(&select, event, cx);
+                }),
             )
             .child(
                 div()
