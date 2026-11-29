@@ -359,20 +359,23 @@ fn project_header(
         .when(!loading, |header| {
             let add = weak.clone();
             header.child(
-                Button::new("new-project")
-                    .icon(IconName::Plus)
-                    .accessibility_label("Add project")
-                    .tooltip("Add project")
-                    .small()
-                    .ghost()
-                    .when(!empty, |button| {
-                        button
-                            .opacity(0.)
-                            .group_hover("projects-header", |style| style.opacity(1.))
-                            .focus(|style| style.opacity(1.))
-                    })
-                    .disabled(busy)
-                    .on_click(move |_, _, cx| Sidebar::send(&add, SidebarEvent::AddProject, cx)),
+                crate::components::action_button(
+                    "new-project",
+                    crate::components::ActionVariant::IconSquare,
+                    crate::components::ActionSize::Small,
+                )
+                .small()
+                .icon(IconName::Plus)
+                .accessibility_label("Add project")
+                .tooltip("Add project")
+                .when(!empty, |button| {
+                    button
+                        .opacity(0.)
+                        .group_hover("projects-header", |style| style.opacity(1.))
+                        .focus(|style| style.opacity(1.))
+                })
+                .disabled(busy)
+                .on_click(move |_, _, cx| Sidebar::send(&add, SidebarEvent::AddProject, cx)),
             )
         })
 }
