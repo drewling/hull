@@ -109,7 +109,7 @@ impl super::SeatView {
         let target = self.target;
         Some(crate::components::error_state_with_button(
             "composer-provider-content-retry".into(),
-            feedback.message.clone().into(),
+            feedback.message.clone(),
             crate::theme::toast_retry("composer-provider-content-retry")
                 .label(feedback.action_label.clone())
                 .on_click(cx.listener(move |view, _, window, cx| {
