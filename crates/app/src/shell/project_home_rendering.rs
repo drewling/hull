@@ -484,7 +484,7 @@ fn project_home_sections(
         let weak = shell.clone();
         let focus = window
             .use_keyed_state(ProjectHomeRow::Inbox.focus_key(), cx, |_, cx| {
-                cx.focus_handle()
+                cx.focus_handle().tab_stop(true)
             })
             .read(cx)
             .clone();
