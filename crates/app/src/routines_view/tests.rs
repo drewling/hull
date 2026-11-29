@@ -644,10 +644,20 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
     executor
         .block_on(runtime.create_seat(project, seat, "Worker".into(), "worker".into()))
         .unwrap();
+    let message = hull_core::Message::new(
+        hull_core::MessageId::new(),
+        hull_core::Role::User,
+        vec![hull_core::ContentBlock::Text {
+            text: "Original instruction".into(),
+        }],
+    );
     let payload = executor
-        .block_on(runtime.author_routine_input(project, "Original instruction".into()))
+        .block_on(runtime.write_task_execution_input_artifact(
+            project,
+            hull_core::TaskId::new(),
+            vec![message.clone(), message],
+        ))
         .unwrap();
-    let payload_path = root.path().join("artifacts").join(payload.path.as_str());
     let original = RoutineId::new();
     executor
         .block_on(runtime.create_routine(CreateRoutineInput {
@@ -683,7 +693,6 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
             }),
         )
         .unwrap();
-    std::fs::write(payload_path, b"corrupt scratch instruction").unwrap();
     let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
     connection.execute_batch("CREATE TRIGGER capture_fail BEFORE INSERT ON routines BEGIN SELECT RAISE(ABORT, 'scratch save failure'); END").unwrap();
     let data = crate::runtime_data::RuntimeProjectData::for_test(
@@ -755,6 +764,97 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
             .routines
             .len(),
         2
+    );
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
+    connection.execute_batch("CREATE TRIGGER edit_fail BEFORE UPDATE ON routines BEGIN SELECT RAISE(ABORT, 'scratch edit failure'); END").unwrap();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let routine = view
+                .state
+                .rows
+                .iter()
+                .find(|item| item.id == original)
+                .unwrap()
+                .clone();
+            view.open_editor(Some(&routine), window, cx);
+        });
+    });
+    window
+        .condition(&view, |view, _| view.instruction_loaded)
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(!view.instruction_editable);
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Edited title", window, cx));
+            view.begin_save(window, cx);
+        });
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t save routine."))
+        },
+    )
+    .await;
+    window
+        .condition(&view, |view, _| {
+            !view.mutation_busy && view.pending_command.is_some()
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert!(view.pending_author.is_none());
+        assert!(matches!(&view.pending_command, Some(super::PendingCommand::Edit(input)) if input.routine == original && view.editing.as_ref().is_some_and(|editing| input.expected_revision == editing.revision)));
+    });
+    window.executor().advance_clock(Duration::from_secs(9));
+    window.run_until_parked();
+    let retry = window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        window.draw(cx).clear(cx);
+        assert!(!window.has_toast::<super::RoutinesView>(cx));
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Changed again", window, cx));
+        });
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Retry")),
+            "changed draft must not replay the old edit"
+        );
+        view.update(cx, |view, cx| {
+            view.outcome_input
+                .update(cx, |input, cx| input.set_value("Edited title", window, cx));
+        });
+        window.draw(cx).clear(cx);
+    });
+    connection.execute_batch("DROP TRIGGER edit_fail").unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| !view.mutation_busy && !view.editor_open)
+        .await;
+    assert!(
+        executor
+            .block_on(runtime.list_routines(project, 0, 20))
+            .unwrap()
+            .routines
+            .iter()
+            .any(|item| item.definition.id == original
+                && item.definition.work.outcome == "Edited title")
     );
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
