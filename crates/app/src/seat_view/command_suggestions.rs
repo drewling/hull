@@ -3,13 +3,11 @@ use gpui::{
     Context, Focusable, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
     Window, div, px, svg,
 };
-use gpui_component::{
-    FocusableExt as _, Icon, ThemeStyled as _,
-    button::{Button, ButtonVariants},
-};
+use gpui_component::{FocusableExt as _, Icon, ThemeStyled as _, button::Button};
 use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, CommandScope};
 
+use crate::components::{ActionVariant, apply_action_variant};
 use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE, spacing};
 
 use super::SeatView;
@@ -239,6 +237,8 @@ impl SeatView {
                 }
             }
         }
+        let manage_skills =
+            apply_action_variant(Button::new("manage-skills"), ActionVariant::Ghost);
         Some(
             crate::components::composer_menu_shell("seat-command-suggestions", shell_height, cx)
                 .w(px(COMMAND_MENU_WIDTH))
@@ -251,7 +251,7 @@ impl SeatView {
                         .border_t_1()
                         .border_color(cx.hull_theme().border)
                         .child(
-                            Button::new("manage-skills")
+                            manage_skills
                                 .key_context("CommandSuggestionFooter")
                                 .on_action(cx.listener(
                                     |this, _: &gpui_component::input::Escape, window, cx| {
@@ -279,7 +279,6 @@ impl SeatView {
                                 .h(px(crate::theme::CONTROL_HEIGHT))
                                 .pl(px(spacing::COMPACT))
                                 .justify_start()
-                                .ghost()
                                 .child(
                                     div()
                                         .w_full()
@@ -319,13 +318,13 @@ impl SeatView {
             || "Hull built-in".to_owned(),
             |path| path.display().to_string(),
         );
-        Button::new(("seat-command-suggestion", index))
+        let button = Button::new(("seat-command-suggestion", index));
+        apply_action_variant(button, ActionVariant::Ghost)
             .w_full()
             .h(px(crate::theme::CONTROL_HEIGHT))
             .menu_row_style(cx)
             .px_0()
             .justify_start()
-            .ghost()
             .child(
                 crate::components::composer_menu_row(false, cx)
                     .when(selected, |row| row.bg(cx.hull_theme().selected))
