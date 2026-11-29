@@ -163,11 +163,21 @@ impl Dictation {
             loop {
                 cx.background_executor().timer(MODEL_POLL_INTERVAL).await;
                 let present = parakeet::model_installed(&root);
+                #[cfg(feature = "voice")]
+                let confirmed_missing = matches!(
+                    hull_voice::model_state(&root),
+                    None | Some(hull_voice::ModelState::IncompleteManaged)
+                );
+                #[cfg(not(feature = "voice"))]
+                let confirmed_missing = false;
                 let waiting = this
                     .update(cx, |this, cx| {
+                        if this.model_confirmed_missing != confirmed_missing {
+                            this.model_confirmed_missing = confirmed_missing;
+                            cx.notify();
+                        }
                         if present {
                             this.model_missing = false;
-                            this.model_confirmed_missing = false;
                             if this.message.as_deref() == Some(MODEL_MISSING_MESSAGE) {
                                 this.message = None;
                             }
