@@ -2,6 +2,7 @@ use super::*;
 use crate::components::page_title;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT};
+use gpui_component::button::ButtonVariants as _;
 
 const INBOX_COUNT_SIZE: f32 = 20.0;
 
