@@ -143,6 +143,56 @@ pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> 
     })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ActionVariant {
+    Primary,
+    Secondary,
+    Outline,
+    Destructive,
+    Ghost,
+    Icon,
+    IconSquare,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ActionSize {
+    Small,
+    Default,
+}
+
+pub(crate) fn action_button(
+    id: impl Into<gpui::ElementId>,
+    variant: ActionVariant,
+    size: ActionSize,
+) -> Button {
+    let height = match size {
+        ActionSize::Small => crate::theme::CONTROL_HEIGHT_SM,
+        ActionSize::Default => crate::theme::CONTROL_HEIGHT,
+    };
+    let button = Button::new(id).small();
+    let button = match variant {
+        ActionVariant::Primary => button.primary(),
+        ActionVariant::Secondary => button.secondary(),
+        ActionVariant::Outline => button.outline(),
+        ActionVariant::Destructive => button.danger(),
+        ActionVariant::Ghost | ActionVariant::Icon | ActionVariant::IconSquare => button.ghost(),
+    };
+    if matches!(variant, ActionVariant::Icon) {
+        button.size(px(height)).rounded_full()
+    } else if matches!(variant, ActionVariant::IconSquare) {
+        button
+            .xsmall()
+            .w(px(height))
+            .h(px(height))
+            .rounded(px(crate::theme::CONTROL_RADIUS))
+    } else {
+        button
+            .h(px(height))
+            .rounded(px(height / 2.))
+            .px(px(crate::theme::spacing::SM))
+    }
+}
+
 pub(crate) fn pill_button(button: Button) -> Button {
     use crate::theme::{CONTROL_HEIGHT, spacing};
 
@@ -153,7 +203,7 @@ pub(crate) fn pill_button(button: Button) -> Button {
 }
 
 pub(crate) fn primary_action(id: &'static str) -> Button {
-    pill_button(Button::new(id).primary().small())
+    action_button(id, ActionVariant::Primary, ActionSize::Default)
 }
 
 pub(crate) fn primary_inline_retry(
