@@ -6,6 +6,7 @@ async fn file_dividers_resize_their_panels_at_wide_and_narrow_widths(
 ) {
     use gpui::{Modifiers, MouseButton, point, px, size};
 
+    let clock = cx.executor().clone();
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = TempDir::new().unwrap();
@@ -21,6 +22,9 @@ async fn file_dividers_resize_their_panels_at_wide_and_narrow_widths(
     window
         .condition(&view, |view, _| view.file_browser_visible())
         .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    clock.advance_clock(crate::interaction_motion::smooth().0);
+    window.update(|window, cx| window.simulate_next_frame(cx));
     let outer = "resize-file-viewer";
     let inner = "resize-file-tree";
     for (selector, delta) in [(outer, px(-36.)), (inner, px(24.)), (inner, px(-24.))] {
@@ -201,6 +205,7 @@ async fn narrow_source_view_scrolls_long_lines_and_many_rows(cx: &mut gpui::Test
     reason = "One mounted tree journey from opener through keyboard navigation and back."
 )]
 async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui::TestAppContext) {
+    let clock = cx.executor().clone();
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = TempDir::new().unwrap();
@@ -286,6 +291,8 @@ async fn project_tree_keyboard_navigation_returns_focus_to_opener(cx: &mut gpui:
         }
         panic!("Tab did not reach any project tree row");
     };
+    clock.advance_clock(crate::interaction_motion::smooth().0);
+    window.update(|window, cx| window.simulate_next_frame(cx));
     tab_to_folder(window);
     for (key, expected) in [("down", &sibling_label), ("up", &folder_label)] {
         window.simulate_keystrokes(key);
