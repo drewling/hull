@@ -1,9 +1,10 @@
-use super::project_home_rendering::{project_home_error_section, project_home_raised_group};
+use super::project_home_rendering::{
+    project_home_error_section, project_home_raised_group, project_home_section,
+};
 use super::{
     AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, spacing,
 };
 use crate::components::empty_state_note;
-use crate::components::section_heading;
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::FluentBuilder;
@@ -42,7 +43,7 @@ pub(super) fn project_home_active_work(
                     .when_some(missions, ParentElement::child)
                     .into_any_element()
             };
-            active_work_section(
+            project_home_section(
                 active_work_heading(snapshot.items.len(), false),
                 content,
                 cx,
@@ -185,25 +186,6 @@ fn project_home_active_work_rows(
         );
     }
     content
-}
-
-fn active_work_section(
-    title: String,
-    content: impl IntoElement,
-    cx: &gpui::App,
-) -> impl IntoElement {
-    let heading = h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .child(section_heading(title, None, cx));
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .gap(px(spacing::XS))
-        .child(heading)
-        .child(content)
 }
 
 fn active_work_heading(item_count: usize, _has_more: bool) -> String {
