@@ -103,11 +103,15 @@ pub(crate) fn error_state_with_button(
     cx: &App,
 ) -> gpui::Div {
     let message_id = ElementId::NamedChild(std::sync::Arc::new(retry_id), "message".into());
+    error_row(error_message(message_id, message.into(), cx), retry_button)
+}
+
+pub(crate) fn error_row(content: impl IntoElement, retry_button: Button) -> gpui::Div {
     h_flex()
         .items_center()
         .gap(px(spacing::SM))
-        .child(error_message(message_id, message.into(), cx))
-        .child(retry_button)
+        .child(div().min_w_0().flex_shrink(1.).child(content))
+        .child(retry_button.flex_shrink_0())
 }
 
 pub(crate) fn error_message(
