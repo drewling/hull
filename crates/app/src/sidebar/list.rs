@@ -156,20 +156,22 @@ impl Sidebar {
         } else if self.next_offset.is_some() {
             let more = weak.clone();
             rows.push(
-                Button::new("load-more-projects")
-                    .label(if loading {
-                        "Loading more…"
-                    } else {
-                        "Load more projects"
-                    })
-                    .small()
-                    .ghost()
-                    .disabled(loading || props.command_busy)
-                    .on_click(move |_, _, cx| {
-                        // The view or window may already be closed.
-                        more.update(cx, Self::load_more).ok();
-                    })
-                    .into_any_element(),
+                crate::components::action_button(
+                    "load-more-projects",
+                    crate::components::ActionVariant::Ghost,
+                    crate::components::ActionSize::Small,
+                )
+                .label(if loading {
+                    "Loading more…"
+                } else {
+                    "Load more projects"
+                })
+                .disabled(loading || props.command_busy)
+                .on_click(move |_, _, cx| {
+                    // The view or window may already be closed.
+                    more.update(cx, Self::load_more).ok();
+                })
+                .into_any_element(),
             );
         }
         if props.no_seats && !self.projects.is_empty() {
@@ -200,14 +202,16 @@ impl Sidebar {
         error_state_with_button(
             id.into(),
             message,
-            Button::new(id)
-                .label("Retry")
-                .small()
-                .ghost()
-                .on_click(move |_, _, cx| {
-                    // The view or window may already be closed.
-                    retry.update(cx, Self::retry).ok();
-                }),
+            crate::components::action_button(
+                id,
+                crate::components::ActionVariant::Ghost,
+                crate::components::ActionSize::Small,
+            )
+            .label("Retry")
+            .on_click(move |_, _, cx| {
+                // The view or window may already be closed.
+                retry.update(cx, Self::retry).ok();
+            }),
             cx,
         )
         .px(px(spacing::MD))
