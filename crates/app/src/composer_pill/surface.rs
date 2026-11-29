@@ -16,7 +16,11 @@ const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
 
 impl Composer {
-    pub(super) fn open_folder_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn open_folder_element(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.status.show_open_folder {
             return None;
         }
@@ -28,6 +32,7 @@ impl Composer {
                 .tab_stop(true)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::OpenFolder))),
             theme,
+            self.focus.open_folder.is_focused(window) && window.last_input_was_keyboard(),
         )
         .max_w(px(crate::theme::WELCOME_CARD_WIDTH))
         .child(
@@ -66,7 +71,7 @@ impl Composer {
             .recovery_notice
             .as_ref()
             .filter(|notice| notice.inline)
-            .and_then(|notice| self.recovery_action(notice, cx));
+            .and_then(|notice| self.recovery_action(notice, window, cx));
         Some(
             div()
                 .w_full()
