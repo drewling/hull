@@ -206,6 +206,65 @@ async fn narrow_viewer_keeps_file_actions_and_header_controls_reachable(
 }
 
 #[gpui::test]
+async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppContext) {
+    use crate::test_wait::RealCondition as _;
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("broken.png"), b"not a png").unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    let view = window.update(|_, cx| harness.read(cx).view.clone());
+    window.simulate_resize(gpui::size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.request_file(root.path().join("broken.png"), window, cx);
+        });
+    });
+    window
+        .real_condition_for(
+            &view,
+            std::time::Duration::from_secs(10),
+            "image read",
+            |view, _| {
+                view.file_viewer
+                    .as_ref()
+                    .is_some_and(|viewer| matches!(viewer.content, FileContent::Image(_)))
+            },
+        )
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| item.visible()
+            && item.path().last() == Some(&gpui::ElementId::from("retry-file-image"))));
+    });
+    let body = window
+        .debug_bounds("file-viewer-content")
+        .expect("viewer body");
+    let message = window
+        .debug_bounds("file-viewer-error-message")
+        .expect("image error message");
+    assert!((message.center().x - body.center().x).abs() <= px(1.));
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "The retry and close preserve one mounted draft journey."
