@@ -54,6 +54,7 @@ pub(crate) struct SeatTodoView {
     retry_focus: FocusHandle,
     retry_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     was_fallback: bool,
+    viewport: gpui::Size<gpui::Pixels>,
     plan_scroll_focus: FocusHandle,
     continuation_focus: FocusHandle,
     continuation_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
@@ -83,6 +84,7 @@ impl SeatTodoView {
             retry_focus: cx.focus_handle(),
             retry_was_focused: Default::default(),
             was_fallback: false,
+            viewport: window.viewport_size(),
             plan_scroll_focus: cx.focus_handle().tab_stop(true),
             continuation_focus: cx.focus_handle(),
             continuation_was_focused: std::rc::Rc::default(),
@@ -280,13 +282,15 @@ fn seat_needs_restart(attention: SeatAttention) -> bool {
 }
 
 impl Render for SeatTodoView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fallback = self.fallback_scroll.1.get();
-        if fallback != self.was_fallback {
+        let viewport = window.viewport_size();
+        if fallback != self.was_fallback || viewport != self.viewport {
             self.close_was_focused.set(false);
             self.retry_was_focused.set(false);
             self.continuation_was_focused.set(false);
             self.was_fallback = fallback;
+            self.viewport = viewport;
         }
         let theme = cx.hull_theme();
         let mut panel = div()
