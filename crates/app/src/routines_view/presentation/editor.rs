@@ -4,7 +4,7 @@ use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use gpui_component::ElementExt as _;
 use gpui_component::Sizable as _;
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::button::Button;
 use gpui_kit::TestSupportExt as _;
 
 const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
