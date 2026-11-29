@@ -289,15 +289,25 @@ fn date_picker_calendar_scrolls_in_a_short_window(cx: &mut gpui::TestAppContext)
     });
     window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(160.)));
     window.simulate_click(trigger, gpui::Modifiers::default());
-    let heading = window.update(|window, cx| {
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let (heading, date_before) = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let heading = items
             .iter()
             .find(|item| item.label() == Some("‹"))
             .expect("previous month control")
-            .bounds()
+            .bounds();
+        let date = items
+            .iter()
+            .find(|item| item.label() == Some(last.as_str()))
+            .unwrap()
+            .bounds();
+        (heading, date)
     });
     window.simulate_event(gpui::ScrollWheelEvent {
         position: gpui::point(gpui::px(100.), gpui::px(80.)),
@@ -308,14 +318,24 @@ fn date_picker_calendar_scrolls_in_a_short_window(cx: &mut gpui::TestAppContext)
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
-        let after = gpui_kit::base::test_support::snapshots(window)
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let after = items
             .iter()
             .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds();
+        let date_after = items
+            .iter()
+            .find(|item| item.label() == Some(last.as_str()))
             .unwrap()
             .bounds();
         assert_eq!(
             heading.origin, after.origin,
             "calendar header stays pinned while the dates scroll"
+        );
+        assert!(
+            date_after.top() < date_before.top(),
+            "wheel must move the date body"
         );
     });
 }
