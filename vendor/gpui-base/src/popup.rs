@@ -3,10 +3,10 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{
     Anchor, AnyElement, App, Bounds, Div, ElementId, InteractiveElement, Interactivity,
     IntoElement, ParentElement, Pixels, Point, RenderOnce, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, canvas, deferred, div, point, px,
+    StyleRefinement, Styled, Window, canvas, deferred, div, px,
 };
 
-use crate::{Positioner, ResolvedPosition, StyledExt as _};
+use crate::{Align, Placement, Positioner, ResolvedPosition, StyledExt as _};
 
 /// Distance kept between a popup and the window edge.
 const WINDOW_MARGIN: Pixels = px(8.);
@@ -99,17 +99,16 @@ impl Popup {
     }
 }
 
-/// Match the popup's anchor to the opposite edge of the measured trigger.
-fn anchor_position(anchor: Anchor, trigger: Bounds<Pixels>, offset: Pixels) -> Point<Pixels> {
+fn anchor_placement(anchor: Anchor) -> (Placement, Align) {
     match anchor {
-        Anchor::TopLeft => trigger.bottom_left() + point(px(0.), offset),
-        Anchor::TopCenter => trigger.bottom_center() + point(px(0.), offset),
-        Anchor::TopRight => trigger.bottom_right() + point(px(0.), offset),
-        Anchor::BottomLeft => trigger.origin - point(px(0.), offset),
-        Anchor::BottomCenter => trigger.top_center() - point(px(0.), offset),
-        Anchor::BottomRight => trigger.top_right() - point(px(0.), offset),
-        Anchor::LeftCenter => trigger.right_center() + point(offset, px(0.)),
-        Anchor::RightCenter => trigger.left_center() - point(offset, px(0.)),
+        Anchor::TopLeft => (Placement::Bottom, Align::Start),
+        Anchor::TopCenter => (Placement::Bottom, Align::Center),
+        Anchor::TopRight => (Placement::Bottom, Align::End),
+        Anchor::BottomLeft => (Placement::Top, Align::Start),
+        Anchor::BottomCenter => (Placement::Top, Align::Center),
+        Anchor::BottomRight => (Placement::Top, Align::End),
+        Anchor::LeftCenter => (Placement::Right, Align::Center),
+        Anchor::RightCenter => (Placement::Left, Align::Center),
     }
 }
 
@@ -134,11 +133,6 @@ impl RenderOnce for Popup {
         let anchor = self.anchor;
         let trigger_bounds = Rc::new(Cell::new(state.read(cx).bounds));
         let offset = self.offset;
-        let position = Rc::new(Cell::new(anchor_position(
-            anchor,
-            state.read(cx).bounds,
-            offset,
-        )));
 
         // A closed popup places nothing: it notes its trigger's bounds, for when
         // it opens, without asking for another frame.
@@ -150,11 +144,9 @@ impl RenderOnce for Popup {
                 canvas(
                     {
                         let state = state.clone();
-                        let position = position.clone();
                         let trigger_bounds = trigger_bounds.clone();
                         move |bounds, window, cx| {
                             trigger_bounds.set(bounds);
-                            position.set(anchor_position(anchor, bounds, offset));
                             let first = state.update(cx, |state, _| {
                                 let first = !state.captured;
                                 state.bounds = bounds;
@@ -182,8 +174,12 @@ impl RenderOnce for Popup {
             return root;
         }
 
-        let positioner =
-            Positioner::corner(anchor, position.get()).tracked_corner_position(position);
+        let (placement, align) = anchor_placement(anchor);
+        let positioner = Positioner::side(trigger_bounds.get())
+            .placement(placement)
+            .align(align)
+            .offset(offset)
+            .tracked_side_bounds(trigger_bounds.clone());
         let positioner = if let Some(callback) = self.on_position {
             positioner.on_position(move |position| callback(position, trigger_bounds.get()))
         } else {

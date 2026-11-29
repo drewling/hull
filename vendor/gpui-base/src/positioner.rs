@@ -62,7 +62,7 @@ pub struct ResolvedPosition {
 /// children.
 pub struct Positioner {
     strategy: Strategy,
-    corner_position: Option<Rc<Cell<Point<Pixels>>>>,
+    side_bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
     on_position: Option<Box<dyn Fn(ResolvedPosition)>>,
     margin: Pixels,
     occlude: bool,
@@ -84,7 +84,7 @@ impl Positioner {
                 align: Align::Center,
                 offset: px(0.),
             },
-            corner_position: None,
+            side_bounds: None,
             on_position: None,
             margin: px(4.),
             occlude: false,
@@ -100,7 +100,7 @@ impl Positioner {
     pub fn corner(anchor: Anchor, position: Point<Pixels>) -> Self {
         Self {
             strategy: Strategy::Corner { anchor, position },
-            corner_position: None,
+            side_bounds: None,
             on_position: None,
             margin: px(4.),
             occlude: false,
@@ -151,9 +151,8 @@ impl Positioner {
         self
     }
 
-    // Read after trigger prepaint so an open popup follows a moving trigger.
-    pub(crate) fn tracked_corner_position(mut self, position: Rc<Cell<Point<Pixels>>>) -> Self {
-        self.corner_position = Some(position);
+    pub(crate) fn tracked_side_bounds(mut self, bounds: Rc<Cell<Bounds<Pixels>>>) -> Self {
+        self.side_bounds = Some(bounds);
         self
     }
 
@@ -229,8 +228,13 @@ fn resolve(
             align,
             offset,
         } => {
-            let placement =
-                resolve_placement(trigger_bounds, popup_size, viewport_size, margin, placement);
+            let placement = resolve_placement(
+                trigger_bounds,
+                Size::new(popup_size.width + offset, popup_size.height + offset),
+                viewport_size,
+                margin,
+                placement,
+            );
             let origin = side_origin(trigger_bounds, popup_size, placement, align, offset);
             ResolvedPosition {
                 bounds: clamp(Bounds::new(origin, popup_size), viewport_size, margin),
@@ -394,10 +398,10 @@ impl Element for Positioner {
             window.client_inset().unwrap_or(px(0.)),
         );
         let mut strategy = self.strategy;
-        if let (Strategy::Corner { position, .. }, Some(tracked)) =
-            (&mut strategy, &self.corner_position)
+        if let (Strategy::Side { trigger_bounds, .. }, Some(tracked)) =
+            (&mut strategy, &self.side_bounds)
         {
-            *position = tracked.get();
+            *trigger_bounds = tracked.get();
         }
         let position = resolve(
             strategy,
@@ -506,6 +510,23 @@ mod tests {
 
         assert_eq!(position.placement, Some(Placement::Bottom));
         assert_eq!(position.bounds.top(), px(30.));
+    }
+
+    #[test]
+    fn gap_is_included_when_choosing_the_available_side() {
+        let position = resolve(
+            Strategy::Side {
+                trigger_bounds: trigger(200., 90., 40., 20.),
+                placement: Some(Placement::Top),
+                align: Align::Start,
+                offset: px(12.),
+            },
+            Size::new(px(80.), px(75.)),
+            viewport(),
+            Edges::all(MARGIN),
+        );
+        assert_eq!(position.placement, Some(Placement::Bottom));
+        assert_eq!(position.bounds.top(), px(122.));
     }
 
     #[test]
