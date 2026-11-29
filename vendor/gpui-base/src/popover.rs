@@ -185,6 +185,7 @@ pub struct Popover {
     style: StyleRefinement,
     anchor: Anchor,
     offset: gpui::Pixels,
+    match_trigger_width: bool,
     on_position: Option<Box<dyn Fn(ResolvedPosition, gpui::Bounds<gpui::Pixels>)>>,
     default_open: bool,
     open: Option<bool>,
@@ -203,6 +204,7 @@ impl Popover {
             style: StyleRefinement::default(),
             anchor: Anchor::TopLeft,
             offset: gpui::px(0.),
+            match_trigger_width: false,
             on_position: None,
             default_open: false,
             open: None,
@@ -223,6 +225,11 @@ impl Popover {
     /// Gap from the trigger along the anchor's outward direction, zero by default.
     pub fn offset(mut self, offset: gpui::Pixels) -> Self {
         self.offset = offset;
+        self
+    }
+
+    pub fn match_trigger_width(mut self, enabled: bool) -> Self {
+        self.match_trigger_width = enabled;
         self
     }
 
@@ -332,6 +339,7 @@ impl RenderOnce for Popover {
             .refine_style(&self.style)
             .anchor(self.anchor)
             .offset(self.offset)
+            .match_trigger_width(self.match_trigger_width)
             .when_some(self.on_position, |this, callback| {
                 this.on_position(callback)
             })
@@ -365,6 +373,7 @@ impl RenderOnce for Popover {
             // dismissed with Escape, which is what this role tells assistive
             // technology to expect.
             .role(Role::Dialog)
+            .when(self.match_trigger_width, |this| this.w_full().min_w_0())
             .occlude()
             .tab_group()
             .track_focus(&focus_handle)
