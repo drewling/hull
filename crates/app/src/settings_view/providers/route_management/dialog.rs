@@ -131,8 +131,14 @@ fn configured_add_dialog(
     });
     let (display, enabled) = current.unwrap_or((display, false));
     let title = display.provider.map_or("Add provider", setup_title);
-    let mut footer =
-        DialogFooter::new().child(DialogClose::new().trigger(|button| button.label("Cancel")));
+    let mut footer = DialogFooter::new().child(DialogClose::new().trigger(|button| {
+        crate::components::style_action_button(
+            button.label("Cancel"),
+            crate::components::ActionVariant::Outline,
+            crate::components::ActionSize::Default,
+        )
+        .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
+    }));
     if display.provider.is_some() {
         footer = footer.child(render_submit_action(
             &display,
