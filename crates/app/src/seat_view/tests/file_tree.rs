@@ -137,6 +137,53 @@ async fn file_dividers_receive_tab_focus_and_resize_with_arrow_keys(cx: &mut gpu
 }
 
 #[gpui::test]
+async fn viewer_divider_hands_off_focus_when_window_becomes_narrow(cx: &mut gpui::TestAppContext) {
+    use gpui::{px, size};
+
+    cx.update(crate::theme::init_test_app);
+    cx.executor().allow_parking();
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (runtime, data, target, seat, _) = catalog::scripted_model_fixture(
+        root.path(),
+        &executor,
+        Arc::new(ScriptedProvider::new(vec![])),
+    );
+    let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    let opener = window.update(|window, cx| {
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+        let opener = window.focused(cx).expect("composer initially focused");
+        view.update(cx, |view, cx| view.open_project_files(window, cx));
+        window.draw(cx).clear(cx);
+        let divider = view.read(cx).file_viewer_resize_focus.clone();
+        divider.focus(window, cx);
+        opener
+    });
+    window.simulate_resize(size(px(760.), px(800.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(view.read(cx).file_panel_focus.is_focused(window));
+    });
+
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        assert!(
+            view.read(cx).file_viewer.is_none(),
+            "Escape still closes Viewer"
+        );
+        for _ in 0..2 {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        }
+        assert!(opener.is_focused(window), "focus returns to the composer");
+    });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn narrow_source_view_scrolls_long_lines_and_many_rows(cx: &mut gpui::TestAppContext) {
     use super::super::file_viewer::FileContent;
     use gpui::{ScrollDelta, ScrollWheelEvent, point, px, size};
