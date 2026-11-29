@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, ElementExt as _, Icon, Sizable,
+    Disableable, ElementExt as _, Sizable,
     button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
-use gpui_kit::{TestSupportExt, assets::IconName, base::CheckboxState};
+use gpui_kit::{TestSupportExt, base::CheckboxState};
 
 const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
 const PROVIDER_MODEL_LIST_HEIGHT: f32 = 144.0;
