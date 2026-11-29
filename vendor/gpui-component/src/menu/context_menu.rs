@@ -473,10 +473,9 @@ fn open_menu(
                 let Some(build) = &builder else {
                     return menu;
                 };
-                let available = gpui_base::Positioner::available_size(window, px(8.));
                 build(menu, window, cx)
                     .scrollable(true)
-                    .max_h(available.height)
+                    .viewport_bounded(true)
             });
             let trigger_focus_handle = shared_state.borrow().trigger_focus_handle.clone();
             menu.update(cx, |menu, cx| {
