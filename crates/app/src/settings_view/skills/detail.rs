@@ -1,12 +1,13 @@
 use super::render::render_skill_toggle;
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{Disableable, button::Button, h_flex, tooltip::Tooltip};
+use gpui_component::{Disableable, h_flex, tooltip::Tooltip};
 use gpui_kit::TestSupportExt as _;
 
 impl SkillsView {
@@ -49,9 +50,13 @@ impl SkillsView {
                 detail.can_delete && detail.mode != SkillDetailMode::ConfirmDelete,
                 |page| {
                     page.child(
-                        Button::new("delete-skill-definition")
-                            .label("Delete definition…")
-                            .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
+                        action_button(
+                            "delete-skill-definition",
+                            ActionVariant::Destructive,
+                            ActionSize::Default,
+                        )
+                        .label("Delete definition…")
+                        .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
                     )
                 },
             )
@@ -59,13 +64,16 @@ impl SkillsView {
                 page.child(render_delete_confirmation(&detail.identity, self.busy, cx))
             })
             .child(
-                Button::new("skills-detail-back")
-                    .label("Done")
-                    .map(crate::components::pill_button)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.detail = None;
-                        cx.notify();
-                    })),
+                action_button(
+                    "skills-detail-back",
+                    ActionVariant::Secondary,
+                    ActionSize::Default,
+                )
+                .label("Done")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.detail = None;
+                    cx.notify();
+                })),
             )
             .into_any_element()
     }
@@ -161,32 +169,36 @@ impl SkillsView {
         h_flex()
             .gap(px(spacing::XS))
             .child(
-                Button::new("view-skill-definition")
-                    .label("View definition")
-                    .outline()
-                    .map(crate::components::pill_button)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(detail) = &mut this.detail {
-                            detail.mode = SkillDetailMode::Expanded;
-                        }
-                        cx.notify();
-                    })),
+                action_button(
+                    "view-skill-definition",
+                    ActionVariant::Outline,
+                    ActionSize::Default,
+                )
+                .label("View definition")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(detail) = &mut this.detail {
+                        detail.mode = SkillDetailMode::Expanded;
+                    }
+                    cx.notify();
+                })),
             )
             .child(
-                Button::new("reveal-skill-definition")
-                    .label("Reveal in Finder")
-                    .outline()
-                    .map(crate::components::pill_button)
-                    .disabled(!reveal_enabled || self.busy)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(detail) = &this.detail {
-                            this.reveal_definition(
-                                detail.identity.clone(),
-                                detail.revision.clone(),
-                                cx,
-                            );
-                        }
-                    })),
+                action_button(
+                    "reveal-skill-definition",
+                    ActionVariant::Outline,
+                    ActionSize::Default,
+                )
+                .label("Reveal in Finder")
+                .disabled(!reveal_enabled || self.busy)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(detail) = &this.detail {
+                        this.reveal_definition(
+                            detail.identity.clone(),
+                            detail.revision.clone(),
+                            cx,
+                        );
+                    }
+                })),
             )
     }
 }
@@ -249,22 +261,28 @@ fn render_delete_confirmation(
             h_flex()
                 .gap(px(spacing::XS))
                 .child(
-                    Button::new("confirm-delete-skill")
-                        .label("Delete definition")
-                        .map(crate::components::pill_button)
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
+                    action_button(
+                        "confirm-delete-skill",
+                        ActionVariant::Destructive,
+                        ActionSize::Default,
+                    )
+                    .label("Delete definition")
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
                 )
                 .child(
-                    Button::new("cancel-delete-skill")
-                        .label("Cancel")
-                        .map(crate::components::pill_button)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(detail) = &mut this.detail {
-                                detail.mode = SkillDetailMode::Summary;
-                            }
-                            cx.notify();
-                        })),
+                    action_button(
+                        "cancel-delete-skill",
+                        ActionVariant::Outline,
+                        ActionSize::Default,
+                    )
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(detail) = &mut this.detail {
+                            detail.mode = SkillDetailMode::Summary;
+                        }
+                        cx.notify();
+                    })),
                 ),
         )
 }

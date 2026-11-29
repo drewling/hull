@@ -5,9 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, ElementExt as _, Sizable,
-    button::Button,
-    h_flex,
+    Disableable, ElementExt as _, Sizable, h_flex,
     input::{Input, InputEvent, InputState},
 };
 use hull_runtime::{RouteId, RouteModelDiscovery};
@@ -545,15 +543,18 @@ impl ModelPage {
                         !self.loading && (self.load_error.is_none() || has_save_error),
                         |row| {
                             row.child(
-                                Button::new("find-provider-models")
-                                    .label("Find models")
-                                    .small()
-                                    .w(px(PROVIDER_MODEL_FIND_WIDTH))
-                                    .h(px(crate::theme::CONTROL_HEIGHT))
-                                    .outline()
-                                    .on_click(cx.listener(|view, _, window, cx| {
+                                crate::components::action_button(
+                                    "find-provider-models",
+                                    crate::components::ActionVariant::Outline,
+                                    crate::components::ActionSize::Default,
+                                )
+                                .label("Find models")
+                                .w(px(PROVIDER_MODEL_FIND_WIDTH))
+                                .on_click(cx.listener(
+                                    |view, _, window, cx| {
                                         view.provider_profiles.find_models(window, cx)
-                                    })),
+                                    },
+                                )),
                             )
                         },
                     ),
@@ -578,15 +579,19 @@ impl ModelPage {
                 .into_any_element();
         }
         let radius = crate::theme::CONTROL_HEIGHT / 2.;
-        let save = crate::components::primary_action("save-provider-models")
-            .label("Save")
-            .disabled(self.saving)
-            .bg(theme.accent)
-            .text_color(theme.on_accent)
-            .w(px(PROVIDER_MODEL_SAVE_WIDTH))
-            .on_click(
-                cx.listener(|view, _, window, cx| view.provider_profiles.save_models(window, cx)),
-            );
+        let save = crate::components::action_button(
+            "save-provider-models",
+            crate::components::ActionVariant::Primary,
+            crate::components::ActionSize::Default,
+        )
+        .label("Save")
+        .disabled(self.saving)
+        .bg(theme.accent)
+        .text_color(theme.on_accent)
+        .w(px(PROVIDER_MODEL_SAVE_WIDTH))
+        .on_click(
+            cx.listener(|view, _, window, cx| view.provider_profiles.save_models(window, cx)),
+        );
         #[cfg(target_os = "macos")]
         let save = if _glass && !self.saving {
             div()
