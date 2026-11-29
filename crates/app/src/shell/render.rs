@@ -339,11 +339,15 @@ impl AppShell {
             let mut actions = div().flex().flex_wrap().items_center().gap(px(spacing::SM));
             if notice.choose_folder {
                 actions = actions.child(
-                    crate::components::primary_action(if picker_failure {
-                        "retry-folder-picker-content"
-                    } else {
-                        "portable-import-choose-folder"
-                    })
+                    crate::components::action_button(
+                        if picker_failure {
+                            "retry-folder-picker-content"
+                        } else {
+                            "portable-import-choose-folder"
+                        },
+                        crate::components::ActionVariant::Primary,
+                        crate::components::ActionSize::Default,
+                    )
                     .label(if picker_failure {
                         "Retry"
                     } else {

@@ -292,10 +292,12 @@ fn render_scan_statuses(
                 ))
                 .when(show_retry, |row| {
                     row.child(
-                        Button::new(format!("retry-incomplete-scan-{key}"))
+                        crate::components::action_button(
+                            format!("retry-incomplete-scan-{key}"),
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Small,
+                        )
                             .label("Retry")
-                            .small()
-                            .outline()
                             .disabled(busy)
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 if !view.busy && view.scans.iter().any(|scan| {
