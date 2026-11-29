@@ -63,6 +63,7 @@ pub struct ResolvedPosition {
 pub struct Positioner {
     strategy: Strategy,
     side_bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
+    settled_side: Option<Rc<Cell<Option<Placement>>>>,
     on_position: Option<Box<dyn Fn(ResolvedPosition)>>,
     margin: Pixels,
     occlude: bool,
@@ -85,6 +86,7 @@ impl Positioner {
                 offset: px(0.),
             },
             side_bounds: None,
+            settled_side: None,
             on_position: None,
             margin: px(4.),
             occlude: false,
@@ -101,6 +103,7 @@ impl Positioner {
         Self {
             strategy: Strategy::Corner { anchor, position },
             side_bounds: None,
+            settled_side: None,
             on_position: None,
             margin: px(4.),
             occlude: false,
@@ -153,6 +156,11 @@ impl Positioner {
 
     pub(crate) fn tracked_side_bounds(mut self, bounds: Rc<Cell<Bounds<Pixels>>>) -> Self {
         self.side_bounds = Some(bounds);
+        self
+    }
+
+    pub(crate) fn settled_side(mut self, side: Rc<Cell<Option<Placement>>>) -> Self {
+        self.settled_side = Some(side);
         self
     }
 
@@ -403,12 +411,36 @@ impl Element for Positioner {
         {
             *trigger_bounds = tracked.get();
         }
-        let position = resolve(
+        let margin = frame.map(|inset| *inset + self.margin);
+        let viewport = window.viewport_size();
+        let position = match (
             strategy,
-            popup_size,
-            window.viewport_size(),
-            frame.map(|inset| *inset + self.margin),
-        );
+            self.settled_side.as_ref().and_then(|side| side.get()),
+        ) {
+            (
+                Strategy::Side {
+                    trigger_bounds,
+                    align,
+                    offset,
+                    ..
+                },
+                Some(placement),
+            ) => ResolvedPosition {
+                bounds: clamp(
+                    Bounds::new(
+                        side_origin(trigger_bounds, popup_size, placement, align, offset),
+                        popup_size,
+                    ),
+                    viewport,
+                    margin,
+                ),
+                placement: Some(placement),
+            },
+            _ => resolve(strategy, popup_size, viewport, margin),
+        };
+        if let Some(side) = &self.settled_side {
+            side.set(position.placement);
+        }
         if let Some(callback) = &self.on_position {
             callback(position);
         }
