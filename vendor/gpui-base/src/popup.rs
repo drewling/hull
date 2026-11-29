@@ -19,6 +19,8 @@ pub const POPUP_PRIORITY: usize = 100;
 struct PopupAnchorState {
     bounds: Bounds<Pixels>,
     captured: bool,
+    side: Rc<Cell<Option<Placement>>>,
+    viewport: Option<gpui::Size<Pixels>>,
 }
 
 struct MeasuredTrigger {
@@ -68,6 +70,9 @@ impl Element for MeasuredTrigger {
         let bounds = window.layout_bounds(frame.0);
         self.bounds.set(bounds);
         let changed = self.state.update(cx, |state, _| {
+            if state.captured && state.bounds != bounds {
+                state.side.set(None);
+            }
             let changed = !state.captured || state.bounds.size.width != bounds.size.width;
             state.bounds = bounds;
             state.captured = true;
@@ -209,6 +214,13 @@ impl RenderOnce for Popup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state =
             window.use_keyed_state((self.id, "anchor"), cx, |_, _| PopupAnchorState::default());
+        let viewport = window.viewport_size();
+        state.update(cx, |state, _| {
+            if state.viewport.is_some_and(|previous| previous != viewport) {
+                state.side.set(None);
+            }
+            state.viewport = Some(viewport);
+        });
         let anchor = self.anchor;
         let trigger_bounds = Rc::new(Cell::new(state.read(cx).bounds));
         let offset = self.offset;
@@ -232,6 +244,9 @@ impl RenderOnce for Popup {
                 move |bounds, window, cx| {
                     trigger_bounds.set(bounds);
                     let first = state.update(cx, |state, _| {
+                        if state.captured && state.bounds != bounds {
+                            state.side.set(None);
+                        }
                         let changed = !state.captured
                             || (match_trigger_width
                                 && state.bounds.size.width != bounds.size.width);
@@ -263,6 +278,7 @@ impl RenderOnce for Popup {
         .refine_style(&self.style);
 
         let Some(content) = self.content else {
+            state.read(cx).side.set(None);
             return root;
         };
         if !state.read(cx).captured {
@@ -283,7 +299,8 @@ impl RenderOnce for Popup {
             .placement(placement)
             .align(align)
             .offset(offset)
-            .tracked_side_bounds(trigger_bounds.clone());
+            .tracked_side_bounds(trigger_bounds.clone())
+            .settled_side(state.read(cx).side.clone());
         let positioner = if let Some(callback) = self.on_position {
             positioner.on_position(move |position| callback(position, trigger_bounds.get()))
         } else {
@@ -322,6 +339,73 @@ mod tests {
             Popup::resolved_corner(Anchor::BottomRight, bounds),
             Point::new(px(300.), px(50.))
         );
+    }
+
+    struct ResizingHarness {
+        height: Pixels,
+        open: bool,
+        side: Rc<Cell<Option<Placement>>>,
+    }
+
+    impl Render for ResizingHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let side = self.side.clone();
+            let popup = Popup::new("resizing-popup", div().size(px(20.)))
+                .on_position(move |position, _| side.set(position.placement));
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(150.))
+                        .left(px(50.))
+                        .child(if self.open {
+                            popup.content(div().w(px(80.)).h(self.height))
+                        } else {
+                            popup
+                        }),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn open_popup_keeps_its_side_when_content_changes(cx: &mut gpui::TestAppContext) {
+        let side = Rc::new(Cell::new(None));
+        let (view, window) = cx.add_window_view({
+            let side = side.clone();
+            move |_, _| ResizingHarness {
+                height: px(20.),
+                open: true,
+                side,
+            }
+        });
+        window.simulate_resize(gpui::size(px(400.), px(300.)));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(side.get(), Some(Placement::Bottom));
+        view.update(window, |view, cx| {
+            view.height = px(110.);
+            cx.notify();
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(side.get(), Some(Placement::Bottom));
+        window.simulate_resize(gpui::size(px(400.), px(240.)));
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(side.get(), Some(Placement::Top));
+        view.update(window, |view, cx| {
+            view.open = false;
+            cx.notify();
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(window, |view, cx| {
+            view.open = true;
+            cx.notify();
+        });
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(side.get(), Some(Placement::Top));
     }
 
     struct Harness;
