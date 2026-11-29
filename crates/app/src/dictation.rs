@@ -112,12 +112,13 @@ impl Dictation {
         dictation.model_missing = model_missing;
         #[cfg(feature = "voice")]
         {
-            dictation.model_confirmed_missing = root.as_deref().is_some_and(|root| {
-                matches!(
-                    hull_voice::model_state(root),
-                    None | Some(hull_voice::ModelState::IncompleteManaged)
-                )
-            });
+            dictation.model_confirmed_missing = model_missing
+                && root.as_deref().is_some_and(|root| {
+                    matches!(
+                        hull_voice::model_state(root),
+                        None | Some(hull_voice::ModelState::IncompleteManaged)
+                    )
+                });
         }
         if let Some(root) = root.filter(|_| model_missing) {
             dictation.watch_for_model(root, cx);
@@ -172,12 +173,13 @@ impl Dictation {
                 let confirmed_missing = false;
                 let waiting = this
                     .update(cx, |this, cx| {
-                        if this.model_confirmed_missing != confirmed_missing {
-                            this.model_confirmed_missing = confirmed_missing;
+                        if this.model_confirmed_missing != (!present && confirmed_missing) {
+                            this.model_confirmed_missing = !present && confirmed_missing;
                             cx.notify();
                         }
                         if present {
                             this.model_missing = false;
+                            this.model_confirmed_missing = false;
                             if this.message.as_deref() == Some(MODEL_MISSING_MESSAGE) {
                                 this.message = None;
                             }
