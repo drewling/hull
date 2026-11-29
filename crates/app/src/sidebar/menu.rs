@@ -4,7 +4,9 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_component::{Disableable, Icon, IconName, Selectable, Sizable, h_flex, popover::Popover};
+use gpui_component::{
+    Disableable, FocusableExt as _, Icon, IconName, Selectable, Sizable, h_flex, popover::Popover,
+};
 
 mod switcher;
 use hull_core::ProjectId;
@@ -30,7 +32,6 @@ impl Sidebar {
         &self,
         props: &SidebarProps,
         width: f32,
-        focused: bool,
         return_focus: &gpui::FocusHandle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -41,7 +42,7 @@ impl Sidebar {
             .filter(|project| project.archived_at.is_none())
             .map(|project| (project.id, project.name.clone()))
             .collect::<Vec<_>>();
-        let button = switcher_button(props, width, self.switcher_open, focused, cx);
+        let button = switcher_button(props, width, menu_open, cx);
         let weak = cx.weak_entity();
         let data = SwitcherData {
             projects,
@@ -223,13 +224,7 @@ pub(super) fn project_actions_menu(
         ))
 }
 
-fn switcher_button(
-    props: &SidebarProps,
-    width: f32,
-    menu_open: bool,
-    focused: bool,
-    cx: &gpui::App,
-) -> Button {
+fn switcher_button(props: &SidebarProps, width: f32, menu_open: bool, cx: &gpui::App) -> Button {
     let theme = cx.hull_theme();
     let compact = width <= SIDEBAR_RAIL_WIDTH;
     let trigger_width = if compact {
@@ -238,6 +233,7 @@ fn switcher_button(
         width
     };
     let project_name = props.project_name.clone();
+    let selected = menu_open || (compact && props.switcher_active);
     Button::new("hull-project-switcher")
         .ghost()
         .w(px(trigger_width))
@@ -247,12 +243,19 @@ fn switcher_button(
         .when(compact, |this| this.justify_center())
         .rounded(px(CONTROL_RADIUS))
         .justify_start()
-        .when(focused, |this| this.border_1().border_color(theme.focus))
-        .when(menu_open || (compact && props.switcher_active), |this| {
-            this.bg(theme.selected)
-        })
+        .focus_ring(false)
+        .when(selected, |this| this.bg(theme.selected))
         .when(compact, |this| this.tooltip("Project switcher"))
-        .focus(|style| style.border_1().border_color(theme.focus))
+        .when(!menu_open, |this| {
+            let focus_ring = crate::theme::inset_focus_ring(cx);
+            this.focus_visible(move |style| {
+                focus_ring(style.bg(if selected {
+                    theme.selected
+                } else {
+                    theme.hover
+                }))
+            })
+        })
         .accessibility_label(format!(
             "Project switcher, {project_name}. Press Command-Shift-O to open."
         ))
