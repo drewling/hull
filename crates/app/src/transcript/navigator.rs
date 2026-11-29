@@ -324,7 +324,6 @@ impl TranscriptView {
         preview_key: Option<TranscriptMessageKey>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let theme = cx.hull_theme();
         let marks = self.turn_marks(turns, preview_key, cx);
         div()
             .id("turn-navigator")
@@ -336,7 +335,7 @@ impl TranscriptView {
             .w(px(RAIL_HIT_WIDTH))
             .h(px(MARK_PITCH * turns.len() as f32))
             .max_h_full()
-            .focus_visible(|style| style.border_1().border_color(theme.focus))
+            .focus_visible(crate::theme::inset_focus_ring(cx))
             .child(marks)
             .on_action(cx.listener(|this, _: &PreviousTurn, _, cx| {
                 this.navigate_turn(TurnNavigation::Previous, cx);
