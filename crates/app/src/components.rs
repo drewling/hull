@@ -102,7 +102,7 @@ pub(crate) use toggle::{checkbox, toggle};
 
 pub(crate) use copy_button::copy_button;
 pub(crate) use list_state::{
-    empty_state, empty_state_note, error_message, error_state, error_state_with_button,
+    empty_state, empty_state_note, error_message, error_row, error_state, error_state_with_button,
     loading_state,
 };
 
