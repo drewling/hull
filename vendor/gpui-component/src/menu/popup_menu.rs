@@ -1533,6 +1533,7 @@ impl Render for PopupMenu {
 
         v_flex()
             .id("popup-menu")
+            .when(self.scrollable, |this| this.min_h_0())
             .when(self.match_trigger_width, |this| this.w_full().min_w_0())
             .test_support()
             .role(Role::Menu)
@@ -1565,7 +1566,8 @@ impl Render for PopupMenu {
                     .when(self.match_trigger_width, |this| this.w_full().min_w_0())
                     .max_w(max_width)
                     .when(self.scrollable, |this| {
-                        this.max_h(max_height)
+                        this.min_h_0()
+                            .max_h(max_height)
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll_handle)
                     })

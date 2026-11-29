@@ -4,7 +4,7 @@ use gpui::{
     Anchor, AnyElement, App, Bounds, Div, Element, ElementId, Entity, GlobalElementId,
     InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId, ParentElement,
     Pixels, Point, RenderOnce, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas,
-    deferred, div, px,
+    deferred, div, prelude::FluentBuilder, px,
 };
 
 use crate::{Align, Placement, Positioner, ResolvedPosition, StyledExt as _};
@@ -28,6 +28,7 @@ struct MeasuredTrigger {
     state: Entity<PopupAnchorState>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     open: bool,
+    constrain_height: bool,
 }
 
 impl IntoElement for MeasuredTrigger {
@@ -73,7 +74,9 @@ impl Element for MeasuredTrigger {
             if state.captured && state.bounds != bounds {
                 state.side.set(None);
             }
-            let changed = !state.captured || state.bounds.size.width != bounds.size.width;
+            let changed = !state.captured
+                || state.bounds.size.width != bounds.size.width
+                || (self.constrain_height && state.bounds != bounds);
             state.bounds = bounds;
             state.captured = true;
             changed
@@ -110,6 +113,9 @@ pub struct Popup {
     anchor: Anchor,
     offset: Pixels,
     match_trigger_width: bool,
+    constrain_height: bool,
+    minimum_chrome_height: Pixels,
+    fallback_active: Option<Rc<Cell<bool>>>,
     on_position: Option<Box<dyn Fn(ResolvedPosition, Bounds<Pixels>)>>,
     trigger: AnyElement,
     content: Option<AnyElement>,
@@ -125,6 +131,9 @@ impl Popup {
             anchor: Anchor::TopLeft,
             offset: px(0.),
             match_trigger_width: false,
+            constrain_height: false,
+            minimum_chrome_height: px(0.),
+            fallback_active: None,
             on_position: None,
             trigger: trigger.into_any_element(),
             content: None,
@@ -144,6 +153,21 @@ impl Popup {
 
     pub fn match_trigger_width(mut self, enabled: bool) -> Self {
         self.match_trigger_width = enabled;
+        self
+    }
+
+    pub fn constrain_height(mut self, enabled: bool) -> Self {
+        self.constrain_height = enabled;
+        self
+    }
+
+    pub fn minimum_chrome_height(mut self, height: Pixels) -> Self {
+        self.minimum_chrome_height = height;
+        self
+    }
+
+    pub fn fallback_active(mut self, active: Rc<Cell<bool>>) -> Self {
+        self.fallback_active = Some(active);
         self
     }
 
@@ -227,6 +251,29 @@ impl RenderOnce for Popup {
         let match_trigger_width = self.match_trigger_width;
         let available = Positioner::available_size(window, WINDOW_MARGIN);
         let width = state.read(cx).bounds.size.width.min(available.width);
+        let constrain_height = self.constrain_height;
+        let frame = crate::positioner::frame_insets(
+            window.window_decorations(),
+            window.client_inset().unwrap_or(px(0.)),
+        );
+        let trigger = state.read(cx).bounds;
+        let above = (trigger.top() - frame.top - WINDOW_MARGIN - offset).max(px(0.));
+        let below = (viewport.height - frame.bottom - WINDOW_MARGIN - trigger.bottom() - offset)
+            .max(px(0.));
+        let fallback = above.max(below) < self.minimum_chrome_height;
+        if let Some(active) = &self.fallback_active {
+            active.set(fallback && self.content.is_some());
+        }
+        let available_height = match state.read(cx).side.get() {
+            Some(Placement::Top) => above,
+            Some(Placement::Bottom) => below,
+            _ => above.max(below),
+        };
+        let available_height = if fallback {
+            available.height
+        } else {
+            available_height
+        };
 
         // A closed popup places nothing: it notes its trigger's bounds, for when
         // it opens, without asking for another frame.
@@ -243,7 +290,8 @@ impl RenderOnce for Popup {
                         }
                         let changed = !state.captured
                             || (match_trigger_width
-                                && state.bounds.size.width != bounds.size.width);
+                                && state.bounds.size.width != bounds.size.width)
+                            || (constrain_height && state.bounds != bounds);
                         state.bounds = bounds;
                         state.captured = true;
                         changed
@@ -265,6 +313,7 @@ impl RenderOnce for Popup {
                 state: state.clone(),
                 bounds: trigger_bounds.clone(),
                 open: has_content,
+                constrain_height,
             })
         } else {
             self.base.child(self.trigger).child(measurement)
@@ -279,10 +328,14 @@ impl RenderOnce for Popup {
             return root;
         }
 
-        let content = if match_trigger_width {
+        let content = if match_trigger_width || self.constrain_height {
             div()
-                .w(width)
-                .max_w(width)
+                .id("popup-content-constraint")
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .when(match_trigger_width, |this| this.w(width).max_w(width))
+                .when(self.constrain_height, |this| this.max_h(available_height))
                 .child(content)
                 .into_any_element()
         } else {
@@ -294,7 +347,8 @@ impl RenderOnce for Popup {
             .align(align)
             .offset(offset)
             .tracked_side_bounds(trigger_bounds.clone())
-            .settled_side(state.read(cx).side.clone());
+            .settled_side(state.read(cx).side.clone())
+            .refresh_on_side(constrain_height);
         let positioner = if let Some(callback) = self.on_position {
             positioner.on_position(move |position| callback(position, trigger_bounds.get()))
         } else {
