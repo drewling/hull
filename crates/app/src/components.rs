@@ -1,7 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::{
-    ActiveTheme as _, Colorize, ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
+    ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
