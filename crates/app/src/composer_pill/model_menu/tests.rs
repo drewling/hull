@@ -24,6 +24,7 @@ struct ModelMenuHarness {
     selected: Option<ModelChoiceTarget>,
     provider_settings_opened: bool,
     retry_requested: bool,
+    effort_changes: usize,
     sends: usize,
 }
 
@@ -75,6 +76,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 this.props.model_menu_open = false;
             }
             ComposerEvent::Retry => this.retry_requested = true,
+            ComposerEvent::EffortChanged(_, _) => this.effort_changes += 1,
             ComposerEvent::Send => this.sends += 1,
             _ => {}
         }
@@ -84,6 +86,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
         selected: None,
         provider_settings_opened: false,
         retry_requested: false,
+        effort_changes: 0,
         sends: 0,
         composer,
         _subscription: subscription,
@@ -1037,6 +1040,129 @@ fn tiny_model_picker_reveals_footer_without_undoing_wheel(cx: &mut TestAppContex
         assert!(view.read(cx).selected.is_none());
         assert_eq!(view.read(cx).sends, 0);
     });
+}
+
+#[gpui::test]
+fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.props.effort = Some((hull_runtime::RouteId::from("fixture"), None));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let trigger = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Effort: Default"))
+            .expect("effort trigger")
+            .bounds()
+    });
+    window.simulate_click(trigger.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(80.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let menu = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Reasoning effort"))
+            .expect("effort menu")
+            .bounds();
+        let high = snapshots
+            .iter()
+            .find(|item| item.label() == Some("High"))
+            .expect("High effort")
+            .bounds();
+        assert!(
+            high.bottom() > menu.bottom(),
+            "High starts clipped by effort viewport"
+        );
+    });
+    window.simulate_keystrokes("down down down down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let high = snapshots
+            .iter()
+            .find(|item| item.label() == Some("High"))
+            .expect("High effort")
+            .bounds();
+        let menu = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Reasoning effort"))
+            .expect("effort menu")
+            .bounds();
+        assert!(
+            high.top() >= menu.top() && high.bottom() <= menu.bottom(),
+            "highlighted effort must be in the menu viewport: {high:?}, {menu:?}"
+        );
+        assert_eq!(view.read(cx).effort_changes, 0);
+        assert_eq!(view.read(cx).sends, 0);
+    });
+    let (menu, before_high, trigger_before_wheel) = window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        (
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("Reasoning effort"))
+                .unwrap()
+                .bounds(),
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("High"))
+                .unwrap()
+                .bounds(),
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("Effort: Default"))
+                .unwrap()
+                .bounds(),
+        )
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: menu.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let high = snapshots
+            .iter()
+            .find(|item| item.label() == Some("High"))
+            .unwrap()
+            .bounds();
+        let trigger_after = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Effort: Default"))
+            .unwrap()
+            .bounds();
+        assert!(
+            high.top() > before_high.top(),
+            "wheel moves away from highlighted choice"
+        );
+        assert_eq!(
+            trigger_after, trigger_before_wheel,
+            "wheel does not move the trigger"
+        );
+        assert_eq!(view.read(cx).effort_changes, 0);
+    });
+    window.simulate_keystrokes("escape");
 }
 
 #[gpui::test]
