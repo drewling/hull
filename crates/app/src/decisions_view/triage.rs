@@ -23,9 +23,28 @@ impl DecisionsView {
     ) -> Option<gpui::AnyElement> {
         use crate::toast_stack::ToastWindowExt as _;
         let snapshot = self.state.selected()?;
-        let toast_visible = self.triage_retry_error
-            == Some((snapshot.request.id, snapshot.request.revision))
+        let toast_visible = self
+            .triage_retry_error
+            .is_some_and(|(decision, _)| decision == snapshot.request.id)
             && window.has_toast1::<DecisionsView>(TRIAGE_ERROR, cx);
+        if toast_visible
+            && !self.triage_toast_invalidating
+            && self.triage_retry_error != Some((snapshot.request.id, snapshot.request.revision))
+        {
+            cx.defer_in(window, |view, window, cx| {
+                if !view.triage_toast_invalidating
+                    && view.triage_retry_error.is_some_and(|(decision, revision)| {
+                        view.state.selected().is_some_and(|snapshot| {
+                            snapshot.request.id == decision && snapshot.request.revision != revision
+                        })
+                    })
+                {
+                    view.triage_toast_invalidating = true;
+                    window.remove_toast1::<DecisionsView>(TRIAGE_ERROR, cx);
+                    cx.notify();
+                }
+            });
+        }
         if !self.state.can_answer()
             || snapshot.request.current_holder() != Some(Actor::User)
             || matches!(snapshot.away_triage, Some(AwayTriage::Ready))
@@ -90,6 +109,7 @@ impl DecisionsView {
         };
         let decision = snapshot.request.id;
         self.triage_retry_error = None;
+        self.triage_toast_invalidating = false;
         let project = snapshot.request.scope.project();
         let projects = self.state.authorized_projects.clone();
         let revision = snapshot.request.revision;
@@ -142,6 +162,7 @@ impl DecisionsView {
     ) {
         self.triage_retry_task = None;
         self.triage_retry_error = result.is_err().then_some((decision, revision));
+        self.triage_toast_invalidating = false;
         if let Err(error) = result {
             tracing::warn!(%error, "could not ask Hull again");
         }
