@@ -155,6 +155,9 @@ impl SeatView {
         );
         Some(
             Popover::new("seat-work-plan-popover")
+                .constrain_height(true)
+                .minimum_chrome_height(px(crate::seat_todo_view::WORK_PLAN_HEADER_HEIGHT))
+                .fallback_active(open_content.read(cx).fallback_scroll.1.clone())
                 .appearance(false)
                 .trigger(button)
                 .anchor(Anchor::TopRight)
@@ -176,13 +179,7 @@ impl SeatView {
                     div()
                         .relative()
                         .left(px(WORK_PLAN_HORIZONTAL_OFFSET))
-                        .max_h(
-                            window.viewport_size().height
-                                - px(crate::shell::TITLEBAR_HEIGHT
-                                    + HEADER_HEIGHT
-                                    + WORK_PLAN_VERTICAL_GAP
-                                    + spacing::SM),
-                        )
+                        .min_h_0()
                         .flex()
                         .flex_col()
                         .child(open_content.clone())

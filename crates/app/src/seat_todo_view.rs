@@ -8,7 +8,7 @@ use gpui::{
     Context, DismissEvent, EventEmitter, FocusHandle, InteractiveElement, Render, ScrollHandle,
     StatefulInteractiveElement, Task, Window, div, prelude::*, px,
 };
-use gpui_component::{Icon, h_flex};
+use gpui_component::{ElementExt as _, Icon, h_flex};
 use gpui_kit::{TestSupportExt, assets::IconName};
 use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 
@@ -22,7 +22,7 @@ use crate::{
 use paging::{TodoPlanLoadState, TodoPlanPages};
 
 const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 19.0;
-const WORK_PLAN_HEADER_HEIGHT: f32 = 48.0;
+pub(crate) const WORK_PLAN_HEADER_HEIGHT: f32 = 48.0;
 const WORK_PLAN_HEADER_TOP: f32 = 10.0;
 const WORK_PLAN_TITLE_LINE_HEIGHT: f32 = 16.0;
 const WORK_PLAN_COUNT_LINE_HEIGHT: f32 = 15.0;
@@ -48,6 +48,9 @@ pub(crate) struct SeatTodoView {
     state: TodoPlanLoadState,
     expanded: bool,
     plan_scroll: ScrollHandle,
+    pub(crate) fallback_scroll: (ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
+    close_focus: FocusHandle,
+    close_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     plan_scroll_focus: FocusHandle,
     continuation_focus: FocusHandle,
     continuation_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
@@ -71,6 +74,9 @@ impl SeatTodoView {
             state: TodoPlanLoadState::Loading,
             expanded: false,
             plan_scroll: ScrollHandle::new(),
+            fallback_scroll: Default::default(),
+            close_focus: cx.focus_handle(),
+            close_was_focused: Default::default(),
             plan_scroll_focus: cx.focus_handle().tab_stop(true),
             continuation_focus: cx.focus_handle(),
             continuation_was_focused: std::rc::Rc::default(),
@@ -172,18 +178,30 @@ impl SeatTodoView {
                     ),
             )
             .child(
-                crate::components::action_button(
-                    "close-seat-work-plan",
-                    crate::components::ActionVariant::IconSquare,
-                    crate::components::ActionSize::Default,
-                )
-                .accessibility_label("Close work plan")
-                .tooltip("Close work plan")
-                .mr(px(-spacing::XS))
-                .mt(px(-spacing::XXXS))
-                .text_color(cx.hull_theme().text_muted)
-                .icon(IconName::X)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                div()
+                    .id("work-plan-close-region")
+                    .track_focus(&self.close_focus)
+                    .when(self.fallback_scroll.1.get(), |header| {
+                        header.on_prepaint(crate::components::reveal_focused(
+                            self.fallback_scroll.0.clone(),
+                            self.close_focus.clone(),
+                            self.close_was_focused.clone(),
+                        ))
+                    })
+                    .child(
+                        crate::components::action_button(
+                            "close-seat-work-plan",
+                            crate::components::ActionVariant::IconSquare,
+                            crate::components::ActionSize::Default,
+                        )
+                        .accessibility_label("Close work plan")
+                        .tooltip("Close work plan")
+                        .mr(px(-spacing::XS))
+                        .mt(px(-spacing::XXXS))
+                        .text_color(cx.hull_theme().text_muted)
+                        .icon(IconName::X)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                    ),
             )
     }
 
@@ -239,7 +257,12 @@ impl Render for SeatTodoView {
         let mut panel = div()
             .id("seat-work-plan-panel")
             .w(px(WORK_PLAN_POPOVER_WIDTH))
-            .max_h(px(TODO_PLAN_SCROLL_MAX_HEIGHT + 64.0))
+            .min_h_0()
+            .when(self.fallback_scroll.1.get(), |panel| {
+                panel
+                    .overflow_y_scroll()
+                    .track_scroll(&self.fallback_scroll.0)
+            })
             .flex()
             .flex_col()
             .rounded(px(WORK_PLAN_PANEL_RADIUS))
