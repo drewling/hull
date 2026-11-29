@@ -270,15 +270,10 @@ impl SeatView {
                                 .menu_row_style(cx)
                                 .focus_ring(false)
                                 .focus(|style| {
-                                    style.shadow(vec![
-                                        gpui::BoxShadow::new(
-                                            px(0.),
-                                            px(0.),
-                                            cx.hull_theme().accent.into(),
-                                        )
-                                        .spread_radius(px(COMMAND_FOOTER_FOCUS_STROKE))
-                                        .inset(),
-                                    ])
+                                    style.shadow(vec![crate::theme::inset_focus_shadow(
+                                        cx,
+                                        px(COMMAND_FOOTER_FOCUS_STROKE),
+                                    )])
                                 })
                                 .w_full()
                                 .h(px(crate::theme::CONTROL_HEIGHT))
