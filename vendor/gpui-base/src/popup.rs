@@ -30,21 +30,41 @@ struct MeasuredTrigger {
 
 impl IntoElement for MeasuredTrigger {
     type Element = Self;
-    fn into_element(self) -> Self { self }
+    fn into_element(self) -> Self {
+        self
+    }
 }
 
 impl Element for MeasuredTrigger {
     type RequestLayoutState = (LayoutId, AnyElement);
     type PrepaintState = ();
 
-    fn id(&self) -> Option<ElementId> { None }
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> { None }
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Self::RequestLayoutState) {
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
         let mut child = std::mem::replace(&mut self.child, div().into_any_element());
         let layout = child.request_layout(window, cx);
         (layout, (layout, child))
     }
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, frame: &mut Self::RequestLayoutState, window: &mut Window, cx: &mut App) {
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        frame: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let bounds = window.layout_bounds(frame.0);
         self.bounds.set(bounds);
         let changed = self.state.update(cx, |state, _| {
@@ -53,10 +73,21 @@ impl Element for MeasuredTrigger {
             state.captured = true;
             changed
         });
-        if changed && self.open { window.request_animation_frame(); }
+        if changed && self.open {
+            window.request_animation_frame();
+        }
         frame.1.prepaint(window, cx);
     }
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, frame: &mut Self::RequestLayoutState, _: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        frame: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         frame.1.paint(window, cx);
     }
 }
@@ -186,35 +217,39 @@ impl RenderOnce for Popup {
             window.window_decorations(),
             window.client_inset().unwrap_or(px(0.)),
         );
-        let available = (window.viewport_size().width - frame.left - frame.right - WINDOW_MARGIN * 2.).max(px(0.));
+        let available =
+            (window.viewport_size().width - frame.left - frame.right - WINDOW_MARGIN * 2.)
+                .max(px(0.));
         let width = state.read(cx).bounds.size.width.min(available);
 
         // A closed popup places nothing: it notes its trigger's bounds, for when
         // it opens, without asking for another frame.
         let has_content = self.content.is_some();
         let measurement = canvas(
-                    {
-                        let state = state.clone();
-                        let trigger_bounds = trigger_bounds.clone();
-                        move |bounds, window, cx| {
-                            trigger_bounds.set(bounds);
-                            let first = state.update(cx, |state, _| {
-                                let changed = !state.captured || (match_trigger_width && state.bounds.size.width != bounds.size.width);
-                                state.bounds = bounds;
-                                state.captured = true;
-                                changed
-                            });
-                            if first && has_content {
-                                window.request_animation_frame();
-                            }
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full()
-                .top_0()
-                .left_0();
+            {
+                let state = state.clone();
+                let trigger_bounds = trigger_bounds.clone();
+                move |bounds, window, cx| {
+                    trigger_bounds.set(bounds);
+                    let first = state.update(cx, |state, _| {
+                        let changed = !state.captured
+                            || (match_trigger_width
+                                && state.bounds.size.width != bounds.size.width);
+                        state.bounds = bounds;
+                        state.captured = true;
+                        changed
+                    });
+                    if first && has_content {
+                        window.request_animation_frame();
+                    }
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+        .top_0()
+        .left_0();
         let root = if match_trigger_width {
             self.base.child(MeasuredTrigger {
                 child: self.trigger,
@@ -235,7 +270,11 @@ impl RenderOnce for Popup {
         }
 
         let content = if match_trigger_width {
-            div().w(width).max_w(width).child(content).into_any_element()
+            div()
+                .w(width)
+                .max_w(width)
+                .child(content)
+                .into_any_element()
         } else {
             content
         };
