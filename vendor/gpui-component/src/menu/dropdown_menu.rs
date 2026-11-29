@@ -354,12 +354,19 @@ mod tests {
         cx.update(|cx| crate::init(cx));
         let (_, cx) = cx.add_window_view(|_, _| WidthRoot);
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_mouse_down(point(px(10.), px(10.)), MouseButton::Left, Default::default());
+        cx.simulate_mouse_down(
+            point(px(10.), px(10.)),
+            MouseButton::Left,
+            Default::default(),
+        );
         cx.update(|window, cx| {
             window.simulate_next_frame(cx);
             window.draw(cx).clear(cx);
             let snapshots = gpui_base::test_support::snapshots(window);
-            let menu = snapshots.iter().find(|item| item.role() == Some(gpui::Role::Menu)).expect("menu");
+            let menu = snapshots
+                .iter()
+                .find(|item| item.role() == Some(gpui::Role::Menu))
+                .expect("menu");
             assert_eq!(menu.bounds().size.width, px(240.));
         });
     }
