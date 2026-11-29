@@ -31,7 +31,17 @@ pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
         .bg(theme.bg)
         .text_color(theme.text)
         .text_size(px(crate::theme::BODY_SIZE))
-        .hover(move |style| style.bg(hover_fill).border_color(hover_border))
+        .hover(move |style| {
+            let style = style.bg(hover_fill).border_color(hover_border);
+            if theme.dark {
+                style
+            } else {
+                style.shadow(vec![
+                    gpui::BoxShadow::new(px(0.), px(3.), theme.accent.opacity(36. / 255.).into())
+                        .blur_radius(px(10.)),
+                ])
+            }
+        })
         .active(move |style| style.bg(theme.selected).border_color(theme.border))
         .focus_visible(move |style| {
             style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
