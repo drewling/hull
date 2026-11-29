@@ -318,15 +318,13 @@ fn briefing_item(
     if let Some(actions) = briefing_item_actions(item, view, project, cx) {
         heading = heading.child(actions);
     }
-    let row = focus_reveal_region(scroll.clone(), &focus.0, &focus.1)
+    let row = focus_reveal_region(scroll.clone(), &focus.0, &focus.1);
+    let row = crate::components::outlined_surface(row, theme)
         .flex()
         .flex_col()
         .gap(px(BRIEFING_ROW_GAP))
         .w_full()
         .p(px(spacing::SM))
-        .border_1()
-        .border_color(theme.border)
-        .rounded(px(crate::theme::SURFACE_RADIUS))
         .child(heading)
         .child(briefing_facts(item, cx))
         .child(
