@@ -512,15 +512,15 @@ impl ProviderProfiles {
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let route = route.clone();
-                    crate::theme::toast_retry("settings-default-model-retry")
-                        .outline()
-                        .on_click(move |_, window, cx| {
+                    crate::theme::toast_retry("settings-default-model-retry").on_click(
+                        move |_, window, cx| {
                             weak.update(cx, |view, cx| {
                                 view.provider_profiles
                                     .retry_default_save(&route, window, cx);
                             })
                             .ok();
-                        })
+                        },
+                    )
                 }),
             cx,
         );
