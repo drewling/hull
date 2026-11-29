@@ -694,12 +694,14 @@ impl RenderOnce for DatePicker {
 
         let picker_state = self.state.clone();
         let calendar_height = gpui_base::Positioner::available_size(window, px(8.)).height;
-        let row_height = match self.size {
-            Size::Small => px(28.),
-            Size::Large => px(40.),
-            _ => px(32.),
-        };
-        let pin_calendar_header = calendar_height >= px(24.) + row_height * 3.
+        let row_height = window.rem_size()
+            * match self.size {
+                Size::Small => 1.75,
+                Size::Large => 2.5,
+                _ => 2.,
+            };
+        let padding = window.rem_size() * 1.5;
+        let pin_calendar_header = calendar_height >= padding + row_height * 3.
             && self.presets.is_none()
             && state.edited_time_precision().is_none();
 
@@ -842,7 +844,7 @@ impl RenderOnce for DatePicker {
                                                     .first_day_of_week(state.first_day_of_week)
                                                     .border_0()
                                                     .when(pin_calendar_header, |calendar| {
-                                                        calendar.max_h(calendar_height - px(24.))
+                                                        calendar.max_h(calendar_height - padding)
                                                     })
                                                     .rounded_none()
                                                     .p_0()
