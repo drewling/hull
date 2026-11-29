@@ -1,7 +1,6 @@
 use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::Sizable;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use std::path::Path;
 
