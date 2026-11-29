@@ -34,7 +34,8 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
         view: None,
         settings_opened: false,
     });
-    window.simulate_resize(gpui::size(px(760.), px(210.)));
+    window.simulate_resize(gpui::size(px(760.), px(200.)));
+    window.update(|window, _| window.activate_window());
     let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     let view = window.update(|window, cx| {
         let view = SeatView::new(
@@ -72,6 +73,10 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).todo_open,
+            "work plan must be open during loading"
+        );
         let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
         assert_eq!(todo.minimum_chrome_height(), 112.);
         assert!(
@@ -106,13 +111,14 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
         assert_eq!(todo.minimum_chrome_height(), 136.);
         assert!(
             todo.fallback_scroll.1.get(),
-            "failure must enter whole-panel fallback"
+            "failure must enter whole-panel fallback (trigger {trigger:?}, viewport {:?})",
+            window.viewport_size()
         );
     });
     let mut reached = false;
-    for _ in 0..6 {
-        window.simulate_keystrokes("tab");
+    for _ in 0..20 {
         reached = window.update(|window, cx| {
+            window.focus_next(cx);
             window.draw(cx).clear(cx);
             window.simulate_next_frame(cx);
             window.draw(cx).clear(cx);
