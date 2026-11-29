@@ -262,7 +262,10 @@ impl RenderOnce for Popup {
             .max(px(0.));
         let fallback = above.max(below) < self.minimum_chrome_height;
         if let Some(active) = &self.fallback_active {
-            active.set(fallback && self.content.is_some());
+            let fallback = fallback && self.content.is_some();
+            if active.replace(fallback) != fallback {
+                window.request_animation_frame();
+            }
         }
         let available_height = match state.read(cx).side.get() {
             Some(Placement::Top) => above,

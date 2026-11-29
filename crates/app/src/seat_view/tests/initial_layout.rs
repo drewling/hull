@@ -1,4 +1,5 @@
 use super::*;
+use gpui::px;
 use std::time::Duration;
 
 struct DeferredChat {
@@ -18,6 +19,175 @@ impl Render for DeferredChat {
             )
             .children(self.view.iter().cloned())
     }
+}
+
+#[gpui::test]
+async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = std::sync::Arc::new(ScriptedProvider::new(vec![]));
+    let (_runtime, data, target, seat, _) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|_, _| DeferredChat {
+        view: None,
+        settings_opened: false,
+    });
+    window.simulate_resize(gpui::size(px(760.), px(200.)));
+    window.update(|window, _| window.activate_window());
+    let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
+    let view = window.update(|window, cx| {
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap();
+        harness.update(cx, |harness, cx| {
+            harness.view = Some(view.clone());
+            cx.notify();
+        });
+        view
+    });
+    let trigger = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Show work plan"))
+        },
+    )
+    .await;
+    let trigger = trigger
+        .iter()
+        .find(|item| item.label() == Some("Show work plan"))
+        .unwrap()
+        .bounds()
+        .center();
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).todo_open,
+            "work plan must be open during loading"
+        );
+        let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
+        assert_eq!(todo.minimum_chrome_height(), 112.);
+        assert!(
+            !todo.fallback_scroll.1.get(),
+            "loading has enough side room"
+        );
+    });
+    let connection = rusqlite::Connection::open(root.path().join("hull.sqlite")).unwrap();
+    connection
+        .execute(
+            "UPDATE seats SET todo_items_json='invalid' WHERE id=?1",
+            [target.seat.to_string()],
+        )
+        .unwrap();
+    drop(connection);
+    drop(guards);
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Retry loading the work plan"))
+        },
+    )
+    .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
+        assert_eq!(todo.minimum_chrome_height(), 136.);
+        assert!(
+            todo.fallback_scroll.1.get(),
+            "failure must enter whole-panel fallback (trigger {trigger:?}, viewport {:?})",
+            window.viewport_size()
+        );
+    });
+    let mut reached = false;
+    for _ in 0..20 {
+        reached = window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let items = gpui_kit::base::test_support::snapshots(window);
+            let Some(retry) = items.iter().find(|item| {
+                item.label() == Some("Retry loading the work plan") && item.focused() == Some(true)
+            }) else {
+                return false;
+            };
+            let bounds = retry.bounds();
+            assert!(
+                bounds.top() >= px(0.) && bounds.bottom() <= window.viewport_size().height,
+                "focused Retry must be visible: {bounds:?}"
+            );
+            true
+        });
+        if reached {
+            break;
+        }
+    }
+    assert!(reached, "Retry remains keyboard reachable");
+    window.simulate_resize(gpui::size(px(760.), px(90.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let retry = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label() == Some("Retry loading the work plan") && item.focused() == Some(true)
+            })
+            .unwrap();
+        assert!(
+            retry.bounds().top() >= px(0.)
+                && retry.bounds().bottom() <= window.viewport_size().height,
+            "focused Retry must stay visible after shrinking: {:?}",
+            retry.bounds()
+        );
+    });
+    let panel = window.update(|_, cx| {
+        let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
+        assert!(
+            todo.fallback_scroll.0.offset().y < px(0.),
+            "focused Retry must scroll the fallback"
+        );
+        todo.fallback_scroll.0.bounds()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: panel.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
+        assert_eq!(
+            todo.fallback_scroll.0.offset().y,
+            px(0.),
+            "wheel can return to the header"
+        );
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
+        assert_eq!(
+            todo.fallback_scroll.0.offset().y,
+            px(0.),
+            "redraw must not undo the wheel"
+        );
+    });
 }
 
 fn fixture() -> (

@@ -8,7 +8,7 @@ use gpui::{
     Context, DismissEvent, EventEmitter, FocusHandle, InteractiveElement, Render, ScrollHandle,
     StatefulInteractiveElement, Task, Window, div, prelude::*, px,
 };
-use gpui_component::{Icon, h_flex};
+use gpui_component::{ElementExt as _, Icon, h_flex};
 use gpui_kit::{TestSupportExt, assets::IconName};
 use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 
@@ -48,6 +48,13 @@ pub(crate) struct SeatTodoView {
     state: TodoPlanLoadState,
     expanded: bool,
     plan_scroll: ScrollHandle,
+    pub(crate) fallback_scroll: (ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
+    close_focus: FocusHandle,
+    close_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
+    retry_focus: FocusHandle,
+    retry_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
+    was_fallback: bool,
+    viewport: gpui::Size<gpui::Pixels>,
     plan_scroll_focus: FocusHandle,
     continuation_focus: FocusHandle,
     continuation_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
@@ -71,6 +78,13 @@ impl SeatTodoView {
             state: TodoPlanLoadState::Loading,
             expanded: false,
             plan_scroll: ScrollHandle::new(),
+            fallback_scroll: Default::default(),
+            close_focus: cx.focus_handle(),
+            close_was_focused: Default::default(),
+            retry_focus: cx.focus_handle(),
+            retry_was_focused: Default::default(),
+            was_fallback: false,
+            viewport: window.viewport_size(),
             plan_scroll_focus: cx.focus_handle().tab_stop(true),
             continuation_focus: cx.focus_handle(),
             continuation_was_focused: std::rc::Rc::default(),
@@ -79,6 +93,15 @@ impl SeatTodoView {
         };
         view.load(window, cx);
         view
+    }
+
+    pub(crate) fn minimum_chrome_height(&self) -> f32 {
+        WORK_PLAN_HEADER_HEIGHT
+            + if matches!(self.state, TodoPlanLoadState::Failed) {
+                WORK_PLAN_ERROR_HEIGHT
+            } else {
+                WORK_PLAN_LOADING_BODY_MIN_HEIGHT
+            }
     }
 
     pub(crate) fn set_target(
@@ -172,18 +195,30 @@ impl SeatTodoView {
                     ),
             )
             .child(
-                crate::components::action_button(
-                    "close-seat-work-plan",
-                    crate::components::ActionVariant::IconSquare,
-                    crate::components::ActionSize::Default,
-                )
-                .accessibility_label("Close work plan")
-                .tooltip("Close work plan")
-                .mr(px(-spacing::XS))
-                .mt(px(-spacing::XXXS))
-                .text_color(cx.hull_theme().text_muted)
-                .icon(IconName::X)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                div()
+                    .id("work-plan-close-region")
+                    .track_focus(&self.close_focus)
+                    .when(self.fallback_scroll.1.get(), |header| {
+                        header.on_prepaint(crate::components::reveal_focused(
+                            self.fallback_scroll.0.clone(),
+                            self.close_focus.clone(),
+                            self.close_was_focused.clone(),
+                        ))
+                    })
+                    .child(
+                        crate::components::action_button(
+                            "close-seat-work-plan",
+                            crate::components::ActionVariant::IconSquare,
+                            crate::components::ActionSize::Default,
+                        )
+                        .accessibility_label("Close work plan")
+                        .tooltip("Close work plan")
+                        .mr(px(-spacing::XS))
+                        .mt(px(-spacing::XXXS))
+                        .text_color(cx.hull_theme().text_muted)
+                        .icon(IconName::X)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                    ),
             )
     }
 
@@ -192,6 +227,7 @@ impl SeatTodoView {
         div()
             .w_full()
             .h(px(WORK_PLAN_ERROR_HEIGHT))
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .items_start()
@@ -209,17 +245,29 @@ impl SeatTodoView {
                     .test_support(),
             )
             .child(
-                crate::components::action_button(
-                    "refresh-seat-todo-plan",
-                    crate::components::ActionVariant::Primary,
-                    crate::components::ActionSize::Default,
-                )
-                .label("Retry")
-                .w(px(WORK_PLAN_RETRY_WIDTH))
-                .h(px(WORK_PLAN_RETRY_HEIGHT))
-                .rounded(px(CONTROL_RADIUS))
-                .accessibility_label("Retry loading the work plan")
-                .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
+                div()
+                    .id("work-plan-retry-region")
+                    .track_focus(&self.retry_focus)
+                    .when(self.fallback_scroll.1.get(), |region| {
+                        region.on_prepaint(crate::components::reveal_focused(
+                            self.fallback_scroll.0.clone(),
+                            self.retry_focus.clone(),
+                            self.retry_was_focused.clone(),
+                        ))
+                    })
+                    .child(
+                        crate::components::action_button(
+                            "refresh-seat-todo-plan",
+                            crate::components::ActionVariant::Primary,
+                            crate::components::ActionSize::Default,
+                        )
+                        .label("Retry")
+                        .w(px(WORK_PLAN_RETRY_WIDTH))
+                        .h(px(WORK_PLAN_RETRY_HEIGHT))
+                        .rounded(px(CONTROL_RADIUS))
+                        .accessibility_label("Retry loading the work plan")
+                        .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
+                    ),
             )
     }
 }
@@ -234,12 +282,26 @@ fn seat_needs_restart(attention: SeatAttention) -> bool {
 }
 
 impl Render for SeatTodoView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let fallback = self.fallback_scroll.1.get();
+        let viewport = window.viewport_size();
+        if fallback != self.was_fallback || viewport != self.viewport {
+            self.close_was_focused.set(false);
+            self.retry_was_focused.set(false);
+            self.continuation_was_focused.set(false);
+            self.was_fallback = fallback;
+            self.viewport = viewport;
+        }
         let theme = cx.hull_theme();
         let mut panel = div()
             .id("seat-work-plan-panel")
             .w(px(WORK_PLAN_POPOVER_WIDTH))
-            .max_h(px(TODO_PLAN_SCROLL_MAX_HEIGHT + 64.0))
+            .min_h_0()
+            .when(self.fallback_scroll.1.get(), |panel| {
+                panel
+                    .overflow_y_scroll()
+                    .track_scroll(&self.fallback_scroll.0)
+            })
             .flex()
             .flex_col()
             .rounded(px(WORK_PLAN_PANEL_RADIUS))
