@@ -385,10 +385,14 @@ fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) ->
         )
         && !display.sources.is_empty();
     DialogFooter::new()
-        .child(
-            DialogClose::new()
-                .trigger(|button| crate::components::pill_button(button.label("Cancel"))),
-        )
+        .child(DialogClose::new().trigger(|button| {
+            crate::components::style_action_button(
+                button.label("Cancel"),
+                crate::components::ActionVariant::Outline,
+                crate::components::ActionSize::Default,
+            )
+            .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
+        }))
         .child(
             DialogAction::new().child(
                 Button::new(format!("confirm-add-github-skill-{candidate_key}"))

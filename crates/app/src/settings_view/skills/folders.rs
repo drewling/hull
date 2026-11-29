@@ -15,6 +15,7 @@ use hull_runtime::SkillSourceView;
 use std::path::Path;
 
 const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
+const ADD_SKILL_FOLDER_WIDTH: f32 = 120.0;
 
 #[derive(Clone)]
 struct FolderDialogState {
@@ -67,12 +68,16 @@ fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<Skill
             .title("Skill folders")
             .width(px(crate::components::DIALOG_WIDTH))
             .content(move |content, _, cx| folder_dialog_content(content, state.clone(), cx))
-            .footer(
-                gpui_component::dialog::DialogFooter::new().child(
-                    gpui_component::dialog::DialogClose::new()
-                        .trigger(|button| crate::components::pill_button(button.label("Done"))),
-                ),
-            )
+            .footer(gpui_component::dialog::DialogFooter::new().child(
+                gpui_component::dialog::DialogClose::new().trigger(|button| {
+                    crate::components::style_action_button(
+                        button.label("Done"),
+                        ActionVariant::Outline,
+                        ActionSize::Default,
+                    )
+                    .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
+                }),
+            ))
             .on_close(move |_, _, _| scroll.set_offset(gpui::point(px(0.), px(0.))))
     });
 }
@@ -141,6 +146,7 @@ fn add_folder_button(
         ActionSize::Default,
     )
     .label("Add folder")
+    .w(px(ADD_SKILL_FOLDER_WIDTH))
     .dropdown_menu(move |menu, _, _| {
         let project_weak = weak.clone();
         let user_weak = weak.clone();

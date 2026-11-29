@@ -432,8 +432,14 @@ impl DiscoverSkillsView {
                         .text_color(cx.hull_theme().text_muted)
                         .child("For example, anthropics/skills"),
                 );
-            let cancel = DialogClose::new()
-                .trigger(|button| crate::components::pill_button(button.label("Cancel")));
+            let cancel = DialogClose::new().trigger(|button| {
+                crate::components::style_action_button(
+                    button.label("Cancel"),
+                    ActionVariant::Outline,
+                    ActionSize::Default,
+                )
+                .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
+            });
             let add = crate::components::pill_button(
                 Button::new("confirm-add-github-repository").label("Add and scan"),
             )
