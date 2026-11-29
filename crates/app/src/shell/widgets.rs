@@ -253,14 +253,8 @@ pub(super) fn main_region(
             .h_full()
             .child(loading_main(snapshot, loading_scroll_handle, cx))
     } else if snapshot.availability != crate::view_model::RosterAvailability::Available {
-        div()
-            .flex_1()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(8.))
+        centered_shell_state()
+            .gap(px(spacing::XS))
             .child(
                 div()
                     .text_size(px(TITLE_SIZE))
@@ -453,8 +447,7 @@ pub(super) fn detail_header(
         )
 }
 
-pub(super) fn empty_state(title: &'static str, body: &'static str, cx: &gpui::App) -> gpui::Div {
-    let theme = cx.hull_theme();
+fn centered_shell_state() -> gpui::Div {
     div()
         .flex_1()
         .w_full()
@@ -462,6 +455,11 @@ pub(super) fn empty_state(title: &'static str, body: &'static str, cx: &gpui::Ap
         .flex_col()
         .items_center()
         .justify_center()
+}
+
+pub(super) fn empty_state(title: &'static str, body: &'static str, cx: &gpui::App) -> gpui::Div {
+    let theme = cx.hull_theme();
+    centered_shell_state()
         .gap(px(spacing::MD))
         .child(
             div()
