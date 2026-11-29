@@ -39,15 +39,15 @@ pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
         })
 }
 
-pub(crate) fn outlined_surface(theme: crate::theme::Theme) -> gpui::Div {
-    div()
+pub(crate) fn outlined_surface(surface: gpui::Div, theme: crate::theme::Theme) -> gpui::Div {
+    surface
         .rounded(px(crate::theme::SURFACE_RADIUS))
         .border_1()
         .border_color(theme.border)
 }
 
 pub(crate) fn raised_surface(theme: crate::theme::Theme) -> gpui::Div {
-    outlined_surface(theme).bg(theme.raised)
+    outlined_surface(div(), theme).bg(theme.raised)
 }
 
 pub(crate) enum RevealScroll {

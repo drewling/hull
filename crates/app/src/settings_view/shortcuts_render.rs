@@ -279,7 +279,7 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, cx: &gpui::App) -> gpu
                 .child(title.to_owned()),
         )
         .child(
-            crate::components::outlined_surface(theme)
+            crate::components::outlined_surface(div(), theme)
                 .overflow_hidden()
                 .children(rows),
         )
