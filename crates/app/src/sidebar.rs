@@ -82,7 +82,6 @@ pub(crate) enum SeatList {
 pub(crate) enum WideFocus {
     #[default]
     Other,
-    Switcher,
     Roster,
 }
 
@@ -205,13 +204,7 @@ impl Sidebar {
         let Some(props) = &self.props else {
             return div().into_any_element();
         };
-        self.switcher(
-            props,
-            width,
-            Focus::new(props, false).switcher,
-            return_focus,
-            cx,
-        )
+        self.switcher(props, width, return_focus, cx)
     }
 
     pub(crate) fn projected_hull_unread(&self) -> bool {
@@ -441,7 +434,6 @@ impl RailFocusHandles {
 
 /// Which parts of the sidebar show a keyboard focus ring.
 struct Focus {
-    switcher: bool,
     roster: bool,
 }
 
@@ -449,7 +441,6 @@ impl Focus {
     fn new(props: &SidebarProps, rail: bool) -> Self {
         let keyboard = props.keyboard_navigation;
         Self {
-            switcher: keyboard && !rail && props.wide_focus == WideFocus::Switcher,
             roster: keyboard
                 && if rail {
                     !props.narrow_detail_focus
