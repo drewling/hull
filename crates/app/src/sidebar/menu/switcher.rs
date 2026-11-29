@@ -135,9 +135,7 @@ impl SwitcherMenu {
                     .position(|(project, _)| *project == id)
                     .map(|index| 3 + index),
                 Choice::Retry | Choice::LoadMore => Some(3 + projects),
-                Choice::Add => Some(5 + projects),
-                Choice::About => Some(7 + projects),
-                Choice::Quit => Some(9 + projects),
+                Choice::Add | Choice::About | Choice::Quit => None,
             };
             if let Some(index) = index {
                 self.scroll.scroll_to_item(index);
