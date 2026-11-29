@@ -613,22 +613,26 @@ impl RoutinesView {
                 .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx))),
             )
             .child(
-                crate::components::primary_action("routine-editor-save")
-                    .w(px(SAVE_WIDTH))
-                    .label(if self.mutation_busy {
-                        "Saving…"
-                    } else {
-                        "Save routine"
-                    })
-                    .disabled(
-                        self.editor_save_blocked()
-                            || parse_clock(&self.time_input.read(cx).value()).is_none()
-                            || self.selected_target.is_none()
-                            || self.edit_base_state == super::EditBaseState::Stale,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.begin_save(window, cx);
-                    })),
+                action_button(
+                    "routine-editor-save",
+                    ActionVariant::Primary,
+                    ActionSize::Default,
+                )
+                .w(px(SAVE_WIDTH))
+                .label(if self.mutation_busy {
+                    "Saving…"
+                } else {
+                    "Save routine"
+                })
+                .disabled(
+                    self.editor_save_blocked()
+                        || parse_clock(&self.time_input.read(cx).value()).is_none()
+                        || self.selected_target.is_none()
+                        || self.edit_base_state == super::EditBaseState::Stale,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.begin_save(window, cx);
+                })),
             )
     }
 }
