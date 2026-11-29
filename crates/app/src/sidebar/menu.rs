@@ -14,7 +14,9 @@ pub(crate) use switcher::{OpenSwitcher, bindings as switcher_bindings};
 
 use super::{Sidebar, SidebarEvent, SidebarProps};
 use crate::sidebar::SIDEBAR_RAIL_WIDTH;
-use crate::theme::{ActiveHullTheme as _, CONTROL_RADIUS, ICON_SIZE_SM, spacing};
+use crate::theme::{
+    ActiveHullTheme as _, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, spacing,
+};
 
 const SIDEBAR_HEADER_HEIGHT: f32 = 28.0;
 const SIDEBAR_HEADER_GAP: f32 = 8.0;
@@ -139,6 +141,8 @@ pub(super) fn project_actions_button(
         .accessibility_label("Project actions")
         .tooltip("Project actions")
         .small()
+        .size(px(CONTROL_HEIGHT_SM))
+        .px_0()
         .ghost()
         .rounded(px(CONTROL_RADIUS))
         .child(if busy {
