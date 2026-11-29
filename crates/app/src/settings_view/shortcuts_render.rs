@@ -8,7 +8,6 @@ use gpui_component::{
 
 use crate::settings_view::SHORTCUT_ROW_HEIGHT;
 use crate::theme::ActiveHullTheme as _;
-use crate::toast_stack::{Notice, ToastWindowExt as _};
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
     theme::{BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SURFACE_RADIUS, spacing},
@@ -32,8 +31,6 @@ const SHORTCUT_FIELD_RADIUS: f32 = 5.0;
 const SHORTCUT_KEY_MIN_WIDTH: f32 = 34.0;
 const SHORTCUT_RECORDING_FIELD_WIDTH: f32 = 98.0;
 
-struct KeymapErrorToast;
-
 impl SettingsView {
     pub(super) fn render_shortcuts(
         &mut self,
@@ -45,22 +42,6 @@ impl SettingsView {
         let conflicts = keymap.conflicts();
         let groups = render_shortcut_groups(self, &keymap, &weak, window, cx, &conflicts);
         let no_results = groups.is_empty();
-        if self.reported_keymap_error != keymap.file_error_line {
-            self.reported_keymap_error = keymap.file_error_line;
-            cx.defer_in(window, |view, window, cx| {
-                if let Some(line) = view.reported_keymap_error {
-                    window.push_toast(
-                        Notice::error()
-                            .id::<KeymapErrorToast>()
-                            .message(format!("Keymap error on line {line}; using defaults."))
-                            .with_dismiss("keymap-error-dismiss"),
-                        cx,
-                    );
-                } else {
-                    window.remove_toast::<KeymapErrorToast>(cx);
-                }
-            });
-        }
         let trailing = Some(open_keymap_file_button(cx).into_any_element());
         let content = div()
             .debug_selector(|| "settings-shortcuts-page".to_owned())
@@ -68,6 +49,19 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(spacing::MD))
+            .when(keymap.file_error_line.is_some(), |content| {
+                let message = "Hull couldn’t load the keymap and is using defaults. Review and fix the file, then reopen Hull to load your changes.";
+                content.child(
+                    div()
+                        .id("keymap-error")
+                        .role(gpui::Role::Status)
+                        .aria_label(message)
+                        .text_size(px(META_SIZE))
+                        .text_color(cx.hull_theme().status_error)
+                        .child(message)
+                        .test_support(),
+                )
+            })
             .child(crate::components::search_input(Input::new(&self.filter), cx).w_full())
             .when(no_results, |content| {
                 content.child(render_no_shortcut_matches(&self.filter, cx))
