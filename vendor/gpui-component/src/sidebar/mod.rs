@@ -11,9 +11,9 @@ use gpui::{
     RenderOnce, SharedString, StyleRefinement, Styled, Window, div, list, prelude::FluentBuilder,
     px,
 };
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
-use crate::animation::{EffectTransition, ease_in_out_cubic};
+use crate::animation::EffectTransition;
 
 mod footer;
 mod group;
@@ -26,7 +26,6 @@ pub use menu::*;
 
 const DEFAULT_WIDTH: Pixels = px(255.);
 const COLLAPSED_WIDTH: Pixels = px(48.);
-const SIDEBAR_TRANSITION_DURATION: Duration = Duration::from_millis(200);
 
 /// The way a [`Sidebar`] behaves when it is collapsed.
 ///
@@ -525,13 +524,14 @@ impl<E: SidebarItem> RenderOnce for Sidebar<E> {
         } else {
             None
         };
+        let motion = cx.theme().motion_tokens();
+        let duration = motion.duration_normal;
+        let easing = motion.easing_move.clone();
         if let Some(hide_request) = hide_request {
             cx.spawn({
                 let animation_state = animation_state.clone();
                 async move |cx| {
-                    cx.background_executor()
-                        .timer(SIDEBAR_TRANSITION_DURATION)
-                        .await;
+                    cx.background_executor().timer(duration).await;
                     _ = animation_state.update(cx, |state, cx| {
                         if state.finish_hide(hide_request) {
                             cx.notify();
@@ -548,8 +548,8 @@ impl<E: SidebarItem> RenderOnce for Sidebar<E> {
         let wrapper = sidebar_wrapper(format!("{}-anim", id), layout.align_child_to_end)
             .when(animation_state.render_child, |this| this.child(sidebar));
 
-        EffectTransition::new(SIDEBAR_TRANSITION_DURATION)
-            .ease(ease_in_out_cubic)
+        EffectTransition::new(duration)
+            .ease(move |t| easing.sample(t))
             .width(from_w, to_w)
             .apply(wrapper, sidebar_animation_id(&id, from_w, to_w))
             .into_any_element()

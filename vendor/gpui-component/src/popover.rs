@@ -4,12 +4,11 @@ use gpui::{
     Pixels, Point, RenderOnce, Stateful, StyleRefinement, Styled, Window, canvas, point,
     prelude::FluentBuilder as _, px,
 };
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc};
 
 use crate::{ActiveTheme as _, ThemeStyled as _};
 use crate::{
     Selectable, StyledExt as _,
-    animation::ease_out_cubic,
     styled::{popover_ring, popover_shadow},
     v_flex,
 };
@@ -18,12 +17,6 @@ use gpui_base::Popover as BasePopover;
 pub use gpui_base::PopoverState;
 
 pub(crate) fn init(_: &mut App) {}
-
-/// How long a dropdown takes to settle into place after it opens.
-///
-/// This is shadcn/ui's figure: its popup surfaces carry `animate-in`, whose
-/// duration is 150ms.
-const DROPDOWN_ENTER_DURATION: Duration = Duration::from_millis(150);
 
 /// Where a dropdown starts out, relative to where it comes to rest.
 ///
@@ -43,9 +36,8 @@ fn dropdown_positioner(bounds: Bounds<Pixels>) -> gpui_base::Positioner {
 /// Positions a dropdown surface under its trigger and animates it in.
 ///
 /// This is the shared open motion for Select, Combobox and DatePicker, modelled
-/// on shadcn/ui: over 150ms the surface fades up from nothing while sliding the
-/// last 8px out of the trigger's edge, on an ease-out curve so it decelerates
-/// into place.
+/// on shadcn/ui: the surface fades in while sliding the last 8px out of the
+/// trigger's edge, using the theme's fast tier and enter curve.
 ///
 /// `surface` must be the panel itself — the element carrying
 /// [`ThemeStyled::popover_style`] — and not a wrapper around it. GPUI takes a
@@ -76,7 +68,7 @@ fn dropdown_positioner(bounds: Bounds<Pixels>) -> gpui_base::Positioner {
 /// - The slide always comes from above. [`gpui_base::Positioner`] resolves the
 ///   side the surface actually lands on during layout and does not report it
 ///   back, so a dropdown that flips above its trigger for want of room below
-///   slides the opposite way — 8px over 150ms, in the rare case where it
+///   slides the opposite way in the rare case where it
 ///   happens.
 ///
 /// Reduced motion needs no handling here: GPUI's animation element adopts the
@@ -88,12 +80,14 @@ pub(crate) fn dropdown_popup(
     cx: &App,
 ) -> gpui_base::Positioner {
     let travel: f32 = DROPDOWN_ENTER_OFFSET.into();
+    let motion = cx.theme().motion_tokens();
+    let easing = motion.easing_enter.clone();
     // Read out here: the animation runs long after `cx` is gone.
     let ring = popover_ring(cx);
 
     dropdown_positioner(bounds).child(surface.with_animation(
         id,
-        Animation::new(DROPDOWN_ENTER_DURATION).with_easing(ease_out_cubic),
+        Animation::new(motion.duration_fast).with_easing(move |t| easing.sample(t)),
         move |surface, delta| {
             surface
                 .top(px(travel * (1. - delta)))
@@ -975,7 +969,7 @@ mod tests {
         // The animation runs off the wall clock, so settling is waited out
         // rather than stepped. Several times the duration leaves room for a
         // loaded machine.
-        std::thread::sleep(DROPDOWN_ENTER_DURATION * 4);
+        std::thread::sleep(Theme::default().motion_tokens().duration_fast * 4);
         window.update(|window, cx| window.draw(cx).clear(cx));
         let settled = window.debug_bounds("surface").unwrap().origin;
 
