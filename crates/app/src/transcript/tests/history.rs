@@ -284,7 +284,15 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
         );
     });
     drop(guards);
-    window.update(|_, cx| view.update(cx, |view, cx| view.retry_load(cx)));
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("failed refresh offers Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
     window
         .condition(&view, |view, _| {
             view.error.is_none()
