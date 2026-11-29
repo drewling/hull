@@ -106,7 +106,12 @@ impl SeatView {
                                         let route = route.clone();
                                         // The toast can outlive the seat that created it.
                                         drop(weak.update(cx, |view, cx| {
-                                            view.save_effort(route, effort, window, cx);
+                                            if view.target == target
+                                                && view.effort_retry.as_ref()
+                                                    == Some(&(route.clone(), effort))
+                                            {
+                                                view.save_effort(route, effort, window, cx);
+                                            }
                                         }));
                                     },
                                 )
