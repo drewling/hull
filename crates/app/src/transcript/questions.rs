@@ -144,13 +144,9 @@ pub(super) fn render_question_answers(
                     .px(px(crate::theme::spacing::MD))
                     .py(px(crate::theme::spacing::XS))
                     .child(
-                        div()
+                        crate::components::raised_surface(theme)
                             .w_full()
                             .p(px(crate::theme::spacing::MD))
-                            .rounded(px(crate::theme::SURFACE_RADIUS))
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.raised)
                             .child(answer.clone()),
                     ),
             );
