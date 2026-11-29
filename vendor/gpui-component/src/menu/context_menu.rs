@@ -353,6 +353,25 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
             window.set_focus_handle(trigger_focus, cx);
         }
         let position = request_layout.shared_state.borrow().position;
+        let viewport = Bounds::new(Point::default(), window.viewport_size());
+        if !viewport.contains(&position) {
+            let menu = {
+                let mut state = request_layout.shared_state.borrow_mut();
+                if state.open {
+                    state.open = false;
+                    state.menu_view.clone()
+                } else {
+                    None
+                }
+            };
+            if let Some(menu) = menu {
+                window.defer(cx, move |window, cx| {
+                    menu.update(cx, |menu, cx| {
+                        menu.dismiss(&crate::actions::Cancel, window, cx)
+                    });
+                });
+            }
+        }
         request_layout.draws_menu.set(bounds.contains(&position));
         if let Some(element) = &mut request_layout.element {
             element.prepaint(window, cx);
