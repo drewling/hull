@@ -44,7 +44,7 @@ pub(super) fn project_home_active_work(
                     .into_any_element()
             };
             project_home_section(
-                active_work_heading(snapshot.items.len(), false),
+                format!("Active work · {}", snapshot.items.len()),
                 content,
                 cx,
             )
@@ -186,10 +186,6 @@ fn project_home_active_work_rows(
         );
     }
     content
-}
-
-fn active_work_heading(item_count: usize, _has_more: bool) -> String {
-    format!("Active work · {item_count}")
 }
 
 pub(super) fn project_home_active_work_row(
