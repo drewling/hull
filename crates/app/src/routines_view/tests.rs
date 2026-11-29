@@ -5,6 +5,121 @@ use super::{
 use hull_core::{Recurrence, Timestamp};
 
 #[gpui::test]
+async fn invalid_time_disables_save_and_shows_feedback_after_blur(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{AppContext as _, Focusable as _};
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let seat = hull_core::SeatId::new();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_root_view, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            super::RoutinesView::new(
+                data,
+                HashMap::from([(seat, ("Worker".into(), None))]),
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(800.)));
+    window.update(|window, cx| {
+        window.activate_window();
+        view.update(cx, |view, cx| view.open_editor(None, window, cx));
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
+    window.update(|window, cx| {
+        view.read(cx)
+            .time_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_input("25:00");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, cx| {
+        assert_eq!(&*view.read(cx).time_input.read(cx).value(), "25:00");
+        assert!(window.is_window_active());
+        assert!(
+            view.read(cx)
+                .time_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("Save routine"))
+                .unwrap()
+                .disabled(),
+            Some(true)
+        );
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Enter a valid local time, such as 09:00."))
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        assert!(view.read(cx).editor_open);
+        assert_eq!(&*view.read(cx).time_input.read(cx).value(), "25:00");
+        view.read(cx)
+            .outcome_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        window.simulate_next_frame(cx);
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, _| {
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Enter a valid local time, such as 09:00."))
+        )
+    });
+    window.update(|window, cx| {
+        view.read(cx)
+            .time_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx)
+    });
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_input("09:00");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Enter a valid local time, such as 09:00."))
+        );
+        assert_ne!(
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("Save routine"))
+                .unwrap()
+                .disabled(),
+            Some(true)
+        );
+    });
+}
+
+#[gpui::test]
 async fn no_seats_disables_routine_creation(test_cx: &mut gpui::TestAppContext) {
     use crate::view_model::{RosterAvailability, SeatRoster};
     use gpui::AppContext as _;
