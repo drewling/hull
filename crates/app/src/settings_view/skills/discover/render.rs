@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, WindowExt as _,
-    button::{Button, ButtonVariants},
+    button::Button,
     dialog::{DialogAction, DialogClose, DialogFooter},
     h_flex,
     input::Input,
@@ -391,12 +391,12 @@ fn render_candidate(
 
 fn render_add_dialog(enabled: bool, cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
     let border = cx.hull_theme().border;
-    crate::components::pill_button(
-        Button::new("add-github-repository")
-            .label("Add repository")
-            .ghost()
-            .outline(),
+    action_button(
+        "add-github-repository",
+        ActionVariant::Outline,
+        ActionSize::Default,
     )
+    .label("Add repository")
     .when(enabled, |button| button.border_color(border))
     .disabled(!enabled)
     .on_click(cx.listener(|view, _, window, cx| view.open_add_repository_dialog(window, cx)))
