@@ -99,7 +99,7 @@ impl SettingsView {
                 .unwrap_or(usize::MAX)
         });
         let column = |title: &'static str, width: f32, names: Vec<&String>| {
-            div()
+            crate::components::raised_surface(theme)
                 .w(px(width))
                 .flex_shrink_0()
                 .min_w_0()
@@ -107,10 +107,6 @@ impl SettingsView {
                 .flex_col()
                 .gap(px(spacing::XS))
                 .p(px(spacing::MD))
-                .rounded(px(crate::theme::SURFACE_RADIUS))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.raised)
                 .child(
                     div()
                         .text_size(px(BODY_SIZE))
