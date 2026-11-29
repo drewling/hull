@@ -15,6 +15,29 @@ pub(crate) const DIALOG_WIDTH: f32 = 420.0;
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 
+pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
+    button: T,
+    theme: crate::theme::Theme,
+) -> T {
+    let (hover_fill, hover_border) = theme.accent_hover();
+    button
+        .h(px(crate::theme::WELCOME_CARD_HEIGHT))
+        .flex_1()
+        .justify_start()
+        .px(px(crate::theme::WELCOME_CARD_PADDING))
+        .rounded(px(crate::theme::SURFACE_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.bg)
+        .text_color(theme.text)
+        .text_size(px(crate::theme::BODY_SIZE))
+        .hover(move |style| style.bg(hover_fill).border_color(hover_border))
+        .active(move |style| style.bg(theme.selected).border_color(theme.border))
+        .focus_visible(move |style| {
+            style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
+        })
+}
+
 pub(crate) fn raised_surface(theme: crate::theme::Theme) -> gpui::Div {
     div()
         .rounded(px(crate::theme::SURFACE_RADIUS))

@@ -298,7 +298,9 @@ impl Composer {
                     .rounded(px(CONTROL_RADIUS))
                     .border_1()
                     .when(notice.inline && self.status.show_open_folder, |button| {
-                        super::surface::first_run_card(button, theme).child(
+                        let button = crate::components::welcome_card(button, theme)
+                            .max_w(px(crate::theme::WELCOME_CARD_WIDTH));
+                        button.child(
                             div()
                                 .flex()
                                 .items_start()
