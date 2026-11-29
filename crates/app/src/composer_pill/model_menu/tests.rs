@@ -24,6 +24,7 @@ struct ModelMenuHarness {
     selected: Option<ModelChoiceTarget>,
     provider_settings_opened: bool,
     retry_requested: bool,
+    effort_changes: usize,
     sends: usize,
 }
 
@@ -75,6 +76,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
                 this.props.model_menu_open = false;
             }
             ComposerEvent::Retry => this.retry_requested = true,
+            ComposerEvent::EffortChanged(_, _) => this.effort_changes += 1,
             ComposerEvent::Send => this.sends += 1,
             _ => {}
         }
@@ -84,6 +86,7 @@ fn fixture(window: &mut Window, cx: &mut Context<ModelMenuHarness>) -> ModelMenu
         selected: None,
         provider_settings_opened: false,
         retry_requested: false,
+        effort_changes: 0,
         sends: 0,
         composer,
         _subscription: subscription,
@@ -1069,6 +1072,23 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let menu = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Reasoning effort"))
+            .expect("effort menu")
+            .bounds();
+        let high = snapshots
+            .iter()
+            .find(|item| item.label() == Some("High"))
+            .expect("High effort")
+            .bounds();
+        assert!(
+            high.bottom() > menu.bottom(),
+            "High starts clipped by effort viewport"
+        );
+    });
     window.simulate_keystrokes("down down down down");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1080,12 +1100,62 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
             .find(|item| item.label() == Some("High"))
             .expect("High effort")
             .bounds();
+        let menu = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Reasoning effort"))
+            .expect("effort menu")
+            .bounds();
         assert!(
-            high.top() >= gpui::px(0.) && high.bottom() <= window.viewport_size().height,
-            "highlighted effort must be visible: {high:?}"
+            high.top() >= menu.top() && high.bottom() <= menu.bottom(),
+            "highlighted effort must be in the menu viewport: {high:?}, {menu:?}"
         );
-        assert!(view.read(cx).selected.is_none());
+        assert_eq!(view.read(cx).effort_changes, 0);
         assert_eq!(view.read(cx).sends, 0);
+    });
+    let (menu, before_high) = window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        (
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("Reasoning effort"))
+                .unwrap()
+                .bounds(),
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("High"))
+                .unwrap()
+                .bounds(),
+        )
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: menu.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let high = snapshots
+            .iter()
+            .find(|item| item.label() == Some("High"))
+            .unwrap()
+            .bounds();
+        let trigger_after = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Effort: Default"))
+            .unwrap()
+            .bounds();
+        assert!(
+            high.top() > before_high.top(),
+            "wheel moves away from highlighted choice"
+        );
+        assert_eq!(
+            trigger_after, trigger,
+            "wheel does not move the backing composer"
+        );
+        assert_eq!(view.read(cx).effort_changes, 0);
     });
     window.simulate_keystrokes("escape");
 }

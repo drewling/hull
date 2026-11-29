@@ -5,6 +5,7 @@ use gpui::{
 use gpui_component::{
     Disableable as _, FocusableExt as _, Icon, IconName, Sizable as _, ThemeStyled as _,
 };
+use gpui_kit::TestSupportExt as _;
 use hull_runtime::{ProviderEffort, RouteId};
 
 use super::{Composer, ComposerEvent};
@@ -102,6 +103,7 @@ impl Render for EffortMenu {
             .gap(px(spacing::XXS))
             .role(gpui::Role::Menu)
             .aria_label("Reasoning effort")
+            .test_support()
             .track_focus(&self.focus)
             .focusable()
             .capture_key_down(cx.listener(Self::key_down))
