@@ -305,12 +305,14 @@ fn render_provider_choice(
     weak: gpui::WeakEntity<SettingsView>,
     theme: crate::theme::Theme,
 ) -> AnyElement {
+    use crate::components::{ActionVariant, apply_action_variant};
+
     let keyboard_weak = weak.clone();
-    let button = Button::new(format!("provider-choice-{}", provider_key(provider)))
+    let button = Button::new(format!("provider-choice-{}", provider_key(provider)));
+    let button = apply_action_variant(button, ActionVariant::Outline)
         .w_full()
         .h_auto()
         .py(px(spacing::XXS))
-        .outline()
         .accessibility_label(format!("{title}. {description}"))
         .child(
             h_flex()
