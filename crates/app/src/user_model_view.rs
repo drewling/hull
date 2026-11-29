@@ -245,7 +245,7 @@ impl UserModelView {
         let confirm_focus = self.confirm_focus.clone();
         window.open_dialog(cx, move |dialog, window, app| {
             use gpui::ParentElement as _;
-            use gpui_component::{button::Button, dialog::DialogFooter};
+            use gpui_component::dialog::DialogFooter;
 
             let cancel_view = view.clone();
             let confirm_view = view.clone();
@@ -282,18 +282,19 @@ impl UserModelView {
                 .footer(
                     DialogFooter::new()
                         .child(crate::theme::focus_ring(
-                            Button::new("profile-cancel")
-                                .label("Cancel")
-                                .outline()
-                                .tab_stop(false)
-                                .on_click(move |_, window, app| {
-                                    window.close_dialog(app);
-                                    cancel_view
-                                        .update(app, |view, cx| {
-                                            view.cancel_confirmation(window, cx)
-                                        })
-                                        .ok();
-                                }),
+                            crate::components::action_button(
+                                "profile-cancel",
+                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionSize::Default,
+                            )
+                            .label("Cancel")
+                            .tab_stop(false)
+                            .on_click(move |_, window, app| {
+                                window.close_dialog(app);
+                                cancel_view
+                                    .update(app, |view, cx| view.cancel_confirmation(window, cx))
+                                    .ok();
+                            }),
                             &cancel_focus,
                             window,
                             app,

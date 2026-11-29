@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
-use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex, tooltip::Tooltip};
+use gpui_component::{Disableable, Icon, IconName, h_flex, tooltip::Tooltip};
 use hull_core::SeatView;
 use std::sync::Arc;
 
@@ -19,8 +19,8 @@ use crate::{
     launch::AppLaunch,
     palette::CommandPalette,
     theme::{
-        BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE,
-        META_SIZE, SURFACE_RADIUS, TITLE_SIZE, spacing,
+        BODY_SIZE, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE, LABEL_SIZE, META_SIZE,
+        SURFACE_RADIUS, TITLE_SIZE, spacing,
     },
     view_model::{AppSeatStatus, SeatRoster},
 };

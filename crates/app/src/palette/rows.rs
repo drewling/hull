@@ -13,10 +13,9 @@ use gpui::{
     App, Context, FontWeight, InteractiveElement, IntoElement, Keystroke, ParentElement,
     RenderOnce, Styled, Task, WeakEntity, Window, div, px,
 };
-use gpui_component::button::Button;
 use gpui_component::kbd::Kbd;
 use gpui_component::list::{ListDelegate, ListState};
-use gpui_component::{IndexPath, Selectable, Sizable};
+use gpui_component::{IndexPath, Selectable};
 
 /// The list delegate: it owns the filtered results, grouped into list sections. The list owns the
 /// query input and the selection.
@@ -380,16 +379,18 @@ fn result_row(
     if matches!(&result.id, PaletteResultId::PromptCommandRetry) {
         let retry_palette = palette.clone();
         row.child(
-            Button::new("palette-command-retry")
-                .label("Retry")
-                .small()
-                .outline()
-                .on_click(move |_, window, cx| {
-                    // The view or window may already be closed.
-                    retry_palette
-                        .update(cx, |palette, cx| palette.retry(window, cx))
-                        .ok();
-                }),
+            crate::components::action_button(
+                "palette-command-retry",
+                crate::components::ActionVariant::Outline,
+                crate::components::ActionSize::Small,
+            )
+            .label("Retry")
+            .on_click(move |_, window, cx| {
+                // The view or window may already be closed.
+                retry_palette
+                    .update(cx, |palette, cx| palette.retry(window, cx))
+                    .ok();
+            }),
         )
     } else if let Availability::Unavailable(reason) = &result.availability
         && !matches!(&result.id, PaletteResultId::PromptCommandDiagnostics)

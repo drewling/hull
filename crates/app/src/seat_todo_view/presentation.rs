@@ -4,9 +4,8 @@ use gpui::{
     Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::scroll::ScrollableElement;
-use gpui_component::{ElementExt as _, Sizable, h_flex};
+use gpui_component::{ElementExt as _, h_flex};
 
 pub(super) fn render_expanded_plan(
     view: &SeatTodoView,
@@ -119,41 +118,45 @@ fn render_plan_continuation(
                         .child("Couldn't load more steps. Loaded steps are still shown."),
                 )
                 .child(
-                    Button::new("retry-seat-todo-plan-page")
-                        .label("Retry")
-                        .small()
-                        .ghost()
-                        .accessibility_label("Retry loading more saved steps")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.load_more(window, cx);
-                        })),
+                    crate::components::action_button(
+                        "retry-seat-todo-plan-page",
+                        crate::components::ActionVariant::Ghost,
+                        crate::components::ActionSize::Small,
+                    )
+                    .label("Retry")
+                    .accessibility_label("Retry loading more saved steps")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.load_more(window, cx);
+                    })),
                 )
                 .into_any_element(),
         );
     }
     plan.next_cursor.as_ref()?;
     Some(
-        Button::new("load-more-seat-todo-plan")
-            .label(if plan.loading_more {
-                "Loading more saved steps…".to_owned()
-            } else {
-                format!(
-                    "Load more steps ({} of {})",
-                    plan.items.len(),
-                    plan.total_items
-                )
-            })
-            .small()
-            .ghost()
-            .accessibility_label(if plan.loading_more {
-                "Loading more saved steps…"
-            } else {
-                "Load more saved steps"
-            })
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.load_more(window, cx);
-            }))
-            .into_any_element(),
+        crate::components::action_button(
+            "load-more-seat-todo-plan",
+            crate::components::ActionVariant::Ghost,
+            crate::components::ActionSize::Small,
+        )
+        .label(if plan.loading_more {
+            "Loading more saved steps…".to_owned()
+        } else {
+            format!(
+                "Load more steps ({} of {})",
+                plan.items.len(),
+                plan.total_items
+            )
+        })
+        .accessibility_label(if plan.loading_more {
+            "Loading more saved steps…"
+        } else {
+            "Load more saved steps"
+        })
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.load_more(window, cx);
+        }))
+        .into_any_element(),
     )
 }
 

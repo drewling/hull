@@ -342,12 +342,12 @@ impl AppShell {
             }
             actions = actions.child(
                 div().flex_1().flex().justify_end().child(
-                    crate::components::pill_button(
-                        Button::new("portable-import-dismiss")
-                            .label("Dismiss")
-                            .outline()
-                            .small(),
+                    crate::components::action_button(
+                        "portable-import-dismiss",
+                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionSize::Default,
                     )
+                    .label("Dismiss")
                     .on_click(move |_, _, cx| {
                         // The view or window may already be closed.
                         dismiss
@@ -660,13 +660,15 @@ impl AppShell {
             .child(loading_state("Connecting to Hull…", cx))
             .child(
                 div().flex().child(
-                    Button::new("inbox-runtime-open-settings")
-                        .label("Open Settings")
-                        .small()
-                        .outline()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_settings(window, cx);
-                        })),
+                    crate::components::action_button(
+                        "inbox-runtime-open-settings",
+                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionSize::Small,
+                    )
+                    .label("Open Settings")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_settings(window, cx);
+                    })),
                 ),
             )
             .into_any_element()
@@ -803,9 +805,13 @@ impl AppShell {
                     .child(view.clone())
                     .into_any_element()
             } else {
-                empty_state("Seat unavailable", "Select a seat from the sidebar.", cx)
-                    .debug_selector(|| "seat-unavailable".into())
-                    .into_any_element()
+                empty_state(
+                    "Seat unavailable",
+                    "This seat isn’t available right now. Select another seat from the sidebar.",
+                    cx,
+                )
+                .debug_selector(|| "seat-unavailable".into())
+                .into_any_element()
             }
         } else {
             main_region(

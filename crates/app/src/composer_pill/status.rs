@@ -3,7 +3,7 @@ use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner;
 use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
 use gpui::AnyElement;
-use gpui_component::{Disableable, Sizable, button::Button};
+use gpui_component::{Disableable, Sizable};
 use gpui_kit::TestSupportExt;
 
 const FAILURE_MESSAGE_MAX_WIDTH: f32 = 480.0;
@@ -143,18 +143,19 @@ impl Composer {
                 )
                 .when_some(retry, |this, (label, handler)| {
                     this.child(
-                        Button::new(retry_id.clone())
-                            .accessibility_id(retry_id)
-                            .debug_selector(|| "composer-retry".to_owned())
-                            .label(label)
-                            .small()
-                            .outline()
-                            .rounded(px(CONTROL_RADIUS))
-                            .when(self.status.error_action.is_some(), |button| {
-                                button.h(px(crate::theme::CONTROL_HEIGHT))
-                            })
-                            .text_color(theme.text)
-                            .on_click(move |event, window, cx| handler(event, window, cx)),
+                        crate::components::action_button(
+                            retry_id.clone(),
+                            crate::components::ActionVariant::Outline,
+                            if self.status.error_action.is_some() {
+                                crate::components::ActionSize::Default
+                            } else {
+                                crate::components::ActionSize::Small
+                            },
+                        )
+                        .accessibility_id(retry_id)
+                        .debug_selector(|| "composer-retry".to_owned())
+                        .label(label)
+                        .on_click(move |event, window, cx| handler(event, window, cx)),
                     )
                 })
                 .test_support(),
@@ -272,12 +273,15 @@ impl Composer {
             None
         } else if notice.busy {
             Some(
-                Button::new(format!("{id_prefix}.recovery-busy"))
-                    .accessibility_label("Refreshing provider settings")
-                    .label(notice.action_label.clone())
-                    .small()
-                    .disabled(true)
-                    .into_any_element(),
+                crate::components::action_button(
+                    format!("{id_prefix}.recovery-busy"),
+                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionSize::Small,
+                )
+                .accessibility_label("Refreshing provider settings")
+                .label(notice.action_label.clone())
+                .disabled(true)
+                .into_any_element(),
             )
         } else if let (Some(focus), [_]) = (focus, notice.actions.as_slice()) {
             let listener = Self::emit(cx, ComposerEvent::RecoveryAction(0));

@@ -243,14 +243,17 @@ pub(super) fn render_no_shortcut_matches(
 }
 
 pub(super) fn render_restore_defaults(cx: &mut Context<SettingsView>) -> impl IntoElement {
-    Button::new("restore-default-shortcuts")
-        .label("Restore defaults")
-        .ghost()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let result = cx.global_mut::<KeymapState>().restore_defaults();
-            this.set_save_error(None, result);
-            cx.notify();
-        }))
+    crate::components::action_button(
+        "restore-default-shortcuts",
+        crate::components::ActionVariant::Ghost,
+        crate::components::ActionSize::Default,
+    )
+    .label("Restore defaults")
+    .on_click(cx.listener(move |this, _, _, cx| {
+        let result = cx.global_mut::<KeymapState>().restore_defaults();
+        this.set_save_error(None, result);
+        cx.notify();
+    }))
 }
 
 pub(super) fn render_shortcut_notice(
@@ -371,15 +374,17 @@ fn render_row(
             div()
                 .debug_selector(|| format!("shortcut-reset-{}", id.key()))
                 .child(
-                    Button::new(format!("shortcut-reset-{}", id.key()))
-                        .label("Reset")
-                        .outline()
-                        .small()
-                        .on_click(move |_, _, cx| {
-                            // The view or window may already be closed.
-                            weak.update(cx, |this, cx| this.reset(id, cx)).ok();
-                            cx.stop_propagation();
-                        }),
+                    crate::components::action_button(
+                        format!("shortcut-reset-{}", id.key()),
+                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionSize::Small,
+                    )
+                    .label("Reset")
+                    .on_click(move |_, _, cx| {
+                        // The view or window may already be closed.
+                        weak.update(cx, |this, cx| this.reset(id, cx)).ok();
+                        cx.stop_propagation();
+                    }),
                 ),
         );
     }

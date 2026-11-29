@@ -1,6 +1,6 @@
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariants};
-use gpui_component::{Colorize as _, Disableable, ElementExt as _, Sizable, h_flex};
+use gpui_component::button::Button;
+use gpui_component::{Disableable, ElementExt as _, h_flex};
 use hull_core::UserProfileSnapshot;
 
 use super::{ProfileChange, UserModelView};
@@ -264,19 +264,18 @@ impl UserModelView {
     /// Update now: present on every profile state, disabled while nothing can be rebuilt.
     fn update_now_button(&self, profile: &UserProfileSnapshot, cx: &mut Context<Self>) -> Button {
         let rewrite_weak = cx.weak_entity();
-        Button::new("profile-rebuild")
-            .label("Update now")
-            .small()
-            .outline()
-            .map(crate::components::pill_button)
-            .h(px(crate::theme::CONTROL_HEIGHT_SM))
-            .rounded_full()
-            .disabled(self.busy || !profile.learning_enabled || profile.evidence.is_empty())
-            .on_click(move |_, _, cx| {
-                rewrite_weak
-                    .update(cx, |view, cx| view.change(ProfileChange::Rewrite, cx))
-                    .ok();
-            })
+        crate::components::action_button(
+            "profile-rebuild",
+            crate::components::ActionVariant::Outline,
+            crate::components::ActionSize::Small,
+        )
+        .label("Update now")
+        .disabled(self.busy || !profile.learning_enabled || profile.evidence.is_empty())
+        .on_click(move |_, _, cx| {
+            rewrite_weak
+                .update(cx, |view, cx| view.change(ProfileChange::Rewrite, cx))
+                .ok();
+        })
     }
 
     /// The approved empty state. There is nothing to rebuild yet, so it offers no Update now.
@@ -343,39 +342,30 @@ impl UserModelView {
         let theme = cx.hull_theme();
         let reset_weak = cx.weak_entity();
         let reset_disabled = self.busy || (profile.text.is_empty() && profile.evidence.is_empty());
-        let reset = Button::new("profile-reset")
-            .label("Reset profile")
-            .small()
-            .map(crate::components::pill_button)
-            .w(px(RESET_BUTTON_WIDTH))
-            .h(px(crate::theme::CONTROL_HEIGHT_SM))
-            .rounded_full()
-            .tab_stop(false)
-            .disabled(reset_disabled)
-            .on_click(move |_, window, cx| {
-                reset_weak
-                    .update(cx, |view, cx| view.begin_confirmation(window, cx))
-                    .ok();
-            });
+        let reset = crate::components::action_button(
+            "profile-reset",
+            if reset_disabled {
+                crate::components::ActionVariant::Outline
+            } else {
+                crate::components::ActionVariant::Destructive
+            },
+            crate::components::ActionSize::Small,
+        )
+        .label("Reset profile")
+        .w(px(RESET_BUTTON_WIDTH))
+        .tab_stop(false)
+        .disabled(reset_disabled)
+        .on_click(move |_, window, cx| {
+            reset_weak
+                .update(cx, |view, cx| view.begin_confirmation(window, cx))
+                .ok();
+        });
         let reset = if reset_disabled {
             reset
-                .outline()
                 .relative()
                 .top(px(-RESET_BUTTON_Y_SHIFT))
                 .into_any_element()
         } else {
-            let fill = theme.status_error.opacity(0.85);
-            let color: gpui::Hsla = theme.status_error.into();
-            let text = theme.text.into();
-            let reset = reset
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .color(color)
-                        .foreground(theme.on_accent.into())
-                        .hover(color.mix_oklab(text, crate::theme::BUTTON_HOVER_BASE_WEIGHT))
-                        .active(color.mix_oklab(text, crate::theme::BUTTON_ACTIVE_BASE_WEIGHT)),
-                )
-                .bg(fill);
             crate::components::inset_focus_control(
                 reset,
                 &self.reset_focus,
@@ -527,20 +517,19 @@ impl UserModelView {
                 focus.clone(),
                 was_focused.clone(),
             ));
-            let button = Button::new(format!("profile-forget-{evidence_id}"))
-                .label("Forget")
-                .small()
-                .outline()
-                .map(crate::components::pill_button)
-                .w(px(FORGET_BUTTON_WIDTH))
-                .h(px(crate::theme::CONTROL_HEIGHT_SM))
-                .rounded_full()
-                .tab_stop(false)
-                .disabled(self.busy)
-                .on_click(move |_, window, cx| {
-                    weak.update(cx, |view, cx| view.forget(evidence_id, window, cx))
-                        .ok();
-                });
+            let button = crate::components::action_button(
+                format!("profile-forget-{evidence_id}"),
+                crate::components::ActionVariant::Outline,
+                crate::components::ActionSize::Small,
+            )
+            .label("Forget")
+            .w(px(FORGET_BUTTON_WIDTH))
+            .tab_stop(false)
+            .disabled(self.busy)
+            .on_click(move |_, window, cx| {
+                weak.update(cx, |view, cx| view.forget(evidence_id, window, cx))
+                    .ok();
+            });
             row = row.child(crate::components::inset_focus_control(
                 button,
                 focus,

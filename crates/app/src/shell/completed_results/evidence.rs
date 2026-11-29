@@ -11,7 +11,7 @@ use gpui::{
     div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable, Icon, IconName, Sizable};
+use gpui_component::{Disableable, Icon, IconName};
 use gpui_kit::TestSupportExt;
 use hull_core::{ProjectCompletedWorkItem, WorkEvidenceArtifactSelection};
 
@@ -310,33 +310,33 @@ impl CompletedResults {
             if text.chars().count() > state.visible_chars {
                 let weak = shell.clone();
                 content = content.pb(px(crate::theme::spacing::XS)).child(
-                    Button::new(format!("evidence-more-{}-{index}", item.task))
-                        .accessibility_label("Show more text")
-                        .child(
-                            div()
-                                .text_size(px(crate::theme::BODY_SIZE))
-                                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                                .child("Show more text"),
-                        )
-                        .w(px(RESULT_EVIDENCE_MORE_WIDTH))
-                        .h(px(crate::theme::CONTROL_HEIGHT))
-                        .rounded(px(crate::theme::CONTROL_HEIGHT / 2.0))
-                        .small()
-                        .outline()
-                        .on_click(move |_, _, cx| {
-                            weak.update(cx, |results, cx| {
-                                if let Some(state) = results
-                                    .evidence_artifact
-                                    .as_mut()
-                                    .filter(|state| state.selection == Some(selection))
-                                {
-                                    state.visible_chars =
-                                        state.visible_chars.saturating_add(EVIDENCE_PAGE_CHARS);
-                                    cx.notify();
-                                }
-                            })
-                            .ok();
-                        }),
+                    crate::components::action_button(
+                        format!("evidence-more-{}-{index}", item.task),
+                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionSize::Default,
+                    )
+                    .accessibility_label("Show more text")
+                    .child(
+                        div()
+                            .text_size(px(crate::theme::BODY_SIZE))
+                            .line_height(px(crate::theme::BODY_LINE_HEIGHT))
+                            .child("Show more text"),
+                    )
+                    .w(px(RESULT_EVIDENCE_MORE_WIDTH))
+                    .on_click(move |_, _, cx| {
+                        weak.update(cx, |results, cx| {
+                            if let Some(state) = results
+                                .evidence_artifact
+                                .as_mut()
+                                .filter(|state| state.selection == Some(selection))
+                            {
+                                state.visible_chars =
+                                    state.visible_chars.saturating_add(EVIDENCE_PAGE_CHARS);
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    }),
                 );
             }
         }
