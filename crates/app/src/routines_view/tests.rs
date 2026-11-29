@@ -287,7 +287,7 @@ fn date_picker_calendar_scrolls_in_a_short_window(cx: &mut gpui::TestAppContext)
             "choosing a visible date updates the picker"
         )
     });
-    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(130.)));
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(110.)));
     window.simulate_click(trigger, gpui::Modifiers::default());
     window.update(|window, cx| window.draw(cx).clear(cx));
     window
@@ -319,7 +319,7 @@ fn date_picker_calendar_scrolls_in_a_short_window(cx: &mut gpui::TestAppContext)
         );
     });
     window.simulate_keystrokes("escape");
-    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(160.)));
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(130.)));
     window.simulate_click(trigger, gpui::Modifiers::default());
     window.update(|window, cx| window.draw(cx).clear(cx));
     window
