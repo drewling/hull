@@ -1241,6 +1241,68 @@ async fn dropdown_matches_measured_trigger_width(test_cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
+async fn dropdown_reflows_with_a_full_width_trigger(test_cx: &mut gpui::TestAppContext) {
+    use gpui_component::{
+        button::Button,
+        menu::{DropdownMenu as _, PopupMenuItem},
+    };
+    struct Root {
+        width: f32,
+    }
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div().size_full().child(
+                div().w(px(self.width)).child(
+                    Button::new("width-trigger")
+                        .label("Choose")
+                        .w_full()
+                        .h(px(30.))
+                        .dropdown_menu(|menu, _, _| menu.item(PopupMenuItem::new("First")))
+                        .match_trigger_width(true),
+                ),
+            )
+        }
+    }
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let root = cx.new(|_| Root { width: 240. });
+        *capture.borrow_mut() = Some(root.clone());
+        gpui_kit::base::Root::new(root, window, cx)
+    });
+    let root = slot.borrow().clone().unwrap();
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+    let width = |window: &mut gpui::Window, cx: &mut gpui::App| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .expect("open menu")
+            .bounds()
+            .size
+            .width
+    };
+    window.update(|window, cx| assert_eq!(width(window, cx), px(240.)));
+    window.update(|window, cx| {
+        root.update(cx, |root, cx| {
+            root.width = 320.;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
+    window.update(|window, cx| assert_eq!(width(window, cx), px(320.)));
+}
+
+#[gpui::test]
 async fn project_switcher_menu_fits_and_omits_appearance_choices(
     test_cx: &mut gpui::TestAppContext,
 ) {
