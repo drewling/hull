@@ -1,7 +1,7 @@
 use super::entrance::{DialogEntrance, EntranceSurface};
 use crate::root::WindowState;
 use gpui_base::TestSupportExt as _;
-use std::{rc::Rc, sync::LazyLock, time::Duration};
+use std::rc::Rc;
 
 use gpui::{
     Action, Anchor, Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Edges,
@@ -14,14 +14,12 @@ use rust_i18n::t;
 
 use crate::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt, TITLE_BAR_HEIGHT, WindowExt as _,
-    animation::cubic_bezier,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::{DialogContent, DialogDispatchAnchor, DialogTitle},
     scroll::ScrollableElement as _,
     v_flex,
 };
 
-pub static ANIMATION_DURATION: LazyLock<Duration> = LazyLock::new(|| Duration::from_secs_f64(0.25));
 pub use gpui_base::actions::{Cancel, Confirm};
 
 type OkHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static>;
@@ -620,7 +618,7 @@ impl RenderOnce for Dialog {
         let motion = cx.theme().motion_tokens();
         let animated = entrance != DialogEntrance::None
             && !cx.reduce_motion()
-            && (entrance == DialogEntrance::SlideDown || !motion.duration_normal.is_zero());
+            && !motion.duration_normal.is_zero();
         let travel = motion.distance_short.to_pixels(window.rem_size());
         let width = self
             .props
@@ -646,23 +644,10 @@ impl RenderOnce for Dialog {
             paddings.bottom = pb.to_pixels(base_size, rem_size);
         }
 
-        // x1 = 1/3, x2 = 2/3 make the bezier's time mapping the identity,
-        // preserving the trajectory this dialog was tuned with before
-        // `cubic_bezier` solved for x; vaul's (0.32, 0.72, 0., 1.) is far
-        // more front-loaded under the CSS-correct solver.
-        let animation = if entrance == DialogEntrance::SlideDown {
-            Animation::new(*ANIMATION_DURATION).with_easing(cubic_bezier(
-                1. / 3.,
-                0.72,
-                2. / 3.,
-                1.,
-            ))
-        } else {
-            let easing = motion.easing_enter.clone();
-            // The delta drives opacity, so keep an overshooting theme curve in range.
-            Animation::new(motion.duration_normal)
-                .with_easing(move |delta| easing.sample(delta).clamp(0., 1.))
-        };
+        let easing = motion.easing_enter.clone();
+        // The delta also drives opacity, so keep overshooting curves in range.
+        let animation = Animation::new(motion.duration_normal)
+            .with_easing(move |delta| easing.sample(delta).clamp(0., 1.));
 
         anchored()
             .position(point(window_paddings.left, window_paddings.top))
@@ -1061,12 +1046,18 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
-    fn zero_theme_duration_displays_fade_entrances_immediately(cx: &mut TestAppContext) {
-        for entrance in [DialogEntrance::Fade, DialogEntrance::FadeSlide] {
+    fn zero_theme_duration_displays_animated_entrances_immediately(cx: &mut TestAppContext) {
+        for entrance in [
+            DialogEntrance::SlideDown,
+            DialogEntrance::Fade,
+            DialogEntrance::FadeSlide,
+        ] {
             let cx = window(cx, size(px(1000.), px(800.)));
             cx.update(|_, cx| {
                 cx.set_reduce_motion(false);
-                crate::Theme::update(cx, |theme| theme.motion.duration_normal = Duration::ZERO);
+                crate::Theme::update(cx, |theme| {
+                    theme.motion.duration_normal = std::time::Duration::ZERO
+                });
             });
             open(cx, move |dialog, _, _| {
                 dialog
