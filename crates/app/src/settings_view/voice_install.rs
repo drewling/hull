@@ -267,8 +267,12 @@ impl Render for VoiceInstall {
                             crate::components::action_button(
                                 ACTION_ID,
                                 crate::components::ActionVariant::Outline,
-                                crate::components::ActionSize::Default,
+                                crate::components::ActionSize::Small,
                             )
+                            .when(label == "Download voice model", |button| {
+                                button.w(px(162.0)).max_w_full()
+                            })
+                            .when(label == "Cancel", |button| button.w(px(100.0)).max_w_full())
                             .label(label)
                             .on_click(cx.listener(|this, _, window, cx| this.activate(window, cx))),
                         )
