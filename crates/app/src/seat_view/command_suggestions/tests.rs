@@ -198,9 +198,7 @@ fn replace_draft(window: &mut gpui::VisualTestContext, view: &Entity<SeatView>, 
 }
 
 #[gpui::test]
-async fn command_discovery_retries_after_busy_only_when_query_changes(
-    cx: &mut gpui::TestAppContext,
-) {
+async fn command_discovery_retry_keeps_draft_and_returns_focus(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -227,8 +225,20 @@ async fn command_discovery_retries_after_busy_only_when_query_changes(
     assert_discovery_error(window, &view);
     replace_draft(window, &view, "/REV");
     assert_discovery_error(window, &view);
-    window.simulate_keystrokes("cmd-a");
-    window.simulate_input("/review");
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("explicit discovery retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        let view = view.read(cx);
+        assert_eq!(view.editor.read(cx).value(), "/REV");
+        assert!(view.editor.read(cx).focus_handle(cx).is_focused(window));
+    });
     crate::notification_test_support::wait_for_rendered_view(
         window,
         Duration::from_secs(5),
