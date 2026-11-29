@@ -27,6 +27,8 @@ use gpui_component::input::{InputEvent, InputState};
 
 use super::{ModelChoiceListener, ModelChoiceTarget, ModelMenuNotice, ModelPickerChoice};
 
+type FallbackScroll = (ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>);
+
 pub(crate) struct ModelMenu {
     choices: Vec<ModelPickerChoice>,
     status: Option<ModelMenuNotice>,
@@ -38,7 +40,7 @@ pub(crate) struct ModelMenu {
     settings_highlighted: bool,
     show_settings: bool,
     scroll: ScrollHandle,
-    pub(crate) fallback_scroll: (ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
+    pub(crate) fallback_scroll: FallbackScroll,
     fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
     was_fallback: bool,
 }
@@ -49,7 +51,7 @@ impl ModelMenu {
             Vec<ModelPickerChoice>,
             Option<ModelMenuNotice>,
             bool,
-            (ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
+            FallbackScroll,
         ),
         handler: Option<ModelChoiceListener>,
         return_focus: Option<FocusHandle>,
