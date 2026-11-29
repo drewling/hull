@@ -342,7 +342,7 @@ impl SeatView {
             let attention = project_seat
                 .as_ref()
                 .map_or(hull_core::SeatAttention::None, |(_, seat)| seat.attention);
-            cx.new(|cx| {
+            let view = cx.new(|cx| {
                 crate::seat_todo_view::SeatTodoView::new(
                     data.clone(),
                     target,
@@ -350,7 +350,9 @@ impl SeatView {
                     window,
                     cx,
                 )
-            })
+            });
+            cx.observe(&view, |_, _, cx| cx.notify()).detach();
+            view
         });
         let editor = cx.new(|cx| {
             let mut editor = TextareaState::new(window, cx)
@@ -609,7 +611,7 @@ impl SeatView {
                 let attention = project_seat
                     .as_ref()
                     .map_or(hull_core::SeatAttention::None, |(_, seat)| seat.attention);
-                cx.new(|cx| {
+                let view = cx.new(|cx| {
                     crate::seat_todo_view::SeatTodoView::new(
                         data.clone(),
                         target,
@@ -617,7 +619,9 @@ impl SeatView {
                         window,
                         cx,
                     )
-                })
+                });
+                cx.observe(&view, |_, _, cx| cx.notify()).detach();
+                view
             });
             self.model_picker = (target.project.is_none() || project_seat.is_some()).then(|| {
                 let model_data =
