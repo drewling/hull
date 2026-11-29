@@ -236,14 +236,10 @@ impl Render for VoiceInstall {
                 window.focus_next(cx);
             });
         }
-        div()
+        crate::components::raised_surface(theme)
             .id("voice-model-card")
             .track_focus(&self.focus_anchor)
             .w_full()
-            .rounded(px(SURFACE_RADIUS))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.raised)
             .p(px(CARD_INSET))
             .flex()
             .flex_col()
