@@ -6,7 +6,7 @@ use gpui::{
     Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
-use gpui_component::button::Button;
+use gpui_component::{ActiveTheme as _, button::Button};
 use gpui_kit::base::{
     ElementExt as _, Root, RootPlugin, Toast, ToastManager, ToastMotion, ToastOptions, ToastStack,
     ToastStackState, ToastTransitionStatus,
@@ -16,6 +16,15 @@ use std::{any::TypeId, cell::Cell, rc::Rc, time::Duration};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
 const WIDE_TOAST_WIDTH: f32 = 400.0;
+
+fn toast_motion(cx: &App) -> ToastMotion {
+    let motion = cx.theme().motion_tokens();
+    ToastMotion {
+        duration: motion.duration_normal,
+        exit_duration: motion.duration_fast,
+        ..ToastMotion::default()
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Key {
@@ -135,9 +144,20 @@ impl Render for Notice {
             card = card.transition_status(status);
         }
         let closing = self.status == Some(ToastTransitionStatus::Ending);
+        let layer = ToastLayer::get(window, cx);
+        let motion = layer
+            .as_ref()
+            .map_or_else(|| toast_motion(cx), |layer| layer.read(cx).top.motion);
+        let tokens = cx.theme().motion_tokens();
+        let (duration, easing) = if closing {
+            (motion.exit_duration, tokens.easing_exit.clone())
+        } else {
+            (motion.duration, tokens.easing_enter.clone())
+        };
+        let fade = Animation::new(duration).with_easing(move |t| easing.sample(t));
         let in_flow = ToastLayer::flow_host(window, cx);
         let action = action.map(|button| {
-            let Some(layer) = ToastLayer::get(window, cx).filter(|_| in_flow) else {
+            let Some(layer) = layer.filter(|_| in_flow) else {
                 return button.into_any_element();
             };
             let scroll = layer.read(cx).top.flow_scroll.clone();
@@ -215,7 +235,7 @@ impl Render for Notice {
                     .children(action)
                     .with_animation(
                         ElementId::NamedInteger("toast-fade".into(), u64::from(closing)),
-                        Animation::new(Duration::from_millis(if closing { 200 } else { 400 })),
+                        fade,
                         move |card, delta| {
                             let opacity = if closing { 1. - delta } else { delta };
                             let card = card.opacity(opacity);
@@ -240,6 +260,7 @@ impl Render for Notice {
 
 struct Lane {
     notices: ToastManager<Key, Entity<Notice>>,
+    motion: ToastMotion,
     stack: ToastStackState,
     focus: FocusHandle,
     flow_focus: FocusHandle,
@@ -248,8 +269,10 @@ struct Lane {
 
 impl Lane {
     fn new(cx: &mut App) -> Self {
+        let motion = toast_motion(cx);
         Self {
-            notices: ToastManager::new(ToastMotion::sonner()),
+            notices: ToastManager::new(motion),
+            motion,
             stack: ToastStackState::default(),
             focus: cx.focus_handle().tab_stop(true),
             flow_focus: cx.focus_handle().tab_stop(true),
@@ -314,6 +337,7 @@ impl Lane {
             })
             .fold(
                 ToastStack::new(id, self.stack.clone())
+                    .motion(self.motion)
                     .placement(anchor)
                     .focus_handle(self.focus.clone()),
                 |stack, (_, notice, _)| {
