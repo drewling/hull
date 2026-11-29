@@ -307,6 +307,17 @@ impl RoutinesView {
         .detach();
     }
 
+    pub(super) fn editor_retry_matches(&self, cx: &Context<Self>) -> bool {
+        match self.pending_command.as_ref() {
+            Some(PendingCommand::Edit(input)) => self.matches_edit_draft(input, cx),
+            Some(PendingCommand::Create(_)) | None => self
+                .pending_author
+                .as_ref()
+                .is_some_and(|author| self.matches_author_draft(author, cx)),
+            _ => false,
+        }
+    }
+
     pub(super) fn retry_command(&mut self, cx: &mut Context<Self>) {
         if let Some(command) = self.pending_command.clone() {
             self.submit_command(command, cx);

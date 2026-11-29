@@ -103,10 +103,7 @@ impl RoutinesView {
                     })
                     .when(
                         !self.mutation_busy
-                            && self
-                                .pending_author
-                                .as_ref()
-                                .is_some_and(|author| self.matches_author_draft(author, cx))
+                            && self.editor_retry_matches(cx)
                             && !window.has_toast::<Self>(cx),
                         |panel| {
                             panel.child(div().px(px(spacing::LG)).child(
@@ -115,9 +112,7 @@ impl RoutinesView {
                                     "Couldn’t save routine.",
                                     false,
                                     cx.listener(|view, _, _, cx| {
-                                        if view.pending_author.as_ref().is_some_and(|author| {
-                                            view.matches_author_draft(author, cx)
-                                        }) {
+                                        if view.editor_retry_matches(cx) {
                                             view.retry_command(cx);
                                         }
                                     }),
