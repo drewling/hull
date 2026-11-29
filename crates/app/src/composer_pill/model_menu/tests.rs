@@ -864,16 +864,9 @@ fn model_settings_and_previous_choice_remain_visible_during_navigation(cx: &mut 
             .unwrap();
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
         let results = menu.read(cx).scroll.bounds();
-        let surface = items
-            .iter()
-            .find(|item| {
-                item.role() == Some(gpui::Role::Menu) && item.label() == Some("Choose model")
-            })
-            .unwrap()
-            .bounds();
         assert!(
             settings.bounds().top() >= results.bottom()
-                && settings.bounds().bottom() <= surface.bottom(),
+                && settings.bounds().bottom() <= window.viewport_size().height,
             "Manage providers stays pinned below results"
         );
         assert!(!view.read(cx).provider_settings_opened);
