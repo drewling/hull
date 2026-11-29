@@ -693,6 +693,17 @@ impl RenderOnce for DatePicker {
         let (bg, fg) = input_style(self.disabled, cx);
 
         let picker_state = self.state.clone();
+        let calendar_height = gpui_base::Positioner::available_size(window, px(8.)).height;
+        let row_height = window.rem_size()
+            * match self.size {
+                Size::Small => 1.75,
+                Size::Large => 2.5,
+                _ => 2.,
+            };
+        let padding = window.rem_size() * 1.5;
+        let pin_calendar_header = calendar_height >= padding + row_height * 3.
+            && self.presets.is_none()
+            && state.edited_time_precision().is_none();
 
         BaseDatePicker::new(self.id, &state.focus_handle)
             .aria_label("Date")
@@ -792,7 +803,7 @@ impl RenderOnce for DatePicker {
                         state.bounds,
                         div()
                             .id("date-picker-calendar-scroll")
-                            .max_h(gpui_base::Positioner::available_size(window, px(8.)).height)
+                            .max_h(calendar_height)
                             .overflow_y_scroll()
                             .occlude()
                             .p_3()
@@ -832,6 +843,9 @@ impl RenderOnce for DatePicker {
                                                     .number_of_months(self.number_of_months)
                                                     .first_day_of_week(state.first_day_of_week)
                                                     .border_0()
+                                                    .when(pin_calendar_header, |calendar| {
+                                                        calendar.max_h(calendar_height - padding)
+                                                    })
                                                     .rounded_none()
                                                     .p_0()
                                                     .map(|this| match self.size {

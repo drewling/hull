@@ -287,6 +287,90 @@ fn date_picker_calendar_scrolls_in_a_short_window(cx: &mut gpui::TestAppContext)
             "choosing a visible date updates the picker"
         )
     });
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(110.)));
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let fallback_header = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(100.), gpui::px(80.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let header = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds();
+        assert!(
+            header.top() < fallback_header.top() - gpui::px(4.),
+            "without room for a selectable date row, the whole popup scrolls"
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(130.)));
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let (heading, date_before) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let heading = items
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .expect("previous month control")
+            .bounds();
+        let date = items
+            .iter()
+            .find(|item| item.label() == Some(last.as_str()))
+            .unwrap()
+            .bounds();
+        (heading, date)
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(100.), gpui::px(80.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let after = items
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds();
+        let date_after = items
+            .iter()
+            .find(|item| item.label() == Some(last.as_str()))
+            .unwrap()
+            .bounds();
+        assert!(
+            (heading.top() - after.top()).abs() <= gpui::px(4.),
+            "calendar header stays pinned while the dates scroll: {heading:?} -> {after:?}"
+        );
+        assert!(
+            date_after.top() < date_before.top(),
+            "wheel must move the date body"
+        );
+    });
 }
 
 #[gpui::test]
