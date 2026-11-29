@@ -152,43 +152,41 @@ pub(super) fn project_actions_button(
         ..
     } = menu;
     let (menu_weak, open_weak) = (weak.clone(), weak.clone());
-    Button::new(format!("project-menu-{id:?}"))
-        .flex_none()
-        .accessibility_label("Project actions")
-        .tooltip("Project actions")
-        .small()
-        .size(px(CONTROL_HEIGHT_SM))
-        .px_0()
-        .ghost()
-        .rounded(px(CONTROL_RADIUS))
-        .child(if busy {
-            crate::hull_spinner::hull_spinner(
-                crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
-                true,
-                cx,
-            )
+    crate::components::apply_action_variant(
+        Button::new(format!("project-menu-{id:?}")),
+        crate::components::ActionVariant::Ghost,
+    )
+    .flex_none()
+    .accessibility_label("Project actions")
+    .tooltip("Project actions")
+    .small()
+    .size(px(CONTROL_HEIGHT_SM))
+    .px_0()
+    .rounded(px(CONTROL_RADIUS))
+    .child(if busy {
+        crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
             .into_any_element()
-        } else {
-            Icon::new(IconName::Ellipsis).into_any_element()
-        })
-        .disabled(busy)
-        .selected(open)
-        .group_hover(row_group.to_owned(), |style| style.opacity(1.))
-        .focus(|style| style.opacity(1.))
-        .opacity(if open || selected { 1. } else { 0. })
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            project_actions_menu(popup, menu, &menu_weak)
-        })
-        .on_open_change(move |open, _, cx| {
-            let open = *open;
-            // The view or window may already be closed.
-            open_weak
-                .update(cx, |sidebar, cx| {
-                    sidebar.menu_project = open.then_some(id);
-                    cx.notify();
-                })
-                .ok();
-        })
+    } else {
+        Icon::new(IconName::Ellipsis).into_any_element()
+    })
+    .disabled(busy)
+    .selected(open)
+    .group_hover(row_group.to_owned(), |style| style.opacity(1.))
+    .focus(|style| style.opacity(1.))
+    .opacity(if open || selected { 1. } else { 0. })
+    .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
+        project_actions_menu(popup, menu, &menu_weak)
+    })
+    .on_open_change(move |open, _, cx| {
+        let open = *open;
+        // The view or window may already be closed.
+        open_weak
+            .update(cx, |sidebar, cx| {
+                sidebar.menu_project = open.then_some(id);
+                cx.notify();
+            })
+            .ok();
+    })
 }
 
 pub(super) fn project_actions_menu(
