@@ -32,6 +32,7 @@ pub struct Popup {
     style: StyleRefinement,
     anchor: Anchor,
     offset: Pixels,
+    match_trigger_width: bool,
     on_position: Option<Box<dyn Fn(ResolvedPosition, Bounds<Pixels>)>>,
     trigger: AnyElement,
     content: Option<AnyElement>,
@@ -46,6 +47,7 @@ impl Popup {
             style: StyleRefinement::default(),
             anchor: Anchor::TopLeft,
             offset: px(0.),
+            match_trigger_width: false,
             on_position: None,
             trigger: trigger.into_any_element(),
             content: None,
@@ -60,6 +62,11 @@ impl Popup {
     /// Gap from the trigger along the anchor's outward direction, zero by default.
     pub fn offset(mut self, offset: Pixels) -> Self {
         self.offset = offset;
+        self
+    }
+
+    pub fn match_trigger_width(mut self, enabled: bool) -> Self {
+        self.match_trigger_width = enabled;
         self
     }
 
@@ -133,6 +140,8 @@ impl RenderOnce for Popup {
         let anchor = self.anchor;
         let trigger_bounds = Rc::new(Cell::new(state.read(cx).bounds));
         let offset = self.offset;
+        let match_trigger_width = self.match_trigger_width;
+        let width = state.read(cx).bounds.size.width.min((window.viewport_size().width - WINDOW_MARGIN * 2.).max(px(0.)));
 
         // A closed popup places nothing: it notes its trigger's bounds, for when
         // it opens, without asking for another frame.
@@ -148,10 +157,10 @@ impl RenderOnce for Popup {
                         move |bounds, window, cx| {
                             trigger_bounds.set(bounds);
                             let first = state.update(cx, |state, _| {
-                                let first = !state.captured;
+                                let changed = !state.captured || (match_trigger_width && state.bounds.size.width != bounds.size.width);
                                 state.bounds = bounds;
                                 state.captured = true;
-                                first
+                                changed
                             });
                             if first && has_content {
                                 window.request_animation_frame();
@@ -174,6 +183,7 @@ impl RenderOnce for Popup {
             return root;
         }
 
+        let content = div().when(match_trigger_width, |this| this.w(width).max_w(width)).child(content);
         let (placement, align) = anchor_placement(anchor);
         let positioner = Positioner::side(trigger_bounds.get())
             .placement(placement)
