@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::hull_spinner::HULL_SPINNER_INLINE_SIZE;
 use crate::hull_spinner::hull_spinner_inked;
 use crate::theme::{CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, META_SIZE, spacing};
@@ -58,39 +59,35 @@ impl Composer {
             let label = if available { "Schedule" } else { "Run now" };
             let handler = Self::emit(cx, ComposerEvent::RoutineIntent(available && !selected));
             let click_handler = handler.clone();
-            let button = crate::components::pill_button(
-                Button::new(id("schedule"))
-                    .accessibility_label(label)
-                    .label(label)
-                    .small()
-                    .outline()
-                    .toggled(available && selected)
-                    .icon(
-                        if available && selected {
-                            Icon::new(IconName::Check)
-                        } else {
-                            Icon::new(gpui_kit::assets::IconName::CalendarClock)
-                        }
-                        .text_color(theme.text_muted),
-                    )
-                    .when(available && selected, |button| {
-                        button
-                            .border_color(if self.focus.routine.is_focused(window) {
-                                theme.border
-                            } else {
-                                theme.accent
-                            })
-                            .bg(theme.selected)
-                    })
-                    .tooltip(if available {
-                        "Schedule this message"
+            let button = action_button(id("schedule"), ActionVariant::Outline, ActionSize::Default)
+                .accessibility_label(label)
+                .label(label)
+                .toggled(available && selected)
+                .icon(
+                    if available && selected {
+                        Icon::new(IconName::Check)
                     } else {
-                        "Run now"
-                    })
-                    .tab_stop(false)
-                    .on_click(move |event, window, cx| click_handler(event, window, cx)),
-            )
-            .w(px(96.));
+                        Icon::new(gpui_kit::assets::IconName::CalendarClock)
+                    }
+                    .text_color(theme.text_muted),
+                )
+                .when(available && selected, |button| {
+                    button
+                        .border_color(if self.focus.routine.is_focused(window) {
+                            theme.border
+                        } else {
+                            theme.accent
+                        })
+                        .bg(theme.selected)
+                })
+                .tooltip(if available {
+                    "Schedule this message"
+                } else {
+                    "Run now"
+                })
+                .tab_stop(false)
+                .on_click(move |event, window, cx| click_handler(event, window, cx))
+                .w(px(96.));
             actions = actions.child(Self::focusable_control(
                 crate::theme::focus_ring(button, &self.focus.routine, window, cx)
                     .rounded(px(CONTROL_HEIGHT / 2.)),
