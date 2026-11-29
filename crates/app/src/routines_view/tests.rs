@@ -287,6 +287,37 @@ fn date_picker_calendar_scrolls_in_a_short_window(cx: &mut gpui::TestAppContext)
             "choosing a visible date updates the picker"
         )
     });
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(160.)));
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    let heading = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .expect("previous month control")
+            .bounds()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(100.), gpui::px(80.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let after = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds();
+        assert_eq!(
+            heading.origin, after.origin,
+            "calendar header stays pinned while the dates scroll"
+        );
+    });
 }
 
 #[gpui::test]
