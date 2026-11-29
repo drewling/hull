@@ -137,31 +137,47 @@ impl SeatView {
                 let failed_query = error.query.clone();
                 panel = panel.child(
                     div()
-                        .id("command-discovery-error")
-                        .role(gpui::Role::Status)
-                        .aria_label(error.message.clone())
-                        .test_support()
-                        .child(crate::components::error_state(
-                            "command-discovery-retry",
-                            error.message.clone(),
-                            false,
-                            cx.listener(move |view, _, window, cx| {
-                                let text = view.editor.read(cx).value();
-                                if command_query(&text).as_ref() == Some(&failed_query)
-                                    && view.command_registry.as_ref().is_some_and(|result| {
-                                        result
-                                            .as_ref()
-                                            .err()
-                                            .is_some_and(|error| error.query == failed_query)
-                                    })
-                                {
-                                    view.command_registry = None;
-                                    view.focus_composer(window, cx);
-                                    view.update_command_suggestions(cx);
-                                }
-                            }),
-                            cx,
-                        )),
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::SM))
+                        .child(
+                            div()
+                                .id("command-discovery-error")
+                                .flex_1()
+                                .min_w_0()
+                                .role(gpui::Role::Status)
+                                .aria_label(error.message.clone())
+                                .text_color(cx.hull_theme().status_error)
+                                .child(error.message.clone())
+                                .test_support(),
+                        )
+                        .child(
+                            crate::components::action_button(
+                                "command-discovery-retry",
+                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionSize::Small,
+                            )
+                            .label("Retry")
+                            .flex_shrink_0()
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
+                                    let text = view.editor.read(cx).value();
+                                    if command_query(&text).as_ref() == Some(&failed_query)
+                                        && view.command_registry.as_ref().is_some_and(|result| {
+                                            result
+                                                .as_ref()
+                                                .err()
+                                                .is_some_and(|error| error.query == failed_query)
+                                        })
+                                    {
+                                        view.command_registry = None;
+                                        view.focus_composer(window, cx);
+                                        view.update_command_suggestions(cx);
+                                    }
+                                },
+                            )),
+                        ),
                 )
             }
             Ok(registry) => {

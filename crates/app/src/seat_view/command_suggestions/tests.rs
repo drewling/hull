@@ -227,7 +227,8 @@ async fn command_discovery_retry_keeps_draft_and_returns_focus(cx: &mut gpui::Te
     assert_discovery_error(window, &view);
     let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        snapshots
             .iter()
             .find(|item| {
                 item.visible()
