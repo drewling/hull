@@ -1,8 +1,6 @@
 use super::chrome::{render_titlebar, sidebar_resize_handle};
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
-use super::widgets::{
-    detail_header, empty_state, main_region, new_work_started_notice, sidebar_overlay,
-};
+use super::widgets::{detail_header, empty_state, main_region, sidebar_overlay};
 use super::*;
 use crate::components::{loading_state, page_title};
 use crate::settings_view::SettingsView;
@@ -111,16 +109,6 @@ impl Render for AppShell {
             .filter(|palette| palette.read(cx).is_open())
         {
             root = root.child(palette.clone());
-        }
-        let mut notices = self.new_work_notice.iter().cloned().collect::<Vec<_>>();
-        if self.destination_restore_overridden
-            && !self.destination_restore_finished
-            && self.destination_writer.is_none()
-        {
-            notices.push(super::destination_persistence::UNSAVED_DURING_STARTUP.to_owned());
-        }
-        if !notices.is_empty() {
-            root = root.child(new_work_started_notice(&notices.join("\n"), cx));
         }
         if self.rename_project.is_some() {
             root = root.child(super::project_rename::project_rename_overlay(
@@ -320,6 +308,24 @@ impl AppShell {
             .tab_group()
             .tab_stop(false)
             .children(crate::toast_stack::ToastLayer::flow_top(window, cx));
+        let mut notices = self.new_work_notice.iter().cloned().collect::<Vec<_>>();
+        if self.destination_restore_overridden
+            && !self.destination_restore_finished
+            && self.destination_writer.is_none()
+        {
+            notices.push(super::destination_persistence::UNSAVED_DURING_STARTUP.to_owned());
+        }
+        if !notices.is_empty() {
+            let message = notices.join("\n");
+            main_panel = main_panel.child(
+                crate::components::empty_state_note(message.clone(), cx)
+                    .id("new-work-notice")
+                    .role(gpui::Role::Status)
+                    .aria_label(message)
+                    .px(px(spacing::LG))
+                    .test_support(),
+            );
+        }
         use crate::toast_stack::ToastWindowExt as _;
         let picker_retry = (self.project_picker_failed
             && !window.has_toast::<super::project_management::ProjectPickerToast>(cx))

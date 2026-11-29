@@ -29,13 +29,13 @@ pub(crate) fn loading_state(label: &'static str, cx: &gpui::App) -> impl IntoEle
 }
 
 /// A muted, single-line empty state inside an existing list or section.
-pub(crate) fn empty_state_note(label: &'static str, cx: &gpui::App) -> gpui::Div {
+pub(crate) fn empty_state_note(label: impl Into<gpui::SharedString>, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .py(px(spacing::SM))
         .text_size(px(META_SIZE))
         .text_color(theme.text_muted)
-        .child(label)
+        .child(label.into())
 }
 
 /// An icon, a short title and one sentence on what to do next.
