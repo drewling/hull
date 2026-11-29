@@ -232,6 +232,35 @@ async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext)
             1
         );
     });
+    let cursor = DecisionId::new();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state.next = Some(cursor);
+            view.reload(true, cx);
+        })
+    });
+    window
+        .condition(&view, |view, _| view.failed_load_append == Some(true))
+        .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        window.draw(cx).clear(cx);
+        assert!(!window.has_toast1::<DecisionsView>("Couldn’t load the Inbox.", cx));
+        assert_eq!(view.read(cx).state.next, Some(cursor));
+        assert_eq!(view.read(cx).failed_load_append, Some(true));
+        assert_eq!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .filter(|item| item.visible() && item.label() == Some("Retry"))
+                .count(),
+            1
+        );
+    });
 }
 
 #[gpui::test]
