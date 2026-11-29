@@ -168,6 +168,16 @@ pub(crate) enum ActionSize {
     Default,
 }
 
+pub(crate) fn apply_action_variant(button: Button, variant: ActionVariant) -> Button {
+    match variant {
+        ActionVariant::Primary => button.primary(),
+        ActionVariant::Secondary => button.secondary(),
+        ActionVariant::Outline => button.outline(),
+        ActionVariant::Destructive => button.danger(),
+        ActionVariant::Ghost | ActionVariant::Icon | ActionVariant::IconSquare => button.ghost(),
+    }
+}
+
 pub(crate) fn action_button(
     id: impl Into<gpui::ElementId>,
     variant: ActionVariant,
@@ -177,14 +187,7 @@ pub(crate) fn action_button(
         ActionSize::Small => crate::theme::CONTROL_HEIGHT_SM,
         ActionSize::Default => crate::theme::CONTROL_HEIGHT,
     };
-    let button = Button::new(id).small();
-    let button = match variant {
-        ActionVariant::Primary => button.primary(),
-        ActionVariant::Secondary => button.secondary(),
-        ActionVariant::Outline => button.outline(),
-        ActionVariant::Destructive => button.danger(),
-        ActionVariant::Ghost | ActionVariant::Icon | ActionVariant::IconSquare => button.ghost(),
-    };
+    let button = apply_action_variant(Button::new(id).small(), variant);
     if matches!(variant, ActionVariant::Icon) {
         button.size(px(height)).rounded_full()
     } else if matches!(variant, ActionVariant::IconSquare) {
