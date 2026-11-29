@@ -758,6 +758,27 @@ async fn failed_seat_mount_does_not_relabel_the_previous_view(test_cx: &mut gpui
         window.draw(cx).clear(cx);
     });
     assert!(window.debug_bounds("seat-unavailable").is_some());
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            shell.read(cx).new_work_notice.as_deref(),
+            Some("Invalid seat view target")
+        );
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.role() == Some(gpui::Role::Status)
+                        && item.label() == Some("Invalid seat view target")
+                        && item.visible()
+                }),
+            "the unresolved error remains visible after the toast interval"
+        );
+    });
 }
 
 #[gpui::test]
