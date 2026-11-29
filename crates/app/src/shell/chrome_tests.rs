@@ -1609,7 +1609,11 @@ async fn context_menu_dismisses_when_its_anchor_leaves_the_window(cx: &mut gpui:
                 .id("resize-context-target")
                 .size_full()
                 .track_focus(&self.0)
-                .context_menu(|menu, _, _| menu.item(PopupMenuItem::new("Inspect")))
+                .context_menu(|menu, window, cx| {
+                    menu.submenu("More", window, cx, |menu, _, _| {
+                        menu.item(PopupMenuItem::new("Nested"))
+                    })
+                })
         }
     }
     cx.update(crate::theme::init_test_app);
@@ -1637,7 +1641,19 @@ async fn context_menu_dismisses_when_its_anchor_leaves_the_window(cx: &mut gpui:
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Inspect"))
+                .any(|item| item.label() == Some("More"))
+        );
+    });
+    window.simulate_keystrokes("down right");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Nested")),
+            "submenu opens before resize"
         );
     });
     window.simulate_resize(size(px(400.), px(100.)));
@@ -1654,7 +1670,7 @@ async fn context_menu_dismisses_when_its_anchor_leaves_the_window(cx: &mut gpui:
         assert!(
             !gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Inspect")),
+                .any(|item| item.label() == Some("More") || item.label() == Some("Nested")),
             "dismissed menu must not return after expanding"
         );
         assert!(

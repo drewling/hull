@@ -365,7 +365,34 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                 }
             };
             if let Some(menu) = menu {
+                let focused = window.focused(cx);
+                let menu_focus = menu.focus_handle(cx);
+                let mut current = Some(menu.clone());
+                let mut was_inside = false;
+                while let Some(item) = current {
+                    let focus = item.focus_handle(cx);
+                    if focus.contains_focused(window, cx) || focused.as_ref() == Some(&focus) {
+                        was_inside = true;
+                        break;
+                    }
+                    current = item.read(cx).active_submenu();
+                }
+                let shared = Rc::downgrade(&request_layout.shared_state);
                 window.defer(cx, move |window, cx| {
+                    let still_owned = shared.upgrade().is_some_and(|shared| {
+                        let state = shared.borrow();
+                        !state.open
+                            && state
+                                .menu_view
+                                .as_ref()
+                                .is_some_and(|current| current.entity_id() == menu.entity_id())
+                    });
+                    if !still_owned {
+                        return;
+                    }
+                    if was_inside && window.focused(cx) == focused {
+                        menu_focus.focus(window, cx);
+                    }
                     menu.update(cx, |menu, cx| {
                         menu.dismiss(&crate::actions::Cancel, window, cx)
                     });
