@@ -66,9 +66,16 @@ fn reopening_briefing_does_not_toggle_away(cx: &mut gpui::TestAppContext) {
         }
     }
     assert!(focused, "briefing is keyboard reachable");
-    window.simulate_keystrokes("enter");
-    assert_eq!(opened.get(), 2, "Enter opens the briefing");
-    window.simulate_keystrokes("space");
-    assert_eq!(opened.get(), 3, "Space opens the briefing");
+    for (key, before) in [("enter", 1), ("space", 2)] {
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        window.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        assert_eq!(opened.get(), before, "{key} waits for release");
+        window.simulate_event(gpui::KeyUpEvent { keystroke });
+        assert_eq!(opened.get(), before + 1, "{key} opens the briefing once");
+    }
     assert_eq!(toggled.get(), 0);
 }
