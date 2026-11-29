@@ -3,7 +3,7 @@
 use gpui::{
     Context, FocusHandle, InteractiveElement as _, Render, Task, Window, div, prelude::*, px,
 };
-use gpui_component::{Icon, Sizable as _, h_flex};
+use gpui_component::{Icon, h_flex};
 use hull_voice::{InstallPhase, MODEL_DOWNLOAD_BYTES, VoiceError};
 use std::path::PathBuf;
 use tokio::{runtime::Handle, sync::watch};

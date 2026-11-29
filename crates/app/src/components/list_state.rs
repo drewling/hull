@@ -7,7 +7,7 @@ use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button, h_flex};
+use gpui_component::{Disableable, Icon, IconName, button::Button, h_flex};
 use gpui_kit::TestSupportExt;
 
 use crate::theme::{BODY_SIZE, ICON_SIZE, META_SIZE, spacing};

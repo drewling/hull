@@ -8,7 +8,7 @@ use gpui::{
     Context, DismissEvent, EventEmitter, FocusHandle, InteractiveElement, Render, ScrollHandle,
     StatefulInteractiveElement, Task, Window, div, prelude::*, px,
 };
-use gpui_component::{Icon, Sizable, h_flex};
+use gpui_component::{Icon, h_flex};
 use gpui_kit::{TestSupportExt, assets::IconName};
 use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
 

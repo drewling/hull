@@ -1,6 +1,6 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{App, ClipboardItem, Window, prelude::*};
-use gpui_component::{Icon, IconName, Sizable, button::Button};
+use gpui_component::{Icon, IconName, button::Button};
 
 /// Quiet icon-only Copy button for message and code actions. The icon turns into a check while
 /// `copied` is true. `on_copy` runs after the text is on the clipboard.
