@@ -756,13 +756,16 @@ async fn failed_model_save_toast_retries_without_changing_the_selected_model(
     window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(!window.has_toast::<crate::model_picker::ModelPicker>(cx));
+        let id = gpui::ElementId::from("composer-model-save-content-retry");
         assert!(
-            snapshots
+            gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Couldn’t change model."))
+                .any(|item| item.visible()
+                    && item.label() == Some("Retry")
+                    && item.path().contains(&id))
         );
-        assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
     });
     assert_eq!(
         executor
@@ -779,10 +782,11 @@ async fn failed_model_save_toast_retries_without_changing_the_selected_model(
     });
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        let id = gpui::ElementId::from("composer-model-save-content-retry");
         assert!(
             !gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Couldn’t change model."))
+                .any(|item| item.visible() && item.path().contains(&id))
         );
     });
     crate::notification_test_support::wait_for_rendered_view(
