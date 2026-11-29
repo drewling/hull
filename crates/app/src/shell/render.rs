@@ -320,29 +320,56 @@ impl AppShell {
             .tab_group()
             .tab_stop(false)
             .children(crate::toast_stack::ToastLayer::flow_top(window, cx));
-        if let Some(notice) = self.portable_import_notice.clone() {
+        use crate::toast_stack::ToastWindowExt as _;
+        let picker_retry = (self.project_picker_failed
+            && !window.has_toast::<super::project_management::ProjectPickerToast>(cx))
+        .then(|| PortableImportNotice {
+            message: "Couldn’t open folder.".to_owned(),
+            choose_folder: true,
+        });
+        for (notice, picker_failure) in self
+            .portable_import_notice
+            .clone()
+            .into_iter()
+            .map(|notice| (notice, false))
+            .chain(picker_retry.into_iter().map(|notice| (notice, true)))
+        {
             let dismiss = cx.entity().downgrade();
             let choose_folder = cx.entity().downgrade();
             let mut actions = div().flex().flex_wrap().items_center().gap(px(spacing::SM));
             if notice.choose_folder {
                 actions = actions.child(
-                    crate::components::primary_action("portable-import-choose-folder")
-                        .label("Choose another folder")
-                        .on_click(move |_, _, cx| {
-                            // The view or window may already be closed.
-                            choose_folder
-                                .update(cx, |shell, cx| {
+                    crate::components::primary_action(if picker_failure {
+                        "retry-folder-picker-content"
+                    } else {
+                        "portable-import-choose-folder"
+                    })
+                    .label(if picker_failure {
+                        "Retry"
+                    } else {
+                        "Choose another folder"
+                    })
+                    .on_click(move |_, _, cx| {
+                        // The view or window may already be closed.
+                        choose_folder
+                            .update(cx, |shell, cx| {
+                                if !picker_failure {
                                     shell.portable_import_notice = None;
-                                    shell.create_project_from_picker(cx);
-                                })
-                                .ok();
-                        }),
+                                }
+                                shell.create_project_from_picker(cx);
+                            })
+                            .ok();
+                    }),
                 );
             }
             actions = actions.child(
                 div().flex_1().flex().justify_end().child(
                     crate::components::action_button(
-                        "portable-import-dismiss",
+                        if picker_failure {
+                            "folder-picker-error-dismiss"
+                        } else {
+                            "portable-import-dismiss"
+                        },
                         crate::components::ActionVariant::Outline,
                         crate::components::ActionSize::Default,
                     )
@@ -351,7 +378,11 @@ impl AppShell {
                         // The view or window may already be closed.
                         dismiss
                             .update(cx, |shell, cx| {
-                                shell.portable_import_notice = None;
+                                if picker_failure {
+                                    shell.project_picker_failed = false;
+                                } else {
+                                    shell.portable_import_notice = None;
+                                }
                                 cx.notify();
                             })
                             .ok();
