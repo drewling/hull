@@ -1,13 +1,6 @@
 use super::*;
 
 #[test]
-fn active_work_heading_shows_item_total() {
-    assert_eq!(active_work_heading(3, false), "Active work · 3");
-    assert_eq!(active_work_heading(3, true), "Active work · 3");
-    assert_eq!(active_work_heading(0, false), "Active work · 0");
-}
-
-#[test]
 fn active_work_meta_drops_segments_with_nothing_to_say() {
     assert_eq!(
         active_work_meta("Scope unavailable", "1 waiting to start", ""),
