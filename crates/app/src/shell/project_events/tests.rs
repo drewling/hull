@@ -959,6 +959,7 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
     test_cx.update(crate::theme::init_test_app);
     let (harness, window) = test_cx.add_window_view(shell_harness_view);
     wait_for_shell_restore(&harness, window).await;
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
     window.update(|window, cx| {
         let shell_entity = harness.read(cx).shell.clone();
         shell_entity.update(cx, |shell, cx| {

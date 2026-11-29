@@ -73,34 +73,29 @@ fn render_failed(
     project_home_section(
         "Completed results",
         project_home_raised_group(
-            h_flex()
-                .items_center()
-                .gap(px(spacing::SM))
-                .px(px(spacing::MD))
-                .py(px(spacing::SM))
-                .child(
-                    div()
-                        .text_color(theme.status_error)
-                        .child(completed_work_status(status, &model.focus, window, cx)),
+            crate::components::error_row(
+                div()
+                    .text_color(theme.status_error)
+                    .child(completed_work_status(status, &model.focus, window, cx)),
+                action_button(
+                    "retry-completed-results",
+                    ActionVariant::Ghost,
+                    ActionSize::Small,
                 )
-                .child(
-                    action_button(
-                        "retry-completed-results",
-                        ActionVariant::Ghost,
-                        ActionSize::Small,
-                    )
-                    .debug_selector(|| "retry-completed-results".to_owned())
-                    .label("Retry")
-                    .on_click(move |_, window, cx| {
-                        weak.update(cx, |results, cx| {
-                            results.focus.focus(window, cx);
-                            results.notice = None;
-                            results.error = None;
-                            results.load_page(offset, cx);
-                        })
-                        .ok();
-                    }),
-                ),
+                .debug_selector(|| "retry-completed-results".to_owned())
+                .label("Retry")
+                .on_click(move |_, window, cx| {
+                    weak.update(cx, |results, cx| {
+                        results.focus.focus(window, cx);
+                        results.notice = None;
+                        results.error = None;
+                        results.load_page(offset, cx);
+                    })
+                    .ok();
+                }),
+            )
+            .px(px(spacing::MD))
+            .py(px(spacing::SM)),
             cx,
         ),
         cx,
