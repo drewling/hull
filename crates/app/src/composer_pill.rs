@@ -472,7 +472,7 @@ impl Render for Composer {
             // Status above the editor keeps both the editor and toolbar fixed as it changes.
             .when(!status.initial_history_pending, |pill| pill.child(toolbar));
         let open_folder = (!status.initial_history_pending)
-            .then(|| self.open_folder_element(cx))
+            .then(|| self.open_folder_element(window, cx))
             .flatten();
         let composer = self.container(open_folder, pill).children(turn_failure);
         self.attach_focus_handlers(composer, focus_order, cx)
