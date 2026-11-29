@@ -334,6 +334,36 @@ mod tests {
         }
     }
 
+    struct WidthRoot;
+
+    impl Render for WidthRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                Button::new("width-trigger")
+                    .label("Choose")
+                    .w(px(240.))
+                    .h(px(30.))
+                    .dropdown_menu(|menu, _, _| menu.menu("First", Box::new(CopyText)))
+                    .match_trigger_width(true),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn matched_menu_uses_the_trigger_width(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(cx));
+        let (_, cx) = cx.add_window_view(|_, _| WidthRoot);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_mouse_down(point(px(10.), px(10.)), MouseButton::Left, Default::default());
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            let snapshots = gpui_base::test_support::snapshots(window);
+            let menu = snapshots.iter().find(|item| item.role() == Some(gpui::Role::Menu)).expect("menu");
+            assert_eq!(menu.bounds().size.width, px(240.));
+        });
+    }
+
     /// Records the `PopupMenu` the dropdown builds, so a test can observe
     /// its release through a weak handle.
     struct MenuProbeRoot {

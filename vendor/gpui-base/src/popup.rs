@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{
     Anchor, AnyElement, App, Bounds, Div, ElementId, InteractiveElement, Interactivity,
     IntoElement, ParentElement, Pixels, Point, RenderOnce, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, canvas, deferred, div, prelude::FluentBuilder, px,
+    StyleRefinement, Styled, Window, canvas, deferred, div, px,
 };
 
 use crate::{Align, Placement, Positioner, ResolvedPosition, StyledExt as _};
@@ -141,7 +141,12 @@ impl RenderOnce for Popup {
         let trigger_bounds = Rc::new(Cell::new(state.read(cx).bounds));
         let offset = self.offset;
         let match_trigger_width = self.match_trigger_width;
-        let width = state.read(cx).bounds.size.width.min((window.viewport_size().width - WINDOW_MARGIN * 2.).max(px(0.)));
+        let frame = crate::positioner::frame_insets(
+            window.window_decorations(),
+            window.client_inset().unwrap_or(px(0.)),
+        );
+        let available = (window.viewport_size().width - frame.left - frame.right - WINDOW_MARGIN * 2.).max(px(0.));
+        let width = state.read(cx).bounds.size.width.min(available);
 
         // A closed popup places nothing: it notes its trigger's bounds, for when
         // it opens, without asking for another frame.
@@ -183,7 +188,11 @@ impl RenderOnce for Popup {
             return root;
         }
 
-        let content = div().when(match_trigger_width, |this| this.w(width).max_w(width)).child(content);
+        let content = if match_trigger_width {
+            div().w(width).max_w(width).child(content).into_any_element()
+        } else {
+            content
+        };
         let (placement, align) = anchor_placement(anchor);
         let positioner = Positioner::side(trigger_bounds.get())
             .placement(placement)
