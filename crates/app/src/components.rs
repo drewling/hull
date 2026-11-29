@@ -2,7 +2,7 @@ use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::{
     ActiveTheme as _, Colorize, ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
+    button::{Button, ButtonVariants},
     h_flex,
     input::Input,
 };
@@ -204,45 +204,6 @@ pub(crate) fn pill_button(button: Button) -> Button {
 
 pub(crate) fn primary_action(id: &'static str) -> Button {
     action_button(id, ActionVariant::Primary, ActionSize::Default)
-}
-
-pub(crate) fn primary_inline_retry(
-    button: Button,
-    checking: bool,
-    width: f32,
-    cx: &gpui::App,
-) -> Button {
-    use crate::theme::META_SIZE;
-
-    let theme = cx.hull_theme();
-    let accent: gpui::Hsla = theme.accent.into();
-    let label = if checking { "Checking…" } else { "Retry" };
-    button
-        .accessibility_label(label)
-        .child(
-            div()
-                .text_size(px(META_SIZE))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label),
-        )
-        .small()
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(accent)
-                .foreground(theme.on_accent.into())
-                .hover(cx.theme().tokens.button_primary_hover.into())
-                .active(
-                    accent.mix_oklab(theme.text.into(), crate::theme::BUTTON_ACTIVE_BASE_WEIGHT),
-                ),
-        )
-        // GPUI's custom resting fill blends with transparency by default.
-        .when(!checking, |button| button.bg(theme.accent))
-        .map(pill_button)
-        .w(px(width))
-        .border_1()
-        .border_color(theme.accent)
-        .focus_ring(false)
-        .focus(|style| style.border_2().border_color(theme.text))
 }
 
 pub(crate) fn inset_focus_control(
