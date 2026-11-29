@@ -72,10 +72,11 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P8-20 · Visual audit:** File viewer read and decode failures share one centered error with Retry (02a).
   - **P8-21 · Runtime:** File viewer source files are syntax-coloured within the shared size bound (02a).
   - **P8-22 · Visual audit:** Away briefing Loading uses the same spacing with or without a known interval (01c).
-  - **P8-23 · App:** every toast auto-dismisses after 8 seconds without resolving its underlying state, and two-line toasts keep one fixed height with equal action insets.
+  - **P8-23 · App:** every toast shows in one top-centred host (no bottom lane, no duplicate of the same notice), auto-dismisses 8 seconds after it is first shown without resolving its underlying state, keeps one fixed height for one or two lines with equal action insets, and an unresolved state keeps one Retry in page content after its toast expires.
+  - P8-24 to P8-30 share these done conditions: each family owns its normal, hover, pressed, disabled, focus, loading and selected states in one place; callers keep only intentional variants; legacy caller overrides and old builders are deleted. A new helper while old builders remain is not done.
   - **P8-24 · Cleanup:** every action button uses one shared button primitive with explicit variants; old less-rounded button builders and bespoke button styles are deleted.
   - **P8-25 · Visual audit:** inputs, selects, text areas and search fields use one shared core each; duplicate styles are deleted.
-  - **P8-26 · Store:** menus and popups use the shared configured menu or the approved specialized lists; duplicate styles are deleted.
+  - **P8-26 · Store:** menus, selects, popovers and dialog containers share one geometry: anchor, clamp to the available viewport, pinned header and footer, list-only scroll, focused-row reveal and one Escape and outside-click policy (destructive dialogs and manual answers keep their existing dismissal rules); duplicate styles and per-menu bounds are deleted. P8-25 and P8-28 use the same core.
   - **P8-27 · QA:** toggles, switches and checkboxes use one shared core; duplicate styles are deleted.
   - **P8-28 · Runtime:** dialogs and their footers use the shared dialog builder and DialogFooter; duplicate layouts are deleted.
   - **P8-29 · App:** cards, rows and notices use shared treatments; duplicate styles are deleted.
