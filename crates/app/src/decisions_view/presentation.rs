@@ -1,7 +1,6 @@
 use super::*;
 use crate::components::page_title;
 use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT};
-use gpui_component::FocusableExt as _;
 
 const INBOX_COUNT_SIZE: f32 = 20.0;
 
@@ -61,7 +60,6 @@ impl DecisionsView {
         let track_height = CONTROL_HEIGHT_SM + spacing::XXS * 2.;
         let mut segments = div()
             .track_focus(&self.segment_group_focus)
-            .in_focus(|style| style.border_color(theme.focus))
             .w_full()
             .h(px(track_height))
             .flex()
@@ -125,7 +123,6 @@ impl DecisionsView {
                 .flex_1()
                 .h(px(CONTROL_HEIGHT))
                 .rounded(px(CONTROL_HEIGHT / 2.))
-                .focus_ring(false)
                 .text_color(if selected {
                     theme.text
                 } else {
