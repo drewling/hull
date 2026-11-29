@@ -501,7 +501,11 @@ fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl
                 )
                 .footer(
                     DialogFooter::new().child(DialogClose::new().trigger(|button| {
-                        crate::components::pill_button(button.label("Done").outline())
+                        crate::components::style_action_button(
+                            button.label("Done"),
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Default,
+                        )
                     })),
                 )
         });
