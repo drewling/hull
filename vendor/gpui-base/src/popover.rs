@@ -400,7 +400,9 @@ impl RenderOnce for Popover {
             // technology to expect.
             .role(Role::Dialog)
             .when(self.match_trigger_width, |this| this.w_full().min_w_0())
-            .when(self.constrain_height, |this| this.min_h_0())
+            .when(self.constrain_height, |this| {
+                this.flex().flex_col().min_h_0()
+            })
             .occlude()
             .tab_group()
             .track_focus(&focus_handle)

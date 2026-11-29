@@ -12,11 +12,17 @@ pub(super) fn render_expanded_plan(
     plan: &TodoPlanPages,
     cx: &mut Context<SeatTodoView>,
 ) -> impl IntoElement {
-    let max_scroll = view.plan_scroll.max_offset().y;
-    let has_more_steps = max_scroll > px(0.) && view.plan_scroll.offset().y > -max_scroll;
+    let scroll = if view.fallback_scroll.1.get() {
+        &view.fallback_scroll.0
+    } else {
+        &view.plan_scroll
+    };
+    let max_scroll = scroll.max_offset().y;
+    let has_more_steps = max_scroll > px(0.) && scroll.offset().y > -max_scroll;
     div()
         .w_full()
         .min_h_0()
+        .when(view.fallback_scroll.1.get(), |content| content.flex_none())
         .max_w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
         .mx_auto()
         .flex()
@@ -43,7 +49,11 @@ fn render_ready_plan(
             .p(px(crate::components::FOCUS_REVEAL_INSET))
             .track_focus(&view.continuation_focus)
             .on_prepaint(crate::components::reveal_focused(
-                view.plan_scroll.clone(),
+                if view.fallback_scroll.1.get() {
+                    view.fallback_scroll.0.clone()
+                } else {
+                    view.plan_scroll.clone()
+                },
                 view.continuation_focus.clone(),
                 view.continuation_was_focused.clone(),
             ))
@@ -56,11 +66,14 @@ fn render_ready_plan(
         .flex()
         .flex_col()
         .min_h_0()
-        .max_h(px(super::TODO_PLAN_SCROLL_MAX_HEIGHT))
-        .track_scroll(&view.plan_scroll)
+        .when(!view.fallback_scroll.1.get(), |list| {
+            list.max_h(px(super::TODO_PLAN_SCROLL_MAX_HEIGHT))
+                .track_scroll(&view.plan_scroll)
+                .overflow_y_scroll()
+        })
+        .when(view.fallback_scroll.1.get(), |list| list.flex_none())
         .track_focus(&view.plan_scroll_focus)
         .tab_stop(true)
-        .overflow_y_scroll()
         .on_scroll_wheel(cx.listener(|_this, _, window, cx| {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         }))
@@ -93,7 +106,9 @@ fn render_ready_plan(
             cx,
         ))
         .children(continuation)
-        .vertical_scrollbar(&view.plan_scroll)
+        .when(!view.fallback_scroll.1.get(), |list| {
+            list.vertical_scrollbar(&view.plan_scroll)
+        })
         .into_any_element()
 }
 
