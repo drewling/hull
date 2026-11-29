@@ -269,32 +269,35 @@ impl RoutinesView {
                     .child("Seat"),
             )
             .child(button.dropdown_menu(move |menu, window, cx| {
-                targets.iter().fold(
-                    routine_choice_menu(menu, window),
-                    |menu, (id, name, icon)| {
-                        let id = *id;
-                        let weak = weak.clone();
-                        let (path, tone) = crate::seat_symbol::seat_icon(id, icon.as_deref());
-                        let icon = gpui_component::Icon::empty()
-                            .path(path)
-                            .text_color(crate::seat_symbol::seat_tone(&cx.hull_theme(), tone));
-                        menu.item(
-                            PopupMenuItem::new(name.clone())
-                                .icon(icon)
-                                .checked(selected == Some(id))
-                                .on_click(move |_, window, cx| {
-                                    weak.update(cx, |view, cx| {
-                                        if view.selected_target != Some(id) {
-                                            view.discard_failed_save(window, cx);
-                                            view.selected_target = Some(id);
-                                            cx.notify();
-                                        }
-                                    })
-                                    .ok();
-                                }),
-                        )
-                    },
-                )
+                targets
+                    .iter()
+                    .fold(
+                        routine_choice_menu(menu, window).scrollable(true),
+                        |menu, (id, name, icon)| {
+                            let id = *id;
+                            let weak = weak.clone();
+                            let (path, tone) = crate::seat_symbol::seat_icon(id, icon.as_deref());
+                            let icon = gpui_component::Icon::empty()
+                                .path(path)
+                                .text_color(crate::seat_symbol::seat_tone(&cx.hull_theme(), tone));
+                            menu.item(
+                                PopupMenuItem::new(name.clone())
+                                    .icon(icon)
+                                    .checked(selected == Some(id))
+                                    .on_click(move |_, window, cx| {
+                                        weak.update(cx, |view, cx| {
+                                            if view.selected_target != Some(id) {
+                                                view.discard_failed_save(window, cx);
+                                                view.selected_target = Some(id);
+                                                cx.notify();
+                                            }
+                                        })
+                                        .ok();
+                                    }),
+                            )
+                        },
+                    )
+                    .scroll_to_checked()
             }))
     }
 
