@@ -25,7 +25,11 @@ impl Render for DeferredChat {
 async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
-    let (root, _executor, _runtime, data) = fixture();
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = std::sync::Arc::new(ScriptedProvider::new(vec![]));
+    let (_runtime, data, target, seat, _) =
+        super::catalog::scripted_model_fixture(root.path(), &executor, provider);
     let (harness, window) = cx.add_window_view(|_, _| DeferredChat {
         view: None,
         settings_opened: false,
@@ -33,11 +37,14 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
     window.simulate_resize(gpui::size(px(760.), px(210.)));
     let guards = crate::runtime_data::test_support::occupy_read_slots(&data, window).await;
     let view = window.update(|window, cx| {
-        let target = SeatViewTarget {
-            project: None,
-            seat: data.host_data().hull_seat_id(),
-        };
-        let view = SeatView::new(data.host_data(), target, None, window, cx).unwrap();
+        let view = SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap();
         harness.update(cx, |harness, cx| {
             harness.view = Some(view.clone());
             cx.notify();
@@ -76,7 +83,7 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
     connection
         .execute(
             "UPDATE seats SET todo_items_json='invalid' WHERE id=?1",
-            [data.host_data().hull_seat_id().to_string()],
+            [target.seat.to_string()],
         )
         .unwrap();
     drop(connection);
