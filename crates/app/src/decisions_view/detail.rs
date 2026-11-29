@@ -78,7 +78,7 @@ impl DecisionsView {
                 }
             }))
             .child(content)
-            .children(self.render_triage_retry(cx))
+            .children(self.render_triage_retry(window, cx))
     }
 
     fn render_inline_answer_content(
@@ -210,7 +210,7 @@ impl DecisionsView {
             .child(body)
             .when(
                 self.answer_entry_visible() && self.state.can_answer(),
-                |detail| detail.children(self.render_triage_retry(cx)),
+                |detail| detail.children(self.render_triage_retry(window, cx)),
             )
     }
 
