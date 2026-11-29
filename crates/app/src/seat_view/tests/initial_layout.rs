@@ -158,7 +158,16 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
             retry.bounds()
         );
     });
-    let panel = window.debug_bounds("seat-work-plan-panel").unwrap();
+    let panel = window.update(|_, cx| {
+        view.read(cx)
+            .todo_view
+            .as_ref()
+            .unwrap()
+            .read(cx)
+            .fallback_scroll
+            .0
+            .bounds()
+    });
     window.simulate_event(gpui::ScrollWheelEvent {
         position: panel.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1000.))),
