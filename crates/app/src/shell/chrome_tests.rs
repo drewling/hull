@@ -1617,6 +1617,168 @@ async fn long_context_menu_scrolls_to_last_action_in_short_window(cx: &mut gpui:
 }
 
 #[gpui::test]
+async fn context_menu_dismisses_when_its_anchor_leaves_the_window(cx: &mut gpui::TestAppContext) {
+    use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
+    struct Root(gpui::FocusHandle);
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div()
+                .id("resize-context-target")
+                .size_full()
+                .track_focus(&self.0)
+                .context_menu(|menu, window, cx| {
+                    menu.submenu("More", window, cx, |menu, _, _| {
+                        menu.item(PopupMenuItem::new("Nested"))
+                    })
+                })
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let root_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = root_slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let root = cx.new(|cx| Root(cx.focus_handle()));
+        *capture.borrow_mut() = Some(root.clone());
+        gpui_kit::base::Root::new(root, window, cx)
+    });
+    let root = root_slot.borrow().clone().unwrap();
+    window.simulate_resize(size(px(400.), px(160.)));
+    window.update(|window, cx| {
+        let focus = root.read(cx).0.clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    let press = point(px(200.), px(150.));
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("More"))
+        );
+    });
+    window.simulate_keystrokes("down right");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Nested")),
+            "submenu opens before resize"
+        );
+    });
+    window.simulate_resize(size(px(400.), px(100.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(size(px(400.), px(160.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("More") || item.label() == Some("Nested")),
+            "dismissed menu must not return after expanding"
+        );
+        assert!(
+            root.read(cx).0.is_focused(window),
+            "focus returns to the trigger"
+        );
+    });
+}
+
+#[gpui::test]
+async fn context_menu_resize_does_not_steal_external_focus(cx: &mut gpui::TestAppContext) {
+    use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
+    struct Root {
+        opener: gpui::FocusHandle,
+        external: gpui::FocusHandle,
+    }
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("external-focus")
+                        .track_focus(&self.external)
+                        .h(px(20.)),
+                )
+                .child(
+                    div()
+                        .id("external-context")
+                        .size_full()
+                        .track_focus(&self.opener)
+                        .context_menu(|menu, _, _| menu.item(PopupMenuItem::new("Inspect"))),
+                )
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let root = cx.new(|cx| Root {
+            opener: cx.focus_handle(),
+            external: cx.focus_handle(),
+        });
+        *capture.borrow_mut() = Some(root.clone());
+        gpui_kit::base::Root::new(root, window, cx)
+    });
+    let root = slot.borrow().clone().unwrap();
+    window.simulate_resize(size(px(400.), px(160.)));
+    window.update(|window, cx| {
+        let focus = root.read(cx).opener.clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    let press = point(px(200.), px(150.));
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Inspect")),
+            "menu must be open before focus moves"
+        );
+        let focus = root.read(cx).external.clone();
+        focus.focus(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(size(px(400.), px(100.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            root.read(cx).external.is_focused(window),
+            "dismissal must not steal external focus"
+        );
+    });
+}
+
+#[gpui::test]
 async fn project_switcher_menu_fits_and_omits_appearance_choices(
     test_cx: &mut gpui::TestAppContext,
 ) {

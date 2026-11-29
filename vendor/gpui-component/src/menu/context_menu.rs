@@ -353,7 +353,55 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
             window.set_focus_handle(trigger_focus, cx);
         }
         let position = request_layout.shared_state.borrow().position;
-        request_layout.draws_menu.set(bounds.contains(&position));
+        let viewport = Bounds::new(Point::default(), window.viewport_size());
+        if !viewport.contains(&position) {
+            let menu = {
+                let mut state = request_layout.shared_state.borrow_mut();
+                if state.open {
+                    state.open = false;
+                    state.menu_view.clone()
+                } else {
+                    None
+                }
+            };
+            if let Some(menu) = menu {
+                let focused = window.focused(cx);
+                let menu_focus = menu.focus_handle(cx);
+                let mut current = Some(menu.clone());
+                let mut was_inside = false;
+                while let Some(item) = current {
+                    let focus = item.focus_handle(cx);
+                    if focus.contains_focused(window, cx) || focused.as_ref() == Some(&focus) {
+                        was_inside = true;
+                        break;
+                    }
+                    current = item.read(cx).active_submenu();
+                }
+                let shared = Rc::downgrade(&request_layout.shared_state);
+                window.defer(cx, move |window, cx| {
+                    let still_owned = shared.upgrade().is_some_and(|shared| {
+                        let state = shared.borrow();
+                        !state.open
+                            && state
+                                .menu_view
+                                .as_ref()
+                                .is_some_and(|current| current.entity_id() == menu.entity_id())
+                    });
+                    if !still_owned {
+                        return;
+                    }
+                    if was_inside && window.focused(cx) == focused {
+                        menu_focus.focus(window, cx);
+                    }
+                    menu.update(cx, |menu, cx| {
+                        menu.dismiss(&crate::actions::Cancel, window, cx)
+                    });
+                });
+            }
+        }
+        request_layout
+            .draws_menu
+            .set(viewport.contains(&position) && bounds.contains(&position));
         if let Some(element) = &mut request_layout.element {
             element.prepaint(window, cx);
         }
