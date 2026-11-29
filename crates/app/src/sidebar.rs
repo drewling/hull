@@ -199,12 +199,14 @@ impl Sidebar {
         &self,
         width: f32,
         return_focus: &FocusHandle,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(props) = &self.props else {
             return div().into_any_element();
         };
-        self.switcher(props, width, return_focus, cx)
+        let wrapper_focused = return_focus.is_focused(window) && window.last_input_was_keyboard();
+        self.switcher(props, width, wrapper_focused, return_focus, cx)
     }
 
     pub(crate) fn projected_hull_unread(&self) -> bool {
