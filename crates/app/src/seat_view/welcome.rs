@@ -5,7 +5,6 @@ use super::command_suggestions::CommandSuggestionKeyAction;
 use crate::components::CHAT_COLUMN_MAX_WIDTH;
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{Context, Focusable, Render, Window, div, prelude::*, px, svg};
-use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Enter, Escape, MoveDown, MoveUp};
 use gpui_component::{ElementExt as _, Icon, Sizable};
 use gpui_kit::TestSupportExt;
@@ -185,7 +184,7 @@ impl SeatView {
         (title, prompt, icon): (&'static str, &'static str, IconName),
         (focus, was_focused): &(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>),
         cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let icon = Icon::new(icon)
             .with_size(px(crate::theme::ICON_SIZE))
@@ -199,17 +198,13 @@ impl SeatView {
             .text_size(px(META_SIZE))
             .text_color(theme.text_muted)
             .child(prompt);
-        let button = Button::new(format!("hull-welcome-example-{index}"))
+        let button = gpui_kit::base::Button::new(format!("hull-welcome-example-{index}"))
             .debug_selector(move || format!("hull-welcome-example-{index}"))
-            .ghost()
-            .min_w(px(EXAMPLE_MIN_WIDTH))
-            .h(px(crate::theme::WELCOME_CARD_HEIGHT))
-            .flex_1()
-            .px(px(crate::theme::WELCOME_CARD_PADDING))
-            .rounded(px(crate::theme::SURFACE_RADIUS))
-            .border_1()
-            .border_color(theme.border)
-            .accessibility_label(format!("{title}: {prompt}"))
+            .focusable(false)
+            .tab_stop(false)
+            .role(None)
+            .flex()
+            .items_center()
             .child(
                 div()
                     .w_full()
@@ -226,7 +221,16 @@ impl SeatView {
                             .child(title_line)
                             .child(prompt_line),
                     ),
-            )
+            );
+        crate::components::welcome_card(div().id(("hull-welcome-card", index)), theme)
+            .min_w(px(EXAMPLE_MIN_WIDTH))
+            .role(gpui::Role::Button)
+            .aria_label(format!("{title}: {prompt}"))
+            .test_support()
+            .track_focus(&focus.clone().tab_stop(true))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.fill_welcome_prompt(prompt, window, cx);
+            }))
             .on_key_down(
                 cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
                     if !event.is_held
@@ -239,19 +243,13 @@ impl SeatView {
                     }
                 }),
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.fill_welcome_prompt(prompt, window, cx);
-            }));
-        div()
-            .min_w(px(EXAMPLE_MIN_WIDTH))
-            .flex_1()
-            .track_focus(focus)
             .on_prepaint(crate::components::reveal_focused(
                 self.welcome_scroll.clone(),
                 focus.clone(),
                 was_focused.clone(),
             ))
-            .child(button.w_full())
+            .child(button.w_full().h_full())
+            .into_any_element()
     }
 }
 

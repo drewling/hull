@@ -1,7 +1,7 @@
 use super::*;
 use crate::theme::{
     COMPOSER_RADIUS, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, INLINE_ICON_SIZE,
-    LABEL_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
+    LABEL_SIZE, META_SIZE, spacing,
 };
 use gpui::AnyElement;
 use gpui_component::tooltip::ManagedTooltipExt as _;
@@ -15,37 +15,13 @@ const COMPOSER_SHADOW_OPACITY: f32 = 0.06;
 const COMPOSER_ATTACHMENT_CHIP_WIDTH: f32 = 184.0;
 const COMPOSER_RECOVERY_LINE_HEIGHT: f32 = 15.0;
 
-pub(super) fn first_run_card(
-    button: gpui_kit::base::Button,
-    theme: crate::theme::Theme,
-) -> gpui_kit::base::Button {
-    let (hover_fill, hover_border) = theme.accent_hover();
-    button
-        .h(px(crate::theme::WELCOME_CARD_HEIGHT))
-        .flex_1()
-        .max_w(px(crate::theme::WELCOME_CARD_WIDTH))
-        .justify_start()
-        .px(px(crate::theme::WELCOME_CARD_PADDING))
-        .rounded(px(SURFACE_RADIUS))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.bg)
-        .text_color(theme.text)
-        .text_size(px(crate::theme::BODY_SIZE))
-        .hover(move |style| style.bg(hover_fill).border_color(hover_border))
-        .active(move |style| style.bg(theme.selected).border_color(theme.border))
-        .focus_visible(move |style| {
-            style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
-        })
-}
-
 impl Composer {
     pub(super) fn open_folder_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.status.show_open_folder {
             return None;
         }
         let theme = cx.hull_theme();
-        let folder = first_run_card(
+        let folder = crate::components::welcome_card(
             gpui_kit::base::Button::new("hull-open-folder")
                 .accessibility_label("Open folder")
                 .track_focus(&self.focus.open_folder)
@@ -53,6 +29,7 @@ impl Composer {
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::OpenFolder))),
             theme,
         )
+        .max_w(px(crate::theme::WELCOME_CARD_WIDTH))
         .child(
             div()
                 .flex()
