@@ -10,7 +10,7 @@ use crate::settings_view::SHORTCUT_ROW_HEIGHT;
 use crate::theme::ActiveHullTheme as _;
 use crate::{
     keymap::{self, ActionBinding, ActionId, KeymapState},
-    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, SURFACE_RADIUS, spacing},
+    theme::{BODY_SIZE, CONTROL_HEIGHT_SM, META_SIZE, spacing},
 };
 use gpui_kit::TestSupportExt as _;
 
@@ -279,10 +279,7 @@ fn render_group(title: &str, rows: Vec<gpui::AnyElement>, cx: &gpui::App) -> gpu
                 .child(title.to_owned()),
         )
         .child(
-            div()
-                .rounded(px(SURFACE_RADIUS))
-                .border_1()
-                .border_color(theme.border)
+            crate::components::outlined_surface(theme)
                 .overflow_hidden()
                 .children(rows),
         )
