@@ -1,5 +1,6 @@
 //! Explicit user corrections to already-automatic decisions.
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::input::Textarea;
 use gpui_kit::TestSupportExt;
@@ -200,13 +201,13 @@ impl DecisionsView {
         } else {
             panel = panel.child(
                 div().flex().child(
-                    Button::new("start-user-correction")
-                        .label("Correct this answer")
-                        .small()
-                        .outline()
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.start_correction(window, cx)),
-                        ),
+                    action_button(
+                        "start-user-correction",
+                        ActionVariant::Outline,
+                        ActionSize::Small,
+                    )
+                    .label("Correct this answer")
+                    .on_click(cx.listener(|this, _, window, cx| this.start_correction(window, cx))),
                 ),
             );
         }
@@ -237,10 +238,10 @@ impl DecisionsView {
             ))
             .when_some(state.status, |panel, status| panel.child(div().id("correction-status").role(gpui::Role::Status).aria_label(status).text_color(if state.status_error { theme.status_error } else { theme.text_muted }).child(status).test_support()))
             .child(div().flex().gap(px(spacing::XS))
-                .child(div().track_focus(&state.record_group).tab_stop(false).child(Button::new("record-user-correction").label("Record correction").small().outline()
+                .child(div().track_focus(&state.record_group).tab_stop(false).child(action_button("record-user-correction", ActionVariant::Outline, ActionSize::Small).label("Record correction")
                     .disabled(invalid || state.revision.is_none() || state.task.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.submit_correction(window, cx)))))
-                .child(Button::new("close-user-correction").label("Close").small().ghost()
+                .child(action_button("close-user-correction", ActionVariant::Ghost, ActionSize::Small).label("Close")
                     .disabled(state.task.is_some())
                     .on_click(cx.listener(|this, _, window, cx| { this.clear_correction(cx); this.detail_focus_handle.focus(window, cx); cx.notify(); }))))
     }

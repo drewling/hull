@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 mod declared_result;
@@ -211,62 +212,64 @@ impl RoutinesView {
             .justify_end()
             .gap(px(spacing::XS))
             .child(
-                Button::new(format!("routine-run-{}", routine.id))
-                    .label("Run now")
-                    .small()
-                    .w(px(ROUTINE_RUN_BUTTON_WIDTH))
-                    .h(px(crate::theme::CONTROL_HEIGHT))
-                    .outline()
-                    .bg(cx.hull_theme().bg)
-                    .disabled(run_now_blocked_reason.is_some())
-                    .when_some(run_now_blocked_reason, |button, reason| {
-                        button.tooltip(reason)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.run_now(&routine_for_run, cx);
-                    })),
+                action_button(
+                    format!("routine-run-{}", routine.id),
+                    ActionVariant::Outline,
+                    ActionSize::Default,
+                )
+                .label("Run now")
+                .w(px(ROUTINE_RUN_BUTTON_WIDTH))
+                .h(px(crate::theme::CONTROL_HEIGHT))
+                .bg(cx.hull_theme().bg)
+                .disabled(run_now_blocked_reason.is_some())
+                .when_some(run_now_blocked_reason, |button, reason| {
+                    button.tooltip(reason)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.run_now(&routine_for_run, cx);
+                })),
             )
             .child(
-                Button::new(format!("routine-actions-{}", routine.id))
-                    .icon(IconName::Ellipsis)
-                    .small()
-                    .h(px(crate::theme::CONTROL_HEIGHT_SM))
-                    .ghost()
-                    .disabled(command_busy)
-                    .tooltip("Routine actions")
-                    .accessibility_label("Routine actions")
-                    .dropdown_menu(move |menu, _, _| {
-                        let menu = if last_run.is_some() {
-                            menu.item(
-                                PopupMenuItem::new(if expanded { "Hide result" } else { "Result" })
-                                    .on_click({
-                                        let handler = Rc::clone(&result_handler);
-                                        move |event, window, app| handler(event, window, app)
-                                    }),
-                            )
-                        } else {
-                            menu
-                        };
-                        menu.item(PopupMenuItem::new("Edit").on_click({
-                            let handler = Rc::clone(&edit_handler);
-                            move |event, window, app| handler(event, window, app)
-                        }))
-                        .item(
-                            PopupMenuItem::new(if enabled { "Pause" } else { "Resume" }).on_click(
-                                {
-                                    let handler = Rc::clone(&pause_handler);
+                action_button(
+                    format!("routine-actions-{}", routine.id),
+                    ActionVariant::Icon,
+                    ActionSize::Small,
+                )
+                .icon(IconName::Ellipsis)
+                .h(px(crate::theme::CONTROL_HEIGHT_SM))
+                .disabled(command_busy)
+                .tooltip("Routine actions")
+                .accessibility_label("Routine actions")
+                .dropdown_menu(move |menu, _, _| {
+                    let menu = if last_run.is_some() {
+                        menu.item(
+                            PopupMenuItem::new(if expanded { "Hide result" } else { "Result" })
+                                .on_click({
+                                    let handler = Rc::clone(&result_handler);
                                     move |event, window, app| handler(event, window, app)
-                                },
-                            ),
+                                }),
                         )
-                        .separator()
-                        .item(
-                            PopupMenuItem::new("Delete").destructive().on_click({
-                                let handler = Rc::clone(&delete_handler);
-                                move |event, window, app| handler(event, window, app)
-                            }),
-                        )
-                    }),
+                    } else {
+                        menu
+                    };
+                    menu.item(PopupMenuItem::new("Edit").on_click({
+                        let handler = Rc::clone(&edit_handler);
+                        move |event, window, app| handler(event, window, app)
+                    }))
+                    .item(
+                        PopupMenuItem::new(if enabled { "Pause" } else { "Resume" }).on_click({
+                            let handler = Rc::clone(&pause_handler);
+                            move |event, window, app| handler(event, window, app)
+                        }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new("Delete").destructive().on_click({
+                            let handler = Rc::clone(&delete_handler);
+                            move |event, window, app| handler(event, window, app)
+                        }),
+                    )
+                }),
             )
     }
 
@@ -314,13 +317,15 @@ impl RoutinesView {
                 )
                 .into_any_element()
             } else {
-                Button::new("routine-load-more")
-                    .label("Load more")
-                    .small()
-                    .outline()
-                    .disabled(self.state.loading)
-                    .on_click(cx.listener(|this, _, _, cx| this.load_more_routines(cx)))
-                    .into_any_element()
+                action_button(
+                    "routine-load-more",
+                    ActionVariant::Outline,
+                    ActionSize::Small,
+                )
+                .label("Load more")
+                .disabled(self.state.loading)
+                .on_click(cx.listener(|this, _, _, cx| this.load_more_routines(cx)))
+                .into_any_element()
             };
             content = content.child(h_flex().w_full().mt(px(spacing::XS)).child(control));
         }
@@ -385,35 +390,41 @@ impl RoutinesView {
             super::RevisionConflictStage::Refreshing => {}
             super::RevisionConflictStage::RefreshFailed => {
                 notice_row = notice_row.child(
-                    Button::new("routine-conflict-refresh")
-                        .label("Refresh list")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.retry_conflict_refresh(cx))),
+                    action_button(
+                        "routine-conflict-refresh",
+                        ActionVariant::Ghost,
+                        ActionSize::Small,
+                    )
+                    .label("Refresh list")
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_conflict_refresh(cx))),
                 );
             }
             super::RevisionConflictStage::Refreshed => {
                 if notice.edited_routine.is_some() {
                     notice_row = notice_row.child(
-                        Button::new("routine-conflict-review-draft")
-                            .label("Review draft")
-                            .small()
-                            .ghost()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.review_conflict_draft(window, cx);
-                            })),
+                        action_button(
+                            "routine-conflict-review-draft",
+                            ActionVariant::Ghost,
+                            ActionSize::Small,
+                        )
+                        .label("Review draft")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.review_conflict_draft(window, cx);
+                        })),
                     );
                 }
                 notice_row = notice_row.child(
-                    Button::new("routine-conflict-dismiss")
-                        .label(if notice.edited_routine.is_some() {
-                            "Discard draft"
-                        } else {
-                            "Dismiss"
-                        })
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_conflict_notice(cx))),
+                    action_button(
+                        "routine-conflict-dismiss",
+                        ActionVariant::Ghost,
+                        ActionSize::Small,
+                    )
+                    .label(if notice.edited_routine.is_some() {
+                        "Discard draft"
+                    } else {
+                        "Dismiss"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_conflict_notice(cx))),
                 );
             }
         }
@@ -438,10 +449,8 @@ impl RoutinesView {
                     .items_center()
                     .gap(px(spacing::XXS))
                     .child(
-                        Button::new("routines-back")
+                        action_button("routines-back", ActionVariant::Ghost, ActionSize::Small)
                             .label(self.data.project_name())
-                            .small()
-                            .ghost()
                             .w_auto()
                             .flex_shrink_0()
                             .px_0()
@@ -479,10 +488,9 @@ impl RoutinesView {
                             .whitespace_nowrap(),
                     )
                     .child(
-                        Button::new("routines-new")
+                        action_button("routines-new", ActionVariant::Primary, ActionSize::Default)
                             .label("New routine")
                             .w(px(ROUTINE_NEW_BUTTON_WIDTH))
-                            .primary()
                             .bg(theme.accent)
                             .text_color(theme.on_accent)
                             .flex_shrink_0()

@@ -4,12 +4,13 @@ mod host_tests;
 #[cfg(test)]
 mod tests;
 use super::{CommandId, Context, DecisionId, DecisionsView};
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::{
     runtime_data::ProjectLoadError,
     theme::{ActiveHullTheme as _, META_SIZE, spacing},
 };
 use gpui::{div, prelude::*, px};
-use gpui_component::{Disableable, Sizable, button::Button};
+use gpui_component::Disableable;
 use hull_core::{Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, MessageId};
 
 const TRIAGE_ERROR: &str = "Couldn’t ask Hull.";
@@ -74,11 +75,9 @@ impl DecisionsView {
                 )
                 .when(!toast_visible, |content| {
                     content.child(
-                        Button::new("ask-hull-again")
+                        action_button("ask-hull-again", ActionVariant::Outline, ActionSize::Small)
                             .label(label)
                             .accessibility_label(format!("{label}. {TRIAGE_WARNING}"))
-                            .small()
-                            .outline()
                             .disabled(
                                 self.triage_retry_task.is_some() || self.state.answer_in_flight,
                             )

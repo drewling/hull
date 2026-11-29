@@ -1,8 +1,9 @@
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::{
     components::{
         CHAT_COLUMN_MAX_WIDTH, empty_state, empty_state_note, focus_reveal_region, loading_state,
-        page_title, pill_button,
+        page_title,
     },
     theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
     toast_stack::ToastWindowExt as _,
@@ -99,13 +100,14 @@ impl AwayView {
                 .child(page_title("While you were away"))
                 .child(
                     focus_reveal_region(self.scroll.clone(), focus, was_focused).child(
-                        Button::new("away-briefing-dismiss")
-                            .label("Done")
-                            .w(px(BRIEFING_ACTION_WIDTH))
-                            .small()
-                            .outline()
-                            .map(pill_button)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(AwayEvent::Dismissed))),
+                        action_button(
+                            "away-briefing-dismiss",
+                            ActionVariant::Outline,
+                            ActionSize::Default,
+                        )
+                        .label("Done")
+                        .w(px(BRIEFING_ACTION_WIDTH))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(AwayEvent::Dismissed))),
                     ),
                 ),
         );
@@ -387,19 +389,20 @@ fn briefing_item_actions(
         let project = item.project;
         let item_id = &item.id;
         actions = actions.child(
-            Button::new(format!("away-open-decision-{item_id}"))
-                .label("Open")
-                .accessibility_label("Open decision")
-                .w(px(BRIEFING_ACTION_WIDTH))
-                .small()
-                .outline()
-                .map(pill_button)
-                .bg(theme.bg)
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |_, cx| {
-                        cx.emit(AwayEvent::OpenDecision { project, decision });
-                    });
-                }),
+            action_button(
+                format!("away-open-decision-{item_id}"),
+                ActionVariant::Outline,
+                ActionSize::Default,
+            )
+            .label("Open")
+            .accessibility_label("Open decision")
+            .w(px(BRIEFING_ACTION_WIDTH))
+            .bg(theme.bg)
+            .on_click(move |_, _, cx| {
+                view.update(cx, |_, cx| {
+                    cx.emit(AwayEvent::OpenDecision { project, decision });
+                });
+            }),
         );
         has_action = true;
     }
@@ -412,23 +415,24 @@ fn briefing_item_actions(
         let project_context = format!("Open project {project_name}");
         let item_id = &item.id;
         actions = actions.child(
-            Button::new(format!("away-open-project-{item_id}"))
-                .label("Open")
-                .w(px(BRIEFING_ACTION_WIDTH))
-                .small()
-                .outline()
-                .map(pill_button)
-                .bg(theme.bg)
-                .accessibility_label(project_context.clone())
-                .tooltip(project_context)
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |_, cx| {
-                        cx.emit(AwayEvent::OpenProject {
-                            id: project_id,
-                            name: project_name.clone(),
-                        });
+            action_button(
+                format!("away-open-project-{item_id}"),
+                ActionVariant::Outline,
+                ActionSize::Default,
+            )
+            .label("Open")
+            .w(px(BRIEFING_ACTION_WIDTH))
+            .bg(theme.bg)
+            .accessibility_label(project_context.clone())
+            .tooltip(project_context)
+            .on_click(move |_, _, cx| {
+                view.update(cx, |_, cx| {
+                    cx.emit(AwayEvent::OpenProject {
+                        id: project_id,
+                        name: project_name.clone(),
                     });
-                }),
+                });
+            }),
         );
         has_action = true;
     }

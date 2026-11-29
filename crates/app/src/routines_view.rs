@@ -16,8 +16,7 @@ use gpui::{
     px,
 };
 use gpui_component::{
-    Disableable, IconName, Sizable,
-    button::{Button, ButtonVariants},
+    Disableable, IconName,
     calendar::Date,
     date_picker::{DatePicker, DatePickerState},
     h_flex,
