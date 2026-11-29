@@ -5,8 +5,8 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::{
-    Icon, Selectable as _, Sizable,
-    button::{Button, ButtonVariants},
+    Icon, Selectable as _,
+    button::Button,
     input::{Editor, EditorState},
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
@@ -23,8 +23,8 @@ use super::{SeatView, file_resize::FileDivider};
 #[cfg(test)]
 mod tests;
 use crate::theme::{
-    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, CONTROL_HEIGHT_SM, ICON_SIZE,
-    INLINE_ICON_SIZE, META_SIZE, spacing,
+    ActiveHullTheme as _, BODY_SIZE, CONTROL_HEIGHT, ICON_SIZE, INLINE_ICON_SIZE, META_SIZE,
+    spacing,
 };
 
 const FILE_VIEWER_HEADER_HEIGHT: f32 = 56.0;
@@ -279,20 +279,18 @@ impl SeatView {
                                 "Show project files"
                             };
                             header.child(
-                                Button::new("toggle-project-file-tree")
-                                    .accessibility_label(label)
-                                    .child(
-                                        Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)),
-                                    )
-                                    .ghost()
-                                    .xsmall()
-                                    .w(px(CONTROL_HEIGHT_SM))
-                                    .h(px(CONTROL_HEIGHT_SM))
-                                    .flex_shrink_0()
-                                    .rounded(px(CONTROL_HEIGHT_SM / 2.0))
-                                    .selected(tree_visible)
-                                    .tooltip(label)
-                                    .on_click(cx.listener(|this, _, window, cx| {
+                                crate::components::action_button(
+                                    "toggle-project-file-tree",
+                                    crate::components::ActionVariant::Icon,
+                                    crate::components::ActionSize::Small,
+                                )
+                                .accessibility_label(label)
+                                .child(Icon::new(IconName::PanelLeft).size(px(INLINE_ICON_SIZE)))
+                                .flex_shrink_0()
+                                .selected(tree_visible)
+                                .tooltip(label)
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
                                         if let Some(tree) = &mut this.file_tree {
                                             tree.visible = !tree.visible;
                                             cx.emit(
@@ -302,24 +300,24 @@ impl SeatView {
                                         } else {
                                             this.open_project_files(window, cx);
                                         }
-                                    })),
+                                    },
+                                )),
                             )
                         },
                     )
                     .child(
-                        Button::new("close-file-viewer")
-                            .accessibility_label("Close file")
-                            .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
-                            .ghost()
-                            .xsmall()
-                            .w(px(CONTROL_HEIGHT_SM))
-                            .h(px(CONTROL_HEIGHT_SM))
-                            .flex_shrink_0()
-                            .rounded(px(CONTROL_HEIGHT_SM / 2.0))
-                            .tooltip("Close file")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_file_viewer(window, cx)
-                            })),
+                        crate::components::action_button(
+                            "close-file-viewer",
+                            crate::components::ActionVariant::Icon,
+                            crate::components::ActionSize::Small,
+                        )
+                        .accessibility_label("Close file")
+                        .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
+                        .flex_shrink_0()
+                        .tooltip("Close file")
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.close_file_viewer(window, cx)),
+                        ),
                     ),
             )
             .child(
@@ -401,7 +399,12 @@ impl SeatView {
                 )
                 .into_any_element(),
             FileContent::Error | FileContent::ResolutionError => file_viewer_error(
-                Button::new("retry-file-viewer").on_click(cx.listener({
+                crate::components::action_button(
+                    "retry-file-viewer",
+                    crate::components::ActionVariant::Outline,
+                    crate::components::ActionSize::Default,
+                )
+                .on_click(cx.listener({
                     let path = viewer.path.clone();
                     let target = self.target;
                     move |this, _, window, cx| {
@@ -460,30 +463,32 @@ impl SeatView {
                             .justify_center()
                             .gap(px(spacing::XS))
                             .child(
-                                Button::new("open-file-system")
-                                    .label("Open in default app")
-                                    .outline()
-                                    .border_color(theme.border)
-                                    .map(crate::components::pill_button)
-                                    .px(px(spacing::XS))
-                                    .text_size(px(BODY_SIZE))
-                                    .on_click(move |_, window, cx| {
-                                        crate::transcript::links::confirm_external_file(
-                                            open.clone(),
-                                            window,
-                                            cx,
-                                        );
-                                    }),
+                                crate::components::action_button(
+                                    "open-file-system",
+                                    crate::components::ActionVariant::Outline,
+                                    crate::components::ActionSize::Default,
+                                )
+                                .label("Open in default app")
+                                .px(px(spacing::XS))
+                                .text_size(px(BODY_SIZE))
+                                .on_click(move |_, window, cx| {
+                                    crate::transcript::links::confirm_external_file(
+                                        open.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }),
                             )
                             .child(
-                                Button::new("reveal-file-finder")
-                                    .label("Reveal in Finder")
-                                    .outline()
-                                    .border_color(theme.border)
-                                    .map(crate::components::pill_button)
-                                    .px(px(spacing::XS))
-                                    .text_size(px(BODY_SIZE))
-                                    .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+                                crate::components::action_button(
+                                    "reveal-file-finder",
+                                    crate::components::ActionVariant::Outline,
+                                    crate::components::ActionSize::Default,
+                                )
+                                .label("Reveal in Finder")
+                                .px(px(spacing::XS))
+                                .text_size(px(BODY_SIZE))
+                                .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                             ),
                     )
                     .into_any_element()
@@ -506,7 +511,12 @@ impl SeatView {
                                 let weak = weak.clone();
                                 let path = path.clone();
                                 file_viewer_error(
-                                    Button::new("retry-file-image").on_click(
+                                    crate::components::action_button(
+                                        "retry-file-image",
+                                        crate::components::ActionVariant::Outline,
+                                        crate::components::ActionSize::Default,
+                                    )
+                                    .on_click(
                                         move |_, window, cx| {
                                             // The seat may have closed before the click.
                                             weak.update(cx, |this, cx| {
@@ -609,10 +619,7 @@ fn file_viewer_error(retry: Button, theme: crate::theme::Theme) -> gpui::AnyElem
                 .text_color(theme.text)
                 .child("Couldn’t open this file."),
         )
-        .child(
-            crate::components::pill_button(retry.label("Retry").outline())
-                .w(px(FILE_VIEWER_RETRY_WIDTH)),
-        )
+        .child(retry.label("Retry").w(px(FILE_VIEWER_RETRY_WIDTH)))
         .into_any_element()
 }
 
