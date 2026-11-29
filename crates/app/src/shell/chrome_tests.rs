@@ -1510,6 +1510,94 @@ async fn project_switcher_keyboard_reveals_long_menu_without_activating(
 }
 
 #[gpui::test]
+async fn project_switcher_reveals_selected_project_on_open(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::default());
+    });
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    let current = hull_core::ProjectId::new();
+    executor
+        .block_on(runtime.create_project(
+            current,
+            "Z current".into(),
+            root.path().canonicalize().unwrap(),
+        ))
+        .unwrap();
+    for index in 0..24 {
+        let name = format!("Project {index:02}");
+        let directory = root.path().join(&name);
+        std::fs::create_dir(&directory).unwrap();
+        executor
+            .block_on(runtime.create_project(hull_core::ProjectId::new(), name, directory))
+            .unwrap();
+    }
+    let seat = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_seat(current, seat, "Lead".into(), "lead".into()))
+        .unwrap();
+    let seat = executor
+        .block_on(runtime.seat_view_snapshot(current, 20))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|view| view.seat == seat)
+        .unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime,
+        executor.handle().clone(),
+        current,
+        "Z current",
+        root.path().canonicalize().unwrap(),
+    );
+    let host = data.host_data();
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(760.), px(480.)));
+    let sidebar = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx)
+        });
+        let sidebar = shell.read(cx).sidebar.clone();
+        sidebar.update(cx, |sidebar, cx| sidebar.reload(host, cx));
+        sidebar
+    });
+    window
+        .condition(&sidebar, |sidebar, _| sidebar.projects().len() == 25)
+        .await;
+    let switcher = project_switcher_bounds(window)[0];
+    window.simulate_click(switcher.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let menu = window.debug_bounds("project-switcher-menu").unwrap();
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let selected = snapshots
+            .iter()
+            .find(|item| {
+                item.label() == Some("Z current") && item.role() == Some(gpui::Role::MenuItemRadio)
+            })
+            .expect("selected project");
+        assert!(
+            selected.bounds().top() >= menu.top() && selected.bounds().bottom() <= menu.bottom(),
+            "selected project should be visible"
+        );
+        assert_eq!(selected.checked(), Some(true));
+    });
+}
+
+#[gpui::test]
 async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
