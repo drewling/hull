@@ -157,14 +157,12 @@ impl CompletedResults {
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let item = item.clone();
-                    crate::theme::toast_retry("evidence-retry")
-                        .outline()
-                        .on_click(move |_, window, cx| {
-                            weak.update(cx, |view, cx| {
-                                view.retry_evidence(&item, selection, error, window, cx);
-                            })
-                            .ok();
+                    crate::theme::toast_retry("evidence-retry").on_click(move |_, window, cx| {
+                        weak.update(cx, |view, cx| {
+                            view.retry_evidence(&item, selection, error, window, cx);
                         })
+                        .ok();
+                    })
                 }),
             cx,
         );
