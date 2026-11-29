@@ -15,14 +15,35 @@ use gpui_component::{
 use hull_runtime::SkillDefinitionView;
 
 impl Render for SkillsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(discover) = &self.discover {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::toast_stack::ToastWindowExt as _;
+        let content = if let Some(discover) = &self.discover {
             discover.clone().into_any_element()
         } else if self.detail.is_some() {
             self.render_detail(cx)
         } else {
             self.render_list(cx)
-        }
+        };
+        let retry = self
+            .toggle_retry
+            .clone()
+            .filter(|_| self.discover.is_none() && !window.has_toast::<SkillToggleToast>(cx));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(content)
+            .children(retry.map(|(target, enabled)| {
+                crate::components::error_state(
+                    "retry-skill-setting",
+                    "Couldn’t save the skill setting.",
+                    self.busy,
+                    cx.listener(move |view, _, window, cx| {
+                        view.set_enabled(target.clone(), enabled, window, cx);
+                    }),
+                    cx,
+                )
+            }))
     }
 }
 
