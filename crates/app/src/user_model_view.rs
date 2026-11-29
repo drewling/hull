@@ -32,9 +32,11 @@ fn profile_change_error_copy(error: ProfileChangeError, change: ProfileChange) -
             format!("Could not update the profile: {error}")
         }
         ProfileChangeError::RebuildRoute(error) => {
-            format!("Profile saved, but it could not be rebuilt: {error}")
+            format!("Learning resumed, but the profile could not be updated: {error}")
         }
-        ProfileChangeError::Rebuild(error) => format!("Profile saved; rebuild failed: {error}"),
+        ProfileChangeError::Rebuild(error) => {
+            format!("Learning resumed, but the profile could not be updated: {error}")
+        }
         ProfileChangeError::ExecutorStopped => {
             "Hull stopped before the profile change finished.".to_owned()
         }
