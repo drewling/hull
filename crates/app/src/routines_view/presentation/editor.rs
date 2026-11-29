@@ -1,7 +1,10 @@
 //! Routine editor: the form, its schedule fields and the recurrence rules it edits.
 use super::labels::weekday_label;
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use gpui_component::ElementExt as _;
+use gpui_component::Sizable as _;
+use gpui_component::button::Button;
 use gpui_kit::TestSupportExt as _;
 
 const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
@@ -186,12 +189,12 @@ impl RoutinesView {
                     .child(
                         gpui_component::dialog::DialogFooter::new()
                             .child(
-                                crate::components::pill_button(
-                                    Button::new("routine-delete-cancel")
-                                        .label("Cancel")
-                                        .small()
-                                        .outline(),
+                                action_button(
+                                    "routine-delete-cancel",
+                                    ActionVariant::Outline,
+                                    ActionSize::Default,
                                 )
+                                .label("Cancel")
                                 .w(px(CANCEL_WIDTH))
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
@@ -201,12 +204,12 @@ impl RoutinesView {
                                 )),
                             )
                             .child(
-                                crate::components::pill_button(
-                                    Button::new("routine-delete-confirm")
-                                        .label("Delete routine")
-                                        .small()
-                                        .danger(),
+                                action_button(
+                                    "routine-delete-confirm",
+                                    ActionVariant::Destructive,
+                                    ActionSize::Default,
                                 )
+                                .label("Delete routine")
                                 .w(px(DELETE_WIDTH))
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
@@ -365,12 +368,13 @@ impl RoutinesView {
             let selection = self.selection;
             let editing = editing.clone();
             let retry_id = gpui::ElementId::from("retry-routine-instruction");
-            let retry = crate::components::primary_inline_retry(
-                Button::new(retry_id.clone()),
-                false,
-                INLINE_RETRY_WIDTH,
-                cx,
+            let retry = action_button(
+                retry_id.clone(),
+                ActionVariant::Primary,
+                ActionSize::Default,
             )
+            .label("Retry")
+            .w(px(INLINE_RETRY_WIDTH))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this.selection == selection {
                     this.load_instruction(editing.clone(), window, cx);
@@ -599,32 +603,36 @@ impl RoutinesView {
             .justify_end()
             .gap(px(spacing::XS))
             .child(
-                crate::components::pill_button(
-                    Button::new("routine-editor-cancel")
-                        .label("Cancel")
-                        .small()
-                        .outline(),
+                action_button(
+                    "routine-editor-cancel",
+                    ActionVariant::Outline,
+                    ActionSize::Default,
                 )
+                .label("Cancel")
                 .w(px(CANCEL_WIDTH))
                 .on_click(cx.listener(|this, _, window, cx| this.close_editor(window, cx))),
             )
             .child(
-                crate::components::primary_action("routine-editor-save")
-                    .w(px(SAVE_WIDTH))
-                    .label(if self.mutation_busy {
-                        "Saving…"
-                    } else {
-                        "Save routine"
-                    })
-                    .disabled(
-                        self.editor_save_blocked()
-                            || parse_clock(&self.time_input.read(cx).value()).is_none()
-                            || self.selected_target.is_none()
-                            || self.edit_base_state == super::EditBaseState::Stale,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.begin_save(window, cx);
-                    })),
+                action_button(
+                    "routine-editor-save",
+                    ActionVariant::Primary,
+                    ActionSize::Default,
+                )
+                .w(px(SAVE_WIDTH))
+                .label(if self.mutation_busy {
+                    "Saving…"
+                } else {
+                    "Save routine"
+                })
+                .disabled(
+                    self.editor_save_blocked()
+                        || parse_clock(&self.time_input.read(cx).value()).is_none()
+                        || self.selected_target.is_none()
+                        || self.edit_base_state == super::EditBaseState::Stale,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.begin_save(window, cx);
+                })),
             )
     }
 }

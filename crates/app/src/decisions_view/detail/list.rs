@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 
 const INBOX_ROW_MIN_HEIGHT: f32 = 64.0;
 const INBOX_ROW_QUESTION_LINE_HEIGHT: f32 = 15.0;
@@ -265,10 +266,8 @@ impl DecisionsView {
             ));
         } else if self.state.next.is_some() && self.failed_load_append.is_none() {
             list = list.child(
-                Button::new("more-decisions")
+                action_button("more-decisions", ActionVariant::Ghost, ActionSize::Small)
                     .label("Load more")
-                    .small()
-                    .ghost()
                     .disabled(self.state.status == InboxStatus::Loading)
                     .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx))),
             );
@@ -291,20 +290,22 @@ impl DecisionsView {
         let expanded = self.state.handling_expanded;
         let mut group = div().w_full().flex().flex_col().pt_2().child(
             div().w_full().flex().justify_start().child(
-                Button::new("handling-inbox-toggle")
-                    .label(format!("Hull is handling {count}"))
-                    .icon(if expanded {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .accessibility_label(format!(
-                        "Hull is handling {count}, {}",
-                        if expanded { "expanded" } else { "collapsed" }
-                    ))
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_handling(window, cx))),
+                action_button(
+                    "handling-inbox-toggle",
+                    ActionVariant::Ghost,
+                    ActionSize::Small,
+                )
+                .label(format!("Hull is handling {count}"))
+                .icon(if expanded {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .accessibility_label(format!(
+                    "Hull is handling {count}, {}",
+                    if expanded { "expanded" } else { "collapsed" }
+                ))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_handling(window, cx))),
             ),
         );
         if expanded {
@@ -358,13 +359,15 @@ impl DecisionsView {
             );
         } else if self.state.handling_next.is_some() && !self.state.handling_load.error {
             rows.push(
-                Button::new("more-handling-inbox")
-                    .label("Load more")
-                    .small()
-                    .ghost()
-                    .disabled(self.state.handling_load.loading)
-                    .on_click(cx.listener(|this, _, _, cx| this.load_more_handling(cx)))
-                    .into_any_element(),
+                action_button(
+                    "more-handling-inbox",
+                    ActionVariant::Ghost,
+                    ActionSize::Small,
+                )
+                .label("Load more")
+                .disabled(self.state.handling_load.loading)
+                .on_click(cx.listener(|this, _, _, cx| this.load_more_handling(cx)))
+                .into_any_element(),
             );
         }
         rows
