@@ -699,7 +699,9 @@ impl RenderOnce for DatePicker {
             Size::Large => px(40.),
             _ => px(32.),
         };
-        let pin_calendar_header = calendar_height >= px(24.) + row_height * 2.;
+        let pin_calendar_header = calendar_height >= px(24.) + row_height * 2.
+            && self.presets.is_none()
+            && state.edited_time_precision().is_none();
 
         BaseDatePicker::new(self.id, &state.focus_handle)
             .aria_label("Date")
