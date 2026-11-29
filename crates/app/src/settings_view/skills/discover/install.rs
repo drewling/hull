@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable, WindowExt,
-    button::{Button, ButtonVariants},
+    button::Button,
     dialog::{DialogAction, DialogClose, DialogContent, DialogFooter},
     menu::{DropdownMenu, PopupMenuItem},
 };
@@ -317,7 +317,12 @@ pub(super) fn render_candidate_metadata(
                 row.child(
                     Button::new("github-skill-source")
                         .label("View source")
-                        .ghost()
+                        .map(|button| {
+                            crate::components::apply_action_variant(
+                                button,
+                                crate::components::ActionVariant::Ghost,
+                            )
+                        })
                         .small()
                         .icon(Icon::new(IconName::ExternalLink))
                         .accessibility_label("View source on GitHub")
