@@ -1,9 +1,10 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Div, ElementId, InteractiveElement, Interactivity,
-    IntoElement, ParentElement, Pixels, Point, RenderOnce, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, canvas, deferred, div, prelude::FluentBuilder, px,
+    Anchor, AnyElement, App, Bounds, Div, Element, ElementId, Entity, GlobalElementId,
+    InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId, ParentElement,
+    Pixels, Point, RenderOnce, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas,
+    deferred, div, px,
 };
 
 use crate::{Align, Placement, Positioner, ResolvedPosition, StyledExt as _};
@@ -18,6 +19,46 @@ pub const POPUP_PRIORITY: usize = 100;
 struct PopupAnchorState {
     bounds: Bounds<Pixels>,
     captured: bool,
+}
+
+struct MeasuredTrigger {
+    child: AnyElement,
+    state: Entity<PopupAnchorState>,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    open: bool,
+}
+
+impl IntoElement for MeasuredTrigger {
+    type Element = Self;
+    fn into_element(self) -> Self { self }
+}
+
+impl Element for MeasuredTrigger {
+    type RequestLayoutState = (LayoutId, AnyElement);
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> { None }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> { None }
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = std::mem::replace(&mut self.child, div().into_any_element());
+        let layout = child.request_layout(window, cx);
+        (layout, (layout, child))
+    }
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, frame: &mut Self::RequestLayoutState, window: &mut Window, cx: &mut App) {
+        let bounds = window.layout_bounds(frame.0);
+        self.bounds.set(bounds);
+        let changed = self.state.update(cx, |state, _| {
+            let changed = !state.captured || state.bounds.size.width != bounds.size.width;
+            state.bounds = bounds;
+            state.captured = true;
+            changed
+        });
+        if changed && self.open { window.request_animation_frame(); }
+        frame.1.prepaint(window, cx);
+    }
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, frame: &mut Self::RequestLayoutState, _: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
+        frame.1.paint(window, cx);
+    }
 }
 
 /// An unstyled trigger and anchored popup host.
@@ -175,9 +216,12 @@ impl RenderOnce for Popup {
                 .top_0()
                 .left_0();
         let root = if match_trigger_width {
-            self.base.flex().items_start().child(
-                div().relative().child(self.trigger).child(measurement),
-            )
+            self.base.child(MeasuredTrigger {
+                child: self.trigger,
+                state: state.clone(),
+                bounds: trigger_bounds.clone(),
+                open: has_content,
+            })
         } else {
             self.base.child(self.trigger).child(measurement)
         }
