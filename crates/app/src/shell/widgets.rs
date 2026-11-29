@@ -26,6 +26,7 @@ pub(crate) fn open_folder_bindings() -> [gpui::KeyBinding; 2] {
 
 pub(super) const PROJECT_HOME_MAX_WIDTH: f32 = 880.0;
 pub(super) const PROJECT_HOME_SECTION_GAP: f32 = 32.0;
+const EMPTY_STATE_TITLE_SIZE: f32 = 18.0;
 
 pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     if fullscreen {
@@ -278,20 +279,20 @@ pub(super) fn main_region(
             )
             .child(
                 div()
-                    .text_size(px(TITLE_SIZE))
+                    .text_size(px(EMPTY_STATE_TITLE_SIZE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Couldn't load Hull"),
+                    .child("Couldn’t load Hull"),
             )
             .child(
                 div()
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Hull couldn't read the local workspace."),
+                    .child("Hull couldn’t read the local workspace."),
             )
             .child(
                 crate::components::action_button(
                     "Retry",
-                    crate::components::ActionVariant::Primary,
+                    crate::components::ActionVariant::Outline,
                     crate::components::ActionSize::Default,
                 )
                 .label("Retry")
@@ -472,7 +473,7 @@ pub(super) fn empty_state(title: &'static str, body: &'static str, cx: &gpui::Ap
             div()
                 .max_w_full()
                 .text_center()
-                .text_size(px(18.0))
+                .text_size(px(EMPTY_STATE_TITLE_SIZE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )
