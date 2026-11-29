@@ -563,14 +563,10 @@ pub(super) fn project_home_raised_group(
     cx: &gpui::App,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
-    div()
+    crate::components::raised_surface(theme)
         .w_full()
         .flex()
         .flex_col()
-        .border_1()
-        .border_color(theme.border)
-        .rounded(px(SURFACE_RADIUS))
-        .bg(theme.raised)
         .overflow_hidden()
         .child(content)
 }

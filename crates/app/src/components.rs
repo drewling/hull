@@ -15,6 +15,14 @@ pub(crate) const DIALOG_WIDTH: f32 = 420.0;
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 
+pub(crate) fn raised_surface(theme: crate::theme::Theme) -> gpui::Div {
+    div()
+        .rounded(px(crate::theme::SURFACE_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.raised)
+}
+
 pub(crate) enum RevealScroll {
     Container(gpui::ScrollHandle),
     List(gpui::ListState),
