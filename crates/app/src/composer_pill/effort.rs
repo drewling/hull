@@ -4,7 +4,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable as _, FocusableExt as _, Icon, IconName, Sizable as _, ThemeStyled as _,
-    button::Button,
 };
 use hull_runtime::{ProviderEffort, RouteId};
 
@@ -157,20 +156,20 @@ impl Composer {
         let composer = cx.weak_entity();
         let disabled = self.status.effort_saving || self.status.sending;
         let id = format!("{}.effort", self.config.id_prefix);
-        let trigger = Button::new(id.clone())
-            .small()
-            .outline()
-            .h(px(CONTROL_HEIGHT_SM))
-            .rounded(px(CONTROL_HEIGHT_SM / 2.))
-            .px(px(spacing::XS))
-            .text_size(px(META_SIZE))
-            .label(current)
-            .accessibility_label(format!("Effort: {current}"))
-            .tooltip("Change reasoning effort for this model route")
-            .dropdown_caret(true)
-            .focus_ring(false)
-            .tab_stop(false)
-            .disabled(disabled);
+        let trigger = crate::components::action_button(
+            id.clone(),
+            crate::components::ActionVariant::Outline,
+            crate::components::ActionSize::Small,
+        )
+        .px(px(spacing::XS))
+        .text_size(px(META_SIZE))
+        .label(current)
+        .accessibility_label(format!("Effort: {current}"))
+        .tooltip("Change reasoning effort for this model route")
+        .dropdown_caret(true)
+        .focus_ring(false)
+        .tab_stop(false)
+        .disabled(disabled);
         if disabled {
             return trigger.into_any_element();
         }
