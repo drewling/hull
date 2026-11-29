@@ -257,9 +257,11 @@ impl RenderOnce for Popup {
             window.client_inset().unwrap_or(px(0.)),
         );
         let trigger = state.read(cx).bounds;
-        let above = (trigger.top() - frame.top - WINDOW_MARGIN - offset).max(px(0.));
+        let viewport_height = available.height;
+        let above =
+            (trigger.top() - frame.top - WINDOW_MARGIN - offset).clamp(px(0.), viewport_height);
         let below = (viewport.height - frame.bottom - WINDOW_MARGIN - trigger.bottom() - offset)
-            .max(px(0.));
+            .clamp(px(0.), viewport_height);
         let fallback = above.max(below) < self.minimum_chrome_height;
         if let Some(active) = &self.fallback_active {
             let fallback = fallback && self.content.is_some();
@@ -273,7 +275,7 @@ impl RenderOnce for Popup {
             _ => above.max(below),
         };
         let available_height = if fallback {
-            available.height
+            viewport_height
         } else {
             available_height
         };
