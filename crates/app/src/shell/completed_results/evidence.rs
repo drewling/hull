@@ -5,7 +5,11 @@ pub(in crate::shell) use outcome_status::render_outcome_status;
 use super::{
     CompletedResults, ContinuationError, EvidenceArtifactContinuation, OutcomeContentState,
 };
-use crate::{theme::ActiveHullTheme as _, toast_stack::ToastWindowExt as _};
+use crate::{
+    components::{ActionVariant, apply_action_variant},
+    theme::ActiveHullTheme as _,
+    toast_stack::ToastWindowExt as _,
+};
 use gpui::{
     AppContext, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
     div, px,
@@ -230,10 +234,10 @@ impl CompletedResults {
         let glyph_color = cx.hull_theme().text_muted;
         let task_item = item.clone();
         let weak = cx.weak_entity();
-        let row = Button::new(format!("completed-result-evidence-{}-{index}", item.task))
+        let button = Button::new(format!("completed-result-evidence-{}-{index}", item.task));
+        let row = apply_action_variant(button, ActionVariant::Outline)
             .debug_selector(|| "completed-result-evidence-action".to_owned())
             .accessibility_label(name.clone())
-            .outline()
             .w(px(RESULT_EVIDENCE_WIDTH))
             .max_w_full()
             .h(px(RESULT_EVIDENCE_HEIGHT))
