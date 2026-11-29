@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime_data::test_support;
+use gpui::px;
 use hull_core::SeatId;
 
 #[gpui::test]
