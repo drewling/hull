@@ -32,6 +32,8 @@ pub(super) enum AddState {
     Busy,
 }
 
+pub(super) const ROW_HEIGHT: f32 = 30.0;
+
 #[derive(Clone, PartialEq)]
 pub(super) struct SwitcherData {
     pub projects: Vec<(ProjectId, String)>,
@@ -58,6 +60,9 @@ pub(in crate::sidebar) struct SwitcherMenu {
     return_focus: FocusHandle,
     highlighted: Option<Choice>,
     scroll: gpui::ScrollHandle,
+    pub(super) fallback_scroll: (gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
+    fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
+    was_fallback: bool,
 }
 
 impl SwitcherMenu {
@@ -65,6 +70,7 @@ impl SwitcherMenu {
         data: SwitcherData,
         sidebar: WeakEntity<Sidebar>,
         return_focus: FocusHandle,
+        fallback_scroll: (gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
         cx: &mut Context<Self>,
     ) -> Self {
         let highlighted = data
@@ -86,6 +92,9 @@ impl SwitcherMenu {
             return_focus,
             highlighted,
             scroll,
+            fallback_scroll,
+            fallback_reveal_pending: std::rc::Rc::new(std::cell::Cell::new(false)),
+            was_fallback: false,
         }
     }
 
@@ -133,6 +142,7 @@ impl SwitcherMenu {
             .and_then(|value| choices.iter().position(|item| *item == value));
         self.highlighted = crate::list_nav::step_wrapping(current, choices.len(), forward)
             .and_then(|index| choices.get(index).copied());
+        self.fallback_reveal_pending.set(true);
         if let Some(choice) = self.highlighted {
             let projects = self.data.projects.len();
             let index = match choice {

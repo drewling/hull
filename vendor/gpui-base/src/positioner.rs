@@ -64,6 +64,7 @@ pub struct Positioner {
     strategy: Strategy,
     side_bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
     settled_side: Option<Rc<Cell<Option<Placement>>>>,
+    refresh_on_side: bool,
     on_position: Option<Box<dyn Fn(ResolvedPosition)>>,
     margin: Pixels,
     occlude: bool,
@@ -99,6 +100,7 @@ impl Positioner {
             },
             side_bounds: None,
             settled_side: None,
+            refresh_on_side: false,
             on_position: None,
             margin: px(4.),
             occlude: false,
@@ -116,6 +118,7 @@ impl Positioner {
             strategy: Strategy::Corner { anchor, position },
             side_bounds: None,
             settled_side: None,
+            refresh_on_side: false,
             on_position: None,
             margin: px(4.),
             occlude: false,
@@ -173,6 +176,11 @@ impl Positioner {
 
     pub(crate) fn settled_side(mut self, side: Rc<Cell<Option<Placement>>>) -> Self {
         self.settled_side = Some(side);
+        self
+    }
+
+    pub(crate) fn refresh_on_side(mut self, enabled: bool) -> Self {
+        self.refresh_on_side = enabled;
         self
     }
 
@@ -451,6 +459,9 @@ impl Element for Positioner {
             _ => resolve(strategy, popup_size, viewport, margin),
         };
         if let Some(side) = &self.settled_side {
+            if self.refresh_on_side && side.get() != position.placement {
+                window.request_animation_frame();
+            }
             side.set(position.placement);
         }
         if let Some(callback) = &self.on_position {

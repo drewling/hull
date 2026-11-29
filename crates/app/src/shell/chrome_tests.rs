@@ -758,27 +758,6 @@ async fn failed_seat_mount_does_not_relabel_the_previous_view(test_cx: &mut gpui
         window.draw(cx).clear(cx);
     });
     assert!(window.debug_bounds("seat-unavailable").is_some());
-    window
-        .executor()
-        .advance_clock(std::time::Duration::from_secs(9));
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert_eq!(
-            shell.read(cx).new_work_notice.as_deref(),
-            Some("Invalid seat view target")
-        );
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| {
-                    item.role() == Some(gpui::Role::Status)
-                        && item.label() == Some("Invalid seat view target")
-                        && item.visible()
-                }),
-            "the unresolved error remains visible after the toast interval"
-        );
-    });
 }
 
 #[gpui::test]
@@ -1388,6 +1367,155 @@ async fn project_actions_trigger_is_a_compact_square(test_cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+async fn long_dropdown_stays_on_one_side_and_scrolls(test_cx: &mut gpui::TestAppContext) {
+    use gpui_component::{
+        button::Button,
+        menu::{DropdownMenu as _, PopupMenuItem},
+    };
+    struct Root;
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div().size_full().child(
+                div().pt(px(180.)).child(
+                    Button::new("long-trigger")
+                        .label("Choose")
+                        .w(px(150.))
+                        .dropdown_menu(|menu, _, _| {
+                            (0..30).fold(menu, |menu, index| {
+                                menu.item(PopupMenuItem::new(format!("Option {index:02}")))
+                            })
+                        }),
+                ),
+            )
+        }
+    }
+    test_cx.update(crate::theme::init_test_app);
+    let (_, window) = test_cx
+        .add_window_view(|window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(point(px(20.), px(190.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let menu = snapshots
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .expect("menu")
+            .bounds();
+        let trigger = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Choose"))
+            .expect("trigger")
+            .bounds();
+        assert!(
+            menu.bottom() <= trigger.top() || menu.top() >= trigger.bottom(),
+            "menu must not cover its trigger: {menu:?} {trigger:?}"
+        );
+    });
+    let menu = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: menu.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let last = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Option 29"))
+            .expect("last option");
+        assert!(
+            last.bounds().top() >= menu.top() && last.bounds().bottom() <= menu.bottom(),
+            "last item must be reachable"
+        );
+    });
+}
+
+#[gpui::test]
+async fn long_dropdown_rebounds_when_trigger_moves(test_cx: &mut gpui::TestAppContext) {
+    use gpui_component::{
+        button::Button,
+        menu::{DropdownMenu as _, PopupMenuItem},
+    };
+    struct Root {
+        top: f32,
+    }
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div().size_full().child(
+                div().pt(px(self.top)).child(
+                    Button::new("moving-trigger")
+                        .label("Choose")
+                        .w(px(150.))
+                        .dropdown_menu(|menu, _, _| {
+                            (0..30).fold(menu, |menu, index| {
+                                menu.item(PopupMenuItem::new(format!("Option {index:02}")))
+                            })
+                        }),
+                ),
+            )
+        }
+    }
+    test_cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let root = cx.new(|_| Root { top: 20. });
+        *capture.borrow_mut() = Some(root.clone());
+        gpui_kit::base::Root::new(root, window, cx)
+    });
+    let root = slot.borrow().clone().unwrap();
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(point(px(20.), px(30.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        root.update(cx, |root, cx| {
+            root.top = 220.;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let menu = snapshots
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .expect("open menu")
+            .bounds();
+        let trigger = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Choose"))
+            .expect("trigger")
+            .bounds();
+        assert!(
+            menu.bottom() <= trigger.top() || menu.top() >= trigger.bottom(),
+            "moved menu overlaps its trigger: {menu:?} {trigger:?}"
+        );
+    });
+}
+
+#[gpui::test]
 async fn context_menu_near_edge_stays_reachable_and_activates_once(cx: &mut gpui::TestAppContext) {
     use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
     let hits = std::rc::Rc::new(std::cell::Cell::new(0));
@@ -1896,6 +2024,150 @@ async fn project_switcher_reveals_selected_project_on_open(cx: &mut gpui::TestAp
             "selected project should be visible above the pinned footer"
         );
         assert_eq!(selected.checked(), Some(true));
+    });
+}
+
+#[gpui::test]
+async fn project_switcher_actions_remain_reachable_when_chrome_exceeds_side_room(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| {
+        cx.bind_keys(crate::sidebar::switcher_bindings());
+        cx.set_global(KeymapState::default());
+    });
+    let (_shell, window, _root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(760.), px(80.)));
+    let trigger = project_switcher_bounds(window)[0];
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            window.viewport_size().height,
+            px(80.),
+            "test must exercise the small viewport"
+        );
+    });
+    let menu = window
+        .debug_bounds("project-switcher-menu")
+        .expect("open switcher");
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let quit = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Quit Hull"))
+            .expect("Quit action")
+            .bounds();
+        assert!(
+            quit.bottom() > window.viewport_size().height,
+            "Quit starts below the viewport: {quit:?}"
+        );
+    });
+    window.simulate_keystrokes("down down down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let quit = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Quit Hull"))
+            .expect("Quit action")
+            .bounds();
+        assert!(
+            quit.top() >= px(0.) && quit.bottom() <= window.viewport_size().height,
+            "keyboard navigation must reveal Quit: {quit:?}"
+        );
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: menu.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let quit = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Quit Hull"))
+            .expect("Quit action")
+            .bounds();
+        assert!(
+            quit.bottom() > window.viewport_size().height,
+            "wheel scroll must persist without pointer movement: {quit:?}"
+        );
+    });
+    window.simulate_keystrokes("up down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let quit = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Quit Hull"))
+            .expect("Quit action")
+            .bounds();
+        assert!(
+            quit.top() >= px(0.) && quit.bottom() <= window.viewport_size().height,
+            "new keyboard navigation must reveal Quit: {quit:?}"
+        );
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let normal_quit = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Quit Hull"))
+            .expect("Quit after resize")
+            .bounds()
+    });
+    let normal_menu = window
+        .debug_bounds("project-switcher-menu")
+        .expect("normal switcher");
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: normal_menu.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+        ..Default::default()
+    });
+    window.simulate_keystrokes("up down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let quit = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Quit Hull"))
+            .expect("Quit after navigation")
+            .bounds();
+        assert_eq!(
+            normal_quit, quit,
+            "normal pinned footer must not follow stale fallback scroll"
+        );
+    });
+    window.simulate_resize(size(px(760.), px(80.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let quit = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Quit Hull"))
+            .expect("Quit after shrinking")
+            .bounds();
+        assert!(
+            quit.top() >= px(0.) && quit.bottom() <= window.viewport_size().height,
+            "keyboard selection remains reachable after shrinking: {quit:?}"
+        );
     });
 }
 

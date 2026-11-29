@@ -3,15 +3,16 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::{Icon, IconName, Sizable, ThemeStyled as _, tooltip::Tooltip};
+use gpui_component::{
+    ElementExt as _, Icon, IconName, Sizable, ThemeStyled as _, tooltip::Tooltip,
+};
 
 use gpui_kit::TestSupportExt;
 
-use super::{Activate, AddState, Choice, Next, Previous, ProjectStatus, SwitcherMenu};
+use super::{Activate, AddState, Choice, Next, Previous, ProjectStatus, ROW_HEIGHT, SwitcherMenu};
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 
 const MENU_WIDTH: f32 = 259.0;
-const ROW_HEIGHT: f32 = 30.0;
 const CHECK_WIDTH: f32 = 22.0;
 
 fn navigation(
@@ -34,7 +35,7 @@ fn navigation(
 }
 
 impl SwitcherMenu {
-    fn row(&self, choice: Choice, label: String, cx: &Context<Self>) -> gpui_kit::base::Button {
+    fn row(&self, choice: Choice, label: String, cx: &Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let highlighted = self.highlighted == Some(choice);
         let selected = matches!(choice, Choice::Project(id) if self.data.selected == Some(id));
@@ -81,7 +82,21 @@ impl SwitcherMenu {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.activate(choice, window, cx)));
-        self.row_content(row, choice, label, cx)
+        let (scroll, active) = self.fallback_scroll.clone();
+        let pending = self.fallback_reveal_pending.clone();
+        div()
+            .id(format!("project-switcher-reveal-{choice:?}"))
+            .on_prepaint(move |bounds, window, cx| {
+                if active.get()
+                    && highlighted
+                    && window.last_input_was_keyboard()
+                    && pending.replace(false)
+                {
+                    crate::components::reveal_bounds(scroll.into(), bounds, cx);
+                }
+            })
+            .child(self.row_content(row, choice, label, cx))
+            .into_any_element()
     }
 
     fn row_content(
@@ -219,6 +234,11 @@ impl SwitcherMenu {
         .aria_label("Switch project")
         .track_focus(&self.focus)
         .w(px(MENU_WIDTH))
+        .when(self.fallback_scroll.1.get(), |panel| {
+            panel
+                .overflow_y_scroll()
+                .track_scroll(&self.fallback_scroll.0)
+        })
         .map(|panel| navigation(panel, cx.entity()))
         .on_mouse_down_out(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
             cx.emit(DismissEvent);
@@ -235,11 +255,17 @@ impl SwitcherMenu {
 impl Render for SwitcherMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
+        let fallback = self.fallback_scroll.1.get();
+        if fallback && !self.was_fallback {
+            self.fallback_reveal_pending.set(true);
+        }
+        self.was_fallback = fallback;
         let mut list = div()
             .id("project-switcher-list")
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
+            .when(!self.fallback_scroll.1.get(), |list| {
+                list.overflow_y_scroll().track_scroll(&self.scroll)
+            })
             .child(
                 div()
                     .px(px(spacing::XS))

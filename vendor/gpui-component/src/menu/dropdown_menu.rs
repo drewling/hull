@@ -124,6 +124,7 @@ where
             .trigger(self.trigger)
             .anchor(self.anchor)
             .match_trigger_width(match_trigger_width)
+            .constrain_height(true)
             .when_some(self.on_open_change, |this, callback| {
                 this.on_open_change(move |open, window, cx| callback(open, window, cx))
             })
@@ -139,7 +140,9 @@ where
                     None => {
                         let builder = builder.clone();
                         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
-                            builder(menu, window, cx).match_trigger_width(match_trigger_width)
+                            builder(menu, window, cx)
+                                .match_trigger_width(match_trigger_width)
+                                .scrollable(true)
                         });
                         menu.update(cx, |menu, cx| {
                             menu.set_trigger_focus(Some(trigger_focus.clone()), cx)
