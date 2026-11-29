@@ -38,29 +38,33 @@ pub(in crate::settings_view::providers) fn render_add_dialog(
     let keyboard_display = display;
     let keyboard_content = weak_content;
     let keyboard_close = weak_close;
-    let trigger = crate::components::primary_action("settings-provider-add")
-        .label("Add provider")
-        .when(enabled, |button| {
-            button
-                .bg(cx.hull_theme().accent)
-                .text_color(cx.hull_theme().on_accent)
-        })
-        .w(px(PROVIDER_ADD_WIDTH))
-        .disabled(!enabled)
-        .on_click(move |event, window, app| {
-            if !matches!(event, gpui::ClickEvent::Keyboard(_))
-                || gpui_component::WindowExt::has_active_dialog(window, app)
-            {
-                return;
-            }
-            open_add_dialog(
-                window,
-                app,
-                keyboard_display.clone(),
-                keyboard_content.clone(),
-                keyboard_close.clone(),
-            );
-        });
+    let trigger = crate::components::action_button(
+        "settings-provider-add",
+        crate::components::ActionVariant::Primary,
+        crate::components::ActionSize::Default,
+    )
+    .label("Add provider")
+    .when(enabled, |button| {
+        button
+            .bg(cx.hull_theme().accent)
+            .text_color(cx.hull_theme().on_accent)
+    })
+    .w(px(PROVIDER_ADD_WIDTH))
+    .disabled(!enabled)
+    .on_click(move |event, window, app| {
+        if !matches!(event, gpui::ClickEvent::Keyboard(_))
+            || gpui_component::WindowExt::has_active_dialog(window, app)
+        {
+            return;
+        }
+        open_add_dialog(
+            window,
+            app,
+            keyboard_display.clone(),
+            keyboard_content.clone(),
+            keyboard_close.clone(),
+        );
+    });
     #[cfg(target_os = "macos")]
     let trigger = if enabled && _glass {
         div()
