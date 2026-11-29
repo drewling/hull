@@ -202,11 +202,13 @@ impl TranscriptView {
                 );
             if self.error.is_some() {
                 failed = failed.child(
-                    Button::new("transcript-history-retry")
-                        .label("Retry")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+                    crate::components::action_button(
+                        "transcript-history-retry",
+                        crate::components::ActionVariant::Ghost,
+                        crate::components::ActionSize::Small,
+                    )
+                    .label("Retry")
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
                 );
             }
             return failed;
@@ -315,11 +317,13 @@ impl TranscriptView {
             );
         if self.error.is_some() {
             empty = empty.child(
-                Button::new("transcript-retry")
-                    .label("Retry")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+                crate::components::action_button(
+                    "transcript-retry",
+                    crate::components::ActionVariant::Ghost,
+                    crate::components::ActionSize::Small,
+                )
+                .label("Retry")
+                .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
             );
         }
         empty

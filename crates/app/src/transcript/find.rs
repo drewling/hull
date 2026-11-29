@@ -4,8 +4,7 @@ use gpui::{
     Context, Entity, FocusHandle, Focusable, HighlightStyle, Subscription, Window, prelude::*,
 };
 use gpui_component::{
-    Disableable, IconName, Sizable,
-    button::{Button, ButtonVariants},
+    Disableable, IconName,
     input::{Input, InputEvent, InputState},
     text::{RangeHighlight, TextViewState},
 };
@@ -264,35 +263,41 @@ impl TranscriptView {
                     .child(format!("{position} of {count} · loaded messages")),
             )
             .child(
-                Button::new("transcript-find-previous")
-                    .icon(IconName::ChevronUp)
-                    .small()
-                    .ghost()
-                    .tooltip("Previous match (Shift-Enter)")
-                    .accessibility_label("Previous match")
-                    .disabled(count == 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.move_find_match(true, cx))),
+                crate::components::action_button(
+                    "transcript-find-previous",
+                    crate::components::ActionVariant::IconSquare,
+                    crate::components::ActionSize::Small,
+                )
+                .icon(IconName::ChevronUp)
+                .tooltip("Previous match (Shift-Enter)")
+                .accessibility_label("Previous match")
+                .disabled(count == 0)
+                .on_click(cx.listener(|this, _, _, cx| this.move_find_match(true, cx))),
             )
             .child(
-                Button::new("transcript-find-next")
-                    .icon(IconName::ChevronDown)
-                    .small()
-                    .ghost()
-                    .tooltip("Next match (Enter)")
-                    .accessibility_label("Next match")
-                    .disabled(count == 0)
-                    .on_click(cx.listener(|this, _, _, cx| this.move_find_match(false, cx))),
+                crate::components::action_button(
+                    "transcript-find-next",
+                    crate::components::ActionVariant::IconSquare,
+                    crate::components::ActionSize::Small,
+                )
+                .icon(IconName::ChevronDown)
+                .tooltip("Next match (Enter)")
+                .accessibility_label("Next match")
+                .disabled(count == 0)
+                .on_click(cx.listener(|this, _, _, cx| this.move_find_match(false, cx))),
             )
             .child(
-                Button::new("transcript-find-close")
-                    .icon(IconName::Close)
-                    .small()
-                    .ghost()
-                    .tooltip("Close Find (Esc)")
-                    .accessibility_label("Close Find")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.close_find(window, cx);
-                    })),
+                crate::components::action_button(
+                    "transcript-find-close",
+                    crate::components::ActionVariant::IconSquare,
+                    crate::components::ActionSize::Small,
+                )
+                .icon(IconName::Close)
+                .tooltip("Close Find (Esc)")
+                .accessibility_label("Close Find")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.close_find(window, cx);
+                })),
             )
     }
 }

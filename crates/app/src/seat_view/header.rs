@@ -1,7 +1,7 @@
 use gpui::{Anchor, ClipboardItem, Context, Window, div, prelude::*, px, relative};
 use gpui_component::{
     IconName,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
+    button::{ButtonCustomVariant, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
     popover::Popover,
 };
@@ -14,7 +14,6 @@ use super::{RuntimeSeatView, SeatView};
 const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
 
 const HEADER_HEIGHT: f32 = 49.0;
-const HEADER_ACTION_SIZE: f32 = 32.0;
 const WORK_PLAN_HORIZONTAL_OFFSET: f32 = 43.0;
 const WORK_PLAN_VERTICAL_GAP: f32 = 26.0;
 
@@ -36,26 +35,27 @@ impl SeatView {
 
     fn render_seat_overflow(&self, window: &Window, cx: &gpui::App) -> impl IntoElement {
         let seat_id = self.target.seat.to_string();
-        let overflow = Button::new("seat-overflow")
-            .accessibility_id("seat-overflow")
-            .accessibility_label("Seat actions")
-            .icon(IconName::Ellipsis)
-            .w(px(HEADER_ACTION_SIZE))
-            .h(px(HEADER_ACTION_SIZE))
-            .ghost()
-            .tooltip("Seat actions")
-            .dropdown_menu(move |menu, _, _| {
-                menu.min_w(px(SEAT_ACTIONS_MENU_WIDTH)).item(
-                    PopupMenuItem::new("Copy seat ID")
-                        .icon(IconName::Copy)
-                        .on_click({
-                            let seat_id = seat_id.clone();
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
-                            }
-                        }),
-                )
-            });
+        let overflow = crate::components::action_button(
+            "seat-overflow",
+            crate::components::ActionVariant::IconSquare,
+            crate::components::ActionSize::Default,
+        )
+        .accessibility_id("seat-overflow")
+        .accessibility_label("Seat actions")
+        .icon(IconName::Ellipsis)
+        .tooltip("Seat actions")
+        .dropdown_menu(move |menu, _, _| {
+            menu.min_w(px(SEAT_ACTIONS_MENU_WIDTH)).item(
+                PopupMenuItem::new("Copy seat ID")
+                    .icon(IconName::Copy)
+                    .on_click({
+                        let seat_id = seat_id.clone();
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
+                        }
+                    }),
+            )
+        });
         crate::theme::focus_ring(div().child(overflow), &self.overflow_focus, window, cx)
     }
 
@@ -130,28 +130,29 @@ impl SeatView {
         let open = self.todo_open;
         let open_content = todo.clone();
         let weak = cx.weak_entity();
-        let button = Button::new("seat-work-plan")
-            .accessibility_id("seat-work-plan")
-            .accessibility_label(if open {
-                "Hide work plan"
-            } else {
-                "Show work plan"
-            })
-            .tooltip(if open {
-                "Hide work plan"
-            } else {
-                "Show work plan"
-            })
-            .w(px(HEADER_ACTION_SIZE))
-            .h(px(HEADER_ACTION_SIZE))
-            .rounded(px(crate::theme::CONTROL_RADIUS))
-            .custom(ButtonCustomVariant::new(cx).hover(cx.hull_theme().raised.into()))
-            .child(
-                gpui::svg()
-                    .path("icons/list-todo.svg")
-                    .size(px(INLINE_ICON_SIZE))
-                    .text_color(cx.hull_theme().text_muted),
-            );
+        let button = crate::components::action_button(
+            "seat-work-plan",
+            crate::components::ActionVariant::IconSquare,
+            crate::components::ActionSize::Default,
+        )
+        .accessibility_id("seat-work-plan")
+        .accessibility_label(if open {
+            "Hide work plan"
+        } else {
+            "Show work plan"
+        })
+        .tooltip(if open {
+            "Hide work plan"
+        } else {
+            "Show work plan"
+        })
+        .custom(ButtonCustomVariant::new(cx).hover(cx.hull_theme().raised.into()))
+        .child(
+            gpui::svg()
+                .path("icons/list-todo.svg")
+                .size(px(INLINE_ICON_SIZE))
+                .text_color(cx.hull_theme().text_muted),
+        );
         Some(
             Popover::new("seat-work-plan-popover")
                 .appearance(false)
