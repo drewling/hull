@@ -288,11 +288,15 @@ pub(super) fn main_region(
                     .text_color(theme.text_muted)
                     .child("Hull couldn't read the local workspace."),
             )
-            .child(div().flex().flex_row().gap(px(8.)).child(action_button(
-                "Retry",
-                cx.listener(|this, _, _, cx| this.request_project_load(cx)),
-                cx,
-            )))
+            .child(
+                crate::components::action_button(
+                    "Retry",
+                    crate::components::ActionVariant::Primary,
+                    crate::components::ActionSize::Default,
+                )
+                .label("Retry")
+                .on_click(cx.listener(|this, _, _, cx| this.request_project_load(cx))),
+            )
     } else if snapshot.seats.is_empty() {
         empty_state(
             "No seats yet",
@@ -466,34 +470,18 @@ pub(super) fn empty_state(title: &'static str, body: &'static str, cx: &gpui::Ap
         .gap(px(spacing::MD))
         .child(
             div()
-                .text_size(px(TITLE_SIZE))
+                .max_w_full()
+                .text_center()
+                .text_size(px(18.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )
         .child(
             div()
+                .max_w_full()
+                .text_center()
                 .text_size(px(BODY_SIZE))
                 .text_color(theme.text_muted)
                 .child(body),
         )
-}
-
-pub(super) fn action_button(
-    label: &'static str,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-    cx: &gpui::App,
-) -> impl IntoElement {
-    let theme = cx.hull_theme();
-    div()
-        .id(label)
-        .focusable()
-        .on_click(on_click)
-        .h(px(CONTROL_HEIGHT))
-        .px(px(spacing::SM))
-        .flex()
-        .items_center()
-        .rounded(px(CONTROL_RADIUS))
-        .bg(theme.accent)
-        .text_color(theme.on_accent)
-        .child(label)
 }
