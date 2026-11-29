@@ -435,7 +435,12 @@ fn render_destination_picker(
     let selected_id = selected_id.cloned();
     Button::new("github-skill-destination")
         .label(label)
-        .outline()
+        .map(|button| {
+            crate::components::apply_action_variant(
+                button,
+                crate::components::ActionVariant::Outline,
+            )
+        })
         .w_full()
         .disabled(sources.is_empty() || busy)
         .dropdown_menu(move |menu, _, _| {
