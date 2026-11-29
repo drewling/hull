@@ -1320,6 +1320,53 @@ async fn dropdown_reflows_with_a_full_width_trigger(test_cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
+async fn project_actions_trigger_is_a_compact_square(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(crate::theme::init_test_app);
+    test_cx.update(|cx| cx.set_global(KeymapState::default()));
+    let (shell, window, _root) = mount_roster_shell(test_cx).await;
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.sidebar = cx.new(|_| {
+                Sidebar::new(vec![hull_core::ProjectListItem {
+                    id: hull_core::ProjectId::new(),
+                    name: "Scratch".into(),
+                    root: std::env::temp_dir(),
+                    created_at: hull_core::Timestamp::now(),
+                    order: 0,
+                    archived_at: None,
+                }])
+            });
+            shell.sync_sidebar(cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let action = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Project actions"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "project actions; visible labels: {:?}",
+                    snapshots
+                        .iter()
+                        .filter_map(|item| item.label())
+                        .collect::<Vec<_>>()
+                )
+            });
+        assert_eq!(
+            action.bounds().size,
+            size(
+                px(crate::theme::CONTROL_HEIGHT_SM),
+                px(crate::theme::CONTROL_HEIGHT_SM)
+            )
+        );
+    });
+}
+
+#[gpui::test]
 async fn project_switcher_menu_fits_and_omits_appearance_choices(
     test_cx: &mut gpui::TestAppContext,
 ) {
