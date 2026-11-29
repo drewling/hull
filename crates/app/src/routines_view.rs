@@ -21,7 +21,7 @@ use gpui_component::{
     calendar::Date,
     date_picker::{DatePicker, DatePickerState},
     h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Input, InputEvent, InputGroup, InputState, Textarea, TextareaState},
     menu::{DropdownMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
@@ -41,6 +41,7 @@ use crate::theme::{BODY_SIZE, META_SIZE, SURFACE_RADIUS, TITLE_SIZE, spacing};
 
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
 const ROUTINES_EDITOR_MAX_WIDTH: f32 = 520.;
+const INVALID_TIME_MESSAGE: &str = "Enter a valid local time, such as 09:00.";
 
 pub(crate) fn editor_tab_bindings() -> [gpui::KeyBinding; 2] {
     [
@@ -86,6 +87,8 @@ pub(crate) struct RoutinesView {
     editing: Option<RoutineDefinition>,
     confirm_delete: Option<RoutineDefinition>,
     editor_error: Option<&'static str>,
+    time_edited: bool,
+    time_error_visible: bool,
     outcome_input: Entity<InputState>,
     instruction_input: Entity<TextareaState>,
     time_input: Entity<InputState>,
@@ -403,13 +406,27 @@ impl RoutinesView {
                     cx.notify();
                 }
             });
-        let time_subscription =
-            cx.subscribe_in(&time_input, window, |view, _, event, window, cx| {
-                if matches!(event, InputEvent::Change) {
+        let time_subscription = cx.subscribe_in(
+            &time_input,
+            window,
+            |view, input, event, window, cx| match event {
+                InputEvent::Change => {
+                    if view.editor_open && input.read(cx).focus_handle(cx).is_focused(window) {
+                        view.time_edited = true;
+                    }
+                    if parse_clock(&input.read(cx).value()).is_some() {
+                        view.time_error_visible = false;
+                    }
                     view.discard_failed_save(window, cx);
                     cx.notify();
                 }
-            });
+                InputEvent::Blur if view.editor_open && view.time_edited => {
+                    view.time_error_visible = parse_clock(&input.read(cx).value()).is_none();
+                    cx.notify();
+                }
+                _ => {}
+            },
+        );
         let selection = ProjectSelection::new(data.project(), CommandId::new());
         let roster_availability = if seat_names.is_empty() {
             crate::view_model::RosterAvailability::Loading
@@ -447,6 +464,8 @@ impl RoutinesView {
             editing: None,
             confirm_delete: None,
             editor_error: None,
+            time_edited: false,
+            time_error_visible: false,
             outcome_input,
             instruction_input,
             time_input,

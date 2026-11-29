@@ -13,6 +13,8 @@ impl RoutinesView {
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
+        self.time_edited = false;
+        self.time_error_visible = false;
         self.frequency = routine
             .map(|item| frequency_for_recurrence(&item.recurrence))
             .unwrap_or_default();

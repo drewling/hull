@@ -2,6 +2,7 @@
 use super::labels::weekday_label;
 use super::*;
 use gpui_component::ElementExt as _;
+use gpui_kit::TestSupportExt as _;
 
 const ROUTINE_INSTRUCTION_HEIGHT: f32 = 92.0;
 const ROUTINE_INSTRUCTION_ERROR_HEIGHT: f32 = 56.0;
@@ -469,10 +470,22 @@ impl RoutinesView {
                             .child("Time"),
                     )
                     .child(
-                        Input::new(&self.time_input)
-                            .aria_label("Time")
-                            .w(px(TIME_INPUT_WIDTH)),
-                    ),
+                        InputGroup::new("routine-time-group")
+                            .w(px(TIME_INPUT_WIDTH))
+                            .invalid(self.time_error_visible)
+                            .input(Input::new(&self.time_input).aria_label("Time")),
+                    )
+                    .when(self.time_error_visible, |field| {
+                        field.child(
+                            div()
+                                .id("routine-time-error")
+                                .aria_label(INVALID_TIME_MESSAGE)
+                                .test_support()
+                                .text_size(px(META_SIZE))
+                                .text_color(theme.status_error)
+                                .child(INVALID_TIME_MESSAGE),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -579,6 +592,7 @@ impl RoutinesView {
                     })
                     .disabled(
                         self.editor_save_blocked()
+                            || parse_clock(&self.time_input.read(cx).value()).is_none()
                             || self.selected_target.is_none()
                             || self.edit_base_state == super::EditBaseState::Stale,
                     )
