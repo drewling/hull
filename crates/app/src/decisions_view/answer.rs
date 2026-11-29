@@ -78,11 +78,17 @@ impl DecisionsView {
                         id_prefix: "inbox",
                         state,
                         status,
-                        disabled_reason: (!can_record)
-                            .then(|| "Voice input is unavailable for this question".to_owned()),
+                        disabled_reason: if !can_record {
+                            Some("Voice input is unavailable for this question".to_owned())
+                        } else if self.dictation.read(cx).model_missing() {
+                            Some(crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned())
+                        } else {
+                            None
+                        },
                         shortcut,
                         handlers: &handlers,
                         record_enabled: can_record && !self.dictation.read(cx).model_missing(),
+                        model_missing: self.dictation.read(cx).model_confirmed_missing(),
                         interactions_disabled: !can_record,
                         focus_handles: None,
                         action_focus: Some(&self.voice_focus_handle),
