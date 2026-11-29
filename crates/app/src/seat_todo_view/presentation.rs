@@ -27,7 +27,7 @@ pub(super) fn render_expanded_plan(
         .mx_auto()
         .flex()
         .flex_col()
-        .child(render_ready_plan(view, plan, cx))
+        .child(render_ready_plan(view, plan, scroll, cx))
         .when(has_more_steps, |content| {
             content.child(
                 div()
@@ -42,6 +42,7 @@ pub(super) fn render_expanded_plan(
 fn render_ready_plan(
     view: &SeatTodoView,
     plan: &TodoPlanPages,
+    scroll: &gpui::ScrollHandle,
     cx: &mut Context<SeatTodoView>,
 ) -> gpui::AnyElement {
     let continuation = render_plan_continuation(plan, cx).map(|control| {
@@ -49,11 +50,7 @@ fn render_ready_plan(
             .p(px(crate::components::FOCUS_REVEAL_INSET))
             .track_focus(&view.continuation_focus)
             .on_prepaint(crate::components::reveal_focused(
-                if view.fallback_scroll.1.get() {
-                    view.fallback_scroll.0.clone()
-                } else {
-                    view.plan_scroll.clone()
-                },
+                scroll.clone(),
                 view.continuation_focus.clone(),
                 view.continuation_was_focused.clone(),
             ))
