@@ -8,7 +8,6 @@ use gpui::{
     Context, DismissEvent, EventEmitter, FocusHandle, InteractiveElement, Render, ScrollHandle,
     StatefulInteractiveElement, Task, Window, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{Icon, Sizable, h_flex};
 use gpui_kit::{TestSupportExt, assets::IconName};
 use hull_core::{AttentionReason, SeatAttention, TodoItem, TodoStatus};
@@ -171,24 +170,23 @@ impl SeatTodoView {
                     ),
             )
             .child(
-                Button::new("close-seat-work-plan")
-                    .accessibility_label("Close work plan")
-                    .tooltip("Close work plan")
-                    .small()
-                    .w(px(crate::theme::CONTROL_HEIGHT))
-                    .h(px(crate::theme::CONTROL_HEIGHT))
-                    .mr(px(-spacing::XS))
-                    .mt(px(-spacing::XXXS))
-                    .ghost()
-                    .text_color(cx.hull_theme().text_muted)
-                    .icon(IconName::X)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                crate::components::action_button(
+                    "close-seat-work-plan",
+                    crate::components::ActionVariant::IconSquare,
+                    crate::components::ActionSize::Default,
+                )
+                .accessibility_label("Close work plan")
+                .tooltip("Close work plan")
+                .mr(px(-spacing::XS))
+                .mt(px(-spacing::XXXS))
+                .text_color(cx.hull_theme().text_muted)
+                .icon(IconName::X)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
             )
     }
 
     fn render_plan_error(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let message = "Couldn’t load the work plan.";
-        let theme = cx.hull_theme();
         div()
             .w_full()
             .h(px(WORK_PLAN_ERROR_HEIGHT))
@@ -209,16 +207,17 @@ impl SeatTodoView {
                     .test_support(),
             )
             .child(
-                Button::new("refresh-seat-todo-plan")
-                    .label("Retry")
-                    .w(px(WORK_PLAN_RETRY_WIDTH))
-                    .h(px(WORK_PLAN_RETRY_HEIGHT))
-                    .rounded(px(CONTROL_RADIUS))
-                    .primary()
-                    .bg(theme.accent)
-                    .text_color(theme.on_accent)
-                    .accessibility_label("Retry loading the work plan")
-                    .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
+                crate::components::action_button(
+                    "refresh-seat-todo-plan",
+                    crate::components::ActionVariant::Primary,
+                    crate::components::ActionSize::Default,
+                )
+                .label("Retry")
+                .w(px(WORK_PLAN_RETRY_WIDTH))
+                .h(px(WORK_PLAN_RETRY_HEIGHT))
+                .rounded(px(CONTROL_RADIUS))
+                .accessibility_label("Retry loading the work plan")
+                .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
             )
     }
 }
