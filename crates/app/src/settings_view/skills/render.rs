@@ -159,19 +159,27 @@ impl SkillsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.hull_theme();
-        div()
-            .w_full()
-            .rounded(px(crate::theme::CONTROL_RADIUS))
-            .border_1()
-            .border_color(theme.border)
-            .overflow_hidden()
-            .children(
-                definitions
-                    .iter()
-                    .map(|definition| render_skill_row(self, definition, cx)),
-            )
-            .into_any_element()
+        skill_list(
+            definitions
+                .iter()
+                .map(|definition| render_skill_row(self, definition, cx)),
+            theme,
+        )
+        .into_any_element()
     }
+}
+
+pub(super) fn skill_list(
+    rows: impl Iterator<Item = AnyElement>,
+    theme: crate::theme::Theme,
+) -> gpui::Div {
+    div()
+        .w_full()
+        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .overflow_hidden()
+        .children(rows)
 }
 
 fn empty_skills_message(query: &str, complete: bool, count: usize) -> &'static str {
