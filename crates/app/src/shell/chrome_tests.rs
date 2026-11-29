@@ -1515,15 +1515,26 @@ async fn long_context_menu_scrolls_to_last_action_in_short_window(cx: &mut gpui:
     let press = point(px(390.), px(150.));
     window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
     window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(size(px(400.), px(100.)));
     let menu = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
+        let menu = gpui_kit::base::test_support::snapshots(window)
             .iter()
             .find(|item| item.role() == Some(gpui::Role::Menu))
             .expect("context menu")
-            .bounds()
+            .bounds();
+        assert!(
+            menu.top() >= px(0.) && menu.bottom() <= window.viewport_size().height,
+            "open menu must fit after resize: {menu:?}"
+        );
+        menu
     });
     window.update(|window, _| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -1553,6 +1564,7 @@ async fn long_context_menu_scrolls_to_last_action_in_short_window(cx: &mut gpui:
     window.simulate_keystrokes("enter");
     window.update(|_, _| assert_eq!(hits.get(), 20));
     hits.set(0);
+    let press = point(px(390.), px(90.));
     window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
     window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
     window.update(|window, cx| {
