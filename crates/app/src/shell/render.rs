@@ -805,9 +805,13 @@ impl AppShell {
                     .child(view.clone())
                     .into_any_element()
             } else {
-                empty_state("Seat unavailable", "Select a seat from the sidebar.", cx)
-                    .debug_selector(|| "seat-unavailable".into())
-                    .into_any_element()
+                empty_state(
+                    "Seat unavailable",
+                    "This seat isn’t available right now. Select another seat from the sidebar.",
+                    cx,
+                )
+                .debug_selector(|| "seat-unavailable".into())
+                .into_any_element()
             }
         } else {
             main_region(
