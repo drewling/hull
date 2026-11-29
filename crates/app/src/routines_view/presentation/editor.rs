@@ -125,12 +125,11 @@ impl RoutinesView {
                         },
                     )
                     .child(
-                        div()
-                            .border_t_1()
+                        gpui_component::dialog::DialogFooter::new()
                             .border_color(theme.border)
                             .px(px(spacing::LG))
                             .py(px(spacing::LG))
-                            .child(self.render_editor_actions(cx)),
+                            .child(self.render_editor_actions(cx).w_full()),
                     ),
             )
             .into_any_element()
