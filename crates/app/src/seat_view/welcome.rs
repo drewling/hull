@@ -114,7 +114,8 @@ impl SeatView {
                     .child(self.composer.clone())
                     .children(self.render_model_discovery_recovery(window, cx))
                     .children(self.render_attachment_recovery(window, cx))
-                    .children(self.expired_provider_recovery(window, cx)),
+                    .children(self.expired_provider_recovery(window, cx))
+                    .children(self.expired_effort_recovery(window, cx)),
                 cx,
             ))
             .when(show_examples, |column| {
@@ -516,6 +517,11 @@ impl SeatView {
                 .children(
                     (!initial_history_pending)
                         .then(|| self.expired_provider_recovery(window, cx))
+                        .flatten(),
+                )
+                .children(
+                    (!initial_history_pending)
+                        .then(|| self.expired_effort_recovery(window, cx))
                         .flatten(),
                 ),
             cx,
