@@ -1,12 +1,15 @@
 use super::*;
 use gpui::Focusable as _;
 
+pub(super) struct ProjectPickerToast;
+
 impl AppShell {
     pub(super) fn create_project_from_picker(&mut self, cx: &mut Context<Self>) {
         if self.project_picker_task.is_some() {
             return;
         }
         self.project_notice = None;
+        self.project_picker_failed = false;
         let response = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -23,6 +26,7 @@ impl AppShell {
                     let retry = this.clone();
                     window.push_toast(
                         crate::toast_stack::Notice::error()
+                            .id::<ProjectPickerToast>()
                             .message("Couldn’t open folder.")
                             .action(move |_, cx| {
                                 let retry = retry.clone();
@@ -45,6 +49,7 @@ impl AppShell {
                 }
                 this.update(cx, |shell, cx| {
                     shell.project_picker_task = None;
+                    shell.project_picker_failed = !matches!(&response, Ok(Ok(_)));
                     if let Ok(Ok(Some(paths))) = response
                         && let Some(root) = paths.into_iter().next()
                     {

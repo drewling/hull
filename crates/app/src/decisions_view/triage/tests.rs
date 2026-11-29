@@ -150,6 +150,148 @@ fn assert_narrow_scroll(window: &mut gpui::VisualTestContext) {
 }
 
 #[gpui::test]
+async fn triage_retry_returns_after_toast_without_hiding_another_question(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::toast_stack::ToastWindowExt as _;
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (_root, _executor, data) = unconfirmed_questions(2);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            DecisionsView::new(
+                &data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(px(1280.), px(900.)));
+    window
+        .condition(&view, |view, _| view.state.rows.len() == 2)
+        .await;
+    let (first, second) = window.update(|window, cx| {
+        let ids = view.update(cx, |view, cx| {
+            let first = view.state.rows[0].request.id;
+            let second = view.state.rows[1].request.id;
+            view.state.select(Some(first));
+            view.triage_retry_error = Some((first, view.state.rows[0].request.revision));
+            cx.notify();
+            (first, second)
+        });
+        super::super::retry_toast(window, cx, view.downgrade(), TRIAGE_ERROR, |_, _, _| {});
+        window.draw(cx).clear(cx);
+        ids
+    });
+    window.update(|window, cx| {
+        assert!(window.has_toast1::<DecisionsView>(TRIAGE_ERROR, cx));
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.starts_with("Ask Hull again.")))
+        );
+        view.update(cx, |view, cx| {
+            view.state.select(Some(second));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.starts_with("Ask Hull again.")))
+        );
+        view.update(cx, |view, cx| {
+            view.state.select(Some(first));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(window.debug_bounds("ask-hull-again-warning").is_some());
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!window.has_toast1::<DecisionsView>(TRIAGE_ERROR, cx));
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.starts_with("Ask Hull again.")))
+        );
+    });
+}
+
+#[gpui::test]
+async fn changed_revision_dismisses_stale_triage_retry(cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::ToastWindowExt as _;
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (_root, _executor, data) = unconfirmed_questions(1);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            DecisionsView::new(
+                &data,
+                hull_runtime::DecisionInboxFilter::WaitingOnYou,
+                window,
+                cx,
+            )
+        });
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(px(1280.), px(900.)));
+    window
+        .condition(&view, |view, _| !view.state.rows.is_empty())
+        .await;
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let row = &mut view.state.rows[0];
+            let id = row.request.id;
+            let revision = row.request.revision;
+            row.request.revision = revision.next().unwrap();
+            view.triage_retry_error = Some((id, revision));
+            view.state.select(Some(id));
+            cx.notify();
+        });
+        super::super::retry_toast(window, cx, view.downgrade(), TRIAGE_ERROR, |_, _, _| {});
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(!window.has_toast1::<DecisionsView>(TRIAGE_ERROR, cx));
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.starts_with("Ask Hull again.")))
+        );
+    });
+    assert!(window.debug_bounds("ask-hull-again-warning").is_some());
+}
+
+#[gpui::test]
 async fn history_arriving_during_retry_click_keeps_controls_and_manual_draft(
     test_cx: &mut gpui::TestAppContext,
 ) {

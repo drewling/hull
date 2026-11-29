@@ -123,7 +123,9 @@ pub(crate) struct SeatView {
     overflow_focus: FocusHandle,
     message_task: Option<Task<()>>,
     attachment_task: Option<Task<()>>,
+    attachment_retry: bool,
     effort_task: Option<Task<()>>,
+    effort_retry: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,
     command_task: Option<Task<()>>,
     command_registry: Option<
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
@@ -436,7 +438,9 @@ impl SeatView {
             overflow_focus,
             message_task: None,
             attachment_task: None,
+            attachment_retry: false,
             effort_task: None,
+            effort_retry: None,
             command_task: None,
             command_registry: None,
             command_dismissed: None,
@@ -550,7 +554,8 @@ impl SeatView {
             self.file_tree = None;
             self.file_viewer = None;
             self.file_viewer_focus = None;
-            window.remove_toast1::<Self>("attachment", cx);
+            window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
+            self.attachment_retry = false;
             if let Some(dictation) = self.dictation(cx) {
                 dictation.update(cx, |dictation, cx| dictation.cancel(cx));
             }
@@ -562,6 +567,7 @@ impl SeatView {
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
             self.attachment_task = None;
+            self.effort_retry = None;
             self.command_task = None;
             self.command_registry = None;
             self.command_dismissed = None;

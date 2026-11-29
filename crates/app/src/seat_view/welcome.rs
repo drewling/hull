@@ -111,7 +111,12 @@ impl SeatView {
                         self.render_command_suggestions(window, cx),
                         gpui::ParentElement::child,
                     )
-                    .child(self.composer.clone()),
+                    .child(self.composer.clone())
+                    .children(self.render_model_discovery_recovery(window, cx))
+                    .children(self.render_attachment_recovery(window, cx))
+                    .children(self.expired_provider_recovery(window, cx))
+                    .children(self.expired_effort_recovery(window, cx))
+                    .children(self.render_model_save_recovery(window, cx)),
                 cx,
             ))
             .when(show_examples, |column| {
@@ -439,6 +444,60 @@ impl SeatView {
             }))
     }
 
+    fn render_model_save_recovery(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let picker = self.model_picker.as_ref()?;
+        let choice = picker.read(cx).expired_save_choice(window, cx)?;
+        let picker = picker.downgrade();
+        Some(
+            div()
+                .w_full()
+                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                .child(crate::components::error_state(
+                    "composer-model-save-content-retry",
+                    "Couldn’t change model.",
+                    false,
+                    move |_, window, cx| {
+                        picker
+                            .update(cx, |picker, cx| {
+                                picker.retry_saved_choice(choice.clone(), window, cx)
+                            })
+                            .ok();
+                    },
+                    cx,
+                )),
+        )
+    }
+
+    fn render_model_discovery_recovery(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let picker = self.model_picker.as_ref()?;
+        let message = picker.read(cx).expired_discovery_error(window, cx)?;
+        let picker = picker.downgrade();
+        Some(
+            div()
+                .w_full()
+                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
+                .child(crate::components::error_state(
+                    "composer-discovery-content-retry",
+                    message,
+                    false,
+                    move |_, window, cx| {
+                        picker
+                            .update(cx, |picker, cx| picker.retry_discovery(window, cx))
+                            .ok();
+                    },
+                    cx,
+                )),
+        )
+    }
+
     /// The composer with its command suggestions above it, shared by every non-welcome layout.
     fn render_composer_area(
         &self,
@@ -473,7 +532,32 @@ impl SeatView {
                         )
                     },
                 )
-                .child(div().w_full().flex_shrink_0().child(self.composer.clone())),
+                .child(div().w_full().flex_shrink_0().child(self.composer.clone()))
+                .children(
+                    (!initial_history_pending)
+                        .then(|| self.render_model_discovery_recovery(window, cx))
+                        .flatten(),
+                )
+                .children(
+                    (!initial_history_pending)
+                        .then(|| self.render_attachment_recovery(window, cx))
+                        .flatten(),
+                )
+                .children(
+                    (!initial_history_pending)
+                        .then(|| self.expired_provider_recovery(window, cx))
+                        .flatten(),
+                )
+                .children(
+                    (!initial_history_pending)
+                        .then(|| self.expired_effort_recovery(window, cx))
+                        .flatten(),
+                )
+                .children(
+                    (!initial_history_pending)
+                        .then(|| self.render_model_save_recovery(window, cx))
+                        .flatten(),
+                ),
             cx,
         )
     }

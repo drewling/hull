@@ -19,9 +19,10 @@ fn question_provider(
 }
 
 #[gpui::test]
-async fn reopening_failed_briefing_restores_explicit_retry(cx: &mut gpui::TestAppContext) {
+async fn reopening_failed_briefing_keeps_retry_after_toast_expiry(cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
-    cx.executor().allow_parking();
+    let clock = cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(cx, root.path(), &shell_path);
@@ -74,11 +75,30 @@ async fn reopening_failed_briefing_restores_explicit_retry(cx: &mut gpui::TestAp
         },
     )
     .await;
-    let retry = items
-        .iter()
-        .find(|item| item.label() == Some("Retry"))
-        .expect("retry action")
-        .bounds();
+    assert_eq!(
+        items
+            .iter()
+            .filter(|item| item.label() == Some("Retry"))
+            .count(),
+        1
+    );
+    clock.advance_clock(Duration::from_secs(8));
+    window.run_until_parked();
+    clock.advance_clock(Duration::from_millis(300));
+    window.run_until_parked();
+    let retry = window.update(|window, cx| {
+        assert!(away.read(cx).briefing_failed);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let mut retries = items.iter().filter(|item| item.label() == Some("Retry"));
+        let retry = retries.next().expect("content Retry after expiry");
+        assert_eq!(
+            retry.path().last(),
+            Some(&gpui::ElementId::from("away-briefing-content-retry"))
+        );
+        assert!(retries.next().is_none());
+        retry.bounds()
+    });
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window
         .condition(&away, |away, _| !away.briefing_failed)

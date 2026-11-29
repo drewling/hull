@@ -92,7 +92,6 @@ impl Render for AppShell {
                 window.push_toast(
                     Notice::default()
                         .id::<DataResetToast>()
-                        .top()
                         .message(message)
                         .with_dismiss("data-reset-dismiss"),
                     cx,
@@ -321,29 +320,60 @@ impl AppShell {
             .tab_group()
             .tab_stop(false)
             .children(crate::toast_stack::ToastLayer::flow_top(window, cx));
-        if let Some(notice) = self.portable_import_notice.clone() {
+        use crate::toast_stack::ToastWindowExt as _;
+        let picker_retry = (self.project_picker_failed
+            && !window.has_toast::<super::project_management::ProjectPickerToast>(cx))
+        .then(|| PortableImportNotice {
+            message: "Couldn’t open folder.".to_owned(),
+            choose_folder: true,
+        });
+        for (notice, picker_failure) in self
+            .portable_import_notice
+            .clone()
+            .into_iter()
+            .map(|notice| (notice, false))
+            .chain(picker_retry.into_iter().map(|notice| (notice, true)))
+        {
             let dismiss = cx.entity().downgrade();
             let choose_folder = cx.entity().downgrade();
             let mut actions = div().flex().flex_wrap().items_center().gap(px(spacing::SM));
             if notice.choose_folder {
                 actions = actions.child(
-                    crate::components::primary_action("portable-import-choose-folder")
-                        .label("Choose another folder")
-                        .on_click(move |_, _, cx| {
-                            // The view or window may already be closed.
-                            choose_folder
-                                .update(cx, |shell, cx| {
+                    crate::components::action_button(
+                        if picker_failure {
+                            "retry-folder-picker-content"
+                        } else {
+                            "portable-import-choose-folder"
+                        },
+                        crate::components::ActionVariant::Primary,
+                        crate::components::ActionSize::Default,
+                    )
+                    .label(if picker_failure {
+                        "Retry"
+                    } else {
+                        "Choose another folder"
+                    })
+                    .on_click(move |_, _, cx| {
+                        // The view or window may already be closed.
+                        choose_folder
+                            .update(cx, |shell, cx| {
+                                if !picker_failure {
                                     shell.portable_import_notice = None;
-                                    shell.create_project_from_picker(cx);
-                                })
-                                .ok();
-                        }),
+                                }
+                                shell.create_project_from_picker(cx);
+                            })
+                            .ok();
+                    }),
                 );
             }
             actions = actions.child(
                 div().flex_1().flex().justify_end().child(
                     crate::components::action_button(
-                        "portable-import-dismiss",
+                        if picker_failure {
+                            "folder-picker-error-dismiss"
+                        } else {
+                            "portable-import-dismiss"
+                        },
                         crate::components::ActionVariant::Outline,
                         crate::components::ActionSize::Default,
                     )
@@ -352,7 +382,11 @@ impl AppShell {
                         // The view or window may already be closed.
                         dismiss
                             .update(cx, |shell, cx| {
-                                shell.portable_import_notice = None;
+                                if picker_failure {
+                                    shell.project_picker_failed = false;
+                                } else {
+                                    shell.portable_import_notice = None;
+                                }
                                 cx.notify();
                             })
                             .ok();
@@ -536,7 +570,7 @@ impl AppShell {
             if self.runtime_bootstrap_task.is_none()
                 && let Some(error) = self.runtime_startup_error.clone()
             {
-                return self.render_runtime_startup_details(error, cx);
+                return self.render_runtime_startup_details(error, window, cx);
             }
             if self.hull_conversation.is_none() && self.runtime_bootstrap_task.is_some() {
                 return div()
@@ -580,7 +614,7 @@ impl AppShell {
             );
         }
         if self.destination.is_inbox() {
-            return self.render_inbox_main_content(cx);
+            return self.render_inbox_main_content(window, cx);
         }
         if self.destination == AppDestination::AwayBriefing {
             return div()
@@ -638,11 +672,15 @@ impl AppShell {
         }
     }
 
-    fn render_inbox_main_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_inbox_main_content(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         if self.runtime_bootstrap_task.is_none()
             && let Some(error) = self.runtime_startup_error.clone()
         {
-            return self.render_runtime_startup_details(error, cx);
+            return self.render_runtime_startup_details(error, window, cx);
         }
         if let Some(inbox) = &self.inbox {
             return div()
@@ -701,7 +739,6 @@ impl AppShell {
             window.push_toast(
                 Notice::error()
                     .id::<RuntimeStartupToast>()
-                    .top()
                     .message("Couldn’t start agents.")
                     .action(move |_, _| {
                         let weak = weak.clone();
@@ -709,11 +746,7 @@ impl AppShell {
                             move |_, window, cx| {
                                 // The window or failure may have gone away since this was drawn.
                                 drop(weak.update(cx, |shell, cx| {
-                                    if shell.show_runtime_startup_toast() {
-                                        window.remove_toast::<RuntimeStartupToast>(cx);
-                                        shell.runtime_startup_toast_visible = false;
-                                        shell.retry_runtime_host(cx);
-                                    }
+                                    shell.retry_startup_failure(window, cx);
                                 }));
                             },
                         )
@@ -723,11 +756,26 @@ impl AppShell {
         });
     }
 
+    fn retry_startup_failure(&mut self, window: &Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::ToastWindowExt as _;
+
+        if self.show_runtime_startup_toast() {
+            window.remove_toast::<RuntimeStartupToast>(cx);
+            self.runtime_startup_toast_visible = false;
+            self.retry_runtime_host(cx);
+        }
+    }
+
     fn render_runtime_startup_details(
         &self,
         error: String,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        use crate::toast_stack::ToastWindowExt as _;
+
+        let show_retry =
+            self.runtime_startup_toast_visible && !window.has_toast::<RuntimeStartupToast>(cx);
         let theme = cx.hull_theme();
         let details_expanded = self.runtime_startup_details_expanded;
         let details_shell = cx.entity().downgrade();
@@ -739,6 +787,15 @@ impl AppShell {
             .flex()
             .flex_col()
             .items_start()
+            .when(show_retry, |content| {
+                content.child(crate::components::error_state(
+                    "runtime-bootstrap-content-retry",
+                    "Couldn’t start agents.",
+                    false,
+                    cx.listener(|shell, _, window, cx| shell.retry_startup_failure(window, cx)),
+                    cx,
+                ))
+            })
             .child(
                 Button::new("runtime-bootstrap-error-details-toggle")
                     .accessibility_label("Details")

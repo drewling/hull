@@ -8,7 +8,8 @@ use hull_runtime::{Runtime, ShutdownMode};
 async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    test_cx.executor().allow_parking();
+    let clock = test_cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let executor = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -279,13 +280,32 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
         },
     )
     .await;
+    clock.advance_clock(std::time::Duration::from_secs(8));
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
     let retry = window.update(|window, cx| {
+        assert!(
+            results
+                .read(cx)
+                .evidence_artifact
+                .as_ref()
+                .is_some_and(|state| {
+                    state.error == Some(ContinuationError::Request) && !state.loading
+                })
+        );
         window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.label() == Some("Retry"))
-            .unwrap()
-            .bounds()
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let mut retries = items.iter().filter(|item| item.label() == Some("Retry"));
+        let retry = retries.next().expect("evidence Retry after expiry");
+        assert_eq!(
+            retry.path().last(),
+            Some(&gpui::ElementId::from(
+                "completed-result-evidence-content-retry"
+            ))
+        );
+        assert!(retries.next().is_none());
+        retry.bounds()
     });
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window

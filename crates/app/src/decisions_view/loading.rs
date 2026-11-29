@@ -170,6 +170,7 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) {
         self.handling_task = None;
+        self.failed_load_append = None;
         self.state.handling_load.loading = false;
         let cursor = if append { self.state.next } else { None };
         let request = self.state.begin_load(self.state.filter);
@@ -284,6 +285,8 @@ impl DecisionsView {
                         }),
                         append,
                     );
+                    this.failed_load_append =
+                        (!load_succeeded || handling_failed).then_some(append);
                     this.notices.disconnected = disconnected;
                     if disconnected {
                         this.state.status = InboxStatus::Disconnected;
@@ -339,6 +342,7 @@ impl DecisionsView {
                     this.state
                         .finish_load(request, Err(read_error(error).to_owned()), append);
                 if accepted {
+                    this.failed_load_append = Some(append);
                     this.state.inbox_count = crate::decisions::InboxCountState::Failed;
                     this.schedule_pending_row_focus(window, cx);
                     cx.notify();

@@ -169,7 +169,6 @@ fn durable_toast_does_not_move_the_sidebar(test_cx: &mut gpui::TestAppContext) {
     window.update(|window, cx| {
         window.push_toast(
             Notice::default()
-                .top()
                 .message("Preserved data")
                 .with_dismiss("test-dismiss"),
             cx,
@@ -209,7 +208,6 @@ fn durable_toast_is_not_clipped_during_entry(test_cx: &mut gpui::TestAppContext)
     window.update(|window, cx| {
         window.push_toast(
             Notice::error()
-                .top()
                 .message("This provider sign-in cannot list models. Use a supported connection to browse its catalog.")
                 .action(|_, _| gpui_component::button::Button::new("retry-entry").label("Retry")),
             cx,
@@ -248,7 +246,6 @@ fn durable_toasts_are_listed_and_keyboard_reachable(test_cx: &mut gpui::TestAppC
         for label in ["Dismiss backup", "Dismiss keymap"] {
             window.push_toast(
                 Notice::default()
-                    .top()
                     .message("Notice")
                     .action(move |_, _| gpui_component::button::Button::new(label).label(label)),
                 cx,
@@ -290,7 +287,7 @@ fn durable_toasts_are_listed_and_keyboard_reachable(test_cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
-fn transient_top_toast_stays_below_the_resizing_durable_shelf(test_cx: &mut gpui::TestAppContext) {
+fn notices_share_the_top_shelf_as_it_resizes(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
     use gpui::{px, size};
     use std::time::Duration;
@@ -304,9 +301,9 @@ fn transient_top_toast_stays_below_the_resizing_durable_shelf(test_cx: &mut gpui
     window.simulate_resize(size(px(800.), px(480.)));
     for index in 0..2 {
         window.update(|window, cx| {
-            window.push_toast(Notice::default().top().message("Durable").durable(), cx);
+            window.push_toast(Notice::default().message("Durable"), cx);
             if index == 0 {
-                window.push_toast(Notice::default().top().message("Transient"), cx);
+                window.push_toast(Notice::default().message("Transient"), cx);
             }
             window.draw(cx).clear(cx);
         });
@@ -326,17 +323,17 @@ fn transient_top_toast_stays_below_the_resizing_durable_shelf(test_cx: &mut gpui
                 .bounds()
         });
         assert!(
-            transient.top() >= viewport.bottom(),
-            "{transient:?} overlaps {viewport:?}"
+            transient.top() >= viewport.top() && transient.bottom() <= viewport.bottom(),
+            "{transient:?} is outside {viewport:?}"
         );
         window.simulate_resize(size(px(800.), px(320.)));
     }
 }
 
 #[gpui::test]
-fn tall_durable_toast_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
+fn toast_shelf_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::{Notice, ToastWindowExt as _};
-    use gpui::{IntoElement as _, ParentElement as _, Styled as _, px, size};
+    use gpui::{px, size};
     use std::time::Duration;
 
     let clock = test_cx.executor();
@@ -348,22 +345,20 @@ fn tall_durable_toast_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppConte
     window.simulate_resize(size(px(800.), px(320.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+        for _ in 0..3 {
+            window.push_toast(Notice::default().message("Notice"), cx);
+        }
         window.push_toast(
-            Notice::default()
-                .top()
-                .content(|| {
-                    gpui::div()
-                        .h(px(600.))
-                        .child("Long notice")
-                        .into_any_element()
-                })
-                .action(|_, _| {
-                    gpui_component::button::Button::new("tall-notice-retry")
-                        .label("Retry")
-                        .on_click(|_, _, _| {})
-                }),
+            Notice::default().message("Last notice").action(|_, _| {
+                gpui_component::button::Button::new("tall-notice-retry")
+                    .label("Retry")
+                    .on_click(|_, _, _| {})
+            }),
             cx,
         );
+        for _ in 0..2 {
+            window.push_toast(Notice::default().message("Later notice"), cx);
+        }
         window.draw(cx).clear(cx);
     });
     window.run_until_parked();
@@ -373,7 +368,7 @@ fn tall_durable_toast_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppConte
     let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
     let toast = window.debug_bounds("hull-toast-content").unwrap();
     assert!(viewport.size.height <= px((320. - super::TITLEBAR_HEIGHT) / 2.));
-    assert!(toast.size.height > viewport.size.height);
+    assert!(toast.size.height <= viewport.size.height);
     let initial_retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
@@ -1713,8 +1708,11 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
 }
 
 #[gpui::test]
-async fn failed_login_retry_runs_again_and_collapses_details(test_cx: &mut gpui::TestAppContext) {
-    test_cx.executor().allow_parking();
+async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let clock = test_cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell = controlled_shell(
         root.path(),
@@ -1739,14 +1737,41 @@ async fn failed_login_retry_runs_again_and_collapses_details(test_cx: &mut gpui:
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
-        |items| items.iter().any(|item| item.label() == Some("Retry")),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t start agents."))
+        },
     )
     .await;
-    let retry_bounds = snapshots
-        .iter()
-        .find(|item| item.label() == Some("Retry"))
-        .expect("visible retry action")
-        .bounds();
+    assert_eq!(
+        snapshots
+            .iter()
+            .filter(|item| item.label() == Some("Retry"))
+            .count(),
+        1
+    );
+    clock.advance_clock(std::time::Duration::from_secs(8));
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
+    let retry_bounds = window.update(|window, cx| {
+        assert!(view.read(cx).runtime_startup_error.is_some());
+        assert!(view.read(cx).runtime_bootstrap_task.is_none());
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let mut retry = snapshots
+            .iter()
+            .filter(|item| item.label() == Some("Retry"));
+        let content_retry = retry.next().expect("content Retry after expiry");
+        assert_eq!(
+            content_retry.path().last(),
+            Some(&gpui::ElementId::from("runtime-bootstrap-content-retry"))
+        );
+        assert!(retry.next().is_none());
+        content_retry.bounds()
+    });
+    assert_eq!(std::fs::read(root.path().join("attempts")).unwrap(), b"x");
     window.simulate_click(retry_bounds.center(), Modifiers::default());
     window
         .condition(&view, |view, _| view.runtime_bootstrap_task.is_none())

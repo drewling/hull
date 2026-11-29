@@ -101,7 +101,8 @@ impl SeatView {
         if self.attachment_task.is_some() || self.composer_sending {
             return;
         }
-        window.remove_toast1::<Self>("attachment", cx);
+        self.attachment_retry = false;
+        window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
         let window_handle = window.window_handle();
         let response = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -186,16 +187,17 @@ impl SeatView {
     }
 
     pub(super) fn attachment_error_toast(
-        &self,
+        &mut self,
         message: &'static str,
         retry: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.attachment_retry = retry;
+        let target = self.target;
         let weak = cx.weak_entity();
         let note = crate::toast_stack::Notice::error()
-            .id1::<Self>("attachment")
-            .top()
+            .id1::<Self>(("attachment", cx.entity_id()))
             .content(move || {
                 div()
                     .id("attachment-error-message")
@@ -211,8 +213,12 @@ impl SeatView {
                 let weak = weak.clone();
                 crate::theme::toast_retry("attachment-error-retry").on_click(
                     move |_, window, cx| {
-                        weak.update(cx, |view, cx| view.select_attachment(window, cx))
-                            .ok();
+                        weak.update(cx, |view, cx| {
+                            if view.target == target && view.attachment_retry {
+                                view.select_attachment(window, cx);
+                            }
+                        })
+                        .ok();
                     },
                 )
             })
@@ -220,6 +226,28 @@ impl SeatView {
             note
         };
         window.push_toast(note, cx);
+    }
+
+    pub(super) fn render_attachment_recovery(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        if !self.attachment_retry || window.has_toast1::<Self>(("attachment", cx.entity_id()), cx) {
+            return None;
+        }
+        let target = self.target;
+        Some(crate::components::error_state(
+            "composer-attachment-content-retry",
+            "Couldn’t open the file picker.",
+            self.attachment_task.is_some() || self.composer_sending,
+            cx.listener(move |view, _, window, cx| {
+                if view.target == target && view.attachment_retry {
+                    view.select_attachment(window, cx);
+                }
+            }),
+            cx,
+        ))
     }
 
     pub(super) fn remove_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {

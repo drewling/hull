@@ -413,6 +413,22 @@ impl ProviderProfiles {
                 )
                 .child(select),
         );
+        use crate::toast_stack::ToastWindowExt as _;
+        if let Some(route) = self.default_retry.clone()
+            && !self.default_saving
+            && !window.has_toast::<DefaultModelToast>(cx)
+        {
+            content = content.child(crate::components::error_state(
+                "settings-default-model-content-retry",
+                "Couldn’t change the default model.",
+                false,
+                cx.listener(move |view, _, window, cx| {
+                    view.provider_profiles
+                        .retry_default_save(&route, window, cx);
+                }),
+                cx,
+            ));
+        }
         if selected_route.is_some() && !available {
             content = content.child(
                 div()
@@ -422,6 +438,17 @@ impl ProviderProfiles {
             );
         }
         content
+    }
+
+    fn retry_default_save(
+        &mut self,
+        route: &hull_runtime::RouteId,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        if !self.default_saving && self.default_retry.as_ref() == Some(route) {
+            self.save_default(route.clone(), window, cx);
+        }
     }
 
     fn save_default(
@@ -490,7 +517,7 @@ impl ProviderProfiles {
                         .on_click(move |_, window, cx| {
                             weak.update(cx, |view, cx| {
                                 view.provider_profiles
-                                    .save_default(route.clone(), window, cx);
+                                    .retry_default_save(&route, window, cx);
                             })
                             .ok();
                         })
@@ -563,7 +590,14 @@ impl ProviderProfiles {
                         .child("No provider routes are configured yet. Add a provider or connect a subscription below."),
                 );
             }
-            content = content.child(route_management::render_status(&self.route_management, cx));
+            content = content.child(route_management::render_status(
+                &self.route_management,
+                _window,
+                cx,
+            ));
+            if let Some(recovery) = self.model_content_recovery(_window, cx) {
+                content = content.child(recovery);
+            }
         }
         settings_section(
             "Providers",
