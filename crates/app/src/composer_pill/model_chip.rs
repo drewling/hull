@@ -481,17 +481,18 @@ impl Composer {
         let key_handler = handler.clone();
         let focus = &self.focus.provider_settings;
         let button_id = format!("{}.provider-sign-in", self.config.id_prefix);
-        let button = Button::new(button_id.clone())
+        use crate::components::{ActionSize, ActionVariant, action_button};
+
+        let variant = if outline {
+            ActionVariant::Outline
+        } else {
+            ActionVariant::Ghost
+        };
+        let button = action_button(button_id.clone(), variant, ActionSize::Small)
             .accessibility_id(button_id)
             .debug_selector(|| "model-sign-in-button".to_owned())
             .accessibility_label("Connect")
             .label("Connect")
-            .small()
-            .when(outline, gpui_component::button::Button::outline)
-            .when(!outline, gpui_component::button::ButtonVariants::ghost)
-            .rounded(px(CONTROL_RADIUS))
-            .h(px(CONTROL_HEIGHT_SM))
-            .px(px(spacing::SM))
             .text_size(px(META_SIZE))
             .text_color(theme.text)
             .tab_stop(false)
