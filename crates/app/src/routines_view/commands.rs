@@ -34,7 +34,7 @@ fn show_save_error(
 }
 
 impl RoutinesView {
-    fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
+    pub(super) fn matches_author_draft(&self, author: &PendingAuthor, cx: &Context<Self>) -> bool {
         self.outcome_input.read(cx).value().trim() == author.title
             && self.instruction_input.read(cx).value() == author.instruction
             && self.selected_target == Some(author.target)

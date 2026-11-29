@@ -29,8 +29,11 @@ fn routine_choice_menu(
 impl RoutinesView {
     pub(in crate::routines_view) fn render_editor(
         &self,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        use crate::toast_stack::ToastWindowExt as _;
+
         let theme = cx.hull_theme();
         if !self.editor_open {
             return div().into_any_element();
@@ -98,6 +101,31 @@ impl RoutinesView {
                                 .child(error),
                         )
                     })
+                    .when(
+                        !self.mutation_busy
+                            && self
+                                .pending_author
+                                .as_ref()
+                                .is_some_and(|author| self.matches_author_draft(author, cx))
+                            && !window.has_toast::<Self>(cx),
+                        |panel| {
+                            panel.child(div().px(px(spacing::LG)).child(
+                                crate::components::error_state(
+                                    "routine-editor-content-retry",
+                                    "Couldn’t save routine.",
+                                    false,
+                                    cx.listener(|view, _, _, cx| {
+                                        if view.pending_author.as_ref().is_some_and(|author| {
+                                            view.matches_author_draft(author, cx)
+                                        }) {
+                                            view.retry_command(cx);
+                                        }
+                                    }),
+                                    cx,
+                                ),
+                            ))
+                        },
+                    )
                     .child(
                         div()
                             .border_t_1()
