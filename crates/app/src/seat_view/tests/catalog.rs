@@ -754,12 +754,16 @@ async fn failed_model_save_toast_retries_without_changing_the_selected_model(
         .executor()
         .advance_clock(std::time::Duration::from_secs(9));
     window.run_until_parked();
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        window
-            .debug_bounds("composer-model-save-content-retry")
-            .is_some()
-    );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t change model."))
+        );
+        assert!(snapshots.iter().any(|item| item.label() == Some("Retry")));
+    });
     assert_eq!(
         executor
             .block_on(runtime.seat_model_selection(target.project, target.seat))
@@ -773,12 +777,14 @@ async fn failed_model_save_toast_retries_without_changing_the_selected_model(
             picker.set_target(hull_data, Some(hull_core::SeatId::HULL_LEAD), window, cx);
         });
     });
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        window
-            .debug_bounds("composer-model-save-content-retry")
-            .is_none()
-    );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t change model."))
+        );
+    });
     crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(3),
