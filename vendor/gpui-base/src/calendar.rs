@@ -822,8 +822,13 @@ impl RenderOnce for Calendar {
         v_flex()
             .id(self.id)
             .track_focus(&self.state.read(cx).focus_handle)
-            .child(header)
-            .child(body)
+            .child(header.flex_shrink_0())
+            .child(
+                body.id("calendar-scroll")
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_y_scroll(),
+            )
             .refine_style(&self.style)
     }
 }
