@@ -26,14 +26,10 @@ pub(super) fn project_rename_overlay(
         .justify_center()
         .bg(theme.overlay_scrim)
         .child(
-            div()
+            crate::components::raised_surface(theme)
                 .w(px(crate::components::STANDARD_DIALOG_WIDTH))
                 .flex()
                 .flex_col()
-                .rounded(px(SURFACE_RADIUS))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.raised)
                 .text_color(theme.text)
                 .child(
                     div()
