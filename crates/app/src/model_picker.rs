@@ -281,14 +281,14 @@ impl ModelPicker {
                         .action(move |_, _| {
                             let weak = weak.clone();
                             let choice = retry_choice.clone();
-                            crate::theme::toast_retry("model-picker-save-retry")
-                                .outline()
-                                .on_click(move |_, window, cx| {
+                            crate::theme::toast_retry("model-picker-save-retry").on_click(
+                                move |_, window, cx| {
                                     weak.update(cx, |picker, cx| {
                                         picker.retry_saved_choice(choice.clone(), window, cx)
                                     })
                                     .ok();
-                                })
+                                },
+                            )
                         }),
                     cx,
                 );
