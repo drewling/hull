@@ -21,8 +21,8 @@ use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{Disableable, Sizable, h_flex};
+use gpui_component::button::Button;
+use gpui_component::{Disableable, h_flex};
 use gpui_kit::TestSupportExt;
 use hull_runtime::auth::{
     AuthProvider, CredentialLookupUnavailable, CredentialUninspectable,
@@ -111,27 +111,29 @@ pub(super) fn render_profile_row(
                     let provider = provider_label(row.option.provider);
                     let metadata = feedback.retry_metadata.is_some();
                     let restore_focus = route_retry_focus.clone();
-                    Button::new(format!("{row_id}-retry-routes"))
-                        .label("Retry")
-                        .accessibility_label(if metadata {
-                            format!("Retry saving {provider}")
-                        } else {
-                            format!("Retry updating {provider}")
-                        })
-                        .small()
-                        .outline()
-                        .track_focus(&route_retry_focus)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let parent_focus = this.focus.clone();
-                            let context =
-                                provider_action_context(this, restore_focus.clone(), parent_focus);
-                            this.provider_profiles.start_action(
-                                index,
-                                ProfileAction::RetryRoutes,
-                                context,
-                                cx,
-                            );
-                        }))
+                    crate::components::action_button(
+                        format!("{row_id}-retry-routes"),
+                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionSize::Small,
+                    )
+                    .label("Retry")
+                    .accessibility_label(if metadata {
+                        format!("Retry saving {provider}")
+                    } else {
+                        format!("Retry updating {provider}")
+                    })
+                    .track_focus(&route_retry_focus)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let parent_focus = this.focus.clone();
+                        let context =
+                            provider_action_context(this, restore_focus.clone(), parent_focus);
+                        this.provider_profiles.start_action(
+                            index,
+                            ProfileAction::RetryRoutes,
+                            context,
+                            cx,
+                        );
+                    }))
                 }),
             gpui::ParentElement::child,
         );
@@ -196,23 +198,25 @@ pub(super) fn render_profile_row(
         .when(is_saved, |content| {
             let route = row.option.route_id.clone();
             content.child(
-                Button::new(format!("{row_id}-models"))
-                    .icon(if expanded {
-                        gpui_component::IconName::ChevronDown
-                    } else {
-                        gpui_component::IconName::ChevronRight
-                    })
-                    .ghost()
-                    .small()
-                    .accessibility_label(format!(
-                        "Manage {} models",
-                        provider_label(row.option.provider)
-                    ))
-                    .tooltip("Manage models")
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.provider_profiles
-                            .open_models(route.clone(), window, cx)
-                    })),
+                crate::components::action_button(
+                    format!("{row_id}-models"),
+                    crate::components::ActionVariant::IconSquare,
+                    crate::components::ActionSize::Small,
+                )
+                .icon(if expanded {
+                    gpui_component::IconName::ChevronDown
+                } else {
+                    gpui_component::IconName::ChevronRight
+                })
+                .accessibility_label(format!(
+                    "Manage {} models",
+                    provider_label(row.option.provider)
+                ))
+                .tooltip("Manage models")
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.provider_profiles
+                        .open_models(route.clone(), window, cx)
+                })),
             )
         });
 
@@ -290,20 +294,22 @@ pub(super) fn render_saved_route_row(
         )
         .child({
             let route_id = route.route_id.clone();
-            Button::new(format!("{row_id}-models"))
-                .icon(if expanded {
-                    gpui_component::IconName::ChevronDown
-                } else {
-                    gpui_component::IconName::ChevronRight
-                })
-                .ghost()
-                .small()
-                .accessibility_label(format!("Manage {} models", route.display_name))
-                .tooltip("Manage models")
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.provider_profiles
-                        .open_models(route_id.clone(), window, cx)
-                }))
+            crate::components::action_button(
+                format!("{row_id}-models"),
+                crate::components::ActionVariant::IconSquare,
+                crate::components::ActionSize::Small,
+            )
+            .icon(if expanded {
+                gpui_component::IconName::ChevronDown
+            } else {
+                gpui_component::IconName::ChevronRight
+            })
+            .accessibility_label(format!("Manage {} models", route.display_name))
+            .tooltip("Manage models")
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.provider_profiles
+                    .open_models(route_id.clone(), window, cx)
+            }))
         });
     let label = if route.is_default {
         format!(
@@ -347,21 +353,23 @@ fn render_import_claude_code_action(
     }
     let restore_focus = row.action_focus.clone();
     Some(
-        Button::new(format!("{row_id}-import-claude-code"))
-            .label("Use my Claude Code login")
-            .small()
-            .outline()
-            .tooltip("Copies the Claude Code login on this Mac into Hull's Keychain")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let parent_focus = this.focus.clone();
-                let context = provider_action_context(this, restore_focus.clone(), parent_focus);
-                this.provider_profiles.start_action(
-                    index,
-                    ProfileAction::ImportClaudeCode,
-                    context,
-                    cx,
-                );
-            })),
+        crate::components::action_button(
+            format!("{row_id}-import-claude-code"),
+            crate::components::ActionVariant::Outline,
+            crate::components::ActionSize::Small,
+        )
+        .label("Use my Claude Code login")
+        .tooltip("Copies the Claude Code login on this Mac into Hull's Keychain")
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let parent_focus = this.focus.clone();
+            let context = provider_action_context(this, restore_focus.clone(), parent_focus);
+            this.provider_profiles.start_action(
+                index,
+                ProfileAction::ImportClaudeCode,
+                context,
+                cx,
+            );
+        })),
     )
 }
 
@@ -382,21 +390,22 @@ fn render_profile_action(
         (false, _) => LoadingPhase::Checking,
     };
     let (loading_label, loading_accessible) = loading_names(phase, provider);
+    let button = crate::components::action_button(
+        format!("{row_id}-action"),
+        crate::components::ActionVariant::Outline,
+        crate::components::ActionSize::Small,
+    );
     match action_kind {
-        ProfileActionKind::Loading => Button::new(format!("{row_id}-action"))
+        ProfileActionKind::Loading => button
             .label(loading_label)
             .accessibility_label(loading_accessible)
-            .small()
-            .outline()
             .disabled(true)
             .track_focus(action_focus),
         ProfileActionKind::SignOut => {
             let restore_focus = action_focus.clone();
-            Button::new(format!("{row_id}-action"))
+            button
                 .label("Disconnect")
                 .accessibility_label(format!("Disconnect {provider}"))
-                .small()
-                .outline()
                 .tooltip("Removes saved credentials for this provider from this Mac")
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -407,11 +416,9 @@ fn render_profile_action(
                         .start_action(index, ProfileAction::SignOut, context, cx);
                 }))
         }
-        ProfileActionKind::RetryStatus => Button::new(format!("{row_id}-action"))
+        ProfileActionKind::RetryStatus => button
             .label("Retry")
             .accessibility_label(format!("Retry checking {provider}"))
-            .small()
-            .outline()
             .track_focus(action_focus)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(row) = this.provider_profiles.rows.get_mut(index) {
@@ -422,7 +429,7 @@ fn render_profile_action(
             })),
         kind @ (ProfileActionKind::TryAgain | ProfileActionKind::SignIn) => {
             let restore_focus = action_focus.clone();
-            Button::new(format!("{row_id}-action"))
+            button
                 .label(if kind == ProfileActionKind::TryAgain {
                     "Try again"
                 } else {
@@ -433,8 +440,6 @@ fn render_profile_action(
                 } else {
                     format!("Connect {provider}")
                 })
-                .small()
-                .outline()
                 .track_focus(action_focus)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let parent_focus = this.focus.clone();
@@ -444,11 +449,9 @@ fn render_profile_action(
                         .start_action(index, ProfileAction::SignIn, context, cx);
                 }))
         }
-        ProfileActionKind::Disabled => Button::new(format!("{row_id}-action"))
+        ProfileActionKind::Disabled => button
             .label("Connect")
             .accessibility_label(format!("Connect {provider}"))
-            .small()
-            .outline()
             .disabled(true)
             .track_focus(action_focus),
     }

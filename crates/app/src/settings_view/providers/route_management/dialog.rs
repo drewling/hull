@@ -221,26 +221,30 @@ fn render_submit_action(
     } else {
         display.selected_model_id.is_some()
     };
-    crate::components::primary_action("provider-add-submit")
-        .label(submit_label(display))
-        .accessibility_label(if display.models.is_empty() {
-            "Check provider models"
-        } else {
-            "Add selected provider route"
-        })
-        .disabled(!enabled || display.previewing || !can_submit)
-        .on_click(move |_, window, app| {
-            let should_close = weak
-                .update(app, |view, cx| {
-                    view.provider_profiles
-                        .route_management
-                        .submit_add_step(window, cx)
-                })
-                .unwrap_or(false);
-            if should_close {
-                gpui_component::WindowExt::close_dialog(window, app);
-            }
-        })
+    crate::components::action_button(
+        "provider-add-submit",
+        crate::components::ActionVariant::Primary,
+        crate::components::ActionSize::Default,
+    )
+    .label(submit_label(display))
+    .accessibility_label(if display.models.is_empty() {
+        "Check provider models"
+    } else {
+        "Add selected provider route"
+    })
+    .disabled(!enabled || display.previewing || !can_submit)
+    .on_click(move |_, window, app| {
+        let should_close = weak
+            .update(app, |view, cx| {
+                view.provider_profiles
+                    .route_management
+                    .submit_add_step(window, cx)
+            })
+            .unwrap_or(false);
+        if should_close {
+            gpui_component::WindowExt::close_dialog(window, app);
+        }
+    })
 }
 
 fn render_provider_choices(weak: &gpui::WeakEntity<SettingsView>, cx: &mut App) -> AnyElement {
@@ -388,21 +392,23 @@ fn render_setup(
 }
 
 fn render_back_button(weak: gpui::WeakEntity<SettingsView>, busy: bool) -> Button {
-    Button::new("provider-add-back")
-        .label("Back")
-        .accessibility_label("Back to providers")
-        .icon(gpui_component::IconName::ChevronLeft)
-        .small()
-        .ghost()
-        .disabled(busy)
-        .on_click(move |_, window, app| {
-            weak.update(app, |view, cx| {
-                view.provider_profiles
-                    .route_management
-                    .back_to_choices(window, cx);
-            })
-            .ok();
+    crate::components::action_button(
+        "provider-add-back",
+        crate::components::ActionVariant::Ghost,
+        crate::components::ActionSize::Small,
+    )
+    .label("Back")
+    .accessibility_label("Back to providers")
+    .icon(gpui_component::IconName::ChevronLeft)
+    .disabled(busy)
+    .on_click(move |_, window, app| {
+        weak.update(app, |view, cx| {
+            view.provider_profiles
+                .route_management
+                .back_to_choices(window, cx);
         })
+        .ok();
+    })
 }
 
 fn render_server_fields(
