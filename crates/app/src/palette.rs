@@ -21,7 +21,7 @@ use gpui_component::{IndexPath, Sizable};
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
 
 use crate::runtime_data::RuntimeProjectData;
-use crate::theme::{ActiveHullTheme as _, SURFACE_RADIUS};
+use crate::theme::ActiveHullTheme as _;
 
 /// Room for the wrapped incomplete-discovery notice above the palette legend.
 const PALETTE_NOTICE_RESERVE_HEIGHT: f32 = 64.0;
@@ -294,7 +294,7 @@ impl Render for CommandPalette {
             self.search.focus_handle(cx).is_focused(window) && window.last_input_was_keyboard();
         // ponytail: List needs equal row heights, so wrapping diagnostic details and the seat
         // overflow line sit under the list instead of between its rows.
-        let panel = div()
+        let panel = crate::components::raised_surface(theme)
             .absolute()
             .top(px(top))
             .left(px((window_width - width) / 2.0))
@@ -302,10 +302,6 @@ impl Render for CommandPalette {
             .max_h(px(max_height))
             .flex()
             .flex_col()
-            .rounded(px(SURFACE_RADIUS))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.raised)
             .shadow(vec![crate::theme::menu_shadow()])
             .key_context("List")
             .on_action(cx.listener(|palette, action: &SelectUp, window, cx| {
