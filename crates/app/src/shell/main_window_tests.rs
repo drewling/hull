@@ -13,6 +13,13 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let scratch = tempfile::tempdir().unwrap();
+    let skill = scratch.path().join(".agents/skills/folder-fixture");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: folder-fixture\ndescription: Scratch skill\n---\nScratch instructions.",
+    )
+    .unwrap();
     let shell_path =
         super::startup_tests::controlled_shell(scratch.path(), "exec /bin/sh -c \"$3\"");
     let launch = super::startup_tests::scratch_launch(scratch.path(), &shell_path);
@@ -34,6 +41,10 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
             .any(|item| item.label() == Some("Connect a provider"))
     );
 
+    window
+        .condition(&shell, |shell, _| shell.runtime_host.is_some())
+        .await;
+
     // Use production page actions so the regression does not depend on fixture sidebar geometry.
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -46,12 +57,20 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
         });
     });
 
-    let rendered = wait_for_rendered_view(&mut window, Duration::from_secs(5), |items| {
+    wait_for_rendered_view(&mut window, Duration::from_secs(5), |items| {
         items
             .iter()
             .any(|item| item.label() == Some("Manage skill folders…"))
+            && items
+                .iter()
+                .any(|item| item.label() == Some("View folder-fixture skill details"))
     })
     .await;
+    window.run_until_parked();
+    let rendered = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+    });
     click_visible_label(&mut window, &rendered, "Manage skill folders…");
 
     let rendered = wait_for_rendered_view(&mut window, Duration::from_secs(5), |items| {
