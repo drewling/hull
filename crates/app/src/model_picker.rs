@@ -136,6 +136,28 @@ impl ModelPicker {
         cx.notify();
     }
 
+    pub(crate) fn expired_save_choice(
+        &self,
+        window: &Window,
+        cx: &gpui::App,
+    ) -> Option<ModelChoiceTarget> {
+        if self.saving || window.has_toast::<Self>(cx) {
+            return None;
+        }
+        self.retry_choice.clone()
+    }
+
+    pub(crate) fn retry_saved_choice(
+        &mut self,
+        choice: ModelChoiceTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.saving && self.retry_choice.as_ref() == Some(&choice) {
+            self.select(choice, window, cx);
+        }
+    }
+
     pub(crate) fn expired_discovery_error(
         &self,
         window: &Window,
@@ -263,7 +285,7 @@ impl ModelPicker {
                                 .outline()
                                 .on_click(move |_, window, cx| {
                                     weak.update(cx, |picker, cx| {
-                                        picker.select(choice.clone(), window, cx)
+                                        picker.retry_saved_choice(choice.clone(), window, cx)
                                     })
                                     .ok();
                                 })
