@@ -252,7 +252,18 @@ impl DecisionsView {
                 });
             list = list.child(scroll_list);
         }
-        if self.state.next.is_some() {
+        use crate::toast_stack::ToastWindowExt as _;
+        if let Some(append) = self.failed_load_append
+            && !window.has_toast1::<DecisionsView>("Couldn’t load the Inbox.", cx)
+        {
+            list = list.child(crate::components::error_state(
+                "retry-inbox-load",
+                "Couldn’t load the Inbox.",
+                self.state.status == InboxStatus::Loading,
+                cx.listener(move |this, _, _, cx| this.reload(append, cx)),
+                cx,
+            ));
+        } else if self.state.next.is_some() && self.failed_load_append.is_none() {
             list = list.child(
                 Button::new("more-decisions")
                     .label("Load more")
