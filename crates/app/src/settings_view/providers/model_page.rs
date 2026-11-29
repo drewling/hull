@@ -651,14 +651,11 @@ impl ModelPage {
         };
         page = page
             .child(
-                div()
+                crate::components::outlined_surface(div(), theme)
                     .id("provider-model-list")
                     .w_full()
                     .h(px(PROVIDER_MODEL_LIST_HEIGHT))
                     .overflow_y_scroll()
-                    .rounded(px(SURFACE_RADIUS))
-                    .border_1()
-                    .border_color(theme.border)
                     .children(rows),
             )
             .child(
