@@ -159,14 +159,12 @@ async fn work_plan_failure_reflows_an_open_loading_popover(cx: &mut gpui::TestAp
         );
     });
     let panel = window.update(|_, cx| {
-        view.read(cx)
-            .todo_view
-            .as_ref()
-            .unwrap()
-            .read(cx)
-            .fallback_scroll
-            .0
-            .bounds()
+        let todo = view.read(cx).todo_view.as_ref().unwrap().read(cx);
+        assert!(
+            todo.fallback_scroll.0.offset().y < px(0.),
+            "focused Retry must scroll the fallback"
+        );
+        todo.fallback_scroll.0.bounds()
     });
     window.simulate_event(gpui::ScrollWheelEvent {
         position: panel.center(),
