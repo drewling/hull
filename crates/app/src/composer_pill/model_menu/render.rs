@@ -134,6 +134,7 @@ impl Render for ModelMenu {
                     .flex()
                     .flex_col()
                     .min_h_0()
+                    .when(fallback, |list| list.flex_none())
                     .when(!fallback, |list| {
                         list.overflow_y_scroll().track_scroll(&self.scroll)
                     })
@@ -250,16 +251,6 @@ impl Render for ModelMenu {
                             let pending = self.fallback_reveal_pending.clone();
                             let highlighted = self.selected == index;
                             div()
-                                .id(("model-reveal", index))
-                                .on_prepaint(move |bounds, window, cx| {
-                                    if active.get()
-                                        && highlighted
-                                        && window.last_input_was_keyboard()
-                                        && pending.replace(false)
-                                    {
-                                        crate::components::reveal_bounds(scroll.into(), bounds, cx);
-                                    }
-                                })
                                 .flex()
                                 .flex_col()
                                 .flex_shrink_0()
@@ -293,13 +284,31 @@ impl Render for ModelMenu {
                                     )
                                 })
                                 .pb(px(MODEL_ROW_GAP))
-                                .child(if is_removed(choice) {
-                                    model_warning::removed_notice(choice, cx).into_any_element()
-                                } else {
-                                    self.item(index, choice, cx)
-                                        .child(self.row(index, choice, keyboard, cx))
-                                        .into_any_element()
-                                })
+                                .child(
+                                    div()
+                                        .id(("model-reveal", index))
+                                        .on_prepaint(move |bounds, window, cx| {
+                                            if active.get()
+                                                && highlighted
+                                                && window.last_input_was_keyboard()
+                                                && pending.replace(false)
+                                            {
+                                                crate::components::reveal_bounds(
+                                                    scroll.into(),
+                                                    bounds,
+                                                    cx,
+                                                );
+                                            }
+                                        })
+                                        .child(if is_removed(choice) {
+                                            model_warning::removed_notice(choice, cx)
+                                                .into_any_element()
+                                        } else {
+                                            self.item(index, choice, cx)
+                                                .child(self.row(index, choice, keyboard, cx))
+                                                .into_any_element()
+                                        }),
+                                )
                         })
                     })),
             )
