@@ -18,6 +18,7 @@ pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
     button: T,
     theme: crate::theme::Theme,
+    keyboard_focused: bool,
 ) -> T {
     let (hover_fill, hover_border) = theme.accent_hover();
     button
@@ -33,7 +34,9 @@ pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
         .text_size(px(crate::theme::BODY_SIZE))
         .hover(move |style| {
             let style = style.bg(hover_fill).border_color(hover_border);
-            if theme.dark {
+            if keyboard_focused {
+                style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
+            } else if theme.dark {
                 style
             } else {
                 style.shadow(vec![

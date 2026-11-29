@@ -119,7 +119,7 @@ impl SeatView {
                 cx,
             ))
             .when(show_examples, |column| {
-                column.child(self.render_welcome_examples(cx))
+                column.child(self.render_welcome_examples(window, cx))
             });
         div()
             .id("hull-welcome-scroll")
@@ -142,7 +142,7 @@ impl SeatView {
             )
     }
 
-    fn render_welcome_examples(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_welcome_examples(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         div()
             .w_full()
@@ -172,7 +172,16 @@ impl SeatView {
                             .zip(&self.welcome_example_focus)
                             .enumerate()
                             .map(|(index, (example, focus))| {
-                                self.render_welcome_example(index, example, focus, cx)
+                                self.render_welcome_example(
+                                    index,
+                                    example,
+                                    (
+                                        focus,
+                                        focus.0.is_focused(window)
+                                            && window.last_input_was_keyboard(),
+                                    ),
+                                    cx,
+                                )
                             }),
                     ),
             )
@@ -182,7 +191,10 @@ impl SeatView {
         &self,
         index: usize,
         (title, prompt, icon): (&'static str, &'static str, IconName),
-        (focus, was_focused): &(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>),
+        ((focus, was_focused), keyboard_focused): (
+            &(gpui::FocusHandle, std::rc::Rc<std::cell::Cell<bool>>),
+            bool,
+        ),
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
@@ -222,34 +234,38 @@ impl SeatView {
                             .child(prompt_line),
                     ),
             );
-        crate::components::welcome_card(div().id(("hull-welcome-card", index)), theme)
-            .min_w(px(EXAMPLE_MIN_WIDTH))
-            .role(gpui::Role::Button)
-            .aria_label(format!("{title}: {prompt}"))
-            .test_support()
-            .track_focus(&focus.clone().tab_stop(true))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.fill_welcome_prompt(prompt, window, cx);
-            }))
-            .on_key_down(
-                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                    if !event.is_held
-                        && !event.keystroke.modifiers.modified()
-                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    {
-                        this.fill_welcome_prompt(prompt, window, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                }),
-            )
-            .on_prepaint(crate::components::reveal_focused(
-                self.welcome_scroll.clone(),
-                focus.clone(),
-                was_focused.clone(),
-            ))
-            .child(button.w_full().h_full())
-            .into_any_element()
+        crate::components::welcome_card(
+            div().id(("hull-welcome-card", index)),
+            theme,
+            keyboard_focused,
+        )
+        .min_w(px(EXAMPLE_MIN_WIDTH))
+        .role(gpui::Role::Button)
+        .aria_label(format!("{title}: {prompt}"))
+        .test_support()
+        .track_focus(&focus.clone().tab_stop(true))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.fill_welcome_prompt(prompt, window, cx);
+        }))
+        .on_key_down(
+            cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if !event.is_held
+                    && !event.keystroke.modifiers.modified()
+                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                {
+                    this.fill_welcome_prompt(prompt, window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }),
+        )
+        .on_prepaint(crate::components::reveal_focused(
+            self.welcome_scroll.clone(),
+            focus.clone(),
+            was_focused.clone(),
+        ))
+        .child(button.w_full().h_full())
+        .into_any_element()
     }
 }
 
