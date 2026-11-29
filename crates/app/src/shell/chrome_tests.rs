@@ -1589,9 +1589,14 @@ async fn project_switcher_reveals_selected_project_on_open(cx: &mut gpui::TestAp
                 item.label() == Some("Z current") && item.role() == Some(gpui::Role::MenuItemRadio)
             })
             .expect("selected project");
+        let footer = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Add project…"))
+            .expect("pinned footer");
         assert!(
-            selected.bounds().top() >= menu.top() && selected.bounds().bottom() <= menu.bottom(),
-            "selected project should be visible"
+            selected.bounds().top() >= menu.top()
+                && selected.bounds().bottom() <= footer.bounds().top(),
+            "selected project should be visible above the pinned footer"
         );
         assert_eq!(selected.checked(), Some(true));
     });
