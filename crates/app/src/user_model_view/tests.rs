@@ -2,7 +2,7 @@ use super::*;
 use gpui::{IntoElement, Render, div};
 
 #[gpui::test]
-async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
+async fn resuming_learning_reports_failed_profile_update_when_rebuild_has_no_route(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -45,7 +45,7 @@ async fn resuming_learning_reports_saved_profile_when_rebuild_has_no_route(
     window.update(|_, cx| {
         assert_eq!(
             view.read(cx).notice.as_deref(),
-            Some("Profile saved, but it could not be rebuilt: No default model is set up.")
+            Some("Learning resumed, but the profile could not be updated: No default model is set up.")
         );
     });
     assert!(
