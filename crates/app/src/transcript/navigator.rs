@@ -7,7 +7,7 @@ use gpui_kit::TestSupportExt;
 use super::{
     ContentBlock, Role, TranscriptMessageKey, TranscriptRow, TranscriptView, presentation,
 };
-use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
+use crate::theme::{ActiveHullTheme as _, LABEL_SIZE, META_SIZE, spacing};
 
 const RAIL_INSET: f32 = 16.0;
 const RAIL_WIDTH: f32 = 18.0;
@@ -272,7 +272,7 @@ impl TranscriptView {
         let preview_top = (px(MARK_PITCH * index as f32) + scroll.offset().y)
             .max(gpui::Pixels::ZERO)
             .min(available_height.max(gpui::Pixels::ZERO));
-        div()
+        crate::components::raised_surface(theme)
             .id("turn-navigator-preview")
             .role(gpui::Role::Group)
             .aria_label(turn.reply.as_ref().map_or_else(
@@ -289,10 +289,6 @@ impl TranscriptView {
             .flex()
             .flex_col()
             .gap(px(spacing::XXS))
-            .rounded(px(SURFACE_RADIUS))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.raised)
             .shadow_md()
             .text_size(px(META_SIZE))
             .child(
