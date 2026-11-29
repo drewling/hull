@@ -374,6 +374,121 @@ fn date_picker_calendar_scrolls_in_a_short_window(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+fn date_picker_keeps_time_and_presets_reachable_when_dates_scroll(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, div, prelude::*};
+    struct Root(gpui::Entity<gpui_component::date_picker::DatePickerState>);
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let preset = gpui_component::date_picker::DateRangePreset::date_time(
+                "Clear",
+                gpui_component::date_picker::DateTime::Single(None),
+            );
+            div()
+                .size_full()
+                .child(gpui_component::date_picker::DatePicker::new(&self.0).presets(vec![preset]))
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let date = cx.new(|cx| {
+            gpui_component::date_picker::DatePickerState::new(window, cx)
+                .time_precision(gpui_component::time_field::TimePrecision::Minute)
+        });
+        let root = cx.new(|_| Root(date));
+        gpui_kit::base::Root::new(root, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(220.)));
+    let trigger = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Date"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let (heading, preset, last) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let heading = items
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds();
+        let preset = items
+            .iter()
+            .find(|item| item.label() == Some("Clear"))
+            .unwrap()
+            .bounds();
+        let last = items
+            .iter()
+            .filter(|item| {
+                item.label().is_some_and(|label| {
+                    label.len() == 10 && label.as_bytes().get(4) == Some(&b'-')
+                })
+            })
+            .max_by(|a, b| {
+                a.bounds()
+                    .bottom()
+                    .partial_cmp(&b.bounds().bottom())
+                    .unwrap()
+            })
+            .unwrap();
+        (
+            heading,
+            preset,
+            (last.label().unwrap().to_owned(), last.bounds()),
+        )
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(180.), gpui::px(80.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let after = items
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds();
+        let preset_after = items
+            .iter()
+            .find(|item| item.label() == Some("Clear"))
+            .unwrap()
+            .bounds();
+        let date_after = items
+            .iter()
+            .find(|item| item.label() == Some(last.0.as_str()))
+            .unwrap()
+            .bounds();
+        assert!(
+            (after.top() - heading.top()).abs() <= gpui::px(4.),
+            "month navigation must remain pinned"
+        );
+        assert!(
+            (preset_after.top() - preset.top()).abs() <= gpui::px(4.),
+            "preset must remain pinned"
+        );
+        assert!(date_after.top() < last.1.top(), "wheel moves the date rows");
+    });
+}
+
+#[gpui::test]
 async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext as _, Focusable as _};
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
