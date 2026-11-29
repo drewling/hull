@@ -381,20 +381,21 @@ fn project_home_header(
                 )
                 .child(
                     h_flex().items_center().gap(px(spacing::XS)).child(
-                        crate::components::primary_action("project-home-message-lead")
-                            .label("Message lead")
-                            .bg(theme.accent)
-                            .text_color(theme.on_accent)
-                            .when_some(
-                                new_work_shortcut
-                                    .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
-                                |button, shortcut| button.child(Kbd::new(shortcut)),
-                            )
-                            .on_click(move |_, window, cx| {
-                                // The view or window may already be closed.
-                                weak.update(cx, |shell, cx| shell.open_lead_chat(window, cx))
-                                    .ok();
-                            }),
+                        crate::components::action_button(
+                            "project-home-message-lead",
+                            crate::components::ActionVariant::Primary,
+                            crate::components::ActionSize::Default,
+                        )
+                        .label("Message lead")
+                        .when_some(
+                            new_work_shortcut.and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
+                            |button, shortcut| button.child(Kbd::new(shortcut)),
+                        )
+                        .on_click(move |_, window, cx| {
+                            // The view or window may already be closed.
+                            weak.update(cx, |shell, cx| shell.open_lead_chat(window, cx))
+                                .ok();
+                        }),
                     ),
                 ),
         )
