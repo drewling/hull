@@ -1,4 +1,4 @@
-use crate::components::focus_reveal_region;
+use crate::components::{apply_action_variant, focus_reveal_region};
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, div,
     prelude::FluentBuilder as _, px,
@@ -548,10 +548,10 @@ fn render_model_choice(
     let selected = display.selected_model_id.as_deref() == Some(model);
     let model_id = model.to_owned();
     let name = crate::model_display::name(model);
-    let button = Button::new(format!("provider-model-{index}"))
+    let button = Button::new(format!("provider-model-{index}"));
+    let button = apply_action_variant(button, crate::components::ActionVariant::Ghost)
         .w_full()
         .small()
-        .ghost()
         .toggled(selected)
         .disabled(display.previewing)
         .accessibility_label(name.clone())
