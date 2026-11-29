@@ -36,6 +36,7 @@ impl DropdownMenu for Button {}
 pub struct DropdownMenuPopover<T: Selectable + IntoElement + 'static> {
     id: ElementId,
     anchor: Anchor,
+    match_trigger_width: bool,
     trigger: T,
     builder: Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>,
     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
@@ -54,6 +55,7 @@ where
         Self {
             id: SharedString::from(format!("dropdown-menu:{:?}", id)).into(),
             anchor: anchor.into(),
+            match_trigger_width: false,
             trigger,
             builder: Rc::new(builder),
             on_open_change: None,
@@ -63,6 +65,12 @@ where
     /// Set the anchor corner for the dropdown menu popover.
     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
         self.anchor = anchor.into();
+        self
+    }
+
+    /// Match the menu width to the measured trigger, capped by the viewport.
+    pub fn match_trigger_width(mut self, enabled: bool) -> Self {
+        self.match_trigger_width = enabled;
         self
     }
 
@@ -106,6 +114,7 @@ where
         cx: &mut App,
     ) -> Popover {
         let builder = self.builder.clone();
+        let match_trigger_width = self.match_trigger_width;
         let menu_state =
             window.use_keyed_state(self.id.clone(), cx, |_, _| DropdownMenuState::default());
 
@@ -114,6 +123,7 @@ where
             .overlay_closable(false)
             .trigger(self.trigger)
             .anchor(self.anchor)
+            .match_trigger_width(match_trigger_width)
             .when_some(self.on_open_change, |this, callback| {
                 this.on_open_change(move |open, window, cx| callback(open, window, cx))
             })
@@ -129,7 +139,7 @@ where
                     None => {
                         let builder = builder.clone();
                         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
-                            builder(menu, window, cx)
+                            builder(menu, window, cx).match_trigger_width(match_trigger_width)
                         });
                         menu.update(cx, |menu, cx| {
                             menu.set_trigger_focus(Some(trigger_focus.clone()), cx)

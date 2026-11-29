@@ -104,6 +104,7 @@ pub struct Popover {
     style: StyleRefinement,
     anchor: Anchor,
     offset: Option<Pixels>,
+    match_trigger_width: bool,
     arrow: bool,
     default_open: bool,
     open: Option<bool>,
@@ -133,6 +134,7 @@ impl Popover {
             style: StyleRefinement::default(),
             anchor: Anchor::TopLeft,
             offset: None,
+            match_trigger_width: false,
             arrow: false,
             trigger: None,
             trigger_style: None,
@@ -162,6 +164,11 @@ impl Popover {
     /// Preserves the anchor and does not enable automatic flipping.
     pub fn offset(mut self, offset: impl Into<Pixels>) -> Self {
         self.offset = Some(offset.into());
+        self
+    }
+
+    pub fn match_trigger_width(mut self, enabled: bool) -> Self {
+        self.match_trigger_width = enabled;
         self
     }
 
@@ -329,6 +336,7 @@ impl RenderOnce for Popover {
         let ring = popover_ring(cx);
         let radius = cx.theme().radius;
         let appearance = self.appearance;
+        let match_trigger_width = self.match_trigger_width;
         let style = self.style;
         let children = self.children;
         let content = self.content;
@@ -337,6 +345,7 @@ impl RenderOnce for Popover {
         BasePopover::new(self.id)
             .anchor(self.anchor)
             .offset(offset)
+            .match_trigger_width(self.match_trigger_width)
             .on_position(move |position, trigger| resolved.set(Some((position, trigger))))
             .mouse_button(self.mouse_button)
             .default_open(self.default_open)
@@ -344,6 +353,7 @@ impl RenderOnce for Popover {
             .content(move |state, window, cx| {
                 v_flex()
                     .id("content")
+                    .when(match_trigger_width, |this| this.w_full().min_w_0())
                     .occlude()
                     .tab_group()
                     .when(appearance, |this| this.popover_style(cx).p_3())
