@@ -377,6 +377,62 @@ async fn tab_reveals_skills_controls_in_a_short_window(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+async fn open_skill_folders_shows_sources_loaded_after_opening(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let fixture = skills_test_fixture();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let settings = cx.new(|cx| super::super::SettingsView::new(window, cx));
+        *capture.borrow_mut() = Some(settings.clone());
+        gpui_kit::base::Root::new(settings, window, cx)
+    });
+    let settings = slot.borrow().clone().unwrap();
+    window.update(|window, cx| {
+        settings.update(cx, |settings, cx| {
+            settings.select_page(super::super::SettingsPage::Skills, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let trigger = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Manage skill folders…"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
+        settings.update(cx, |settings, cx| {
+            settings.set_project_context(Some(fixture.project_a), cx);
+            settings.set_runtime_state(Some(fixture.data.clone()), false, cx);
+        });
+    });
+    let skills = window.update(|_, cx| settings.read(cx).skills.clone().unwrap());
+    window
+        .real_condition(
+            &skills,
+            "skill source loaded while dialog is open",
+            |view, _| has_loaded_source(view, &fixture.source.id),
+        )
+        .await;
+    let snapshots = crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Remove Project skill folder"))
+        },
+    )
+    .await;
+    assert!(snapshots.iter().any(|item| item.label() == Some("Done")));
+}
+
+#[gpui::test]
 async fn skill_folders_dialog_keeps_many_sources_reachable_in_a_short_window(
     cx: &mut gpui::TestAppContext,
 ) {
