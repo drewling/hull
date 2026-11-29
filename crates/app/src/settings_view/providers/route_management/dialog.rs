@@ -32,6 +32,12 @@ pub(in crate::settings_view::providers) fn render_add_dialog(
     let display = route_management.dialog_display();
     let weak_content = cx.weak_entity();
     let weak_close = weak_content.clone();
+    let pointer_display = display.clone();
+    let pointer_content = weak_content.clone();
+    let pointer_close = weak_close.clone();
+    let keyboard_display = display;
+    let keyboard_content = weak_content;
+    let keyboard_close = weak_close;
     let trigger = crate::components::action_button(
         "settings-provider-add",
         crate::components::ActionVariant::Primary,
@@ -45,13 +51,18 @@ pub(in crate::settings_view::providers) fn render_add_dialog(
     })
     .w(px(PROVIDER_ADD_WIDTH))
     .disabled(!enabled)
-    .on_click(move |_, window, app| {
+    .on_click(move |event, window, app| {
+        if !matches!(event, gpui::ClickEvent::Keyboard(_))
+            || gpui_component::WindowExt::has_active_dialog(window, app)
+        {
+            return;
+        }
         open_add_dialog(
             window,
             app,
-            display.clone(),
-            weak_content.clone(),
-            weak_close.clone(),
+            keyboard_display.clone(),
+            keyboard_content.clone(),
+            keyboard_close.clone(),
         );
     });
     #[cfg(target_os = "macos")]
@@ -71,7 +82,19 @@ pub(in crate::settings_view::providers) fn render_add_dialog(
     } else {
         trigger.into_any_element()
     };
-    trigger.into_any_element()
+    // The component trigger omits title/footer on pointer open. Use the full builder
+    // for both activation paths.
+    gpui_kit::base::DialogTrigger::new(trigger)
+        .on_open(move |window, app| {
+            open_add_dialog(
+                window,
+                app,
+                pointer_display.clone(),
+                pointer_content.clone(),
+                pointer_close.clone(),
+            );
+        })
+        .into_any_element()
 }
 
 fn open_add_dialog(
