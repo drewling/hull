@@ -252,7 +252,7 @@ impl TranscriptView {
             .border_b_1()
             .border_color(cx.hull_theme().border)
             .child(
-                Input::new(&find.input)
+                crate::components::search_input(Input::new(&find.input), cx)
                     .aria_label("Find in loaded messages")
                     .w_full(),
             )
