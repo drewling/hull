@@ -806,7 +806,7 @@ impl RenderOnce for DatePicker {
                             .child(
                                 h_flex()
                                     .gap_3()
-                                    .h_full()
+                                    .flex_none()
                                     .items_start()
                                     .when_some(self.presets.clone(), |this, presets| {
                                         this.child(v_flex().my_1().gap_2().justify_end().children(
