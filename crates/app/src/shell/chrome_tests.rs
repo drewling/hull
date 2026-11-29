@@ -1305,6 +1305,71 @@ async fn settings_appearance_changes_apply_globally(test_cx: &mut gpui::TestAppC
 }
 
 #[gpui::test]
+async fn project_switcher_keyboard_reveals_long_menu_without_activating(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(crate::sidebar::switcher_bindings());
+        cx.set_global(KeymapState::default());
+    });
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (_runtime, data, seat) = switcher_projects_fixture(root.path(), &executor);
+    let host = data.host_data();
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(760.), px(480.)));
+    let sidebar = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx)
+        });
+        let sidebar = shell.read(cx).sidebar.clone();
+        sidebar.update(cx, |sidebar, cx| sidebar.reload(host, cx));
+        sidebar
+    });
+    window
+        .condition(&sidebar, |sidebar, _| {
+            sidebar.projects().len() == PROJECT_PAGE_SIZE
+        })
+        .await;
+    let switcher = project_switcher_bounds(window)[0];
+    window.simulate_click(switcher.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let mut quit_revealed = false;
+    for _ in 0..PROJECT_PAGE_SIZE + 5 {
+        window.simulate_keystrokes("down");
+        let snapshots = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+        });
+        let menu = window.debug_bounds("project-switcher-menu").unwrap();
+        quit_revealed = snapshots.iter().any(|item| {
+            item.label() == Some("Quit Hull")
+                && item.bounds().top() >= menu.top()
+                && item.bounds().bottom() <= menu.bottom()
+        });
+        if quit_revealed {
+            break;
+        }
+    }
+    assert!(
+        quit_revealed,
+        "keyboard navigation must reveal the last menu action"
+    );
+    assert!(
+        window.debug_bounds("project-switcher-menu").is_some(),
+        "navigation must not activate an item"
+    );
+}
+
+#[gpui::test]
 async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
