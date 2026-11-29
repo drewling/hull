@@ -344,6 +344,12 @@ impl ProviderProfiles {
                 .read(cx)
                 .clone();
             let on_close = menu.clone();
+            let fallback = menu
+                .borrow()
+                .as_ref()
+                .map(|menu| menu.read(cx).fallback_scroll.clone())
+                .unwrap_or_default();
+            let content_fallback = fallback.clone();
             let weak = cx.weak_entity();
             let handler: crate::composer_pill::ModelChoiceListener =
                 std::rc::Rc::new(move |target, window, cx| {
@@ -359,6 +365,9 @@ impl ProviderProfiles {
                     }
                 });
             Popover::new("settings-default-model-popover")
+                .constrain_height(true)
+                .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + spacing::SM * 2.))
+                .fallback_active(fallback.1)
                 .appearance(false)
                 .trigger(select)
                 .on_open_change(move |open, _, _| {
@@ -372,7 +381,7 @@ impl ProviderProfiles {
                     }
                     let instance = cx.new(|cx| {
                         crate::composer_pill::model_menu::ModelMenu::new(
-                            (choices.clone(), None, false),
+                            (choices.clone(), None, false, content_fallback.clone()),
                             Some(handler.clone()),
                             None,
                             window,

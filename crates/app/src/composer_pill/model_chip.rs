@@ -13,7 +13,9 @@ use super::{
     CHIP_LABEL_MAX_CHARS, CHIP_LABEL_MAX_WIDTH, CHIP_MAX_WIDTH, Composer, ComposerEvent,
     ModelChipState, ModelChoiceTarget, ModelPickerChoice, model_menu,
 };
-use crate::theme::{CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing};
+use crate::theme::{
+    CONTROL_HEIGHT, CONTROL_HEIGHT_SM, CONTROL_RADIUS, ICON_SIZE_SM, META_SIZE, spacing,
+};
 
 const CHIP_STABLE_WIDTH: f32 = CHIP_LABEL_MAX_WIDTH + ICON_SIZE_SM + spacing::ICON_GAP * 2.0;
 
@@ -332,7 +334,16 @@ impl Composer {
         let close_provider_focus = provider_focus.clone();
         let close_focus_state = focus_state.clone();
         let close_editor = editor.clone();
+        let fallback = content_menu
+            .borrow()
+            .as_ref()
+            .map(|menu| menu.read(cx).fallback_scroll.clone())
+            .unwrap_or_default();
+        let content_fallback = fallback.clone();
         let popover = Popover::new(format!("{id}.popover"))
+            .constrain_height(true)
+            .minimum_chrome_height(px(CONTROL_HEIGHT * 2. + spacing::SM * 2.))
+            .fallback_active(fallback.1)
             .appearance(false)
             .trigger(trigger)
             .trigger_style(gpui::StyleRefinement::default().min_w_0().flex_shrink_1())
@@ -365,7 +376,12 @@ impl Composer {
                 }
                 let menu = cx.new(|cx| {
                     model_menu::ModelMenu::new(
-                        (choices.clone(), status.clone(), true),
+                        (
+                            choices.clone(),
+                            status.clone(),
+                            true,
+                            content_fallback.clone(),
+                        ),
                         Some(handler.clone()),
                         Some(return_focus.clone()),
                         window,
