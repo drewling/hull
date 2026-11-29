@@ -66,6 +66,9 @@ impl ModelMenu {
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.select_visible(cx);
+                if this.fallback_scroll.1.get() {
+                    this.fallback_reveal_pending.set(true);
+                }
                 this.reveal_selected(cx);
                 cx.notify();
             }
@@ -103,6 +106,7 @@ impl ModelMenu {
         cx: &mut Context<Self>,
     ) {
         let contents_changed = self.choices != choices || self.status != status;
+        let previous_selection = self.selected;
         let highlighted_target = self
             .choices
             .get(self.selected)
@@ -130,6 +134,9 @@ impl ModelMenu {
         };
         self.select_visible(cx);
         if contents_changed {
+            if self.fallback_scroll.1.get() && self.selected != previous_selection {
+                self.fallback_reveal_pending.set(true);
+            }
             self.reveal_selected(cx);
         }
         cx.notify();

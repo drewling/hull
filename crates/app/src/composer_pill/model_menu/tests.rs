@@ -991,12 +991,17 @@ fn tiny_model_picker_reveals_footer_without_undoing_wheel(cx: &mut TestAppContex
             .0
             .clone()
     });
+    let before_wheel = scroll.offset();
     window.simulate_event(gpui::ScrollWheelEvent {
         position: scroll.bounds().center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
         ..Default::default()
     });
     let after_wheel = scroll.offset();
+    assert!(
+        after_wheel.y > before_wheel.y,
+        "wheel must actually move toward the top"
+    );
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
@@ -1007,6 +1012,31 @@ fn tiny_model_picker_reveals_footer_without_undoing_wheel(cx: &mut TestAppContex
         after_wheel,
         "redraw must not undo wheel scroll"
     );
+    window.simulate_keystrokes("up down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_input("Fixture model 0");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let first = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Fixture model 00"))
+            .expect("first filtered model")
+            .bounds();
+        let viewport = scroll.bounds();
+        assert!(
+            first.top() >= viewport.top() && first.bottom() <= viewport.bottom(),
+            "filter must reveal first highlighted match: {first:?}, {viewport:?}"
+        );
+        assert!(view.read(cx).selected.is_none());
+        assert_eq!(view.read(cx).sends, 0);
+    });
 }
 
 #[gpui::test]
