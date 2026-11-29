@@ -148,19 +148,20 @@ impl TranscriptView {
         }
         if let Some(error) = self.error {
             toolbar = toolbar.child(
-                div()
-                    .text_size(px(META_SIZE))
-                    .text_color(theme.status_error)
-                    .child(error),
-            );
-            toolbar = toolbar.child(
-                crate::components::action_button(
-                    "transcript-retry-page",
-                    crate::components::ActionVariant::Ghost,
-                    crate::components::ActionSize::Small,
+                crate::components::error_row(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.status_error)
+                        .child(error),
+                    crate::components::action_button(
+                        "transcript-retry-page",
+                        crate::components::ActionVariant::Ghost,
+                        crate::components::ActionSize::Small,
+                    )
+                    .label("Retry")
+                    .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
                 )
-                .label("Retry")
-                .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+                .min_w_0(),
             );
         }
         toolbar
