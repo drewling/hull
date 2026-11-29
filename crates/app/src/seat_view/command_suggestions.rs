@@ -350,7 +350,7 @@ impl SeatView {
                     }),
             )
             .accessibility_label(accessibility_label)
-            .tooltip(source_path)
+            .tooltip(format!("/{} · {source_path}", entry.name))
             .on_click(cx.listener(move |view, _, window, cx| {
                 view.select_command_suggestion(&value, window, cx)
             }))
