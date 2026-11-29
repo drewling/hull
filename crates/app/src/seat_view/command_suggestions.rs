@@ -137,6 +137,7 @@ impl SeatView {
                 let failed_query = error.query.clone();
                 panel = panel.child(
                     div()
+                        .id("command-discovery-error")
                         .role(gpui::Role::Status)
                         .aria_label(error.message.clone())
                         .test_support()
