@@ -1469,6 +1469,41 @@ async fn long_context_menu_scrolls_to_last_action_in_short_window(cx: &mut gpui:
             .expect("context menu")
             .bounds()
     });
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let last = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Option 19"))
+            .expect("last action")
+            .bounds();
+        assert!(last.bottom() > menu.bottom(), "last action starts clipped");
+    });
+    for _ in 0..20 {
+        window.simulate_keystrokes("down");
+    }
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let last = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Option 19"))
+            .expect("last action")
+            .bounds();
+        assert!(
+            last.top() >= menu.top() && last.bottom() <= menu.bottom(),
+            "keyboard reveals last action"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|_, _| assert_eq!(hits.get(), 20));
+    hits.set(0);
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     window.simulate_event(gpui::ScrollWheelEvent {
         position: menu.center(),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-3000.))),
