@@ -333,7 +333,6 @@ fn update_discovered_models(
                 .action(move |_, cx| {
                     let weak = weak.clone();
                     crate::theme::toast_retry("model-picker-discovery-retry")
-                        .outline()
                         .bg(cx.hull_theme().bg)
                         .on_click(move |_, window, cx| {
                             weak.update(cx, |picker, cx| picker.retry_discovery(window, cx))
