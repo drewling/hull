@@ -108,23 +108,31 @@ fn project_root_recovery_issue_notice(
     cx: &gpui::App,
 ) -> Option<AnyElement> {
     let theme = cx.hull_theme();
-    if issue == crate::runtime_data::ProjectRecoveryIssue::MissingRoot
-        && model.root_recovery_path.is_none()
-    {
-        return Some(project_root_missing_path_notice(cx));
+    let missing_path = issue == crate::runtime_data::ProjectRecoveryIssue::MissingRoot
+        && model.root_recovery_path.is_none();
+    let unavailable = !missing_path && model.shows_unavailable_folder_recovery();
+    let notice =
+        h_flex()
+            .w_full()
+            .items_start()
+            .gap(px(spacing::SM))
+            .when(!unavailable, |notice| {
+                notice.child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(ICON_SIZE))
+                        .text_color(theme.status_waiting),
+                )
+            });
+    if missing_path {
+        return Some(project_root_missing_path_notice(notice, cx));
     }
     let path = model.root_recovery_path.as_deref()?.display().to_string();
     let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
     let copy = project_root_recovery_copy(issue)?;
     let result = project_root_recovery_result(model.root_recovery_feedback);
-    let unavailable = model.shows_unavailable_folder_recovery();
     Some(
-        div()
+        notice
             .id("project-root-recovery-notice")
-            .w_full()
-            .flex()
-            .items_start()
-            .gap(px(spacing::SM))
             .when(unavailable, |notice| {
                 notice
                     .mt(px(spacing::LG))
@@ -133,13 +141,6 @@ fn project_root_recovery_issue_notice(
                     .rounded(px(SURFACE_RADIUS))
                     .border_1()
                     .border_color(theme.border)
-            })
-            .when(!unavailable, |notice| {
-                notice.child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.status_waiting),
-                )
             })
             .child(project_root_recovery_details(
                 copy,
@@ -158,21 +159,12 @@ fn project_root_recovery_issue_notice(
     )
 }
 
-fn project_root_missing_path_notice(cx: &gpui::App) -> AnyElement {
+fn project_root_missing_path_notice(notice: gpui::Div, cx: &gpui::App) -> AnyElement {
     let theme = cx.hull_theme();
-    div()
+    notice
         .id("project-root-missing-path-notice")
         .debug_selector(|| "project-root-missing-path-notice".to_owned())
         .role(gpui::Role::Status)
-        .w_full()
-        .flex()
-        .items_start()
-        .gap(px(spacing::SM))
-        .child(
-            Icon::new(IconName::TriangleAlert)
-                .size(px(ICON_SIZE))
-                .text_color(theme.status_waiting),
-        )
         .child(
             div()
                 .flex_1()

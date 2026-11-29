@@ -941,6 +941,24 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(window.debug_bounds(RETRY).is_none());
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            let home = shell.project_home.as_mut().unwrap();
+            home.root_recovery_issue = Some(crate::runtime_data::ProjectRecoveryIssue::MissingRoot);
+            home.root_recovery_path = None;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        window
+            .debug_bounds("project-root-missing-path-notice")
+            .is_some()
+    );
+    assert!(
+        window.debug_bounds(RETRY).is_none(),
+        "no saved path must not offer Retry"
+    );
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
         .unwrap();
