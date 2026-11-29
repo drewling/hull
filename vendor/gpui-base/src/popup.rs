@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui::{
     Anchor, AnyElement, App, Bounds, Div, ElementId, InteractiveElement, Interactivity,
     IntoElement, ParentElement, Pixels, Point, RenderOnce, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, canvas, deferred, div, px,
+    StyleRefinement, Styled, Window, canvas, deferred, div, prelude::FluentBuilder, px,
 };
 
 use crate::{Align, Placement, Positioner, ResolvedPosition, StyledExt as _};
@@ -151,11 +151,7 @@ impl RenderOnce for Popup {
         // A closed popup places nothing: it notes its trigger's bounds, for when
         // it opens, without asking for another frame.
         let has_content = self.content.is_some();
-        let root = self
-            .base
-            .child(self.trigger)
-            .child(
-                canvas(
+        let measurement = canvas(
                     {
                         let state = state.clone();
                         let trigger_bounds = trigger_bounds.clone();
@@ -177,9 +173,15 @@ impl RenderOnce for Popup {
                 .absolute()
                 .size_full()
                 .top_0()
-                .left_0(),
+                .left_0();
+        let root = if match_trigger_width {
+            self.base.flex().items_start().child(
+                div().relative().child(self.trigger).child(measurement),
             )
-            .refine_style(&self.style);
+        } else {
+            self.base.child(self.trigger).child(measurement)
+        }
+        .refine_style(&self.style);
 
         let Some(content) = self.content else {
             return root;
