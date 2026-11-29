@@ -3,7 +3,6 @@ use crate::components::{page_title, section_heading};
 use crate::format::truncate_seat_name;
 use crate::theme::ActiveHullTheme as _;
 use gpui::StatefulInteractiveElement;
-use gpui_kit::TestSupportExt;
 use hull_core::SeatView;
 
 gpui::actions!(hull_sidebar_overlay, [CloseOverlay]);
@@ -38,28 +37,6 @@ pub(super) fn titlebar_leading_inset(pane_start: f32, fullscreen: bool) -> f32 {
     } else {
         (TITLEBAR_WINDOWED_LEADING_INSET - pane_start).max(TITLEBAR_CONTENT_LEADING_INSET)
     }
-}
-
-pub(super) fn new_work_started_notice(notice: &str, cx: &gpui::App) -> impl IntoElement + use<> {
-    let theme = cx.hull_theme();
-    div()
-        .id("new-work-notice")
-        .absolute()
-        .top(px(TITLEBAR_HEIGHT + spacing::MD))
-        .right(px(spacing::LG))
-        .px(px(14.0))
-        .py(px(10.0))
-        .rounded(px(SURFACE_RADIUS))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.raised)
-        .text_color(theme.text)
-        .text_size(px(LABEL_SIZE))
-        .shadow_md()
-        .role(gpui::Role::Label)
-        .aria_label(notice.to_owned())
-        .child(notice.to_owned())
-        .test_support()
 }
 
 pub(super) fn sidebar_overlay(
