@@ -208,6 +208,7 @@ async fn narrow_viewer_keeps_file_actions_and_header_controls_reachable(
 #[gpui::test]
 async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppContext) {
     use crate::test_wait::RealCondition as _;
+    let clock = cx.executor().clone();
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -246,7 +247,9 @@ async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppCont
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     window.run_until_parked();
+    clock.advance_clock(crate::interaction_motion::smooth().0);
     window.update(|window, cx| {
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|item| item.visible()
@@ -274,6 +277,7 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
 ) {
     use crate::test_wait::RealCondition as _;
     use gpui::Focusable as _;
+    let clock = cx.executor().clone();
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -317,12 +321,15 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
         )
         .await;
     std::fs::write(&path, "# Opened\nScratch content").unwrap();
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    clock.advance_clock(crate::interaction_motion::smooth().0);
     let retry = window.update(|window, cx| {
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.label() == Some("Retry"))
-            .expect("file error offers Retry")
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("file error offers a visible Retry")
             .bounds()
     });
     window.simulate_click(retry.center(), Modifiers::default());
