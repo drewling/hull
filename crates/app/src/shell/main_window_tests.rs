@@ -13,6 +13,13 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
     let scratch = tempfile::tempdir().unwrap();
+    let skill = scratch.path().join(".agents/skills/folder-fixture");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: folder-fixture\ndescription: Scratch skill\n---\nScratch instructions.",
+    )
+    .unwrap();
     let shell_path =
         super::startup_tests::controlled_shell(scratch.path(), "exec /bin/sh -c \"$3\"");
     let launch = super::startup_tests::scratch_launch(scratch.path(), &shell_path);
@@ -54,6 +61,9 @@ async fn production_main_window_opens_skill_folders_dialog(cx: &mut TestAppConte
         items
             .iter()
             .any(|item| item.label() == Some("Manage skill folders…"))
+            && items
+                .iter()
+                .any(|item| item.label() == Some("View folder-fixture skill details"))
     })
     .await;
     window.run_until_parked();
