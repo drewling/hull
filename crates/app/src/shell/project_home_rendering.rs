@@ -1,6 +1,7 @@
 use super::widgets::{PROJECT_HOME_MAX_WIDTH, PROJECT_HOME_SECTION_GAP};
 use super::*;
 use crate::components::{error_state_with_button, page_title, section_heading};
+use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::ElementExt as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
@@ -93,7 +94,8 @@ pub(super) fn project_scope_view(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
     shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let resolved = model
@@ -160,7 +162,7 @@ pub(super) fn project_scope_view(
         if scope.slice().is_none() {
             content = content.child(mission_usage_header(model, scope, shell, cx));
             if let Some(slices) =
-                super::project_scope_slices::project_scope_slices(model, scope, shell, cx)
+                super::project_scope_slices::project_scope_slices(model, scope, shell, window, cx)
             {
                 content = content.child(slices);
             }
@@ -482,7 +484,7 @@ fn project_home_sections(
         let weak = shell.clone();
         let focus = window
             .use_keyed_state(ProjectHomeRow::Inbox.focus_key(), cx, |_, cx| {
-                cx.focus_handle()
+                cx.focus_handle().tab_stop(true)
             })
             .read(cx)
             .clone();
@@ -496,18 +498,19 @@ fn project_home_sections(
         sections = sections.child(
             div()
                 .w_full()
-                .track_focus(&focus)
+                .debug_selector(|| "project-home-inbox".to_owned())
                 .on_prepaint(crate::components::reveal_focused(
                     input.scroll.clone(),
                     focus.clone(),
                     was_focused,
                 ))
                 .child(
-                    Button::new("project-home-inbox")
-                        .debug_selector(|| "project-home-inbox".to_owned())
+                    HullRow::new("project-home-inbox")
+                        .track_focus(&focus)
                         .accessibility_label(label.clone())
-                        .ghost()
                         .w_full()
+                        .h(px(crate::theme::CONTROL_HEIGHT))
+                        .items_center()
                         .px(px(spacing::MD))
                         .child(
                             h_flex()
