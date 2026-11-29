@@ -533,7 +533,7 @@ impl Render for RoutinesView {
         let content_max_width = px(ROUTINES_MAX_WIDTH);
         let header = self.render_page_header(cx);
         let content = self.render_content(cx);
-        let editor = self.render_editor(cx);
+        let editor = self.render_editor(window, cx);
         let delete_confirmation = self.render_delete_confirmation(cx);
 
         div()
