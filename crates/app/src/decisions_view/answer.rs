@@ -44,8 +44,16 @@ impl DecisionsView {
                 },
             ) as Listener
         };
+        let confirmed_missing = self.dictation.read(cx).model_confirmed_missing();
+        let record: Listener = if confirmed_missing {
+            Rc::new(|_, window, cx| {
+                window.dispatch_action(Box::new(crate::keymap::OpenVoiceSettings), cx);
+            })
+        } else {
+            voice(|dictation, _, cx| dictation.begin(cx))
+        };
         let handlers = VoiceControlHandlers {
-            record: Some(voice(|dictation, _, cx| dictation.begin(cx))),
+            record: Some(record),
             stop: Some(voice(|dictation, _, cx| dictation.stop(cx))),
             cancel: Some(voice(|dictation, _, cx| dictation.cancel(cx))),
             discard: Some(voice(Dictation::discard)),
@@ -78,11 +86,19 @@ impl DecisionsView {
                         id_prefix: "inbox",
                         state,
                         status,
-                        disabled_reason: (!can_record)
-                            .then(|| "Voice input is unavailable for this question".to_owned()),
+                        disabled_reason: if !can_record {
+                            Some("Voice input is unavailable for this question".to_owned())
+                        } else if confirmed_missing {
+                            Some(crate::voice_controls::MODEL_MISSING_MESSAGE.to_owned())
+                        } else if self.dictation.read(cx).model_missing() {
+                            Some("Voice model is unavailable.".to_owned())
+                        } else {
+                            None
+                        },
                         shortcut,
                         handlers: &handlers,
                         record_enabled: can_record && !self.dictation.read(cx).model_missing(),
+                        model_missing: confirmed_missing,
                         interactions_disabled: !can_record,
                         focus_handles: None,
                         action_focus: Some(&self.voice_focus_handle),

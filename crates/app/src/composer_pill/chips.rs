@@ -400,6 +400,10 @@ impl Composer {
                 shortcut,
                 handlers: &handlers,
                 record_enabled: crate::voice_controls::voice_record_enabled(missing),
+                model_missing: self
+                    .dictation
+                    .as_ref()
+                    .is_some_and(|dictation| dictation.read(cx).model_confirmed_missing()),
                 interactions_disabled: false,
                 focus_handles: Some(&self.focus),
                 action_focus: None,

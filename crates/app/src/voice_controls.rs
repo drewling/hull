@@ -74,6 +74,7 @@ pub(crate) struct VoiceControlProps<'a> {
     pub shortcut: Option<String>,
     pub handlers: &'a VoiceControlHandlers,
     pub record_enabled: bool,
+    pub model_missing: bool,
     pub interactions_disabled: bool,
     pub focus_handles: Option<&'a ComposerPillFocusHandles>,
     pub action_focus: Option<&'a FocusHandle>,
@@ -278,6 +279,23 @@ fn render_button(props: &VoiceControlProps<'_>, spec: ButtonSpec) -> Option<AnyE
             .into_any_element()
     } else {
         control.tooltip(tooltip).into_any_element()
+    };
+    let control = if spec.suffix == "voice-record" && props.model_missing {
+        div()
+            .relative()
+            .child(control)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(spacing::XXS))
+                    .right(px(spacing::XXS))
+                    .size(px(spacing::XXS))
+                    .rounded_full()
+                    .bg(props.cx.hull_theme().status_error),
+            )
+            .into_any_element()
+    } else {
+        control
     };
     Some(focusable(
         control,
