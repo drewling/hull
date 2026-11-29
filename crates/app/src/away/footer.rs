@@ -71,7 +71,6 @@ pub(crate) fn render(
     let label = status.accessible_label();
     let tooltip = status.tooltip();
     let (briefing_label, briefing_accessibility_label, briefing_tooltip) = briefing_copy();
-    let on_open = std::rc::Rc::new(on_open);
     let switch = crate::components::toggle("away-mode", checked, disabled, cx)
         .accessibility_label(label)
         .managed_tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
@@ -112,7 +111,6 @@ pub(crate) fn render(
                 .child(switch),
         )
         .when(briefing != AwayBriefingState::Hidden, |footer| {
-            let keyboard_open = on_open.clone();
             footer.child(
                 action_button(
                     "away-briefing-reopen",
@@ -141,17 +139,7 @@ pub(crate) fn render(
                         )
                         .child(briefing_label),
                 )
-                .on_click(move |_, window, cx| on_open(window, cx))
-                .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-                    if !event.is_held
-                        && !event.keystroke.modifiers.modified()
-                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        keyboard_open(window, cx);
-                    }
-                }),
+                .on_click(move |_, window, cx| on_open(window, cx)),
             )
         })
         .into_any_element()
