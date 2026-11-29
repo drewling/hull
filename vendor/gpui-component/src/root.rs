@@ -1,6 +1,6 @@
 use crate::{
     ActiveTheme, ElementExt, Placement,
-    dialog::{ANIMATION_DURATION, Dialog},
+    dialog::Dialog,
     input::AnyInputState,
     native_menu::FallbackMenuOverlay,
     notification::{Notification, NotificationList},
@@ -298,6 +298,11 @@ impl WindowState {
         window: &mut Window,
         cx: &mut Context<'_, WindowState>,
     ) {
+        let duration = cx.theme().motion_tokens().duration_normal;
+        if cx.reduce_motion() || duration.is_zero() {
+            self.close_dialog(window, cx);
+            return;
+        }
         if let Some(handle) = self.close_dialog_internal() {
             let dialogs_count = self.active_dialogs.len();
 
@@ -305,7 +310,7 @@ impl WindowState {
             self.pending_focus_restore = Some(handle.downgrade());
 
             cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(*ANIMATION_DURATION).await;
+                cx.background_executor().timer(duration).await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     let current_dialogs_count = this.active_dialogs.len();
                     // Only restore focus if no new dialogs were opened during animation
