@@ -363,10 +363,19 @@ impl RenderOnce for Popover {
                             canvas(
                                 |_, _, _| {},
                                 move |bounds, _, window, _| {
-                                    let Some((_, trigger)) = arrow_position.get() else {
+                                    let Some((position, trigger)) = arrow_position.get() else {
                                         return;
                                     };
-                                    let (side, target) = arrow_anchor(anchor, trigger);
+                                    let (mut side, mut target) = arrow_anchor(anchor, trigger);
+                                    if let Some(placement) = position.placement {
+                                        side = placement;
+                                        match side {
+                                            Placement::Top => target.y = trigger.top(),
+                                            Placement::Bottom => target.y = trigger.bottom(),
+                                            Placement::Left => target.x = trigger.left(),
+                                            Placement::Right => target.x = trigger.right(),
+                                        }
+                                    }
                                     let trigger = Bounds::new(target, gpui::size(px(0.), px(0.)));
                                     let points =
                                         arrow_points(bounds, trigger, side, arrow_size, radius);
