@@ -78,8 +78,14 @@ impl Notice {
 
     pub(crate) fn with_dismiss(self, id: &'static str) -> Self {
         self.action(move |_, cx| {
-            crate::components::pill_button(Button::new(id).label("Dismiss").flex_shrink_0())
-                .on_click(cx.listener(|notice, _, window, cx| notice.dismiss(window, cx)))
+            crate::components::action_button(
+                id,
+                crate::components::ActionVariant::Outline,
+                crate::components::ActionSize::Default,
+            )
+            .label("Dismiss")
+            .flex_shrink_0()
+            .on_click(cx.listener(|notice, _, window, cx| notice.dismiss(window, cx)))
         })
     }
 
