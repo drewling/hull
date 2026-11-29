@@ -1,7 +1,6 @@
 use super::{
-    Button, ButtonVariants, ContentBlock, MAX_FETCH_PREVIEW_CHARS, Message, Role, Selectable,
-    Sizable, ToolResult, TranscriptMessageKey, TranscriptView, bounded_text, div, px,
-    redact_embedded_urls,
+    Button, ContentBlock, MAX_FETCH_PREVIEW_CHARS, Message, Role, Selectable, ToolResult,
+    TranscriptMessageKey, TranscriptView, bounded_text, div, px, redact_embedded_urls,
 };
 use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
@@ -352,38 +351,40 @@ pub(super) fn result_details_button(
 ) -> Button {
     let theme = cx.hull_theme();
     let id = format!("transcript-{id_prefix}-toggle-{}", key.suffix());
-    Button::new(id.clone())
-        .debug_selector(move || id.clone())
-        .label(summary.to_owned())
-        .accessibility_label(format!(
-            "{} {details_label} for {summary}",
-            if expanded { "Hide" } else { "Show" },
-        ))
-        .small()
-        .ghost()
-        .toggled(expanded)
-        .selected(expanded)
-        .when(expanded, |button| button.bg(theme.selected))
-        .font_family("monospace")
-        .on_click({
-            let weak = weak.clone();
-            move |event, _, cx| {
-                // The view or window may already be closed.
-                weak.update(cx, |this, cx| {
-                    if event.click_count() == 0 {
-                        return;
-                    }
-                    let was_expanded = this.expanded_message_details.contains(&key);
-                    if was_expanded {
-                        this.expanded_message_details.remove(&key);
-                    } else {
-                        this.expanded_message_details.insert(key);
-                    }
-                    cx.notify();
-                })
-                .ok();
-            }
-        })
+    crate::components::action_button(
+        id.clone(),
+        crate::components::ActionVariant::Ghost,
+        crate::components::ActionSize::Small,
+    )
+    .debug_selector(move || id.clone())
+    .label(summary.to_owned())
+    .accessibility_label(format!(
+        "{} {details_label} for {summary}",
+        if expanded { "Hide" } else { "Show" },
+    ))
+    .toggled(expanded)
+    .selected(expanded)
+    .when(expanded, |button| button.bg(theme.selected))
+    .font_family("monospace")
+    .on_click({
+        let weak = weak.clone();
+        move |event, _, cx| {
+            // The view or window may already be closed.
+            weak.update(cx, |this, cx| {
+                if event.click_count() == 0 {
+                    return;
+                }
+                let was_expanded = this.expanded_message_details.contains(&key);
+                if was_expanded {
+                    this.expanded_message_details.remove(&key);
+                } else {
+                    this.expanded_message_details.insert(key);
+                }
+                cx.notify();
+            })
+            .ok();
+        }
+    })
 }
 
 pub(super) fn render_inbox_question_details(
