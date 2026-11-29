@@ -1102,7 +1102,7 @@ impl PopupMenu {
     /// Dismiss the menu and the entire parent chain.
     ///
     /// The submenu is closed together with its parent, same as macOS menus.
-    fn dismiss(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn dismiss(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_index = None;
         cx.emit(DismissEvent);
 
