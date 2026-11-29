@@ -187,10 +187,8 @@ impl DeferredMenu {
                         cx.stop_propagation();
                     })
                     .child(
-                        anchored()
-                            .position(self.position)
-                            .snap_to_window_with_margin(px(8.))
-                            .anchor(self.anchor)
+                        gpui_base::Positioner::corner(self.anchor, self.position)
+                            .margin(px(8.))
                             .child(self.menu_view.clone()),
                     ),
             ),
