@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_component::kbd::Kbd;
 use gpui_component::list::{ListDelegate, ListState};
-use gpui_component::{IndexPath, Selectable, Sizable};
+use gpui_component::{IndexPath, Selectable};
 
 /// The list delegate: it owns the filtered results, grouped into list sections. The list owns the
 /// query input and the selection.
