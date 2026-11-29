@@ -1112,7 +1112,7 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
         assert_eq!(view.read(cx).effort_changes, 0);
         assert_eq!(view.read(cx).sends, 0);
     });
-    let (menu, before_high) = window.update(|window, _| {
+    let (menu, before_high, trigger_before_wheel) = window.update(|window, _| {
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         (
             snapshots
@@ -1123,6 +1123,11 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
             snapshots
                 .iter()
                 .find(|item| item.label() == Some("High"))
+                .unwrap()
+                .bounds(),
+            snapshots
+                .iter()
+                .find(|item| item.label() == Some("Effort: Default"))
                 .unwrap()
                 .bounds(),
         )
@@ -1152,8 +1157,8 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
             "wheel moves away from highlighted choice"
         );
         assert_eq!(
-            trigger_after, trigger,
-            "wheel does not move the backing composer"
+            trigger_after, trigger_before_wheel,
+            "wheel does not move the trigger"
         );
         assert_eq!(view.read(cx).effort_changes, 0);
     });
