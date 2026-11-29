@@ -3,7 +3,7 @@ use gpui::{
     PathPromptOptions, Render, ScrollHandle, Subscription, Task, WeakFocusHandle, Window, div,
     prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::Button;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::{Disableable, Icon, IconName, h_flex, tooltip::Tooltip};

@@ -803,42 +803,44 @@ impl AppShell {
                 ))
             })
             .child(
-                Button::new("runtime-bootstrap-error-details-toggle")
-                    .accessibility_label("Details")
-                    .ghost()
-                    .w(px(STARTUP_DETAILS_ROW_WIDTH))
-                    .max_w_full()
-                    .h(px(crate::theme::LIST_ROW_HEIGHT))
-                    .px_2()
-                    .mt(px(spacing::XS))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(BODY_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Details")
-                            .child(
-                                Icon::new(if details_expanded {
-                                    IconName::ChevronDown
-                                } else {
-                                    IconName::ChevronRight
-                                })
-                                .size(px(crate::theme::ICON_SIZE)),
-                            ),
-                    )
-                    .on_click(move |_, _, app| {
-                        // The view or window may already be closed.
-                        details_shell
-                            .update(app, |shell, cx| {
-                                shell.runtime_startup_details_expanded =
-                                    !shell.runtime_startup_details_expanded;
-                                cx.notify();
+                crate::components::apply_action_variant(
+                    Button::new("runtime-bootstrap-error-details-toggle"),
+                    crate::components::ActionVariant::Ghost,
+                )
+                .accessibility_label("Details")
+                .w(px(STARTUP_DETAILS_ROW_WIDTH))
+                .max_w_full()
+                .h(px(crate::theme::LIST_ROW_HEIGHT))
+                .px_2()
+                .mt(px(spacing::XS))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Details")
+                        .child(
+                            Icon::new(if details_expanded {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
                             })
-                            .ok();
-                    }),
+                            .size(px(crate::theme::ICON_SIZE)),
+                        ),
+                )
+                .on_click(move |_, _, app| {
+                    // The view or window may already be closed.
+                    details_shell
+                        .update(app, |shell, cx| {
+                            shell.runtime_startup_details_expanded =
+                                !shell.runtime_startup_details_expanded;
+                            cx.notify();
+                        })
+                        .ok();
+                }),
             )
             .when(details_expanded, |this| {
                 this.child(
