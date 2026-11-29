@@ -40,7 +40,6 @@ impl SkillsView {
             .as_ref()
             .is_some_and(|snapshot| snapshot.discovery_complete);
         let list = self.render_skill_list(&rows, cx);
-        let theme = cx.hull_theme();
         div()
             .w_full()
             .flex()
