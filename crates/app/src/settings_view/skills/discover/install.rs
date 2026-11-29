@@ -14,6 +14,8 @@ use gpui_component::{
 use hull_runtime::skills::discovery::{GitHubSkillCandidate, GitHubSkillInstallIssue};
 use hull_runtime::{SkillSourceScope, SkillSourceView};
 
+const READY_INSTALL_ACTION_WIDTH: f32 = 114.0;
+
 #[derive(Clone)]
 struct InstallDialogDisplay {
     sources: Vec<SkillSourceView>,
@@ -397,7 +399,18 @@ fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) ->
             DialogAction::new().child(
                 Button::new(format!("confirm-add-github-skill-{candidate_key}"))
                     .label(action_label)
-                    .map(crate::components::pill_button)
+                    .map(|button| {
+                        if matches!(display.status, InstallDialogStatus::Ready) {
+                            crate::components::style_action_button(
+                                button,
+                                crate::components::ActionVariant::Primary,
+                                crate::components::ActionSize::Default,
+                            )
+                            .w(px(READY_INSTALL_ACTION_WIDTH))
+                        } else {
+                            crate::components::pill_button(button)
+                        }
+                    })
                     .disabled(!action_enabled),
             ),
         )
