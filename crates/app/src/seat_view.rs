@@ -152,6 +152,7 @@ pub(crate) struct SeatView {
     _transcript_subscription: Subscription,
     context_usage: hull_runtime::ContextUsageState,
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
+    todo_subscription: Option<Subscription>,
     todo_open: bool,
     editor: Entity<TextareaState>,
     draft_preferences_path: PathBuf,
@@ -342,7 +343,7 @@ impl SeatView {
             let attention = project_seat
                 .as_ref()
                 .map_or(hull_core::SeatAttention::None, |(_, seat)| seat.attention);
-            let view = cx.new(|cx| {
+            cx.new(|cx| {
                 crate::seat_todo_view::SeatTodoView::new(
                     data.clone(),
                     target,
@@ -350,10 +351,11 @@ impl SeatView {
                     window,
                     cx,
                 )
-            });
-            cx.observe(&view, |_, _, cx| cx.notify()).detach();
-            view
+            })
         });
+        let todo_subscription = todo_view
+            .as_ref()
+            .map(|view| cx.observe(view, |_, _, cx| cx.notify()));
         let editor = cx.new(|cx| {
             let mut editor = TextareaState::new(window, cx)
                 .placeholder(format!("Message {seat_name}…"))
@@ -479,6 +481,7 @@ impl SeatView {
             _transcript_subscription: transcript_subscription,
             context_usage: hull_runtime::ContextUsageState::Unknown,
             todo_view,
+            todo_subscription,
             todo_open: false,
             editor,
             draft_preferences_path,
@@ -611,7 +614,7 @@ impl SeatView {
                 let attention = project_seat
                     .as_ref()
                     .map_or(hull_core::SeatAttention::None, |(_, seat)| seat.attention);
-                let view = cx.new(|cx| {
+                cx.new(|cx| {
                     crate::seat_todo_view::SeatTodoView::new(
                         data.clone(),
                         target,
@@ -619,10 +622,12 @@ impl SeatView {
                         window,
                         cx,
                     )
-                });
-                cx.observe(&view, |_, _, cx| cx.notify()).detach();
-                view
+                })
             });
+            self.todo_subscription = self
+                .todo_view
+                .as_ref()
+                .map(|view| cx.observe(view, |_, _, cx| cx.notify()));
             self.model_picker = (target.project.is_none() || project_seat.is_some()).then(|| {
                 let model_data =
                     crate::runtime_data::RuntimeModelData::new(data.clone(), target.project);
