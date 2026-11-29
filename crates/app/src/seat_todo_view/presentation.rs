@@ -22,6 +22,7 @@ pub(super) fn render_expanded_plan(
     div()
         .w_full()
         .min_h_0()
+        .when(view.fallback_scroll.1.get(), |content| content.flex_none())
         .max_w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
         .mx_auto()
         .flex()

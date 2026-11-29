@@ -225,6 +225,7 @@ impl SeatTodoView {
         div()
             .w_full()
             .h(px(WORK_PLAN_ERROR_HEIGHT))
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .items_start()
