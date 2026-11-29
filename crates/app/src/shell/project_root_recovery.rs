@@ -111,18 +111,23 @@ fn project_root_recovery_issue_notice(
     let missing_path = issue == crate::runtime_data::ProjectRecoveryIssue::MissingRoot
         && model.root_recovery_path.is_none();
     let unavailable = !missing_path && model.shows_unavailable_folder_recovery();
-    let notice =
-        h_flex()
-            .w_full()
-            .items_start()
-            .gap(px(spacing::SM))
-            .when(!unavailable, |notice| {
-                notice.child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size(px(ICON_SIZE))
-                        .text_color(theme.status_waiting),
-                )
-            });
+    let notice = if unavailable {
+        crate::components::outlined_surface(theme)
+    } else {
+        div()
+    }
+    .flex()
+    .flex_row()
+    .w_full()
+    .items_start()
+    .gap(px(spacing::SM))
+    .when(!unavailable, |notice| {
+        notice.child(
+            Icon::new(IconName::TriangleAlert)
+                .size(px(ICON_SIZE))
+                .text_color(theme.status_waiting),
+        )
+    });
     if missing_path {
         return Some(project_root_missing_path_notice(notice, cx));
     }
@@ -138,9 +143,6 @@ fn project_root_recovery_issue_notice(
                     .mt(px(spacing::LG))
                     .px(px(spacing::MD))
                     .py(px(spacing::SM))
-                    .rounded(px(SURFACE_RADIUS))
-                    .border_1()
-                    .border_color(theme.border)
             })
             .child(project_root_recovery_details(
                 copy,
