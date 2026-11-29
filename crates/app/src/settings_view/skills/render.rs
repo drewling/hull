@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::focus_reveal_region;
+use crate::components::{ActionSize, ActionVariant, action_button, focus_reveal_region};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
@@ -57,12 +57,12 @@ impl SkillsView {
                         cx,
                     )))
                     .child(
-                        crate::components::pill_button(
-                            Button::new("discover-skills")
-                                .label("Discover skills")
-                                .outline()
-                                .small(),
+                        action_button(
+                            "discover-skills",
+                            ActionVariant::Outline,
+                            ActionSize::Default,
                         )
+                        .label("Discover skills")
                         .w(px(140.0))
                         .disabled(self.data.is_none())
                         .tooltip("Browse skills from public GitHub repositories you add")
@@ -235,18 +235,21 @@ fn render_agent_install_check_button(
     view: &SkillsView,
     cx: &mut Context<SkillsView>,
 ) -> AnyElement {
-    Button::new("github-skill-agent-install-check")
-        .label("Retry")
-        .outline()
-        .disabled(view.agent_install_busy)
-        .on_click(cx.listener(|view, _, _, cx| {
-            if let Some(enabled) = view.agent_install_retry {
-                view.set_agent_install_enabled(enabled, cx);
-            } else {
-                view.refresh_agent_install_setting(cx);
-            }
-        }))
-        .into_any_element()
+    action_button(
+        "github-skill-agent-install-check",
+        ActionVariant::Outline,
+        ActionSize::Default,
+    )
+    .label("Retry")
+    .disabled(view.agent_install_busy)
+    .on_click(cx.listener(|view, _, _, cx| {
+        if let Some(enabled) = view.agent_install_retry {
+            view.set_agent_install_enabled(enabled, cx);
+        } else {
+            view.refresh_agent_install_setting(cx);
+        }
+    }))
+    .into_any_element()
 }
 
 fn render_agent_install_switch(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {

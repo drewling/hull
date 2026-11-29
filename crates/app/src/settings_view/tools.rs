@@ -1,7 +1,7 @@
 use gpui::{
     Context, IntoElement as _, ParentElement as _, Styled as _, Window, div, prelude::*, px,
 };
-use gpui_component::{Disableable as _, button::Button};
+use gpui_component::Disableable as _;
 use gpui_kit::TestSupportExt as _;
 
 use super::SettingsView;
@@ -165,12 +165,13 @@ impl SettingsView {
                                 .test_support(),
                         )
                         .child(
-                            crate::components::primary_inline_retry(
-                                Button::new("retry-builtin-tools"),
-                                loading,
-                                crate::theme::WIDE_RETRY_WIDTH,
-                                cx,
+                            crate::components::action_button(
+                                "retry-builtin-tools",
+                                crate::components::ActionVariant::Primary,
+                                crate::components::ActionSize::Default,
                             )
+                            .label(if loading { "Checking…" } else { "Retry" })
+                            .w(px(crate::theme::WIDE_RETRY_WIDTH))
                             .disabled(loading)
                             .on_click(cx.listener(|view, _, _, cx| view.load_builtin_tools(cx))),
                         ),
