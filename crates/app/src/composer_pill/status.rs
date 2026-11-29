@@ -264,6 +264,7 @@ impl Composer {
     pub(super) fn recovery_action(
         &self,
         notice: &ComposerRecoveryNotice,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let theme = cx.hull_theme();
@@ -298,8 +299,12 @@ impl Composer {
                     .rounded(px(CONTROL_RADIUS))
                     .border_1()
                     .when(notice.inline && self.status.show_open_folder, |button| {
-                        let button = crate::components::welcome_card(button, theme)
-                            .max_w(px(crate::theme::WELCOME_CARD_WIDTH));
+                        let button = crate::components::welcome_card(
+                            button,
+                            theme,
+                            focus.is_focused(window) && window.last_input_was_keyboard(),
+                        )
+                        .max_w(px(crate::theme::WELCOME_CARD_WIDTH));
                         button.child(
                             div()
                                 .flex()
