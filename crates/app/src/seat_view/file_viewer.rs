@@ -385,65 +385,37 @@ impl SeatView {
                         .child("Opening file…"),
                 )
                 .into_any_element(),
-            FileContent::Error | FileContent::ResolutionError => div()
-                .my_auto()
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(
-                    div().mb(px(spacing::SM)).child(
-                        Icon::new(IconName::TriangleAlert)
-                            .size(px(ICON_SIZE))
-                            .text_color(theme.status_waiting),
-                    ),
-                )
-                .child(
-                    div()
-                        .mb(px(FILE_VIEWER_RETRY_GAP))
-                        .text_size(px(crate::theme::LARGE_BODY_SIZE))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_center()
-                        .text_color(theme.text)
-                        .child("Couldn’t open this file."),
-                )
-                .child(
-                    Button::new("retry-file-viewer")
-                        .label("Retry")
-                        .w(px(FILE_VIEWER_RETRY_WIDTH))
-                        .h(px(CONTROL_HEIGHT))
-                        .rounded(px(CONTROL_HEIGHT / 2.0))
-                        .outline()
-                        .on_click(cx.listener({
-                            let path = viewer.path.clone();
-                            let target = self.target;
-                            move |this, _, window, cx| {
-                                if this.target != target {
-                                    return;
-                                }
-                                match this
-                                    .file_viewer
-                                    .as_ref()
-                                    .filter(|viewer| viewer.path == path)
-                                {
-                                    Some(FileViewer {
-                                        content: FileContent::ResolutionError,
-                                        ..
-                                    }) => {
-                                        this.request_file(path.clone(), window, cx);
-                                    }
-                                    Some(FileViewer {
-                                        content: FileContent::Error,
-                                        ..
-                                    }) => {
-                                        this.open_confirmed_file(path.clone(), window, cx);
-                                    }
-                                    _ => {}
-                                }
+            FileContent::Error | FileContent::ResolutionError => file_viewer_error(
+                Button::new("retry-file-viewer").on_click(cx.listener({
+                    let path = viewer.path.clone();
+                    let target = self.target;
+                    move |this, _, window, cx| {
+                        if this.target != target {
+                            return;
+                        }
+                        match this
+                            .file_viewer
+                            .as_ref()
+                            .filter(|viewer| viewer.path == path)
+                        {
+                            Some(FileViewer {
+                                content: FileContent::ResolutionError,
+                                ..
+                            }) => {
+                                this.request_file(path.clone(), window, cx);
                             }
-                        })),
-                )
-                .into_any_element(),
+                            Some(FileViewer {
+                                content: FileContent::Error,
+                                ..
+                            }) => {
+                                this.open_confirmed_file(path.clone(), window, cx);
+                            }
+                            _ => {}
+                        }
+                    }
+                })),
+                theme,
+            ),
             FileContent::Unsupported => {
                 let open = viewer.path.clone();
                 let reveal = open.clone();
@@ -518,42 +490,34 @@ impl SeatView {
                             .with_fallback(move || {
                                 let weak = weak.clone();
                                 let path = path.clone();
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .items_start()
-                                    .gap(px(spacing::XS))
-                                    .child("Couldn’t open this file.")
-                                    .child(
-                                        Button::new("retry-file-image")
-                                            .label("Retry")
-                                            .small()
-                                            .outline()
-                                            .on_click(move |_, window, cx| {
-                                                // The seat may have closed before the click.
-                                                weak.update(cx, |this, cx| {
-                                                    if this.target == target
-                                                        && this.file_viewer.as_ref().is_some_and(
-                                                            |viewer| {
-                                                                viewer.path == path
-                                                                    && matches!(
-                                                                        viewer.content,
-                                                                        FileContent::Image(_)
-                                                                    )
-                                                            },
-                                                        )
-                                                    {
-                                                        this.open_confirmed_file(
-                                                            path.clone(),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }
-                                                })
-                                                .ok();
-                                            }),
-                                    )
-                                    .into_any_element()
+                                file_viewer_error(
+                                    Button::new("retry-file-image").on_click(
+                                        move |_, window, cx| {
+                                            // The seat may have closed before the click.
+                                            weak.update(cx, |this, cx| {
+                                                if this.target == target
+                                                    && this.file_viewer.as_ref().is_some_and(
+                                                        |viewer| {
+                                                            viewer.path == path
+                                                                && matches!(
+                                                                    viewer.content,
+                                                                    FileContent::Image(_)
+                                                                )
+                                                        },
+                                                    )
+                                                {
+                                                    this.open_confirmed_file(
+                                                        path.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                            })
+                                            .ok();
+                                        },
+                                    ),
+                                    theme,
+                                )
                             }),
                     )
                     .into_any_element()
@@ -604,6 +568,37 @@ impl SeatView {
             }
         }
     }
+}
+
+fn file_viewer_error(retry: Button, theme: crate::theme::Theme) -> gpui::AnyElement {
+    div()
+        .my_auto()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div().mb(px(spacing::SM)).child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(ICON_SIZE))
+                    .text_color(theme.status_waiting),
+            ),
+        )
+        .child(
+            div()
+                .debug_selector(|| "file-viewer-error-message".into())
+                .mb(px(FILE_VIEWER_RETRY_GAP))
+                .text_size(px(crate::theme::LARGE_BODY_SIZE))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_center()
+                .text_color(theme.text)
+                .child("Couldn’t open this file."),
+        )
+        .child(
+            crate::components::pill_button(retry.label("Retry").outline())
+                .w(px(FILE_VIEWER_RETRY_WIDTH)),
+        )
+        .into_any_element()
 }
 
 fn file_content(
