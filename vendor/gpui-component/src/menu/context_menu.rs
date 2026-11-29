@@ -399,7 +399,9 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                 });
             }
         }
-        request_layout.draws_menu.set(bounds.contains(&position));
+        request_layout
+            .draws_menu
+            .set(viewport.contains(&position) && bounds.contains(&position));
         if let Some(element) = &mut request_layout.element {
             element.prepaint(window, cx);
         }
