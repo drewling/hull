@@ -1445,6 +1445,178 @@ async fn context_menu_near_edge_stays_reachable_and_activates_once(cx: &mut gpui
 }
 
 #[gpui::test]
+async fn context_menu_keeps_more_than_half_the_viewport_when_it_fits(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
+    struct Root;
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div()
+                .id("context-fit-target")
+                .size_full()
+                .context_menu(|menu, _, _| {
+                    (0..10).fold(menu, |menu, index| {
+                        menu.item(PopupMenuItem::new(format!("Option {index:02}")))
+                    })
+                })
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let (_, window) =
+        cx.add_window_view(|window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
+    window.simulate_resize(size(px(400.), px(400.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let press = point(px(12.), px(12.));
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let menu = snapshots
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .expect("menu")
+            .bounds();
+        let last = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Option 09"))
+            .expect("last action")
+            .bounds();
+        assert!(
+            menu.size.height > window.viewport_size().height / 2.,
+            "fitting menu must not be clipped at half the window"
+        );
+        assert!(
+            last.bottom() <= menu.bottom() && menu.bottom() <= window.viewport_size().height,
+            "last action must fit without scroll"
+        );
+    });
+}
+
+#[gpui::test]
+async fn long_context_menu_scrolls_to_last_action_in_short_window(cx: &mut gpui::TestAppContext) {
+    use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
+    let hits = std::rc::Rc::new(std::cell::Cell::new(0));
+    struct Root(std::rc::Rc<std::cell::Cell<usize>>);
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let hits = self.0.clone();
+            div()
+                .id("long-context-target")
+                .size_full()
+                .context_menu(move |menu, _, _| {
+                    (0..20).fold(menu, |menu, index| {
+                        let hits = hits.clone();
+                        menu.item(
+                            PopupMenuItem::new(format!("Option {index:02}"))
+                                .on_click(move |_, _, _| hits.set(index + 1)),
+                        )
+                    })
+                })
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let capture = hits.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        gpui_kit::base::Root::new(cx.new(|_| Root(capture)), window, cx)
+    });
+    window.simulate_resize(size(px(400.), px(160.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let press = point(px(100.), px(60.));
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(size(px(400.), px(100.)));
+    let menu = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .expect("context menu")
+            .bounds();
+        assert!(
+            menu.top() >= px(0.) && menu.bottom() <= window.viewport_size().height,
+            "open menu must fit after resize: {menu:?}"
+        );
+        menu
+    });
+    window.update(|window, _| {
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let last = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Option 19"))
+            .expect("last action")
+            .bounds();
+        assert!(last.bottom() > menu.bottom(), "last action starts clipped");
+    });
+    for _ in 0..20 {
+        window.simulate_keystrokes("down");
+    }
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let last = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Option 19"))
+            .expect("last action")
+            .bounds();
+        assert!(
+            last.top() >= menu.top() && last.bottom() <= menu.bottom(),
+            "keyboard reveals last action"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|_, _| assert_eq!(hits.get(), 20));
+    hits.set(0);
+    let press = point(px(100.), px(60.));
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: menu.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+        ..Default::default()
+    });
+    let last = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let last = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Option 19"))
+            .expect("last action")
+            .bounds();
+        assert!(
+            last.top() >= menu.top() && last.bottom() <= menu.bottom(),
+            "last action reachable within menu: {last:?}, {menu:?}"
+        );
+        last
+    });
+    window.simulate_click(last.center(), Modifiers::default());
+    window.update(|_, _| assert_eq!(hits.get(), 20));
+}
+
+#[gpui::test]
 async fn project_switcher_menu_fits_and_omits_appearance_choices(
     test_cx: &mut gpui::TestAppContext,
 ) {

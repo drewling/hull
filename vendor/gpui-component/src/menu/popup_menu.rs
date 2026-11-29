@@ -314,6 +314,7 @@ pub struct PopupMenu {
     /// The parent menu of this menu, if this is a submenu
     parent_menu: Option<WeakEntity<Self>>,
     scrollable: bool,
+    viewport_bounded: bool,
     match_trigger_width: bool,
     initial_checked_index: Option<usize>,
     external_link_icon: bool,
@@ -358,6 +359,7 @@ impl PopupMenu {
             check_side: Side::Left,
             bounds: Bounds::default(),
             scrollable: false,
+            viewport_bounded: false,
             match_trigger_width: false,
             initial_checked_index: None,
             scroll_handle: ScrollHandle::default(),
@@ -459,6 +461,11 @@ impl PopupMenu {
     }
 
     /// Set the menu to be scrollable to show vertical scrollbar.
+    pub fn viewport_bounded(mut self, enabled: bool) -> Self {
+        self.viewport_bounded = enabled;
+        self
+    }
+
     pub fn match_trigger_width(mut self, enabled: bool) -> Self {
         self.match_trigger_width = enabled;
         self
@@ -1502,10 +1509,16 @@ impl Render for PopupMenu {
         let view = cx.entity().clone();
         let items_count = self.menu_items.len();
 
-        let max_height = self.max_height.unwrap_or_else(|| {
-            let window_half_height = window.window_bounds().get_bounds().size.height * 0.5;
-            window_half_height.min(px(450.))
-        });
+        let max_height = if self.viewport_bounded {
+            let available = gpui_base::Positioner::available_size(window, px(8.)).height;
+            self.max_height
+                .map_or(available, |height| height.min(available))
+        } else {
+            self.max_height.unwrap_or_else(|| {
+                let window_half_height = window.window_bounds().get_bounds().size.height * 0.5;
+                window_half_height.min(px(450.))
+            })
+        };
 
         let has_left_icon = self
             .menu_items

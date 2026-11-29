@@ -474,6 +474,8 @@ fn open_menu(
                     return menu;
                 };
                 build(menu, window, cx)
+                    .scrollable(true)
+                    .viewport_bounded(true)
             });
             let trigger_focus_handle = shared_state.borrow().trigger_focus_handle.clone();
             menu.update(cx, |menu, cx| {

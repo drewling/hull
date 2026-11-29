@@ -225,14 +225,8 @@ impl RenderOnce for Popup {
         let trigger_bounds = Rc::new(Cell::new(state.read(cx).bounds));
         let offset = self.offset;
         let match_trigger_width = self.match_trigger_width;
-        let frame = crate::positioner::frame_insets(
-            window.window_decorations(),
-            window.client_inset().unwrap_or(px(0.)),
-        );
-        let available =
-            (window.viewport_size().width - frame.left - frame.right - WINDOW_MARGIN * 2.)
-                .max(px(0.));
-        let width = state.read(cx).bounds.size.width.min(available);
+        let available = Positioner::available_size(window, WINDOW_MARGIN);
+        let width = state.read(cx).bounds.size.width.min(available.width);
 
         // A closed popup places nothing: it notes its trigger's bounds, for when
         // it opens, without asking for another frame.
