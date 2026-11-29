@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, CONTROL_RADIUS};
+use crate::theme::ActiveHullTheme as _;
 
 #[derive(Clone)]
 pub(super) struct SidebarResize;
@@ -36,19 +36,16 @@ fn sidebar_toggle(
         "Expand sidebar"
     };
     let tooltip = sidebar_toggle_tooltip(label, cx.try_global::<KeymapState>());
-    let toggle = Button::new("sidebar-toggle")
-        .debug_selector(|| "sidebar-toggle".to_owned())
-        .icon(Icon::new(gpui_kit::assets::IconName::PanelLeft))
-        .ghost()
-        .xsmall()
-        .w(px(CONTROL_HEIGHT))
-        .h(px(CONTROL_HEIGHT))
-        .rounded(px(CONTROL_RADIUS))
-        .accessibility_label(tooltip.clone())
-        .tooltip(tooltip)
-        .on_click(
-            cx.listener(|shell, _, window, cx| shell.toggle_sidebar_from_control(window, cx)),
-        );
+    let toggle = crate::components::action_button(
+        "sidebar-toggle",
+        crate::components::ActionVariant::IconSquare,
+        crate::components::ActionSize::Default,
+    )
+    .debug_selector(|| "sidebar-toggle".to_owned())
+    .icon(Icon::new(gpui_kit::assets::IconName::PanelLeft))
+    .accessibility_label(tooltip.clone())
+    .tooltip(tooltip)
+    .on_click(cx.listener(|shell, _, window, cx| shell.toggle_sidebar_from_control(window, cx)));
     div()
         .id("sidebar-toggle-control")
         .on_key_down(

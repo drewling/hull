@@ -5,12 +5,7 @@ use crate::theme::{
 };
 use gpui::AnyElement;
 use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::{
-    Disableable, Icon, IconName, Sizable,
-    button::{Button, ButtonVariants},
-    input::Textarea,
-    tooltip::Tooltip,
-};
+use gpui_component::{Disableable, Icon, IconName, Sizable, input::Textarea, tooltip::Tooltip};
 use gpui_kit::TestSupportExt;
 
 const COMPOSER_SHADOW_OFFSET: f32 = 2.0;
@@ -155,18 +150,19 @@ impl Composer {
         let listener = Self::emit(cx, ComposerEvent::RemoveAttachment);
         let click_handler = listener.clone();
         let disabled = self.status.attachment_busy || self.status.sending;
-        let button = Button::new(id.clone())
-            .accessibility_id(id)
-            .accessibility_label("Remove attachment")
-            .tooltip("Remove file")
-            .icon(IconName::Close)
-            .size(px(CONTROL_HEIGHT))
-            .rounded_full()
-            .ghost()
-            .disabled(disabled)
-            .tab_stop(false)
-            .on_click(move |event, window, cx| click_handler(event, window, cx))
-            .into_any_element();
+        let button = crate::components::action_button(
+            id.clone(),
+            crate::components::ActionVariant::Icon,
+            crate::components::ActionSize::Default,
+        )
+        .accessibility_id(id)
+        .accessibility_label("Remove attachment")
+        .tooltip("Remove file")
+        .icon(IconName::Close)
+        .disabled(disabled)
+        .tab_stop(false)
+        .on_click(move |event, window, cx| click_handler(event, window, cx))
+        .into_any_element();
         let remove_control = crate::theme::round_focus_ring(
             button,
             &self.focus.remove_attachment,

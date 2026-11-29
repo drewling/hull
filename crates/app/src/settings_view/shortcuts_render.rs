@@ -199,12 +199,14 @@ pub(super) fn ordered_shortcut_sections() -> Vec<(&'static str, Vec<&'static Act
 }
 
 fn open_keymap_file_button(cx: &mut Context<SettingsView>) -> impl IntoElement {
-    Button::new("open-keymap-file")
-        .label("Show keymap file in Finder")
-        .small()
-        .outline()
-        .flex_shrink_0()
-        .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
+    crate::components::action_button(
+        "open-keymap-file",
+        crate::components::ActionVariant::Outline,
+        crate::components::ActionSize::Small,
+    )
+    .label("Show keymap file in Finder")
+    .flex_shrink_0()
+    .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
 }
 
 pub(super) fn render_no_shortcut_matches(
@@ -228,12 +230,15 @@ pub(super) fn render_no_shortcut_matches(
                 .test_support(),
         )
         .child(
-            Button::new("clear-shortcut-filter")
-                .label("Clear filter")
-                .ghost()
-                .on_click(cx.listener(move |_, _, window, cx| {
-                    filter.update(cx, |input, cx| input.set_value("", window, cx));
-                })),
+            crate::components::action_button(
+                "clear-shortcut-filter",
+                crate::components::ActionVariant::Ghost,
+                crate::components::ActionSize::Default,
+            )
+            .label("Clear filter")
+            .on_click(cx.listener(move |_, _, window, cx| {
+                filter.update(cx, |input, cx| input.set_value("", window, cx));
+            })),
         )
 }
 

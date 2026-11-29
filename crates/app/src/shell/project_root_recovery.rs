@@ -1,7 +1,6 @@
 use super::*;
 use crate::project_home::ProjectRootRecoveryFeedback;
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::Sizable;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use std::path::Path;
 
@@ -295,45 +294,49 @@ fn project_root_recovery_retry_button(
     shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
 ) -> AnyElement {
-    Button::new("retry-project-root-recovery")
-        .debug_selector(|| "retry-project-root-recovery".to_owned())
-        .when(unavailable, |button| {
-            crate::components::primary_inline_retry(
-                button,
-                checking,
-                crate::theme::WIDE_RETRY_WIDTH,
-                cx,
-            )
-        })
-        .when(!unavailable, |button| {
-            button
-                .label(if checking { "Checking…" } else { "Try again" })
-                .small()
-                .secondary()
-        })
-        .tab_stop(true)
-        .disabled(checking)
-        .children(checking.then(|| {
-            crate::hull_spinner::hull_spinner(
-                crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
-                true,
-                cx,
-            )
-        }))
-        .on_click({
-            let weak = shell.clone();
-            move |_, window, cx| {
-                let Some(retry_focus) = window.focused(cx) else {
-                    return;
-                };
-                // The view or window may already be closed.
-                weak.update(cx, |shell, cx| {
-                    shell.retry_project_root_recovery(retry_focus, cx);
-                })
-                .ok();
-            }
-        })
-        .into_any_element()
+    crate::components::action_button(
+        "retry-project-root-recovery",
+        if unavailable {
+            crate::components::ActionVariant::Primary
+        } else {
+            crate::components::ActionVariant::Secondary
+        },
+        if unavailable {
+            crate::components::ActionSize::Default
+        } else {
+            crate::components::ActionSize::Small
+        },
+    )
+    .debug_selector(|| "retry-project-root-recovery".to_owned())
+    .label(if checking {
+        "Checking…"
+    } else if unavailable {
+        "Retry"
+    } else {
+        "Try again"
+    })
+    .when(unavailable, |button| {
+        button.w(px(crate::theme::WIDE_RETRY_WIDTH))
+    })
+    .tab_stop(true)
+    .disabled(checking)
+    .children(checking.then(|| {
+        crate::hull_spinner::hull_spinner(crate::hull_spinner::HULL_SPINNER_INLINE_SIZE, true, cx)
+    }))
+    .on_click({
+        let weak = shell.clone();
+        move |_, window, cx| {
+            let Some(retry_focus) = window.focused(cx) else {
+                return;
+            };
+            // The view or window may already be closed.
+            weak.update(cx, |shell, cx| {
+                shell.retry_project_root_recovery(retry_focus, cx);
+            })
+            .ok();
+        }
+    })
+    .into_any_element()
 }
 
 fn project_root_missing_path_helper() -> &'static str {
