@@ -1,9 +1,9 @@
 mod row;
 
 use super::{
-    Button, ButtonVariants, CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS,
-    MAX_TOOL_CARD_PATH_CHARS, MAX_TOOL_CARD_PREVIEW_CHARS, Message, ToolFileCardDetails,
-    ToolResult, TranscriptMessageKey, TranscriptRenderContext, append_content, bounded_text, div,
+    Button, CompactionDivider, ContentBlock, MAX_HOOK_TOOL_RESULT_CHARS, MAX_TOOL_CARD_PATH_CHARS,
+    MAX_TOOL_CARD_PREVIEW_CHARS, Message, ToolFileCardDetails, ToolResult, TranscriptMessageKey,
+    TranscriptRenderContext, append_content, bounded_text, div,
     inbox_question_result_for_tool_result, px, redact_embedded_urls, render_plain_message_row,
     research_result_from_content, visible_tool_error,
 };
@@ -121,27 +121,28 @@ fn render_tool_call_card(
     } else {
         format!("{action} details for {accessible_title}, status {status}")
     };
-    let button = Button::new(id.clone())
-        .debug_selector(move || id.clone())
-        .ghost()
-        .accessibility_label(accessibility_label)
-        .tooltip(if expanded {
-            "Hide tool details"
-        } else {
-            "Show tool details"
-        })
-        .child(row)
-        .on_click(move |_, _, cx| {
-            // The view or window may already be closed.
-            let _released_view = weak.update(cx, |this, cx| {
-                if !this.expanded_tool_calls.remove(&call_key) {
-                    this.expanded_tool_calls.insert(call_key);
-                }
-                this.list.pause_following_tail();
-                this.list.remeasure();
-                cx.notify();
+    let button = Button::new(id.clone());
+    let button =
+        crate::components::apply_action_variant(button, crate::components::ActionVariant::Ghost)
+            .debug_selector(move || id.clone())
+            .accessibility_label(accessibility_label)
+            .tooltip(if expanded {
+                "Hide tool details"
+            } else {
+                "Show tool details"
+            })
+            .child(row)
+            .on_click(move |_, _, cx| {
+                // The view or window may already be closed.
+                let _released_view = weak.update(cx, |this, cx| {
+                    if !this.expanded_tool_calls.remove(&call_key) {
+                        this.expanded_tool_calls.insert(call_key);
+                    }
+                    this.list.pause_following_tail();
+                    this.list.remeasure();
+                    cx.notify();
+                });
             });
-        });
     let button = if collapsed_success || message_success {
         button
             .w_full()

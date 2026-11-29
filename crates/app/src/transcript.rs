@@ -19,10 +19,7 @@ use gpui::{
     Render, ScrollHandle, StatefulInteractiveElement, Task, Window, div, list, point, prelude::*,
     px,
 };
-use gpui_component::{
-    Selectable,
-    button::{Button, ButtonVariants},
-};
+use gpui_component::{Selectable, button::Button};
 use hull_core::{
     AttemptId, ContentBlock, Message, Role, RunId, SeatView as RuntimeSeatView, TaskId, ToolCallId,
     ToolResult, TranscriptCursor, ViewError,
