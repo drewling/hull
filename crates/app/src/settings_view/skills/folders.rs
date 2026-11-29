@@ -7,9 +7,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    Disableable, Sizable,
-    button::Button,
-    h_flex,
+    Disableable, h_flex,
     menu::{DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement as _,
 };
@@ -31,12 +29,12 @@ struct FolderDialogState {
 
 pub(super) fn render_folder_dialog(cx: &mut Context<SkillsView>) -> AnyElement {
     let weak = cx.weak_entity();
-    crate::components::pill_button(
-        Button::new("manage-skill-folders")
-            .label("Manage skill folders…")
-            .outline()
-            .small(),
+    action_button(
+        "manage-skill-folders",
+        ActionVariant::Outline,
+        ActionSize::Default,
     )
+    .label("Manage skill folders…")
     .w(px(SKILL_FOLDER_BUTTON_WIDTH))
     .on_click(move |_, window, app| open_folder_dialog(window, app, weak.clone()))
     .into_any_element()
