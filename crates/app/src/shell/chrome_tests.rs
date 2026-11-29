@@ -1424,6 +1424,62 @@ async fn context_menu_near_edge_stays_reachable_and_activates_once(cx: &mut gpui
 }
 
 #[gpui::test]
+async fn context_menu_keeps_more_than_half_the_viewport_when_it_fits(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
+    struct Root;
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div()
+                .id("context-fit-target")
+                .size_full()
+                .context_menu(|menu, _, _| {
+                    (0..10).fold(menu, |menu, index| {
+                        menu.item(PopupMenuItem::new(format!("Option {index:02}")))
+                    })
+                })
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let (_, window) =
+        cx.add_window_view(|window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
+    window.simulate_resize(size(px(400.), px(400.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let press = point(px(12.), px(12.));
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let menu = snapshots
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .expect("menu")
+            .bounds();
+        let last = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Option 09"))
+            .expect("last action")
+            .bounds();
+        assert!(
+            menu.size.height > window.viewport_size().height / 2.,
+            "fitting menu must not be clipped at half the window"
+        );
+        assert!(
+            last.bottom() <= menu.bottom() && menu.bottom() <= window.viewport_size().height,
+            "last action must fit without scroll"
+        );
+    });
+}
+
+#[gpui::test]
 async fn long_context_menu_scrolls_to_last_action_in_short_window(cx: &mut gpui::TestAppContext) {
     use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
     let hits = std::rc::Rc::new(std::cell::Cell::new(0));
