@@ -509,6 +509,7 @@ fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl
                             crate::components::ActionVariant::Outline,
                             crate::components::ActionSize::Default,
                         )
+                        .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
                     })),
                 )
         });
