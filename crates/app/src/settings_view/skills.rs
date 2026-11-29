@@ -362,7 +362,9 @@ impl SkillsView {
                     crate::theme::toast_retry("retry-skill-enabled").on_click(
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
-                                if view.project == project {
+                                if view.project == project
+                                    && view.toggle_retry.as_ref() == Some(&(retry.clone(), enabled))
+                                {
                                     view.set_enabled(retry.clone(), enabled, window, cx);
                                 }
                             })
