@@ -1,17 +1,14 @@
 use super::*;
-use crate::components::{ActionSize, ActionVariant, action_button, focus_reveal_region};
+use crate::components::{
+    ActionSize, ActionVariant, action_button, apply_action_variant, focus_reveal_region,
+};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
     prelude::FluentBuilder, px,
 };
-use gpui_component::{
-    Disableable, Icon, IconName,
-    button::{Button, ButtonVariants},
-    h_flex,
-    input::Input,
-};
+use gpui_component::{Disableable, Icon, IconName, button::Button, h_flex, input::Input};
 use hull_runtime::SkillDefinitionView;
 
 impl Render for SkillsView {
@@ -395,7 +392,7 @@ fn render_skill_primary(
         .child(
             Button::new(format!("open-skill-{}-{}", definition.source_id.0, name))
                 .accessibility_label(format!("View {name} skill details"))
-                .ghost()
+                .map(|button| apply_action_variant(button, ActionVariant::Ghost))
                 .w_full()
                 .px_0()
                 .child(
