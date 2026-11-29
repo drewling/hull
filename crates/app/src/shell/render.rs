@@ -408,17 +408,13 @@ impl AppShell {
                     .flex()
                     .justify_center()
                     .child(
-                        div()
+                        crate::components::raised_surface(theme)
                             .w_full()
                             .max_w(px(crate::components::CHAT_COLUMN_MAX_WIDTH))
                             .p(px(spacing::MD))
                             .flex()
                             .flex_col()
                             .gap(px(spacing::SM))
-                            .rounded(px(SURFACE_RADIUS))
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.raised)
                             .text_color(theme.text)
                             .child(div().text_size(px(BODY_SIZE)).child(notice.message))
                             .child(actions),
