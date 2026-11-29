@@ -291,26 +291,23 @@ fn mission_usage_header(
         .child(usage_content);
     if show_retry {
         let weak = shell.clone();
-        h_flex()
-            .items_center()
-            .gap(px(spacing::XXS))
-            .child(tooltip_usage)
-            .child(
-                action_button(
-                    "mission-usage-retry",
-                    ActionVariant::Ghost,
-                    ActionSize::Small,
-                )
-                .label("Retry")
-                .on_click(move |_, _, cx| {
-                    // The view or window may already be closed.
-                    weak.update(cx, |shell, cx| {
-                        shell.refresh_selected_mission_usage(cx);
-                    })
-                    .ok();
-                }),
+        crate::components::error_row(
+            tooltip_usage,
+            action_button(
+                "mission-usage-retry",
+                ActionVariant::Ghost,
+                ActionSize::Small,
             )
-            .into_any_element()
+            .label("Retry")
+            .on_click(move |_, _, cx| {
+                // The view or window may already be closed.
+                weak.update(cx, |shell, cx| {
+                    shell.refresh_selected_mission_usage(cx);
+                })
+                .ok();
+            }),
+        )
+        .into_any_element()
     } else {
         tooltip_usage.into_any_element()
     }
