@@ -228,8 +228,14 @@ fn resolve(
             align,
             offset,
         } => {
-            let placement =
-                resolve_placement(trigger_bounds, popup_size, viewport_size, margin, placement);
+            let placement = resolve_placement(
+                trigger_bounds,
+                popup_size,
+                viewport_size,
+                margin,
+                placement,
+                offset,
+            );
             let origin = side_origin(trigger_bounds, popup_size, placement, align, offset);
             ResolvedPosition {
                 bounds: clamp(Bounds::new(origin, popup_size), viewport_size, margin),
@@ -245,13 +251,14 @@ fn resolve_placement(
     viewport_size: Size<Pixels>,
     margin: Edges<Pixels>,
     preferred: Option<Placement>,
+    offset: Pixels,
 ) -> Placement {
     let right_limit = (viewport_size.width - margin.right).max(margin.left);
     let bottom_limit = (viewport_size.height - margin.bottom).max(margin.top);
-    let available_left = (trigger_bounds.left() - margin.left).max(px(0.));
-    let available_right = (right_limit - trigger_bounds.right()).max(px(0.));
-    let available_above = (trigger_bounds.top() - margin.top).max(px(0.));
-    let available_below = (bottom_limit - trigger_bounds.bottom()).max(px(0.));
+    let available_left = (trigger_bounds.left() - margin.left - offset).max(px(0.));
+    let available_right = (right_limit - trigger_bounds.right() - offset).max(px(0.));
+    let available_above = (trigger_bounds.top() - margin.top - offset).max(px(0.));
+    let available_below = (bottom_limit - trigger_bounds.bottom() - offset).max(px(0.));
 
     match preferred {
         Some(Placement::Right) if popup_size.width <= available_right => Placement::Right,
@@ -505,6 +512,23 @@ mod tests {
 
         assert_eq!(position.placement, Some(Placement::Bottom));
         assert_eq!(position.bounds.top(), px(30.));
+    }
+
+    #[test]
+    fn gap_is_included_when_choosing_the_available_side() {
+        let position = resolve(
+            Strategy::Side {
+                trigger_bounds: trigger(200., 90., 40., 20.),
+                placement: Some(Placement::Top),
+                align: Align::Start,
+                offset: px(12.),
+            },
+            Size::new(px(80.), px(75.)),
+            viewport(),
+            Edges::all(MARGIN),
+        );
+        assert_eq!(position.placement, Some(Placement::Bottom));
+        assert_eq!(position.bounds.top(), px(122.));
     }
 
     #[test]
