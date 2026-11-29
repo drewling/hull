@@ -1462,6 +1462,26 @@ async fn project_switcher_keyboard_reveals_long_menu_without_activating(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
+    let quit_before = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Quit Hull"))
+            .expect("Quit action")
+            .bounds()
+    });
+    scroll_switcher_to_bottom(window);
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let quit_after = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Quit Hull"))
+            .expect("Quit action after scrolling")
+            .bounds();
+        assert_eq!(
+            quit_before, quit_after,
+            "footer stays pinned when projects scroll"
+        );
+    });
     let mut quit_revealed = false;
     for _ in 0..PROJECT_PAGE_SIZE + 5 {
         window.simulate_keystrokes("down");
