@@ -81,7 +81,11 @@ impl TranscriptView {
             .text_color(theme.text)
             .hover(|style| style.bg(theme.hover))
             .active(|style| style.bg(theme.selected))
-            .focus_visible(|style| style.border_2().border_color(theme.focus))
+            .focus_visible(|style| {
+                let mut shadows = vec![crate::theme::follow_latest_shadow()];
+                shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.bg));
+                style.shadow(shadows)
+            })
             .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx)))
             .child(
                 div()
