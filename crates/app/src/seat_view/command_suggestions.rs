@@ -134,16 +134,27 @@ impl SeatView {
             .gap(px(spacing::XXXS));
         match registry {
             Err(error) => {
-                panel = panel.child(
-                    div()
-                        .id("command-discovery-error")
-                        .role(gpui::Role::Status)
-                        .aria_label(error.message.clone())
-                        .text_size(px(META_SIZE))
-                        .text_color(cx.hull_theme().status_error)
-                        .child(error.message.clone())
-                        .test_support(),
-                )
+                let failed_query = error.query.clone();
+                panel = panel.child(crate::components::error_state(
+                    "command-discovery-retry",
+                    error.message.clone(),
+                    false,
+                    cx.listener(move |view, _, _, cx| {
+                        let text = view.editor.read(cx).value();
+                        if command_query(&text).as_ref() == Some(&failed_query)
+                            && view.command_registry.as_ref().is_some_and(|result| {
+                                result
+                                    .as_ref()
+                                    .err()
+                                    .is_some_and(|error| error.query == failed_query)
+                            })
+                        {
+                            view.command_registry = None;
+                            view.update_command_suggestions(cx);
+                        }
+                    }),
+                    cx,
+                ))
             }
             Ok(registry) => {
                 let indices = command_suggestion_indices(registry, &query);
