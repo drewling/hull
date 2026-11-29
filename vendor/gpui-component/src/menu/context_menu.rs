@@ -370,8 +370,10 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                 let mut current = Some(menu.clone());
                 let mut was_inside = false;
                 while let Some(item) = current {
-                    let focus = item.focus_handle(cx);
-                    if focus.contains_focused(window, cx) || focused.as_ref() == Some(&focus) {
+                    if focused
+                        .as_ref()
+                        .is_some_and(|focused| item.focus_handle(cx).contains(focused, window))
+                    {
                         was_inside = true;
                         break;
                     }
