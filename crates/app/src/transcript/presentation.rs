@@ -1,7 +1,6 @@
 use super::*;
 use crate::components::focus_reveal_region;
 use crate::theme::ActiveHullTheme as _;
-use gpui_component::Sizable;
 use gpui_kit::TestSupportExt;
 
 mod credential_redaction;
