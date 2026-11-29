@@ -105,6 +105,9 @@ pub struct Popover {
     anchor: Anchor,
     offset: Option<Pixels>,
     match_trigger_width: bool,
+    constrain_height: bool,
+    minimum_chrome_height: Pixels,
+    fallback_active: Option<Rc<Cell<bool>>>,
     arrow: bool,
     default_open: bool,
     open: Option<bool>,
@@ -135,6 +138,9 @@ impl Popover {
             anchor: Anchor::TopLeft,
             offset: None,
             match_trigger_width: false,
+            constrain_height: false,
+            minimum_chrome_height: px(0.),
+            fallback_active: None,
             arrow: false,
             trigger: None,
             trigger_style: None,
@@ -169,6 +175,21 @@ impl Popover {
 
     pub fn match_trigger_width(mut self, enabled: bool) -> Self {
         self.match_trigger_width = enabled;
+        self
+    }
+
+    pub fn constrain_height(mut self, enabled: bool) -> Self {
+        self.constrain_height = enabled;
+        self
+    }
+
+    pub fn minimum_chrome_height(mut self, height: Pixels) -> Self {
+        self.minimum_chrome_height = height;
+        self
+    }
+
+    pub fn fallback_active(mut self, active: Rc<Cell<bool>>) -> Self {
+        self.fallback_active = Some(active);
         self
     }
 
@@ -337,6 +358,7 @@ impl RenderOnce for Popover {
         let radius = cx.theme().radius;
         let appearance = self.appearance;
         let match_trigger_width = self.match_trigger_width;
+        let constrain_height = self.constrain_height;
         let style = self.style;
         let children = self.children;
         let content = self.content;
@@ -346,6 +368,11 @@ impl RenderOnce for Popover {
             .anchor(self.anchor)
             .offset(offset)
             .match_trigger_width(self.match_trigger_width)
+            .constrain_height(constrain_height)
+            .minimum_chrome_height(self.minimum_chrome_height)
+            .when_some(self.fallback_active, |this, active| {
+                this.fallback_active(active)
+            })
             .on_position(move |position, trigger| resolved.set(Some((position, trigger))))
             .mouse_button(self.mouse_button)
             .default_open(self.default_open)
@@ -354,6 +381,7 @@ impl RenderOnce for Popover {
                 v_flex()
                     .id("content")
                     .when(match_trigger_width, |this| this.w_full().min_w_0())
+                    .when(constrain_height, |this| this.min_h_0())
                     .occlude()
                     .tab_group()
                     .when(appearance, |this| this.popover_style(cx).p_3())
