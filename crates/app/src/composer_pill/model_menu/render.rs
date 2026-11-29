@@ -2,7 +2,7 @@ use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, META_SIZE, 
 use gpui::{Context, DismissEvent, Render, Window, div, prelude::*, px};
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
-    Icon, Sizable, ThemeStyled as _,
+    ElementExt as _, Icon, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
     input::Input,
     tooltip::Tooltip,
@@ -33,6 +33,11 @@ impl Render for ModelMenu {
         let keyboard = window.last_input_was_keyboard();
         let no_provider = self.no_provider_state();
         let no_search = self.no_search_state();
+        let fallback = self.fallback_scroll.1.get();
+        if fallback && !self.was_fallback {
+            self.fallback_reveal_pending.set(true);
+        }
+        self.was_fallback = fallback;
         let mut pending_heading = None;
         let rows: Vec<_> = self
             .choices
@@ -52,6 +57,10 @@ impl Render for ModelMenu {
                 .iter()
                 .any(|(index, _)| self.choices.get(*index).is_some_and(is_model));
         crate::components::composer_menu_shell("model-menu", viewport.height * 0.6, cx)
+            .when(fallback, |menu| {
+                menu.overflow_y_scroll()
+                    .track_scroll(&self.fallback_scroll.0)
+            })
             .when(no_search, |menu| {
                 menu.track_focus(&self.menu_focus).focusable()
             })
@@ -125,8 +134,10 @@ impl Render for ModelMenu {
                     .flex()
                     .flex_col()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
+                    .when(fallback, |list| list.flex_none())
+                    .when(!fallback, |list| {
+                        list.overflow_y_scroll().track_scroll(&self.scroll)
+                    })
                     .when(no_provider, |menu| {
                         menu.child(rows::not_connected_status(cx))
                     })
@@ -236,6 +247,9 @@ impl Render for ModelMenu {
                     })
                     .children(rows.into_iter().filter_map(|(index, heading)| {
                         self.choices.get(index).map(|choice| {
+                            let (scroll, active) = self.fallback_scroll.clone();
+                            let pending = self.fallback_reveal_pending.clone();
+                            let highlighted = self.selected == index;
                             div()
                                 .flex()
                                 .flex_col()
@@ -270,60 +284,92 @@ impl Render for ModelMenu {
                                     )
                                 })
                                 .pb(px(MODEL_ROW_GAP))
-                                .child(if is_removed(choice) {
-                                    model_warning::removed_notice(choice, cx).into_any_element()
-                                } else {
-                                    self.item(index, choice, cx)
-                                        .child(self.row(index, choice, keyboard, cx))
-                                        .into_any_element()
-                                })
-                        })
-                    }))
-                    .when(self.show_settings, |menu| {
-                        menu.child(
-                            div()
-                                .id("model-menu-divider")
-                                .h(px(MODEL_DIVIDER_HEIGHT))
-                                .w_full()
-                                .mb(px(MODEL_ROW_GAP))
-                                .bg(cx.hull_theme().border),
-                        )
-                        .child(
-                            div()
-                                .id("model-settings")
-                                .role(gpui::Role::MenuItem)
-                                .aria_label("Manage providers…")
-                                .h(px(CONTROL_HEIGHT))
-                                .flex()
-                                .items_center()
-                                .gap(px(spacing::ICON_GAP))
-                                .menu_row_style(cx)
-                                .text_size(px(crate::theme::BODY_SIZE))
-                                .when(self.selected == settings_index && keyboard, |row| {
-                                    row.bg(cx.hull_theme().hover).shadow(vec![
-                                        gpui::BoxShadow::new(
-                                            gpui::Pixels::ZERO,
-                                            gpui::Pixels::ZERO,
-                                            cx.hull_theme().focus.into(),
-                                        )
-                                        .spread_radius(px(spacing::XXXS))
-                                        .inset(),
-                                    ])
-                                })
-                                .hover(|row| row.bg(cx.hull_theme().hover))
-                                .cursor_pointer()
                                 .child(
-                                    Icon::new(gpui_kit::assets::IconName::Settings2)
-                                        .size(px(crate::theme::ICON_SIZE))
-                                        .text_color(cx.hull_theme().text_muted),
+                                    div()
+                                        .id(("model-reveal", index))
+                                        .on_prepaint(move |bounds, window, cx| {
+                                            if active.get()
+                                                && highlighted
+                                                && window.last_input_was_keyboard()
+                                                && pending.replace(false)
+                                            {
+                                                crate::components::reveal_bounds(
+                                                    scroll.into(),
+                                                    bounds,
+                                                    cx,
+                                                );
+                                            }
+                                        })
+                                        .child(if is_removed(choice) {
+                                            model_warning::removed_notice(choice, cx)
+                                                .into_any_element()
+                                        } else {
+                                            self.item(index, choice, cx)
+                                                .child(self.row(index, choice, keyboard, cx))
+                                                .into_any_element()
+                                        }),
                                 )
-                                .child("Manage providers…")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.activate(settings_index, window, cx);
-                                }))
-                                .test_support(),
-                        )
-                    }),
+                        })
+                    })),
             )
+            .when(self.show_settings, |menu| {
+                let (scroll, active) = self.fallback_scroll.clone();
+                let pending = self.fallback_reveal_pending.clone();
+                let highlighted = self.selected == settings_index;
+                menu.child(
+                    div()
+                        .id("model-menu-divider")
+                        .flex_shrink_0()
+                        .h(px(MODEL_DIVIDER_HEIGHT))
+                        .w_full()
+                        .mb(px(MODEL_ROW_GAP))
+                        .bg(cx.hull_theme().border),
+                )
+                .child(
+                    div()
+                        .id("model-settings")
+                        .on_prepaint(move |bounds, window, cx| {
+                            if active.get()
+                                && highlighted
+                                && window.last_input_was_keyboard()
+                                && pending.replace(false)
+                            {
+                                crate::components::reveal_bounds(scroll.into(), bounds, cx);
+                            }
+                        })
+                        .role(gpui::Role::MenuItem)
+                        .aria_label("Manage providers…")
+                        .flex_shrink_0()
+                        .h(px(CONTROL_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .gap(px(spacing::ICON_GAP))
+                        .menu_row_style(cx)
+                        .text_size(px(crate::theme::BODY_SIZE))
+                        .when(self.selected == settings_index && keyboard, |row| {
+                            row.bg(cx.hull_theme().hover).shadow(vec![
+                                gpui::BoxShadow::new(
+                                    gpui::Pixels::ZERO,
+                                    gpui::Pixels::ZERO,
+                                    cx.hull_theme().focus.into(),
+                                )
+                                .spread_radius(px(spacing::XXXS))
+                                .inset(),
+                            ])
+                        })
+                        .hover(|row| row.bg(cx.hull_theme().hover))
+                        .cursor_pointer()
+                        .child(
+                            Icon::new(gpui_kit::assets::IconName::Settings2)
+                                .size(px(crate::theme::ICON_SIZE))
+                                .text_color(cx.hull_theme().text_muted),
+                        )
+                        .child("Manage providers…")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.activate(settings_index, window, cx);
+                        }))
+                        .test_support(),
+                )
+            })
     }
 }
