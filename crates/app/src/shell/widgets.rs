@@ -183,15 +183,7 @@ pub(super) fn loading_section_placeholder(
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
-    let mut list = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .border_1()
-        .border_color(theme.border)
-        .rounded(px(SURFACE_RADIUS))
-        .bg(theme.raised)
-        .overflow_hidden();
+    let mut list = div().w_full().flex().flex_col();
     for index in 0..row_count {
         // Same anatomy and padding as a loaded row: dot, title and meta lines, age.
         let bar = |width: gpui::Length, height: f32| {
@@ -241,7 +233,9 @@ pub(super) fn loading_section_placeholder(
         .w_full()
         .gap(px(spacing::XS))
         .child(heading)
-        .child(list)
+        .child(super::project_home_rendering::project_home_raised_group(
+            list, cx,
+        ))
 }
 
 pub(super) fn main_region(
