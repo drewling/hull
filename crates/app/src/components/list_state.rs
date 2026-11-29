@@ -7,7 +7,7 @@ use gpui::{
     App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use gpui_component::{Disableable, Icon, IconName, Sizable, button::Button, h_flex};
+use gpui_component::{Disableable, Icon, IconName, button::Button, h_flex};
 use gpui_kit::TestSupportExt;
 
 use crate::theme::{BODY_SIZE, ICON_SIZE, META_SIZE, spacing};
@@ -85,12 +85,14 @@ pub(crate) fn error_state(
     cx: &gpui::App,
 ) -> impl IntoElement {
     let retry_id = id.into();
-    let retry_button = Button::new(retry_id.clone())
-        .label("Retry")
-        .small()
-        .outline()
-        .disabled(retry_disabled)
-        .on_click(on_retry);
+    let retry_button = crate::components::action_button(
+        retry_id.clone(),
+        crate::components::ActionVariant::Outline,
+        crate::components::ActionSize::Small,
+    )
+    .label("Retry")
+    .disabled(retry_disabled)
+    .on_click(on_retry);
     error_state_with_button(retry_id, message, retry_button, cx)
 }
 

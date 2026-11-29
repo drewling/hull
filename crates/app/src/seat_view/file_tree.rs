@@ -7,7 +7,7 @@ use gpui::{
     Context, FocusHandle, IntoElement, ParentElement, ScrollHandle, Styled, Window, div,
     prelude::*, px,
 };
-use gpui_component::{Icon, Sizable, button::Button};
+use gpui_component::Icon;
 use gpui_kit::assets::IconName;
 
 use super::{
@@ -441,12 +441,12 @@ impl SeatView {
                     .px(px(spacing::SM))
                     .child("Couldn’t load project files.")
                     .child(
-                        crate::components::pill_button(
-                            Button::new("retry-project-files")
-                                .label("Retry")
-                                .small()
-                                .outline(),
+                        crate::components::action_button(
+                            "retry-project-files",
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Default,
                         )
+                        .label("Retry")
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 if retry.as_os_str().is_empty() {

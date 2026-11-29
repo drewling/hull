@@ -79,12 +79,12 @@ pub(super) fn project_rename_overlay(
                         .justify_end()
                         .gap(px(spacing::XS))
                         .child(
-                            crate::components::pill_button(
-                                Button::new("cancel-project-rename")
-                                    .label("Cancel")
-                                    .small()
-                                    .outline(),
+                            crate::components::action_button(
+                                "cancel-project-rename",
+                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionSize::Default,
                             )
+                            .label("Cancel")
                             .w(px(68.0))
                             .disabled(saving)
                             .on_click(move |_, _, cx| {

@@ -134,14 +134,16 @@ fn project_files_button(
     window: &Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
-    let button = Button::new("browse-project-files")
-        .icon(gpui_kit::assets::IconName::Folder)
-        .ghost()
-        .xsmall()
-        .tab_stop(false)
-        .accessibility_label("Browse project files")
-        .tooltip("Browse project files")
-        .on_click(cx.listener(|shell, _, window, cx| shell.open_project_files(window, cx)));
+    let button = crate::components::action_button(
+        "browse-project-files",
+        crate::components::ActionVariant::IconSquare,
+        crate::components::ActionSize::Small,
+    )
+    .icon(gpui_kit::assets::IconName::Folder)
+    .tab_stop(false)
+    .accessibility_label("Browse project files")
+    .tooltip("Browse project files")
+    .on_click(cx.listener(|shell, _, window, cx| shell.open_project_files(window, cx)));
     crate::theme::focus_ring(button, &shell.project_files_focus, window, cx).on_key_down(
         cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
             if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {

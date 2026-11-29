@@ -3,7 +3,7 @@
 use gpui::{
     Context, FocusHandle, InteractiveElement as _, Render, Task, Window, div, prelude::*, px,
 };
-use gpui_component::{Icon, Sizable as _, button::Button, h_flex};
+use gpui_component::{Icon, h_flex};
 use hull_voice::{InstallPhase, MODEL_DOWNLOAD_BYTES, VoiceError};
 use std::path::PathBuf;
 use tokio::{runtime::Handle, sync::watch};
@@ -267,15 +267,15 @@ impl Render for VoiceInstall {
                     )
                     .child(self.render_text(cx))
                     .when_some(action, |row, label| {
-                        row.child(crate::components::pill_button(
-                            Button::new(ACTION_ID)
-                                .label(label)
-                                .small()
-                                .outline()
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.activate(window, cx)),
-                                ),
-                        ))
+                        row.child(
+                            crate::components::action_button(
+                                ACTION_ID,
+                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionSize::Default,
+                            )
+                            .label(label)
+                            .on_click(cx.listener(|this, _, window, cx| this.activate(window, cx))),
+                        )
                     }),
             )
             .children(self.download_fraction().map(|fraction| {
