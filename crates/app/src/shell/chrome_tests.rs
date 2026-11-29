@@ -1970,12 +1970,7 @@ async fn project_switcher_menu_fits_and_omits_appearance_choices(
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert!(
-            shell
-                .read(cx)
-                .sidebar_switcher_focus
-                .contains_focused(window, cx)
-        );
+        assert!(shell.read(cx).sidebar_switcher_focus.is_focused(window));
     });
 }
 

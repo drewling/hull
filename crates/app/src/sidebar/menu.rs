@@ -32,6 +32,7 @@ impl Sidebar {
         &self,
         props: &SidebarProps,
         width: f32,
+        wrapper_focused: bool,
         return_focus: &gpui::FocusHandle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -42,7 +43,7 @@ impl Sidebar {
             .filter(|project| project.archived_at.is_none())
             .map(|project| (project.id, project.name.clone()))
             .collect::<Vec<_>>();
-        let button = switcher_button(props, width, menu_open, cx);
+        let button = switcher_button(props, width, menu_open, wrapper_focused, cx);
         let weak = cx.weak_entity();
         let data = SwitcherData {
             projects,
@@ -224,7 +225,13 @@ pub(super) fn project_actions_menu(
         ))
 }
 
-fn switcher_button(props: &SidebarProps, width: f32, menu_open: bool, cx: &gpui::App) -> Button {
+fn switcher_button(
+    props: &SidebarProps,
+    width: f32,
+    menu_open: bool,
+    wrapper_focused: bool,
+    cx: &gpui::App,
+) -> Button {
     let theme = cx.hull_theme();
     let compact = width <= SIDEBAR_RAIL_WIDTH;
     let trigger_width = if compact {
@@ -248,13 +255,18 @@ fn switcher_button(props: &SidebarProps, width: f32, menu_open: bool, cx: &gpui:
         .when(compact, |this| this.tooltip("Project switcher"))
         .when(!menu_open, |this| {
             let focus_ring = crate::theme::inset_focus_ring(cx);
-            this.focus_visible(move |style| {
+            let paint = move |style: gpui::StyleRefinement| {
                 focus_ring(style.bg(if selected {
                     theme.selected
                 } else {
                     theme.hover
                 }))
-            })
+            };
+            if wrapper_focused {
+                gpui_component::StyledExt::refine_style(this, &paint(Default::default()))
+            } else {
+                this.focus_visible(paint)
+            }
         })
         .accessibility_label(format!(
             "Project switcher, {project_name}. Press Command-Shift-O to open."
