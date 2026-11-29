@@ -73,6 +73,41 @@ fn focused_plan_continuation_keeps_room_for_its_outline(test_cx: &mut gpui::Test
         }
     }
     assert!(found, "continuation is focusable");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            if let TodoPlanLoadState::Ready(plan) = &mut view.state {
+                plan.continuation_error = true;
+            }
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let mut retry_found = false;
+    for _ in 0..10 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            if let Some(item) = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| {
+                    item.label() == Some("Retry loading more saved steps")
+                        && item.focused() == Some(true)
+                })
+            {
+                let viewport = view.read(cx).plan_scroll.bounds();
+                assert!(
+                    item.bounds().top() >= viewport.top()
+                        && item.bounds().bottom() <= viewport.bottom()
+                );
+                retry_found = true;
+            }
+        });
+        if retry_found {
+            break;
+        }
+    }
+    assert!(retry_found, "continuation Retry remains keyboard reachable");
 }
 
 #[test]
