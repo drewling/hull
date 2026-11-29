@@ -864,9 +864,17 @@ fn model_settings_and_previous_choice_remain_visible_during_navigation(cx: &mut 
             .unwrap();
         let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
         let results = menu.read(cx).scroll.bounds();
+        let surface = items
+            .iter()
+            .find(|item| {
+                item.role() == Some(gpui::Role::Menu) && item.label() == Some("Choose model")
+            })
+            .unwrap()
+            .bounds();
         assert!(
-            settings.bounds().top() >= results.top()
-                && settings.bounds().bottom() <= results.bottom()
+            settings.bounds().top() >= results.bottom()
+                && settings.bounds().bottom() <= surface.bottom(),
+            "Manage providers stays pinned below results"
         );
         assert!(!view.read(cx).provider_settings_opened);
         assert_eq!(view.read(cx).sends, 0);
@@ -949,6 +957,66 @@ fn filtered_model_highlight_and_empty_results_remain_visible(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn tiny_model_picker_reveals_footer_without_undoing_wheel(cx: &mut TestAppContext) {
+    let (view, window) = long_model_menu(cx);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(80.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert_eq!(window.viewport_size().height, gpui::px(80.));
+    });
+    for _ in 0..17 {
+        window.simulate_keystrokes("down");
+    }
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let footer = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Manage providers…"))
+            .expect("footer")
+            .bounds();
+        assert!(
+            footer.top() >= gpui::px(0.) && footer.bottom() <= window.viewport_size().height,
+            "keyboard must reveal footer: {footer:?}"
+        );
+        assert!(!view.read(cx).provider_settings_opened);
+        assert_eq!(view.read(cx).sends, 0);
+    });
+    let scroll = window.update(|_, cx| {
+        view.read(cx)
+            .props
+            .model_menu
+            .borrow()
+            .clone()
+            .unwrap()
+            .read(cx)
+            .fallback_scroll
+            .0
+            .clone()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: scroll.bounds().center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
+        ..Default::default()
+    });
+    let after_wheel = scroll.offset();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        scroll.offset(),
+        after_wheel,
+        "redraw must not undo wheel scroll"
+    );
+}
+
+#[gpui::test]
 fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut TestAppContext) {
     let (view, window) = long_model_menu(cx);
     for _ in 0..16 {
@@ -967,6 +1035,13 @@ fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut
             .clone()
     });
     let before_wheel = scroll.offset();
+    let footer_before = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Manage providers…"))
+            .unwrap()
+            .bounds()
+    });
     window.simulate_event(gpui::ScrollWheelEvent {
         position: scroll.bounds().center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1200.))),
@@ -974,6 +1049,17 @@ fn model_wheel_position_survives_refresh_and_click_selects_without_send(cx: &mut
     });
     window.update(|window, cx| window.draw(cx).clear(cx));
     let offset = scroll.offset();
+    let footer_after = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Manage providers…"))
+            .unwrap()
+            .bounds()
+    });
+    assert_eq!(
+        footer_before, footer_after,
+        "footer remains pinned while the list scrolls"
+    );
     assert!(
         offset.y > before_wheel.y,
         "wheel must scroll toward the first row"
