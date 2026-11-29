@@ -202,6 +202,27 @@ async fn skill_detail_toggle_preserves_the_definition_and_shows_its_source(
         "failed stale revision offers explicit Retry"
     );
     window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        use crate::toast_stack::ToastWindowExt as _;
+        window.draw(cx).clear(cx);
+        assert!(!window.has_toast::<SkillToggleToast>(cx));
+        assert_eq!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .filter(|item| item.visible() && item.label() == Some("Retry"))
+                .count(),
+            1
+        );
+        let ((identity, revision), enabled) = view.read(cx).toggle_retry.as_ref().unwrap();
+        let detail = view.read(cx).detail.as_ref().unwrap();
+        assert_eq!(identity, &detail.identity);
+        assert_eq!(revision, &detail.revision);
+        assert!(*enabled);
+    });
+    window
         .real_condition(&view, "changed revision refreshed", |view, _| {
             !view.loading
                 && view.snapshot.as_ref().is_some_and(|snapshot| {

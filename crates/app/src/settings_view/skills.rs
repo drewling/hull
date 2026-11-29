@@ -47,6 +47,10 @@ pub(super) struct SkillsView {
     loading: bool,
     refresh_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
+    toggle_retry: Option<(
+        (SkillDefinitionIdentity, Option<hull_core::ContentHash>),
+        bool,
+    )>,
     discover: Option<Entity<discover::DiscoverSkillsView>>,
     agent_install_enabled: Option<bool>,
     agent_install_error: Option<String>,
@@ -88,6 +92,7 @@ impl SkillsView {
             loading: false,
             refresh_task: None,
             detail: None,
+            toggle_retry: None,
             discover: None,
             agent_install_enabled: None,
             agent_install_error: None,
@@ -116,6 +121,7 @@ impl SkillsView {
             self.snapshot = None;
             self.error = None;
             self.detail = None;
+            self.toggle_retry = None;
         }
         if let Some(discover) = &self.discover {
             discover.update(cx, |view, cx| view.set_context(data, project, cx));
@@ -131,6 +137,7 @@ impl SkillsView {
             self.snapshot = None;
             self.error = None;
             self.detail = None;
+            self.toggle_retry = None;
             if let Some(discover) = &self.discover {
                 discover.update(cx, |view, cx| {
                     view.set_context(self.data.clone(), project, cx)
@@ -301,6 +308,7 @@ impl SkillsView {
         };
         use crate::toast_stack::ToastWindowExt as _;
         window.remove_toast::<SkillToggleToast>(cx);
+        self.toggle_retry = None;
         self.busy = true;
         let project = self.project;
         let window_handle = window.window_handle();
@@ -321,6 +329,7 @@ impl SkillsView {
                         return;
                     }
                     if result.is_err() {
+                        view.toggle_retry = Some((retry.clone(), enabled));
                         view.show_toggle_error(retry, enabled, window, cx);
                     }
                     view.refresh(cx);
