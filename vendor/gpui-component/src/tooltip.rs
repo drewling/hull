@@ -16,12 +16,7 @@ use gpui_base::{
     TooltipRequest as BaseTooltipRequest, TooltipTransition as BaseTooltipTransition,
 };
 
-use crate::{
-    ActiveTheme, Placement, StyledExt,
-    animation::{EffectTransition, ease_in_out_cubic, ease_out_cubic},
-    kbd::Kbd,
-    text::Text,
-};
+use crate::{ActiveTheme, Placement, StyledExt, animation::EffectTransition, kbd::Kbd, text::Text};
 
 pub(crate) fn init(_cx: &mut App) {
     // No app-level init needed — TooltipOverlay is per-window via Root.
@@ -149,16 +144,13 @@ impl Render for Tooltip {
 
 // ── Managed tooltip system ──────────────────────────────────────────────────
 
-/// Duration of the slide-down enter animation.
-const ENTER_DURATION: Duration = Duration::from_millis(150);
-/// Duration of the position-slide animation when switching tooltips.
-const SLIDE_DURATION: Duration = Duration::from_millis(200);
 pub(crate) fn render_tooltip(
     content_view: AnyView,
     transition: BaseTooltipTransition,
     _: &mut Window,
-    _: &mut App,
+    cx: &mut App,
 ) -> AnyElement {
+    let motion = cx.theme().motion_tokens();
     div().child(content_view).map(|element| match transition {
         BaseTooltipTransition::Switch {
             epoch,
@@ -170,8 +162,9 @@ pub(crate) fn render_tooltip(
                 return element.into_any_element();
             }
             let dx = current.center().x - previous.center().x;
-            EffectTransition::new(SLIDE_DURATION)
-                .ease(ease_in_out_cubic)
+            let easing = motion.easing_move.clone();
+            EffectTransition::new(motion.duration_normal)
+                .ease(move |delta| easing.sample(delta))
                 .slide_x(-dx, px(0.))
                 .apply(
                     element,
@@ -179,15 +172,18 @@ pub(crate) fn render_tooltip(
                 )
                 .into_any_element()
         }
-        BaseTooltipTransition::Enter { epoch } => EffectTransition::new(ENTER_DURATION)
-            .ease(ease_out_cubic)
-            .slide_y(px(4.), px(0.))
-            .fade(0.0, 1.0)
-            .apply(
-                element,
-                ElementId::NamedInteger("tooltip-enter".into(), epoch as u64),
-            )
-            .into_any_element(),
+        BaseTooltipTransition::Enter { epoch } => {
+            let easing = motion.easing_enter.clone();
+            EffectTransition::new(motion.duration_fast)
+                .ease(move |delta| easing.sample(delta).clamp(0., 1.))
+                .slide_y(px(4.), px(0.))
+                .fade(0.0, 1.0)
+                .apply(
+                    element,
+                    ElementId::NamedInteger("tooltip-enter".into(), epoch as u64),
+                )
+                .into_any_element()
+        }
     })
 }
 
@@ -243,9 +239,7 @@ struct TooltipTrigger {
 }
 
 /// Attaches the shared per-window tooltip overlay to an interactive element.
-pub trait ManagedTooltipExt:
-    StatefulInteractiveElement + crate::ElementExt + Sized
-{
+pub trait ManagedTooltipExt: StatefulInteractiveElement + crate::ElementExt + Sized {
     fn managed_tooltip(
         self,
         build_tooltip: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
