@@ -40,7 +40,6 @@ impl SkillsView {
             .as_ref()
             .is_some_and(|snapshot| snapshot.discovery_complete);
         let list = self.render_skill_list(&rows, cx);
-        let theme = cx.hull_theme();
         div()
             .w_full()
             .flex()
@@ -73,7 +72,11 @@ impl SkillsView {
             )
             .child(render_skill_count(count, cx))
             .when_some(self.error.clone(), |page, error| {
-                page.child(div().text_color(theme.status_error).child(error))
+                page.child(crate::components::error_message(
+                    "skills-error".into(),
+                    error.into(),
+                    cx,
+                ))
             })
             .when(self.loading && self.snapshot.is_none(), |page| {
                 page.child(crate::components::loading_state("Loading skills…", cx))
@@ -82,11 +85,11 @@ impl SkillsView {
                 page.child("Connect Hull to manage skills.")
             })
             .when(!complete && self.snapshot.is_some(), |page| {
-                page.child(
-                    div().text_color(theme.status_error).child(
-                        "Some skill folders could not be scanned. Results may be incomplete.",
-                    ),
-                )
+                page.child(crate::components::error_message(
+                    "skills-partial-scan".into(),
+                    "Some skill folders could not be scanned. Results may be incomplete.".into(),
+                    cx,
+                ))
             })
             .when(!has_rows && !self.busy && self.snapshot.is_some(), |page| {
                 page.child(empty_skills_message(&query, complete, count))

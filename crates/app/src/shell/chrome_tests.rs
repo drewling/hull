@@ -659,7 +659,7 @@ fn mount_seat_project(
 }
 
 #[gpui::test]
-async fn project_mission_row_opens_with_keyboard(test_cx: &mut gpui::TestAppContext) {
+async fn project_mission_and_slice_rows_open_with_keyboard(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -667,7 +667,24 @@ async fn project_mission_row_opens_with_keyboard(test_cx: &mut gpui::TestAppCont
     let (_runtime, data, seat) = seat_fixture(root.path(), &executor);
     let project = seat.project;
     let mission = hull_core::MissionId::new();
+    let slice = hull_core::SliceId::new();
     let scope = hull_core::Scope::new(project, Some(mission), None).unwrap();
+    let slice_scope = hull_core::Scope::new(project, Some(mission), Some(slice)).unwrap();
+    let tree = hull_core::ProjectMissionSnapshot {
+        project,
+        missions: vec![hull_core::ProjectMission {
+            id: mission,
+            name: "Release".into(),
+            goal: None,
+            done_condition: None,
+            needs_you_count: 1,
+            slices: vec![hull_core::ProjectSlice {
+                id: slice,
+                name: "Triage".into(),
+                needs_you_count: 1,
+            }],
+        }],
+    };
     let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
@@ -682,18 +699,7 @@ async fn project_mission_row_opens_with_keyboard(test_cx: &mut gpui::TestAppCont
                     seat_snapshot: Err(hull_core::ViewError::Unavailable),
                 },
             );
-            home.mission_tree =
-                crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectMissionSnapshot {
-                    project,
-                    missions: vec![hull_core::ProjectMission {
-                        id: mission,
-                        name: "Release".into(),
-                        goal: None,
-                        done_condition: None,
-                        needs_you_count: 0,
-                        slices: Vec::new(),
-                    }],
-                });
+            home.mission_tree = crate::project_home::ProjectHomeSection::Ready(tree.clone());
             shell.set_destination(AppDestination::ProjectHome, cx);
             shell.focus_handle.focus(window, cx);
         });
@@ -702,9 +708,20 @@ async fn project_mission_row_opens_with_keyboard(test_cx: &mut gpui::TestAppCont
     assert!(focus_visible_label(window, "Mission: Release").await);
     window.simulate_keystrokes("enter");
     window.update(|_, cx| {
+        shell.update(cx, |shell, cx| {
+            assert_eq!(shell.destination, AppDestination::ProjectScope(scope));
+            drop(shell.project_home_task.take());
+            shell.project_home.as_mut().unwrap().mission_tree =
+                crate::project_home::ProjectHomeSection::Ready(tree);
+            cx.notify();
+        });
+    });
+    assert!(focus_visible_label(window, "Open slice Triage, 1 waiting on you").await);
+    window.simulate_keystrokes("enter");
+    window.update(|_, cx| {
         assert_eq!(
             shell.read(cx).destination,
-            AppDestination::ProjectScope(scope)
+            AppDestination::ProjectScope(slice_scope)
         );
     });
 }

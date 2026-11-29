@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::empty_state_note;
+use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
 
 const PROJECT_SCOPE_SLICE_ROW_HEIGHT: f32 = 36.0;
@@ -8,7 +9,8 @@ pub(super) fn project_scope_slices(
     model: Option<&ProjectHomeModel>,
     scope: hull_core::Scope,
     shell: &gpui::WeakEntity<AppShell>,
-    cx: &gpui::App,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
 ) -> Option<gpui::AnyElement> {
     let theme = cx.hull_theme();
     let model = model.filter(|model| model.project == scope.project())?;
@@ -42,12 +44,19 @@ pub(super) fn project_scope_slices(
                 format!("Open slice {}, {waiting} waiting on you", slice.name)
             };
             let weak = shell.clone();
-            let button = Button::new(format!("project-scope-slice-open-{}", slice.id))
-                .text()
+            let focus = window
+                .use_keyed_state(
+                    format!("project-scope-slice-focus-{}", slice.id),
+                    cx,
+                    |_, cx| cx.focus_handle().tab_stop(true),
+                )
+                .read(cx)
+                .clone();
+            let row = HullRow::new(format!("project-scope-slice-open-{}", slice.id))
+                .track_focus(&focus)
                 .w_full()
-                .h_full()
-                .px(px(0.))
-                .justify_start()
+                .h(px(PROJECT_SCOPE_SLICE_ROW_HEIGHT))
+                .items_center()
                 .text_size(px(BODY_SIZE))
                 .text_color(theme.text)
                 .accessibility_label(accessible_label)
@@ -87,13 +96,12 @@ pub(super) fn project_scope_slices(
                     })
                     .ok();
                 });
-            let row = h_flex()
-                .id(format!("project-scope-slice-row-{}", slice.id))
-                .w_full()
-                .h(px(PROJECT_SCOPE_SLICE_ROW_HEIGHT))
-                .items_center()
-                .child(button);
-            rows = rows.child(theme.list_row(row, false));
+            rows = rows.child(
+                div()
+                    .id(format!("project-scope-slice-row-{}", slice.id))
+                    .w_full()
+                    .child(row),
+            );
         }
     }
 
