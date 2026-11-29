@@ -356,6 +356,9 @@ fn toast_shelf_scrolls_in_a_short_window(test_cx: &mut gpui::TestAppContext) {
             }),
             cx,
         );
+        for _ in 0..2 {
+            window.push_toast(Notice::default().message("Later notice"), cx);
+        }
         window.draw(cx).clear(cx);
     });
     window.run_until_parked();
