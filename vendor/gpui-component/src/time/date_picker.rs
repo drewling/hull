@@ -791,6 +791,9 @@ impl RenderOnce for DatePicker {
                         ("date-picker-popup", self.state.entity_id()),
                         state.bounds,
                         div()
+                            .id("date-picker-calendar-scroll")
+                            .max_h(gpui_base::Positioner::available_size(window, px(8.)).height)
+                            .overflow_y_scroll()
                             .occlude()
                             .p_3()
                             .popover_style(cx)
