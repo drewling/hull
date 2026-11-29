@@ -211,11 +211,19 @@ pub(crate) fn action_button(
     variant: ActionVariant,
     size: ActionSize,
 ) -> Button {
+    style_action_button(Button::new(id), variant, size)
+}
+
+pub(crate) fn style_action_button(
+    button: Button,
+    variant: ActionVariant,
+    size: ActionSize,
+) -> Button {
     let height = match size {
         ActionSize::Small => crate::theme::CONTROL_HEIGHT_SM,
         ActionSize::Default => crate::theme::CONTROL_HEIGHT,
     };
-    let button = apply_action_variant(Button::new(id).small(), variant);
+    let button = apply_action_variant(button.small(), variant);
     if matches!(variant, ActionVariant::Icon) {
         button.size(px(height)).rounded_full()
     } else if matches!(variant, ActionVariant::IconSquare) {
