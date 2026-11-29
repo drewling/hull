@@ -92,6 +92,37 @@ impl super::SeatView {
         });
     }
 
+    pub(super) fn expired_provider_recovery(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl gpui::IntoElement> {
+        let (feedback, busy) = self.provider_toast_feedback(cx)?;
+        if window.has_toast1::<ProviderRecoveryToast>(("provider-recovery", cx.entity_id()), cx)
+            || self.provider_toast.as_ref() != Some(&(feedback.clone(), busy))
+            || busy
+            || feedback.actions.is_empty()
+        {
+            return None;
+        }
+        let feedback = feedback.clone();
+        let target = self.target;
+        Some(crate::components::error_state_with_button(
+            "composer-provider-content-retry".into(),
+            feedback.message.clone().into(),
+            crate::theme::toast_retry("composer-provider-content-retry")
+                .label(feedback.action_label.clone())
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if view.target == target
+                        && view.provider_toast_feedback(cx) == Some((&feedback, false))
+                    {
+                        view.run_recovery_action(0, true, window, cx);
+                    }
+                })),
+            cx,
+        ))
+    }
+
     pub(super) fn dismiss_provider_recovery_toast(&mut self, cx: &mut Context<Self>) {
         if self.provider_toast.take().is_none() {
             return;
