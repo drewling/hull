@@ -238,6 +238,7 @@ async fn command_discovery_retry_keeps_draft_and_returns_focus(cx: &mut gpui::Te
         let view = view.read(cx);
         assert_eq!(view.editor.read(cx).value(), "/REV");
         assert!(view.editor.read(cx).focus_handle(cx).is_focused(window));
+        assert!(view.command_task.is_some(), "retry starts a discovery");
     });
     crate::notification_test_support::wait_for_rendered_view(
         window,
