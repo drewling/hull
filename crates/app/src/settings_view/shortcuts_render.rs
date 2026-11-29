@@ -69,7 +69,7 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(spacing::MD))
-            .child(Input::new(&self.filter).w_full())
+            .child(crate::components::search_input(Input::new(&self.filter), cx).w_full())
             .when(no_results, |content| {
                 content.child(render_no_shortcut_matches(&self.filter, cx))
             })
