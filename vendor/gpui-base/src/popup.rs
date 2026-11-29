@@ -1,9 +1,10 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Div, ElementId, InteractiveElement, Interactivity,
-    IntoElement, ParentElement, Pixels, Point, RenderOnce, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, canvas, deferred, div, px,
+    Anchor, AnyElement, App, Bounds, Div, Element, ElementId, Entity, GlobalElementId,
+    InspectorElementId, InteractiveElement, Interactivity, IntoElement, LayoutId, ParentElement,
+    Pixels, Point, RenderOnce, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas,
+    deferred, div, px,
 };
 
 use crate::{Align, Placement, Positioner, ResolvedPosition, StyledExt as _};
@@ -20,6 +21,77 @@ struct PopupAnchorState {
     captured: bool,
 }
 
+struct MeasuredTrigger {
+    child: AnyElement,
+    state: Entity<PopupAnchorState>,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    open: bool,
+}
+
+impl IntoElement for MeasuredTrigger {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for MeasuredTrigger {
+    type RequestLayoutState = (LayoutId, AnyElement);
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = std::mem::replace(&mut self.child, div().into_any_element());
+        let layout = child.request_layout(window, cx);
+        (layout, (layout, child))
+    }
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        frame: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let bounds = window.layout_bounds(frame.0);
+        self.bounds.set(bounds);
+        let changed = self.state.update(cx, |state, _| {
+            let changed = !state.captured || state.bounds.size.width != bounds.size.width;
+            state.bounds = bounds;
+            state.captured = true;
+            changed
+        });
+        if changed && self.open {
+            window.request_animation_frame();
+        }
+        frame.1.prepaint(window, cx);
+    }
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        frame: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        frame.1.paint(window, cx);
+    }
+}
+
 /// An unstyled trigger and anchored popup host.
 ///
 /// `Popup` owns trigger measurement, anchor-point calculation, first-frame
@@ -32,6 +104,7 @@ pub struct Popup {
     style: StyleRefinement,
     anchor: Anchor,
     offset: Pixels,
+    match_trigger_width: bool,
     on_position: Option<Box<dyn Fn(ResolvedPosition, Bounds<Pixels>)>>,
     trigger: AnyElement,
     content: Option<AnyElement>,
@@ -46,6 +119,7 @@ impl Popup {
             style: StyleRefinement::default(),
             anchor: Anchor::TopLeft,
             offset: px(0.),
+            match_trigger_width: false,
             on_position: None,
             trigger: trigger.into_any_element(),
             content: None,
@@ -60,6 +134,11 @@ impl Popup {
     /// Gap from the trigger along the anchor's outward direction, zero by default.
     pub fn offset(mut self, offset: Pixels) -> Self {
         self.offset = offset;
+        self
+    }
+
+    pub fn match_trigger_width(mut self, enabled: bool) -> Self {
+        self.match_trigger_width = enabled;
         self
     }
 
@@ -133,39 +212,55 @@ impl RenderOnce for Popup {
         let anchor = self.anchor;
         let trigger_bounds = Rc::new(Cell::new(state.read(cx).bounds));
         let offset = self.offset;
+        let match_trigger_width = self.match_trigger_width;
+        let frame = crate::positioner::frame_insets(
+            window.window_decorations(),
+            window.client_inset().unwrap_or(px(0.)),
+        );
+        let available =
+            (window.viewport_size().width - frame.left - frame.right - WINDOW_MARGIN * 2.)
+                .max(px(0.));
+        let width = state.read(cx).bounds.size.width.min(available);
 
         // A closed popup places nothing: it notes its trigger's bounds, for when
         // it opens, without asking for another frame.
         let has_content = self.content.is_some();
-        let root = self
-            .base
-            .child(self.trigger)
-            .child(
-                canvas(
-                    {
-                        let state = state.clone();
-                        let trigger_bounds = trigger_bounds.clone();
-                        move |bounds, window, cx| {
-                            trigger_bounds.set(bounds);
-                            let first = state.update(cx, |state, _| {
-                                let first = !state.captured;
-                                state.bounds = bounds;
-                                state.captured = true;
-                                first
-                            });
-                            if first && has_content {
-                                window.request_animation_frame();
-                            }
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full()
-                .top_0()
-                .left_0(),
-            )
-            .refine_style(&self.style);
+        let measurement = canvas(
+            {
+                let state = state.clone();
+                let trigger_bounds = trigger_bounds.clone();
+                move |bounds, window, cx| {
+                    trigger_bounds.set(bounds);
+                    let first = state.update(cx, |state, _| {
+                        let changed = !state.captured
+                            || (match_trigger_width
+                                && state.bounds.size.width != bounds.size.width);
+                        state.bounds = bounds;
+                        state.captured = true;
+                        changed
+                    });
+                    if first && has_content {
+                        window.request_animation_frame();
+                    }
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+        .top_0()
+        .left_0();
+        let root = if match_trigger_width {
+            self.base.child(MeasuredTrigger {
+                child: self.trigger,
+                state: state.clone(),
+                bounds: trigger_bounds.clone(),
+                open: has_content,
+            })
+        } else {
+            self.base.child(self.trigger).child(measurement)
+        }
+        .refine_style(&self.style);
 
         let Some(content) = self.content else {
             return root;
@@ -174,6 +269,15 @@ impl RenderOnce for Popup {
             return root;
         }
 
+        let content = if match_trigger_width {
+            div()
+                .w(width)
+                .max_w(width)
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+        };
         let (placement, align) = anchor_placement(anchor);
         let positioner = Positioner::side(trigger_bounds.get())
             .placement(placement)

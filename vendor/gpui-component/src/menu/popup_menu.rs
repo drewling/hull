@@ -314,6 +314,7 @@ pub struct PopupMenu {
     /// The parent menu of this menu, if this is a submenu
     parent_menu: Option<WeakEntity<Self>>,
     scrollable: bool,
+    match_trigger_width: bool,
     initial_checked_index: Option<usize>,
     external_link_icon: bool,
     scroll_handle: ScrollHandle,
@@ -357,6 +358,7 @@ impl PopupMenu {
             check_side: Side::Left,
             bounds: Bounds::default(),
             scrollable: false,
+            match_trigger_width: false,
             initial_checked_index: None,
             scroll_handle: ScrollHandle::default(),
             external_link_icon: true,
@@ -457,6 +459,11 @@ impl PopupMenu {
     }
 
     /// Set the menu to be scrollable to show vertical scrollbar.
+    pub fn match_trigger_width(mut self, enabled: bool) -> Self {
+        self.match_trigger_width = enabled;
+        self
+    }
+
     pub fn scrollable(mut self, scrollable: bool) -> Self {
         self.scrollable = scrollable;
         self
@@ -1513,6 +1520,7 @@ impl Render for PopupMenu {
 
         v_flex()
             .id("popup-menu")
+            .when(self.match_trigger_width, |this| this.w_full().min_w_0())
             .test_support()
             .role(Role::Menu)
             .key_context(CONTEXT)
@@ -1541,6 +1549,7 @@ impl Render for PopupMenu {
                         this.min_w(px(160.))
                     })
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
+                    .when(self.match_trigger_width, |this| this.w_full().min_w_0())
                     .max_w(max_width)
                     .when(self.scrollable, |this| {
                         this.max_h(max_height)
