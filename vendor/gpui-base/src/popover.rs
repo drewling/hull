@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, ElementId, EventEmitter, FocusHandle,
@@ -186,6 +186,9 @@ pub struct Popover {
     anchor: Anchor,
     offset: gpui::Pixels,
     match_trigger_width: bool,
+    constrain_height: bool,
+    minimum_chrome_height: gpui::Pixels,
+    fallback_active: Option<Rc<Cell<bool>>>,
     on_position: Option<Box<dyn Fn(ResolvedPosition, gpui::Bounds<gpui::Pixels>)>>,
     default_open: bool,
     open: Option<bool>,
@@ -205,6 +208,9 @@ impl Popover {
             anchor: Anchor::TopLeft,
             offset: gpui::px(0.),
             match_trigger_width: false,
+            constrain_height: false,
+            minimum_chrome_height: gpui::px(0.),
+            fallback_active: None,
             on_position: None,
             default_open: false,
             open: None,
@@ -230,6 +236,21 @@ impl Popover {
 
     pub fn match_trigger_width(mut self, enabled: bool) -> Self {
         self.match_trigger_width = enabled;
+        self
+    }
+
+    pub fn constrain_height(mut self, enabled: bool) -> Self {
+        self.constrain_height = enabled;
+        self
+    }
+
+    pub fn minimum_chrome_height(mut self, height: gpui::Pixels) -> Self {
+        self.minimum_chrome_height = height;
+        self
+    }
+
+    pub fn fallback_active(mut self, active: Rc<Cell<bool>>) -> Self {
+        self.fallback_active = Some(active);
         self
     }
 
@@ -340,6 +361,11 @@ impl RenderOnce for Popover {
             .anchor(self.anchor)
             .offset(self.offset)
             .match_trigger_width(self.match_trigger_width)
+            .constrain_height(self.constrain_height)
+            .minimum_chrome_height(self.minimum_chrome_height)
+            .when_some(self.fallback_active, |this, active| {
+                this.fallback_active(active)
+            })
             .when_some(self.on_position, |this, callback| {
                 this.on_position(callback)
             })
@@ -374,6 +400,7 @@ impl RenderOnce for Popover {
             // technology to expect.
             .role(Role::Dialog)
             .when(self.match_trigger_width, |this| this.w_full().min_w_0())
+            .when(self.constrain_height, |this| this.min_h_0())
             .occlude()
             .tab_group()
             .track_focus(&focus_handle)

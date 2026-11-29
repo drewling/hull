@@ -72,7 +72,17 @@ impl Sidebar {
         let return_focus = return_focus.clone();
         let content_menu = self.switcher_menu.clone();
         let open_menu = self.switcher_menu.clone();
+        let fallback_scroll = self
+            .switcher_menu
+            .borrow()
+            .as_ref()
+            .map(|menu| menu.read(cx).fallback_scroll.clone())
+            .unwrap_or_default();
+        let content_scroll = fallback_scroll.clone();
         Popover::new("hull-project-switcher-popover")
+            .fallback_active(fallback_scroll.1)
+            .constrain_height(true)
+            .minimum_chrome_height(px(switcher::ROW_HEIGHT * 3. + spacing::XXS * 2. + 3.))
             .appearance(false)
             .overlay_closable(false)
             .trigger(button)
@@ -84,7 +94,13 @@ impl Sidebar {
                     return menu;
                 }
                 let menu = cx.new(|cx| {
-                    SwitcherMenu::new(data.clone(), menu_sidebar.clone(), return_focus.clone(), cx)
+                    SwitcherMenu::new(
+                        data.clone(),
+                        menu_sidebar.clone(),
+                        return_focus.clone(),
+                        content_scroll.clone(),
+                        cx,
+                    )
                 });
                 let focus_menu = menu.clone();
                 window
