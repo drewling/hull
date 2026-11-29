@@ -125,6 +125,7 @@ pub(crate) struct SeatView {
     attachment_task: Option<Task<()>>,
     attachment_retry: bool,
     effort_task: Option<Task<()>>,
+    effort_retry: Option<(hull_runtime::RouteId, Option<hull_runtime::ProviderEffort>)>,
     command_task: Option<Task<()>>,
     command_registry: Option<
         Result<hull_runtime::commands::CommandRegistry, command_suggestions::CommandDiscoveryError>,
@@ -439,6 +440,7 @@ impl SeatView {
             attachment_task: None,
             attachment_retry: false,
             effort_task: None,
+            effort_retry: None,
             command_task: None,
             command_registry: None,
             command_dismissed: None,
@@ -565,6 +567,7 @@ impl SeatView {
             self.context_usage = hull_runtime::ContextUsageState::Unknown;
             self.message_task = None;
             self.attachment_task = None;
+            self.effort_retry = None;
             self.command_task = None;
             self.command_registry = None;
             self.command_dismissed = None;

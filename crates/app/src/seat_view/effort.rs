@@ -36,6 +36,36 @@ impl SeatView {
         Some((route.clone(), effort))
     }
 
+    pub(super) fn expired_effort_recovery(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl gpui::IntoElement> {
+        let (route, effort) = self.effort_retry.clone()?;
+        if window.has_toast1::<EffortSaveNotice>(route.as_str().to_owned(), cx)
+            || self.effort_task.is_some()
+            || !self
+                .route_effort(cx)
+                .is_some_and(|(current, saved)| current == route && saved != effort)
+        {
+            return None;
+        }
+        let target = self.target;
+        Some(crate::components::error_state(
+            "composer-effort-content-retry",
+            "Couldn’t save reasoning effort.",
+            false,
+            cx.listener(move |view, _, window, cx| {
+                if view.target == target
+                    && view.effort_retry.as_ref() == Some(&(route.clone(), effort))
+                {
+                    view.save_effort(route.clone(), effort, window, cx);
+                }
+            }),
+            cx,
+        ))
+    }
+
     pub(super) fn save_effort(
         &mut self,
         route: RouteId,
@@ -53,6 +83,7 @@ impl SeatView {
         {
             return;
         }
+        self.effort_retry = None;
         let data = self.data.clone();
         let target = self.target;
         self.effort_task = Some(cx.spawn_in(window, async move |view, cx| {
@@ -61,6 +92,7 @@ impl SeatView {
             drop(view.update_in(cx, |view, window, cx| {
                 view.effort_task = None;
                 if result.is_err() && view.target == target {
+                    view.effort_retry = Some((route.clone(), effort));
                     let weak = cx.weak_entity();
                     window.push_toast(
                         Notice::error()
