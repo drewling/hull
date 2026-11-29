@@ -35,6 +35,8 @@ const TODO_PLAN_ICON_GAP: f32 = 10.0;
 const TODO_PLAN_SCROLL_MAX_HEIGHT: f32 = 300.0;
 const WORK_PLAN_POPOVER_WIDTH: f32 = 272.0;
 const WORK_PLAN_PANEL_RADIUS: f32 = 12.0;
+const WORK_PLAN_LOADING_BODY_MIN_HEIGHT: f32 = 64.0;
+const WORK_PLAN_LOADING_BODY_TOP: f32 = 18.0;
 const WORK_PLAN_ERROR_HEIGHT: f32 = 88.0;
 const WORK_PLAN_RETRY_WIDTH: f32 = 144.0;
 const WORK_PLAN_RETRY_HEIGHT: f32 = 28.0;
@@ -251,10 +253,11 @@ impl Render for SeatTodoView {
             TodoPlanLoadState::Loading => panel.child(
                 h_flex()
                     .w_full()
-                    .items_center()
+                    .min_h(px(WORK_PLAN_LOADING_BODY_MIN_HEIGHT))
+                    .items_start()
                     .gap(px(spacing::XS))
                     .px(px(spacing::MD))
-                    .py(px(spacing::SM))
+                    .pt(px(WORK_PLAN_LOADING_BODY_TOP))
                     .child(crate::hull_spinner::hull_spinner(
                         crate::hull_spinner::HULL_SPINNER_INLINE_SIZE,
                         true,
@@ -262,6 +265,7 @@ impl Render for SeatTodoView {
                     ))
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
+                    .line_height(px(WORK_PLAN_TITLE_LINE_HEIGHT))
                     .child("Loading work plan…"),
             ),
             TodoPlanLoadState::Failed => panel.child(self.render_plan_error(cx)),
