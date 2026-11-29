@@ -229,7 +229,13 @@ async fn command_discovery_retry_keeps_draft_and_returns_focus(cx: &mut gpui::Te
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .find(|item| {
+                item.visible()
+                    && item.label() == Some("Retry")
+                    && item
+                        .path()
+                        .contains(&gpui::ElementId::from("command-discovery-retry"))
+            })
             .expect("explicit discovery retry")
             .bounds()
     });
