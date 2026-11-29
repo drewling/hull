@@ -327,17 +327,21 @@ impl AppShell {
             let mut actions = div().flex().flex_wrap().items_center().gap(px(spacing::SM));
             if notice.choose_folder {
                 actions = actions.child(
-                    crate::components::primary_action("portable-import-choose-folder")
-                        .label("Choose another folder")
-                        .on_click(move |_, _, cx| {
-                            // The view or window may already be closed.
-                            choose_folder
-                                .update(cx, |shell, cx| {
-                                    shell.portable_import_notice = None;
-                                    shell.create_project_from_picker(cx);
-                                })
-                                .ok();
-                        }),
+                    crate::components::action_button(
+                        "portable-import-choose-folder",
+                        crate::components::ActionVariant::Primary,
+                        crate::components::ActionSize::Default,
+                    )
+                    .label("Choose another folder")
+                    .on_click(move |_, _, cx| {
+                        // The view or window may already be closed.
+                        choose_folder
+                            .update(cx, |shell, cx| {
+                                shell.portable_import_notice = None;
+                                shell.create_project_from_picker(cx);
+                            })
+                            .ok();
+                    }),
                 );
             }
             actions = actions.child(

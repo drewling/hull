@@ -99,18 +99,22 @@ pub(super) fn project_rename_overlay(
                             }),
                         )
                         .child(
-                            crate::components::primary_action("save-project-rename")
-                                .label(if error == Some(PROJECT_RENAME_SAVE_ERROR) {
-                                    "Retry"
-                                } else {
-                                    "Save"
-                                })
-                                .w(px(crate::theme::WIDE_RETRY_WIDTH))
-                                .disabled(saving || empty)
-                                .on_click(move |_, _, cx| {
-                                    // The view or window may already be closed.
-                                    weak.update(cx, AppShell::commit_project_rename).ok();
-                                }),
+                            crate::components::action_button(
+                                "save-project-rename",
+                                crate::components::ActionVariant::Primary,
+                                crate::components::ActionSize::Default,
+                            )
+                            .label(if error == Some(PROJECT_RENAME_SAVE_ERROR) {
+                                "Retry"
+                            } else {
+                                "Save"
+                            })
+                            .w(px(crate::theme::WIDE_RETRY_WIDTH))
+                            .disabled(saving || empty)
+                            .on_click(move |_, _, cx| {
+                                // The view or window may already be closed.
+                                weak.update(cx, AppShell::commit_project_rename).ok();
+                            }),
                         ),
                 ),
         )

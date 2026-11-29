@@ -140,12 +140,12 @@ fn loading_main(
                                     .child(page_title(project_name.to_owned()).min_w_0().truncate())
                                     .child(
                                         h_flex().items_center().gap(px(spacing::XS)).child(
-                                            crate::components::primary_action(
+                                            crate::components::action_button(
                                                 "project-loading-message-lead",
+                                                crate::components::ActionVariant::Primary,
+                                                crate::components::ActionSize::Default,
                                             )
                                             .label("Message lead")
-                                            .bg(theme.accent)
-                                            .text_color(theme.on_accent)
                                             .on_click(
                                                 move |_, window, cx| {
                                                     // The view or window may already be closed.
