@@ -151,31 +151,25 @@ impl SettingsView {
             )
             .when(self.builtin_tools_failed, |content| {
                 let loading = self.builtin_tools_task.is_some();
-                content.child(
-                    gpui_component::h_flex()
-                        .gap(px(spacing::SM))
-                        .child(
-                            div()
-                                .id("builtin-tools-error")
-                                .role(gpui::Role::Status)
-                                .aria_label("Couldn’t load built-in tools.")
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.status_error)
-                                .child("Couldn’t load built-in tools.")
-                                .test_support(),
-                        )
-                        .child(
-                            crate::components::action_button(
-                                "retry-builtin-tools",
-                                crate::components::ActionVariant::Primary,
-                                crate::components::ActionSize::Default,
-                            )
-                            .label(if loading { "Checking…" } else { "Retry" })
-                            .w(px(crate::theme::WIDE_RETRY_WIDTH))
-                            .disabled(loading)
-                            .on_click(cx.listener(|view, _, _, cx| view.load_builtin_tools(cx))),
-                        ),
-                )
+                content.child(crate::components::error_row(
+                    div()
+                        .id("builtin-tools-error")
+                        .role(gpui::Role::Status)
+                        .aria_label("Couldn’t load built-in tools.")
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.status_error)
+                        .child("Couldn’t load built-in tools.")
+                        .test_support(),
+                    crate::components::action_button(
+                        "retry-builtin-tools",
+                        crate::components::ActionVariant::Primary,
+                        crate::components::ActionSize::Default,
+                    )
+                    .label(if loading { "Checking…" } else { "Retry" })
+                    .w(px(crate::theme::WIDE_RETRY_WIDTH))
+                    .disabled(loading)
+                    .on_click(cx.listener(|view, _, _, cx| view.load_builtin_tools(cx))),
+                ))
             })
             .when(self.builtin_tools.is_some(), |content| content.child(
                 div()
