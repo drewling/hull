@@ -29,24 +29,8 @@ struct FolderDialogState {
     source_focus: HashMap<SkillSourceId, (gpui::FocusHandle, Rc<Cell<bool>>)>,
 }
 
-pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
-    let sources = view.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
-        snapshot
-            .sources
-            .iter()
-            .filter(|source| source.scope.is_some())
-            .cloned()
-            .collect()
-    });
-    let state = FolderDialogState {
-        sources,
-        project: view.project,
-        busy: view.busy,
-        weak: cx.weak_entity(),
-        scroll: view.folder_scroll.clone(),
-        add_focus: view.folder_add_focus.clone(),
-        source_focus: view.folder_source_focus.clone(),
-    };
+pub(super) fn render_folder_dialog(cx: &mut Context<SkillsView>) -> AnyElement {
+    let weak = cx.weak_entity();
     crate::components::pill_button(
         Button::new("manage-skill-folders")
             .label("Manage skill folders…")
@@ -54,13 +38,32 @@ pub(super) fn render_folder_dialog(view: &SkillsView, cx: &mut Context<SkillsVie
             .small(),
     )
     .w(px(SKILL_FOLDER_BUTTON_WIDTH))
-    .on_click(move |_, window, app| open_folder_dialog(window, app, state.clone()))
+    .on_click(move |_, window, app| open_folder_dialog(window, app, weak.clone()))
     .into_any_element()
 }
 
-fn open_folder_dialog(window: &mut Window, app: &mut App, state: FolderDialogState) {
-    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, _| {
-        let state = state.clone();
+fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<SkillsView>) {
+    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
+        let Some(entity) = weak.upgrade() else {
+            return dialog;
+        };
+        let view = entity.read(app);
+        let state = FolderDialogState {
+            sources: view.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
+                snapshot
+                    .sources
+                    .iter()
+                    .filter(|source| source.scope.is_some())
+                    .cloned()
+                    .collect()
+            }),
+            project: view.project,
+            busy: view.busy,
+            weak: weak.clone(),
+            scroll: view.folder_scroll.clone(),
+            add_focus: view.folder_add_focus.clone(),
+            source_focus: view.folder_source_focus.clone(),
+        };
         let scroll = state.scroll.clone();
         dialog
             .title("Skill folders")
