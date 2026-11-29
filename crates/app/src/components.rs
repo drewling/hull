@@ -11,6 +11,7 @@ use gpui_component::{
 pub(crate) const CHAT_COLUMN_MAX_WIDTH: f32 = 720.0;
 /// Shared width for confirm and small-form dialogs.
 pub(crate) const DIALOG_WIDTH: f32 = 420.0;
+pub(crate) const DIALOG_SECONDARY_ACTION_WIDTH: f32 = 68.0;
 /// Shared width for standard dialogs.
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
@@ -183,11 +184,19 @@ pub(crate) fn action_button(
     variant: ActionVariant,
     size: ActionSize,
 ) -> Button {
+    style_action_button(Button::new(id), variant, size)
+}
+
+pub(crate) fn style_action_button(
+    button: Button,
+    variant: ActionVariant,
+    size: ActionSize,
+) -> Button {
     let height = match size {
         ActionSize::Small => crate::theme::CONTROL_HEIGHT_SM,
         ActionSize::Default => crate::theme::CONTROL_HEIGHT,
     };
-    let button = apply_action_variant(Button::new(id).small(), variant);
+    let button = apply_action_variant(button.small(), variant);
     if matches!(variant, ActionVariant::Icon) {
         button.size(px(height)).rounded_full()
     } else if matches!(variant, ActionVariant::IconSquare) {
