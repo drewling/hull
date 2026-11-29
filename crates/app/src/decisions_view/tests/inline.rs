@@ -153,6 +153,29 @@ async fn definitive_retry_rejection_removes_the_old_retry_toast(
         },
     )
     .await;
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        use crate::toast_stack::ToastWindowExt as _;
+        assert!(
+            !window.has_toast1::<DecisionsView>(super::super::answer::ANSWER_FAILURE_STATUS, cx),
+            "answer toast has fully expired"
+        );
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert_eq!(
+            snapshots
+                .iter()
+                .filter(|item| item.visible() && item.label() == Some("Retry"))
+                .count(),
+            1,
+            "answer Retry remains after the toast expires"
+        );
+        assert!(view.read(cx).state.can_retry_answer());
+        assert_eq!(view.read(cx).state.draft, "Preserve this draft");
+    });
     let recovered = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
