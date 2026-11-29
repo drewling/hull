@@ -1733,6 +1733,14 @@ async fn context_menu_resize_does_not_steal_external_focus(cx: &mut gpui::TestAp
     window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Inspect")),
+            "menu must be open before focus moves"
+        );
         let focus = root.read(cx).external.clone();
         focus.focus(window, cx);
         window.draw(cx).clear(cx);
