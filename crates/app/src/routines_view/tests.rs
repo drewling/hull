@@ -247,7 +247,18 @@ fn date_picker_calendar_scrolls_in_a_short_window(cx: &mut gpui::TestAppContext)
             })
             .collect::<Vec<_>>();
         assert!(!dates.is_empty(), "calendar is open");
-        dates.last().unwrap().label().unwrap().to_owned()
+        dates
+            .iter()
+            .max_by(|left, right| {
+                left.bounds()
+                    .bottom()
+                    .partial_cmp(&right.bounds().bottom())
+                    .unwrap()
+            })
+            .unwrap()
+            .label()
+            .unwrap()
+            .to_owned()
     });
     window.simulate_event(gpui::ScrollWheelEvent {
         position: gpui::point(gpui::px(150.), gpui::px(60.)),
