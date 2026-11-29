@@ -71,13 +71,21 @@ impl SwitcherMenu {
             .selected
             .map(Choice::Project)
             .or_else(|| data.projects.first().map(|(id, _)| Choice::Project(*id)));
+        let scroll = gpui::ScrollHandle::new();
+        if let Some(index) = data.selected.and_then(|selected| {
+            data.projects
+                .iter()
+                .position(|(project, _)| *project == selected)
+        }) {
+            scroll.scroll_to_item(index + 3);
+        }
         Self {
             data,
             sidebar,
             focus: cx.focus_handle(),
             return_focus,
             highlighted,
-            scroll: gpui::ScrollHandle::new(),
+            scroll,
         }
     }
 
