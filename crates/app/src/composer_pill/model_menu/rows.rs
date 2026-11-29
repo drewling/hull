@@ -181,15 +181,10 @@ impl ModelMenu {
             .text_color(theme.text)
             .when(highlighted && !keyboard, |row| row.bg(theme.hover))
             .when(highlighted && keyboard, |row| {
-                row.shadow(vec![
-                    gpui::BoxShadow::new(
-                        gpui::Pixels::ZERO,
-                        gpui::Pixels::ZERO,
-                        theme.focus.into(),
-                    )
-                    .spread_radius(px(spacing::XXXS))
-                    .inset(),
-                ])
+                row.shadow(vec![crate::theme::inset_focus_shadow(
+                    cx,
+                    px(spacing::XXXS),
+                )])
             })
             .hover(|row| row.bg(theme.hover));
         match choice.style {
@@ -246,15 +241,10 @@ impl ModelMenu {
             .text_color(theme.status_error)
             .when(highlighted && !keyboard, |row| row.bg(theme.hover))
             .when(highlighted && keyboard, |row| {
-                row.shadow(vec![
-                    gpui::BoxShadow::new(
-                        gpui::Pixels::ZERO,
-                        gpui::Pixels::ZERO,
-                        theme.focus.into(),
-                    )
-                    .spread_radius(px(spacing::XXXS))
-                    .inset(),
-                ])
+                row.shadow(vec![crate::theme::inset_focus_shadow(
+                    cx,
+                    px(spacing::XXXS),
+                )])
             })
             .hover(|row| row.bg(theme.hover))
             .child(
