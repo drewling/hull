@@ -113,8 +113,17 @@ fn render_plan_continuation(
     plan: &TodoPlanPages,
     cx: &mut Context<SeatTodoView>,
 ) -> Option<gpui::AnyElement> {
-    let theme = cx.hull_theme();
+    plan.next_cursor.as_ref()?;
+    let action = crate::components::action_button(
+        "seat-todo-plan-continuation",
+        crate::components::ActionVariant::Ghost,
+        crate::components::ActionSize::Small,
+    )
+    .on_click(cx.listener(|this, _, window, cx| {
+        this.load_more(window, cx);
+    }));
     if plan.continuation_error {
+        let theme = cx.hull_theme();
         return Some(
             crate::components::error_row(
                 div()
@@ -123,47 +132,32 @@ fn render_plan_continuation(
                     .text_color(theme.status_error)
                     .role(gpui::Role::Status)
                     .child("Couldn't load more steps. Loaded steps are still shown."),
-                crate::components::action_button(
-                    "retry-seat-todo-plan-page",
-                    crate::components::ActionVariant::Ghost,
-                    crate::components::ActionSize::Small,
-                )
-                .label("Retry")
-                .accessibility_label("Retry loading more saved steps")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.load_more(window, cx);
-                })),
+                action
+                    .label("Retry")
+                    .accessibility_label("Retry loading more saved steps"),
             )
             .w_full()
             .justify_between()
             .into_any_element(),
         );
     }
-    plan.next_cursor.as_ref()?;
     Some(
-        crate::components::action_button(
-            "load-more-seat-todo-plan",
-            crate::components::ActionVariant::Ghost,
-            crate::components::ActionSize::Small,
-        )
-        .label(if plan.loading_more {
-            "Loading more saved steps…".to_owned()
-        } else {
-            format!(
-                "Load more steps ({} of {})",
-                plan.items.len(),
-                plan.total_items
-            )
-        })
-        .accessibility_label(if plan.loading_more {
-            "Loading more saved steps…"
-        } else {
-            "Load more saved steps"
-        })
-        .on_click(cx.listener(|this, _, window, cx| {
-            this.load_more(window, cx);
-        }))
-        .into_any_element(),
+        action
+            .label(if plan.loading_more {
+                "Loading more saved steps…".to_owned()
+            } else {
+                format!(
+                    "Load more steps ({} of {})",
+                    plan.items.len(),
+                    plan.total_items
+                )
+            })
+            .accessibility_label(if plan.loading_more {
+                "Loading more saved steps…"
+            } else {
+                "Load more saved steps"
+            })
+            .into_any_element(),
     )
 }
 
