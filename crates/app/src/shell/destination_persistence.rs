@@ -82,7 +82,7 @@ async fn persist_destinations(
     root: PathBuf,
     mut destinations: watch::Receiver<Option<SavedDestination>>,
     read_sender: oneshot::Sender<DestinationReadResult>,
-    write_failed: watch::Sender<bool>,
+    write_failed: watch::Sender<Option<std::sync::Arc<()>>>,
 ) {
     let result = std::fs::create_dir_all(&root)
         .map_err(|_| "The last screen could not be read.".to_owned())
@@ -107,11 +107,7 @@ async fn persist_destinations(
                 None
             }
         };
-        write_failed.send_if_modified(|failed| {
-            let previous = *failed;
-            *failed = last_written.is_none();
-            previous != *failed
-        });
+        drop(write_failed.send_replace(last_written.is_none().then(|| std::sync::Arc::new(()))));
     }
 }
 
@@ -200,20 +196,20 @@ impl AppShell {
         let (read_sender, read_receiver) = oneshot::channel();
         self.destination_writer = Some(sender);
         self.destination_read = Some(read_receiver);
-        let (write_failed, mut write_status) = watch::channel(false);
+        let (write_failed, mut write_status) = watch::channel(None::<std::sync::Arc<()>>);
+        self.destination_write_status = Some(write_status.clone());
         let window = self.window_handle;
         let status_shell = cx.entity().downgrade();
         // The quit drain waits on the writer, not on window updates.
         cx.spawn(async move |_, cx| {
             while write_status.changed().await.is_ok() {
-                let failed = *write_status.borrow_and_update();
+                let failed = write_status.borrow_and_update().clone();
                 if cx
                     .update_window(window, |_, _, cx| {
                         // A closed shell no longer needs the write status.
                         status_shell
                             .update(cx, |shell, cx| {
-                                shell.destination_write_failed =
-                                    failed.then(|| std::rc::Rc::new(()));
+                                shell.destination_write_failed = failed;
                                 cx.notify();
                             })
                             .ok();
