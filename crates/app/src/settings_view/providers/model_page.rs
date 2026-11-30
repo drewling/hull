@@ -12,7 +12,7 @@ use hull_runtime::{RouteId, RouteModelDiscovery};
 use tokio_util::sync::CancellationToken;
 
 use super::{ProviderProfiles, SettingsEvent, SettingsView};
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
+use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing};
 use gpui_kit::{TestSupportExt, base::CheckboxState};
 
 const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
@@ -82,14 +82,11 @@ pub(super) fn render_connection_list(
         )
         .collect::<Vec<_>>();
     let theme = cx.hull_theme();
-    div()
+    crate::components::outlined_surface(div(), theme)
         .w_full()
         .mt(px(spacing::XXXS))
         .flex()
         .flex_col()
-        .rounded(px(SURFACE_RADIUS))
-        .border_1()
-        .border_color(theme.border)
         .overflow_hidden()
         .children(rows.into_iter().enumerate().map(|(index, row)| {
             div()
