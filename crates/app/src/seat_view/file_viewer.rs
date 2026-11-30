@@ -273,12 +273,39 @@ impl SeatView {
                         !matches!(viewer.content, FileContent::Browse)
                             && self.target.project.is_some(),
                         |header| {
-                            let tree_visible = self.file_browser_visible();
+                            let target = self.target;
+                            let path = viewer.path.clone();
+                            let tree = self.file_tree.as_ref();
+                            let tree_identity = tree.map(|tree| tree.identity.clone());
+                            let tree_visible = tree.is_some_and(|tree| tree.visible);
                             let label = if tree_visible {
                                 "Hide project files"
                             } else {
                                 "Show project files"
                             };
+                            let toggle = cx.listener(move |this, _, window, cx| {
+                                if !this.active
+                                    || this.target != target
+                                    || !this.file_viewer.as_ref().is_some_and(|viewer| {
+                                        viewer.path == path
+                                            && !matches!(viewer.content, FileContent::Browse)
+                                    })
+                                {
+                                    return;
+                                }
+                                match (&mut this.file_tree, &tree_identity) {
+                                    (Some(tree), Some(identity))
+                                        if std::rc::Rc::ptr_eq(&tree.identity, identity)
+                                            && tree.visible == tree_visible =>
+                                    {
+                                        tree.visible = !tree_visible;
+                                        cx.emit(super::SeatViewEvent::FileBrowserVisibilityChanged);
+                                        cx.notify();
+                                    }
+                                    (None, None) => this.open_project_files(window, cx),
+                                    _ => {}
+                                }
+                            });
                             header.child(
                                 crate::components::action_button(
                                     "toggle-project-file-tree",
@@ -290,19 +317,7 @@ impl SeatView {
                                 .flex_shrink_0()
                                 .selected(tree_visible)
                                 .tooltip(label)
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        if let Some(tree) = &mut this.file_tree {
-                                            tree.visible = !tree.visible;
-                                            cx.emit(
-                                                super::SeatViewEvent::FileBrowserVisibilityChanged,
-                                            );
-                                            cx.notify();
-                                        } else {
-                                            this.open_project_files(window, cx);
-                                        }
-                                    },
-                                )),
+                                .on_click(toggle),
                             )
                         },
                     )
