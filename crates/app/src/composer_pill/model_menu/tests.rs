@@ -1108,6 +1108,31 @@ fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) 
     window.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
+        let menu = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Reasoning effort"))
+            .unwrap()
+            .bounds();
+        assert_eq!(
+            menu.size.width,
+            gpui::px(160.),
+            "normal effort menu keeps its width"
+        );
+    });
+    window.simulate_resize(gpui::size(gpui::px(120.), gpui::px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Reasoning effort"))
+            .unwrap()
+            .bounds();
+        assert!(
+            menu.left() >= gpui::px(0.) && menu.right() <= window.viewport_size().width,
+            "effort menu fits narrow viewport: {menu:?}"
+        );
     });
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(80.)));
     window.update(|window, cx| {
