@@ -147,10 +147,13 @@ impl TranscriptView {
                 }
             }
             if self.current_page_state().is_loading() && self.provisional_text.is_empty() {
-                return div().flex_1().p_4().child(crate::components::loading_state(
-                    "Loading transcript entries…",
-                    cx,
-                ));
+                return div().flex_1().p_4().child(
+                    crate::components::loading_state("Loading transcript entries…", cx)
+                        .id("transcript-entries-loading")
+                        .role(gpui::Role::Status)
+                        .aria_label("Loading transcript entries…")
+                        .test_support(),
+                );
             }
             if self.provisional_text.is_empty() {
                 return self.render_empty_content(cx);
@@ -249,7 +252,13 @@ impl TranscriptView {
             .gap(px(crate::theme::spacing::LG))
             .px(px(crate::theme::spacing::MD))
             .py(px(crate::theme::spacing::LG));
-        content = content.child(crate::components::loading_state("Loading this seat…", cx));
+        content = content.child(
+            crate::components::loading_state("Loading this seat…", cx)
+                .id("transcript-initial-loading")
+                .role(gpui::Role::Status)
+                .aria_label("Loading this seat…")
+                .test_support(),
+        );
         for (first_width, second_width) in TRANSCRIPT_SKELETON_WIDTHS {
             content = content.child(render_transcript_skeleton_message(
                 first_width,
