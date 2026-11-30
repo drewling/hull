@@ -145,12 +145,11 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     let (_root, window) = test_cx.add_window_view(|window, cx| {
         let results = cx.new(|cx| {
             let mut results = CompletedResults::new(data.clone(), selection, cx);
-            results.items = crate::project_home::ProjectHomeSection::Ready(
-                hull_runtime::ProjectCompletedWorkPage {
+            results.items =
+                super::super::CompletedResultsPage::Ready(hull_runtime::ProjectCompletedWorkPage {
                     items: vec![item.clone()],
                     next_offset: None,
-                },
-            );
+                });
             results
         });
         *capture.borrow_mut() = Some(results.clone());
