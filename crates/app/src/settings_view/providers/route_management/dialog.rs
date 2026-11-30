@@ -237,11 +237,14 @@ fn render_submit_action(
         crate::components::ActionSize::Default,
     )
     .label(submit_label(display))
-    .accessibility_label(if display.models.is_empty() {
+    .accessibility_label(if display.previewing {
+        "Checking…"
+    } else if display.models.is_empty() {
         "Check provider models"
     } else {
         "Add selected provider route"
     })
+    .when(display.previewing, |button| button.role(gpui::Role::Status))
     .disabled(!enabled || display.previewing || !can_submit)
     .on_click(move |_, window, app| {
         let should_close = weak
