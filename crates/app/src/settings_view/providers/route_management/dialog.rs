@@ -44,11 +44,6 @@ pub(in crate::settings_view::providers) fn render_add_dialog(
         crate::components::ActionSize::Default,
     )
     .label("Add provider")
-    .when(enabled, |button| {
-        button
-            .bg(cx.hull_theme().accent)
-            .text_color(cx.hull_theme().on_accent)
-    })
     .w(px(PROVIDER_ADD_WIDTH))
     .disabled(!enabled)
     .on_click(move |event, window, app| {
