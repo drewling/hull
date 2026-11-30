@@ -15,7 +15,6 @@ use super::SeatView;
 const COMMAND_MENU_WIDTH: f32 = 360.0;
 const COMMAND_MENU_MAX_HEIGHT: f32 = 398.0;
 const COMMAND_MENU_NAME_WIDTH: f32 = 96.0;
-const COMMAND_FOOTER_FOCUS_STROKE: f32 = 2.0;
 
 pub(crate) fn command_footer_bindings() -> [gpui::KeyBinding; 2] {
     [
@@ -301,10 +300,7 @@ impl SeatView {
                                 .menu_row_style(cx)
                                 .focus_ring(false)
                                 .focus(|style| {
-                                    style.shadow(vec![crate::theme::inset_focus_shadow(
-                                        cx,
-                                        px(COMMAND_FOOTER_FOCUS_STROKE),
-                                    )])
+                                    crate::components::composer_menu_row_focus(style, cx)
                                 })
                                 .w_full()
                                 .h(px(crate::theme::CONTROL_HEIGHT))
