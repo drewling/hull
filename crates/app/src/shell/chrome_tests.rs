@@ -2233,6 +2233,19 @@ async fn project_switcher_keyboard_reveals_long_menu_without_activating(
         narrow.left() >= px(0.) && narrow.right() <= px(180.),
         "switcher fits narrow viewport: {narrow:?}"
     );
+    window.update(|window, _| {
+        let footer = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Quit Hull"))
+            .unwrap()
+            .bounds();
+        assert!(
+            footer.left() >= narrow.left()
+                && footer.right() <= narrow.right()
+                && footer.bottom() <= narrow.bottom(),
+            "pinned footer fits the narrow menu: {footer:?}, {narrow:?}"
+        );
+    });
     window.simulate_resize(size(px(760.), px(480.)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
