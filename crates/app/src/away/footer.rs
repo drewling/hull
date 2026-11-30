@@ -81,8 +81,11 @@ pub(crate) fn render(
         .flex()
         .flex_col()
         .child(
-            theme
-                .list_row(div().id("away-mode-row").flex().items_center(), checked)
+            div()
+                .id("away-mode-row")
+                .flex()
+                .items_center()
+                .when(checked, |row| row.bg(theme.selected))
                 .h(px(SEAT_ROW_HEIGHT))
                 .w_full()
                 .pl(px(ROW_PAD_X - crate::theme::spacing::XXXS))
