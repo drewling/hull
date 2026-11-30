@@ -240,7 +240,8 @@ impl SeatView {
         let manage_skills =
             apply_action_variant(Button::new("manage-skills"), ActionVariant::Ghost);
         Some(
-            crate::components::composer_menu_shell("seat-command-suggestions", shell_height, cx)
+            crate::components::composer_menu_shell("seat-command-suggestions", cx)
+                .max_h(shell_height)
                 .w(px(COMMAND_MENU_WIDTH))
                 .max_w_full()
                 .min_h_0()
