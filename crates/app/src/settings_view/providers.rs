@@ -386,6 +386,7 @@ impl ProviderProfiles {
                     });
                     let focus_menu = instance.downgrade();
                     let current_menu = std::rc::Rc::downgrade(&menu);
+                    let dismiss_menu = current_menu.clone();
                     let popover = cx.entity().downgrade();
                     let focus_popover = popover.clone();
                     let starting_focus = window.focused(cx);
@@ -415,8 +416,14 @@ impl ProviderProfiles {
                         .subscribe(
                             &instance,
                             cx,
-                            move |_, _: &gpui::DismissEvent, window, cx| {
-                                if let Some(popover) = popover.upgrade() {
+                            move |sender, _: &gpui::DismissEvent, window, cx| {
+                                let current = dismiss_menu.upgrade().is_some_and(|cache| {
+                                    cache
+                                        .borrow()
+                                        .as_ref()
+                                        .is_some_and(|menu| menu.entity_id() == sender.entity_id())
+                                });
+                                if current && let Some(popover) = popover.upgrade() {
                                     popover.update(cx, |state, cx| state.dismiss(window, cx));
                                 }
                             },
