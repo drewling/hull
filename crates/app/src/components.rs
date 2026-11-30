@@ -114,11 +114,21 @@ pub(crate) fn reveal_focused(
     }
 }
 
-pub(crate) fn reveal_bounds(
-    scroll: RevealScroll,
-    bounds: gpui::Bounds<gpui::Pixels>,
-    cx: &mut gpui::App,
-) {
+pub(crate) fn reveal_keyboard_highlight(
+    scroll: gpui::ScrollHandle,
+    active: std::rc::Rc<std::cell::Cell<bool>>,
+    highlighted: bool,
+    pending: std::rc::Rc<std::cell::Cell<bool>>,
+) -> impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) {
+    move |bounds, window, cx| {
+        if active.get() && highlighted && window.last_input_was_keyboard() && pending.replace(false)
+        {
+            reveal_bounds(scroll.into(), bounds, cx);
+        }
+    }
+}
+
+fn reveal_bounds(scroll: RevealScroll, bounds: gpui::Bounds<gpui::Pixels>, cx: &mut gpui::App) {
     let viewport = match &scroll {
         RevealScroll::Container(scroll) => scroll.bounds(),
         RevealScroll::List(list) => list.viewport_bounds(),
