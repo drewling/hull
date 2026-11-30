@@ -143,7 +143,9 @@ impl SettingsView {
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Tools available to Hull and seats. MCP tools add or remove project servers."),
+                    .child(
+                        "Tools available to Hull and seats. Manage MCP servers in MCP settings.",
+                    ),
             )
             .when(self.builtin_tools_failed, |content| {
                 let loading = self.builtin_tools_task.is_some();
@@ -187,16 +189,18 @@ impl SettingsView {
                 );
                 content.child(retry.track_focus(&retry_focus).tab_stop(false))
             })
-            .when(self.builtin_tools.is_some(), |content| content.child(
-                div()
-                    .w_full()
-                    .max_w(px(CONTENT_WIDTH))
-                    .flex()
-                    .items_start()
-                    .gap(px(spacing::XS))
-                    .child(column("Files, shell and web", FILES_COLUMN_WIDTH, files))
-                    .child(column("Hull and projects", COLUMN_WIDTH, team)),
-            ));
+            .when(self.builtin_tools.is_some(), |content| {
+                content.child(
+                    div()
+                        .w_full()
+                        .max_w(px(CONTENT_WIDTH))
+                        .flex()
+                        .items_start()
+                        .gap(px(spacing::XS))
+                        .child(column("Files, shell and web", FILES_COLUMN_WIDTH, files))
+                        .child(column("Hull and projects", COLUMN_WIDTH, team)),
+                )
+            });
         settings_section("Tools", "Explore Hull’s built-in tools.", None, content, cx)
             .relative()
             .left(px(
