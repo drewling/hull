@@ -221,6 +221,13 @@ impl Sidebar {
         self.props.as_ref().is_some_and(|props| props.chat_unread)
     }
 
+    fn matches_rendered_host(&self, rendered: Option<&RuntimeHostData>) -> bool {
+        self.data
+            .as_ref()
+            .zip(rendered)
+            .is_some_and(|(current, rendered)| current.same_host(rendered))
+    }
+
     pub(crate) fn set_props(&mut self, props: SidebarProps) {
         self.props = Some(props);
     }
