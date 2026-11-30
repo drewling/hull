@@ -246,7 +246,7 @@ impl McpSettingsView {
                 ))
                 .footer(
                     gpui_component::dialog::DialogFooter::new()
-                        .child(crate::components::dialog_close_action("Cancel"))
+                        .child(crate::components::dialog_close_action("Cancel", false))
                         .child(
                             crate::components::action_button(
                                 "confirm-remove-mcp",

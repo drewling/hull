@@ -488,7 +488,7 @@ impl DiscoverSkillsView {
                         .text_color(cx.hull_theme().text_muted)
                         .child("For example, anthropics/skills"),
                 );
-            let cancel = crate::components::dialog_close_action("Cancel");
+            let cancel = crate::components::dialog_close_action("Cancel", false);
             let add = action_button(
                 "confirm-add-github-repository",
                 ActionVariant::Outline,
@@ -587,7 +587,10 @@ fn render_manage_button(
                         .text_color(theme.text_muted)
                         .child("Removing a repository stops future scans. Installed skills stay."),
                 )
-                .footer(DialogFooter::new().child(crate::components::dialog_close_action("Done")))
+                .footer(
+                    DialogFooter::new()
+                        .child(crate::components::dialog_close_action("Done", false)),
+                )
         });
     })
 }
