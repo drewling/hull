@@ -1,8 +1,8 @@
 use super::{SeatTodoView, TodoPlanLoadState, TodoPlanPages, todo_item_row};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{
-    Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
+    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    div, prelude::*, px,
 };
 use gpui_component::ElementExt as _;
 use gpui_component::scroll::ScrollableElement;
@@ -18,9 +18,19 @@ pub(super) fn render_expanded_plan(
     } else {
         &view.plan_scroll
     };
-    let max_scroll = scroll.max_offset().y;
-    let has_more_steps = max_scroll > px(0.) && scroll.offset().y > -max_scroll;
+    let has_more_steps = steps_below(scroll);
+    let measured_scroll = scroll.clone();
+    let weak = cx.weak_entity();
     div()
+        .on_children_prepainted(move |_, window, _| {
+            // Focus reveal and the fallback viewport can scroll without dispatching to the list.
+            if steps_below(&measured_scroll) != has_more_steps {
+                let weak = weak.clone();
+                window.on_next_frame(move |_, cx| {
+                    weak.update(cx, |_, cx| cx.notify()).ok();
+                });
+            }
+        })
         .w_full()
         .min_h_0()
         .when(view.fallback_scroll.1.get(), |content| content.flex_none())
@@ -38,6 +48,11 @@ pub(super) fn render_expanded_plan(
                     .child("More steps below"),
             )
         })
+}
+
+fn steps_below(scroll: &gpui::ScrollHandle) -> bool {
+    let max = scroll.max_offset().y;
+    max > px(0.) && scroll.offset().y > -max
 }
 
 fn render_ready_plan(
@@ -72,32 +87,6 @@ fn render_ready_plan(
         .when(view.fallback_scroll.1.get(), |list| list.flex_none())
         .track_focus(&view.plan_scroll_focus)
         .tab_stop(true)
-        .on_scroll_wheel(cx.listener(|_this, _, window, cx| {
-            cx.on_next_frame(window, |_, _, cx| cx.notify());
-        }))
-        .on_key_down(
-            cx.listener(|_this, event: &gpui::KeyDownEvent, window, cx| {
-                if matches!(
-                    event.keystroke.key.as_str(),
-                    "up" | "down" | "pageup" | "pagedown" | "home" | "end" | "space"
-                ) {
-                    cx.on_next_frame(window, |_, _, cx| cx.notify());
-                }
-            }),
-        )
-        .on_mouse_move(
-            cx.listener(|_this, event: &gpui::MouseMoveEvent, window, cx| {
-                if event.dragging() {
-                    cx.on_next_frame(window, |_, _, cx| cx.notify());
-                }
-            }),
-        )
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|_this, _, window, cx| {
-                cx.on_next_frame(window, |_, _, cx| cx.notify());
-            }),
-        )
         .child(render_plan(
             &plan.items,
             super::seat_needs_restart(view.attention),
