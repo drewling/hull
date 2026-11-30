@@ -197,7 +197,6 @@ impl AwayView {
     fn clear_loaded(&mut self) {
         self.interval = None;
         self.briefing_loaded = false;
-        self.briefing_failure = None;
         self.items.clear();
     }
 
