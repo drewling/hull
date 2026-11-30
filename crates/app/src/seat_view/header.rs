@@ -135,6 +135,8 @@ impl SeatView {
             return None;
         }
         let open = self.todo_open;
+        let todo_id = todo.entity_id();
+        let target = self.target;
         let open_content = todo.clone();
         let weak = cx.weak_entity();
         let button = crate::components::action_button(
@@ -161,7 +163,7 @@ impl SeatView {
                 .text_color(cx.hull_theme().text_muted),
         );
         Some(
-            Popover::new("seat-work-plan-popover")
+            Popover::new(("seat-work-plan-popover", todo_id))
                 .constrain_height(true)
                 .minimum_chrome_height(px(open_content.read(cx).minimum_chrome_height()))
                 .fallback_active(open_content.read(cx).fallback_scroll.1.clone())
@@ -198,8 +200,16 @@ impl SeatView {
                 })
                 .on_open_change(move |open, _, cx| {
                     drop(weak.update(cx, |this, cx| {
-                        this.todo_open = *open;
-                        cx.notify();
+                        if this.active
+                            && this.target == target
+                            && this.todo_view.as_ref().is_some_and(|todo| {
+                                todo.entity_id() == todo_id
+                                    && (!*open || todo.read(cx).has_plan_trigger())
+                            })
+                        {
+                            this.todo_open = *open;
+                            cx.notify();
+                        }
                     }));
                 })
                 .into_any_element(),
@@ -315,6 +325,105 @@ fn breadcrumb_parts(
 #[cfg(test)]
 mod tests {
     use super::breadcrumb_parts;
+
+    #[gpui::test]
+    fn work_plan_trigger_does_not_open_a_replacement_plan(cx: &mut gpui::TestAppContext) {
+        use crate::seat_view::{
+            SeatView, SeatViewTarget,
+            tests::{SeatViewFocusHarness, catalog::scripted_model_fixture},
+        };
+        use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, px, size};
+
+        cx.executor().allow_parking();
+        cx.update(crate::theme::init_test_app);
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        let provider = std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![]));
+        let (runtime, data, target, seat, _) =
+            scripted_model_fixture(root.path(), &executor, provider);
+        let replacement_target = SeatViewTarget {
+            seat: hull_core::SeatId::new(),
+            ..target
+        };
+        let project = target.project.unwrap();
+        executor
+            .block_on(runtime.create_seat(
+                project,
+                replacement_target.seat,
+                "Replacement".into(),
+                "replacement".into(),
+            ))
+            .unwrap();
+        let replacement = executor
+            .block_on(runtime.seat_view_snapshot(project, 10))
+            .unwrap()
+            .seats
+            .into_iter()
+            .find(|seat| seat.seat == replacement_target.seat)
+            .unwrap();
+        let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+            view: SeatView::new(
+                data.host_data(),
+                target,
+                Some((data.clone(), seat)),
+                window,
+                cx,
+            )
+            .unwrap(),
+        });
+        window.simulate_resize(size(px(1000.), px(700.)));
+        window.update(|window, cx| {
+            let view = harness.read(cx).view.clone();
+            // Reload in this update so the real trigger renders while the plan is Loading.
+            let todo = view.read(cx).todo_view.clone().unwrap();
+            todo.update(cx, |todo, cx| todo.refresh(window, cx));
+            let press = |window: &mut gpui::Window, cx: &mut gpui::App| {
+                let position = gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|item| item.visible() && item.label() == Some("Show work plan"))
+                    .expect("mounted work plan trigger")
+                    .bounds()
+                    .center();
+                window.dispatch_event(
+                    MouseDownEvent {
+                        position,
+                        modifiers: Modifiers::default(),
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            };
+            window.draw(cx).clear(cx);
+            view.update(cx, |view, cx| {
+                view.set_target(
+                    data.host_data(),
+                    replacement_target,
+                    Some((data.clone(), replacement)),
+                    window,
+                    cx,
+                )
+                .unwrap()
+            });
+            assert_ne!(view.read(cx).todo_view.as_ref(), Some(&todo));
+            press(window, cx);
+            assert!(
+                !view.read(cx).todo_open,
+                "old trigger must not open the replacement plan"
+            );
+            window.draw(cx).clear(cx);
+            press(window, cx);
+            assert!(
+                view.read(cx).todo_open,
+                "fresh trigger still opens the current plan"
+            );
+        });
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
 
     #[gpui::test]
     async fn copy_seat_id_does_not_write_after_the_displayed_seat_deactivates(
