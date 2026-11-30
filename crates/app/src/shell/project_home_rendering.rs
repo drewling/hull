@@ -390,7 +390,11 @@ fn project_home_header(
                 .gap(px(spacing::MD))
                 .child(
                     page_title(project_name.to_owned())
-                        .id("project-home-title")
+                        .id(project_id.map_or_else(
+                            || "project-home-title".to_owned(),
+                            |project| format!("project-home-title-{project}"),
+                        ))
+                        .debug_selector(|| "project-home-title".into())
                         .min_w_0()
                         .truncate()
                         .track_focus(project_home_title_focus)
@@ -407,7 +411,18 @@ fn project_home_header(
                                 };
                                 // The view or window may already be closed.
                                 weak.update(cx, |shell, cx| {
-                                    shell.rename_project(project, window, cx);
+                                    let current_project = shell
+                                        .runtime_data
+                                        .as_ref()
+                                        .map(crate::runtime_data::RuntimeProjectData::project)
+                                        .or_else(|| {
+                                            shell.project_home.as_ref().map(|home| home.project)
+                                        });
+                                    if shell.destination == AppDestination::ProjectHome
+                                        && current_project == Some(project)
+                                    {
+                                        shell.rename_project(project, window, cx);
+                                    }
                                 })
                                 .ok();
                             }
