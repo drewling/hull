@@ -236,9 +236,11 @@ pub(super) fn main_region(
     snapshot: &SeatRoster,
     loading_scroll_handle: &gpui::ScrollHandle,
     project_notice: Option<&str>,
-    project: Option<hull_core::ProjectId>,
+    retry_context: (Option<hull_core::ProjectId>, &gpui::FocusHandle),
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
+    let (project, retry_focus) = retry_context;
+    let retry_focus = retry_focus.clone();
     let theme = cx.hull_theme();
     let content = if snapshot.project_name.is_none() {
         no_project_empty_state(project_notice, cx)
@@ -282,13 +284,19 @@ pub(super) fn main_region(
                     crate::components::ActionSize::Default,
                 )
                 .label("Retry")
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .track_focus(&retry_focus)
+                .on_click(cx.listener(move |this, event, window, cx| {
                     if this.runtime_data.as_ref().map(|data| data.project()) == project
                         && this.snapshot.project_name.is_some()
                         && this.snapshot.availability
                             == crate::view_model::RosterAvailability::Unavailable
                         && !this.load_in_flight
                     {
+                        if matches!(event, gpui::ClickEvent::Keyboard(_))
+                            && retry_focus.is_focused(window)
+                        {
+                            this.sidebar_toggle_focus.focus(window, cx);
+                        }
                         this.request_project_load(cx);
                     }
                 })),
