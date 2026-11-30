@@ -26,6 +26,20 @@ struct PopupAnchorState {
     trigger_visible: bool,
 }
 
+impl PopupAnchorState {
+    fn capture(&mut self, bounds: Bounds<Pixels>, match_width: bool, constrain_height: bool) -> bool {
+        if self.captured && self.bounds != bounds {
+            self.side.set(None);
+        }
+        let changed = !self.captured
+            || (match_width && self.bounds.size.width != bounds.size.width)
+            || (constrain_height && self.bounds != bounds);
+        self.bounds = bounds;
+        self.captured = true;
+        changed
+    }
+}
+
 struct MeasuredTrigger {
     child: AnyElement,
     state: Entity<PopupAnchorState>,
@@ -75,17 +89,9 @@ impl Element for MeasuredTrigger {
         let bounds = window.layout_bounds(frame.0);
         self.bounds.set(bounds);
         check_anchor_visibility(bounds, &self.state, &self.on_anchor_hidden, window, cx);
-        let changed = self.state.update(cx, |state, _| {
-            if state.captured && state.bounds != bounds {
-                state.side.set(None);
-            }
-            let changed = !state.captured
-                || state.bounds.size.width != bounds.size.width
-                || (self.constrain_height && state.bounds != bounds);
-            state.bounds = bounds;
-            state.captured = true;
-            changed
-        });
+        let changed = self
+            .state
+            .update(cx, |state, _| state.capture(bounds, true, self.constrain_height));
         if changed && self.open {
             window.request_animation_frame();
         }
@@ -337,19 +343,10 @@ impl RenderOnce for Popup {
                 move |bounds, window, cx| {
                     trigger_bounds.set(bounds);
                     check_anchor_visibility(bounds, &state, &on_anchor_hidden, window, cx);
-                    let first = state.update(cx, |state, _| {
-                        if state.captured && state.bounds != bounds {
-                            state.side.set(None);
-                        }
-                        let changed = !state.captured
-                            || (match_trigger_width
-                                && state.bounds.size.width != bounds.size.width)
-                            || (constrain_height && state.bounds != bounds);
-                        state.bounds = bounds;
-                        state.captured = true;
-                        changed
+                    let changed = state.update(cx, |state, _| {
+                        state.capture(bounds, match_trigger_width, constrain_height)
                     });
-                    if first && has_content {
+                    if changed && has_content {
                         window.request_animation_frame();
                     }
                 }
