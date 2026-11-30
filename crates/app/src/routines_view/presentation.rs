@@ -506,8 +506,6 @@ impl RoutinesView {
                         action_button("routines-new", ActionVariant::Primary, ActionSize::Default)
                             .label("New routine")
                             .w(px(ROUTINE_NEW_BUTTON_WIDTH))
-                            .bg(theme.accent)
-                            .text_color(theme.on_accent)
                             .flex_shrink_0()
                             .disabled(self.commands_blocked() || !roster_available || no_seats)
                             .on_click(cx.listener(|this, _, window, cx| {
