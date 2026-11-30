@@ -859,6 +859,84 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
 }
 
 #[gpui::test]
+async fn stale_load_next_cannot_retry_a_failed_transcript_page(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let prompt = format!("{}{}", "page prompt ".repeat(52_000), "end of prompt");
+    let reply = format!("{}{}", "page reply ".repeat(51_000), "end of reply");
+    let (_executor, host) = send_host_history(root.path(), &[(run, &prompt)], &reply);
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.current_cursor().is_some() && !view.current_page_state().is_loading()
+        })
+        .await;
+    let cursor = window.update(|_, cx| view.read(cx).current_cursor());
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let load = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.visible() && matches!(item.label(), Some("Load next page" | "Load next chunk"))
+            })
+            .expect("continuation action")
+            .bounds()
+    });
+    window.simulate_click(load.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.current_page_state() == TranscriptPageLoadState::FailedNextPage
+                && view.error.is_some()
+        })
+        .await;
+    drop(guards);
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let error = view.error;
+            view.load_next_page(cx);
+            assert_eq!(
+                view.error, error,
+                "a stale continuation action must not clear Retry"
+            );
+            assert_eq!(
+                view.current_cursor(),
+                cursor,
+                "failed cursor remains intact"
+            );
+            assert_eq!(
+                view.current_page_state(),
+                TranscriptPageLoadState::FailedNextPage
+            );
+        })
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("continuation Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.error.is_none()
+                && !view.current_page_state().is_loading()
+                && view.current_cursor() != cursor
+        })
+        .await;
+}
+
+#[gpui::test]
 async fn empty_hull_chat_invites_a_conversation(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);

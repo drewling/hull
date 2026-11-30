@@ -580,6 +580,9 @@ impl TranscriptView {
     }
 
     pub(super) fn load_next_page(&mut self, cx: &mut Context<Self>) {
+        if self.error.is_some() {
+            return;
+        }
         let Some(loaded) = self.pageable_run() else {
             self.load_history(cx);
             return;
