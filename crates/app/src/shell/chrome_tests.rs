@@ -1446,6 +1446,10 @@ async fn fixed_width_dropdown_fits_a_narrow_viewport(cx: &mut gpui::TestAppConte
             .find(|item| item.label() == Some("Selected"))
             .unwrap();
         assert_eq!(item.checked(), Some(true));
+        assert!(
+            item.bounds().left() >= menu.left() && item.bounds().right() <= menu.right(),
+            "checked row must fit within its menu"
+        );
         item.bounds().center()
     });
     window.simulate_click(item, Modifiers::default());
