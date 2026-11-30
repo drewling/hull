@@ -2,9 +2,7 @@ use crate::theme::{ActiveHullTheme as _, CONTROL_HEIGHT, LABEL_SIZE, META_SIZE, 
 use gpui::{Context, DismissEvent, Render, Window, div, prelude::*, px};
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{
-    ElementExt as _, Icon, Sizable, ThemeStyled as _,
-    button::{Button, ButtonVariants},
-    input::Input,
+    ElementExt as _, Icon, Sizable, ThemeStyled as _, button::Button, input::Input,
     tooltip::Tooltip,
 };
 use gpui_kit::TestSupportExt;
@@ -223,24 +221,28 @@ impl Render for ModelMenu {
                                         .child(div().min_w_0().truncate().child(message)),
                                 )
                                 .child(
-                                    Button::new("model-search-clear")
-                                        .accessibility_label("Clear search")
-                                        .w_full()
-                                        .h(px(CONTROL_HEIGHT))
-                                        .menu_row_style(cx)
-                                        .ghost()
-                                        .child(
-                                            div()
-                                                .w_full()
-                                                .text_size(px(crate::theme::BODY_SIZE))
-                                                .child("Clear search"),
-                                        )
-                                        .text_color(cx.hull_theme().accent)
-                                        .on_click(cx.listener(|this, _, window, cx| {
+                                    crate::components::apply_action_variant(
+                                        Button::new("model-search-clear")
+                                            .accessibility_label("Clear search")
+                                            .w_full()
+                                            .h(px(CONTROL_HEIGHT))
+                                            .menu_row_style(cx),
+                                        crate::components::ActionVariant::Ghost,
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .text_size(px(crate::theme::BODY_SIZE))
+                                            .child("Clear search"),
+                                    )
+                                    .text_color(cx.hull_theme().accent)
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
                                             this.search.update(cx, |search, cx| {
                                                 search.set_value("", window, cx);
                                             });
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .test_support(),
                         )
