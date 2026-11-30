@@ -81,19 +81,19 @@ fn open_folder_dialog(
             .is_some_and(|token| token.is_cancelled());
         let scroll = view.folder_scroll.clone();
         let retry_was_focused = view.folder_retry_focus.1.clone();
-        let dialog = dialog.on_close(move |_, _, _| {
-            scroll.set_offset(gpui::point(px(0.), px(0.)));
-            retry_was_focused.set(false);
-        });
+        let dialog = dialog
+            .title("Skill folders")
+            .width(px(crate::components::DIALOG_WIDTH))
+            .footer(
+                gpui_component::dialog::DialogFooter::new()
+                    .child(crate::components::dialog_close_action("Done")),
+            )
+            .on_close(move |_, _, _| {
+                scroll.set_offset(gpui::point(px(0.), px(0.)));
+                retry_was_focused.set(false);
+            });
         if expired {
-            return dialog
-                .title("Skill folders")
-                .width(px(crate::components::DIALOG_WIDTH))
-                .child("Reopen skill folders for the current project.")
-                .footer(
-                    gpui_component::dialog::DialogFooter::new()
-                        .child(crate::components::dialog_close_action("Done")),
-                );
+            return dialog.child("Reopen skill folders for the current project.");
         }
         let state = FolderDialogState {
             sources: view.snapshot.as_ref().map(|snapshot| {
@@ -115,14 +115,7 @@ fn open_folder_dialog(
             retry_focus: view.folder_retry_focus.clone(),
             source_focus: view.folder_source_focus.clone(),
         };
-        dialog
-            .title("Skill folders")
-            .width(px(crate::components::DIALOG_WIDTH))
-            .content(move |content, _, cx| folder_dialog_content(content, state.clone(), cx))
-            .footer(
-                gpui_component::dialog::DialogFooter::new()
-                    .child(crate::components::dialog_close_action("Done")),
-            )
+        dialog.content(move |content, _, cx| folder_dialog_content(content, state.clone(), cx))
     });
 }
 
