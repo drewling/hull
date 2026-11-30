@@ -206,6 +206,8 @@ impl Sidebar {
         cx: &gpui::App,
     ) -> impl IntoElement {
         let retry = weak.clone();
+        let failed_offset = self.failed_offset;
+        let host = self.data.clone();
         error_state_with_button(
             id.into(),
             message,
@@ -217,7 +219,21 @@ impl Sidebar {
             .label("Retry")
             .on_click(move |_, _, cx| {
                 // The view or window may already be closed.
-                retry.update(cx, Self::retry).ok();
+                retry
+                    .update(cx, |sidebar, cx| {
+                        if sidebar.error
+                            && failed_offset.is_some()
+                            && sidebar.failed_offset == failed_offset
+                            && sidebar
+                                .data
+                                .as_ref()
+                                .zip(host.as_ref())
+                                .is_some_and(|(current, rendered)| current.same_host(rendered))
+                        {
+                            sidebar.retry(cx);
+                        }
+                    })
+                    .ok();
             }),
             cx,
         )
