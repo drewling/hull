@@ -155,7 +155,7 @@ fn configured_add_dialog(
                 .update(app, |view, cx| {
                     view.provider_profiles
                         .route_management
-                        .close_add(window, cx)
+                        .reset_add_form(window, cx)
                 })
                 .ok();
         })
@@ -435,7 +435,7 @@ fn render_back_button(weak: gpui::WeakEntity<SettingsView>, display: &AddDialogD
                 .as_ref()
                 .is_some_and(|flow| Some(flow.server_url.entity_id()) == form && !flow.previewing)
             {
-                management.back_to_choices(window, cx);
+                management.reset_add_form(window, cx);
             }
         })
         .ok();
