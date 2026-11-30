@@ -107,7 +107,14 @@ async fn persist_destinations(
                 None
             }
         };
-        drop(write_failed.send_replace(last_written.is_none().then(|| std::sync::Arc::new(()))));
+        write_failed.send_if_modified(|failure| {
+            if last_written.is_none() {
+                *failure = Some(std::sync::Arc::new(()));
+                true
+            } else {
+                failure.take().is_some()
+            }
+        });
     }
 }
 
