@@ -847,11 +847,11 @@ impl RenderOnce for Calendar {
                                 if !pending.replace(false) {
                                     return;
                                 }
-                                if crate::reveal_scroll_bounds(&scroll, bounds, px(2.)) {
+                                if crate::reveal_scroll_bounds(&scroll, bounds, px(2.), false) {
                                     pending.set(true);
                                     cx.refresh_windows();
                                 } else if outer.as_ref().is_some_and(|outer| {
-                                    crate::reveal_scroll_bounds(outer, bounds, px(2.))
+                                    crate::reveal_scroll_bounds(outer, bounds, px(2.), true)
                                 }) {
                                     cx.refresh_windows();
                                 }

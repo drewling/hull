@@ -150,7 +150,7 @@ pub(crate) fn reveal_keyboard_highlight(
 fn reveal_bounds(scroll: RevealScroll, bounds: gpui::Bounds<gpui::Pixels>, cx: &mut gpui::App) {
     let viewport = match &scroll {
         RevealScroll::Container(scroll) => {
-            if gpui_kit::base::reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET)) {
+            if gpui_kit::base::reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET), false) {
                 cx.refresh_windows();
             }
             return;
@@ -418,4 +418,76 @@ pub(crate) fn section_heading(
         .gap(px(crate::theme::spacing::XS))
         .child(label)
         .when_some(trailing, gpui::ParentElement::child)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn vertical_focus_reveal_never_moves_the_horizontal_offset(cx: &mut gpui::TestAppContext) {
+        use gpui_component::ElementExt as _;
+        struct Root {
+            scroll: gpui::ScrollHandle,
+            focus: gpui::FocusHandle,
+            was_focused: std::rc::Rc<std::cell::Cell<bool>>,
+        }
+        impl gpui::Render for Root {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                div()
+                    .id("vertical-reveal-viewport")
+                    .w(px(120.))
+                    .h(px(80.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        div().w(px(300.)).h(px(220.)).child(
+                            div()
+                                .id("vertical-reveal-target")
+                                .ml(px(200.))
+                                .mt(px(170.))
+                                .size(px(20.))
+                                .track_focus(&self.focus)
+                                .on_prepaint(crate::components::reveal_focused(
+                                    self.scroll.clone(),
+                                    self.focus.clone(),
+                                    self.was_focused.clone(),
+                                )),
+                        ),
+                    )
+            }
+        }
+        cx.update(crate::theme::init_test_app);
+        let (root, window) = cx.add_window_view(|_, cx| Root {
+            scroll: gpui::ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            was_focused: Default::default(),
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let focus = root.read(cx).focus.clone();
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        window.update(|_, cx| {
+            let scroll = &root.read(cx).scroll;
+            assert!(
+                scroll.max_offset().x > px(0.),
+                "fixture has horizontally overflowing content"
+            );
+            assert_eq!(
+                scroll.offset().x,
+                px(0.),
+                "vertical reveal must not shift the horizontal offset"
+            );
+            assert!(
+                scroll.offset().y < px(0.),
+                "focused target is revealed vertically"
+            );
+        });
+    }
 }

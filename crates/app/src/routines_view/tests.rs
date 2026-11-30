@@ -929,24 +929,91 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
             })
         })
     });
+    window.simulate_resize(gpui::size(gpui::px(180.), gpui::px(442.)));
+    window.simulate_keystrokes("enter");
+    let (last_label, calendar_y) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items.iter().any(|item| item.label() == Some("‹")),
+            "calendar is open"
+        );
+        let last = items
+            .iter()
+            .filter(|item| {
+                item.label().is_some_and(|label| {
+                    label.len() == 10 && label.as_bytes().get(4) == Some(&b'-')
+                })
+            })
+            .max_by(|a, b| a.bounds().right().partial_cmp(&b.bounds().right()).unwrap())
+            .expect("calendar dates");
+        (last.label().unwrap().to_owned(), last.bounds().center().y)
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(80.), calendar_y),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(-1000.), gpui::px(0.))),
+        ..Default::default()
+    });
+    let last = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let date = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some(last_label.as_str()))
+            .unwrap()
+            .bounds();
+        assert!(
+            date.left() >= gpui::px(0.) && date.right() <= window.viewport_size().width,
+            "horizontal wheel reveals rightmost date: {date:?}"
+        );
+        date.center()
+    });
+    window.simulate_click(last, gpui::Modifiers::default());
+    let mut target = window.update(|_, cx| {
+        view.read(cx)
+            .date_picker
+            .read(cx)
+            .date()
+            .start()
+            .expect("revealed date remains clickable")
+    });
     window.simulate_keystrokes("enter");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("‹")),
-            "calendar is open"
-        );
     });
-    window.simulate_keystrokes("down enter");
+    for _ in 0..6 {
+        target = target.pred_opt().unwrap();
+    }
+    window.simulate_keystrokes("left left left left left left");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let label = target.to_string();
+        let date = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some(label.as_str()))
+            .unwrap()
+            .bounds();
         assert!(
-            view.read(cx).date_picker.read(cx).date().is_some(),
-            "keyboard selects a date in the routine editor"
+            date.left() >= gpui::px(0.) && date.right() <= window.viewport_size().width,
+            "keyboard reveals the leftmost day: {date:?}"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            view.read(cx).date_picker.read(cx).date().start(),
+            Some(target),
+            "keyboard selects the revealed date in the routine editor"
         );
         assert_eq!(
             view.read(cx).outcome_input.read(cx).value(),

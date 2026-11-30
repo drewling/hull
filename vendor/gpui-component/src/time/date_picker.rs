@@ -706,6 +706,11 @@ impl RenderOnce for DatePicker {
             state.sync_children(window, cx);
         });
         let month_count = self.number_of_months.max(1) as f32;
+        let calendar_width = px(match self.size {
+            Size::Small => 196.,
+            Size::Large => 280.,
+            _ => 224.,
+        }) * month_count;
 
         // This for keep focus border style, when click on the popup.
         let is_focused = self.focus_handle(cx).contains_focused(window, cx);
@@ -723,7 +728,8 @@ impl RenderOnce for DatePicker {
         let (bg, fg) = input_style(self.disabled, cx);
 
         let picker_state = self.state.clone();
-        let calendar_height = gpui_base::Positioner::available_size(window, px(8.)).height;
+        let available = gpui_base::Positioner::available_size(window, px(8.));
+        let calendar_height = available.height;
         let rem = window.rem_size();
         let row_height = rem
             * match self.size {
@@ -852,7 +858,9 @@ impl RenderOnce for DatePicker {
                         div()
                             .id("date-picker-calendar-scroll")
                             .max_h(calendar_height)
+                            .max_w(available.width)
                             .track_scroll(&state.popup_scroll)
+                            .overflow_x_scroll()
                             .overflow_y_scroll()
                             .occlude()
                             .p_3()
@@ -867,6 +875,7 @@ impl RenderOnce for DatePicker {
                             .child(
                                 h_flex()
                                     .gap_3()
+                                    .min_w(calendar_width)
                                     .flex_none()
                                     .items_start()
                                     .when_some(self.presets.clone(), |this, presets| {
@@ -901,15 +910,7 @@ impl RenderOnce for DatePicker {
                                                     })
                                                     .rounded_none()
                                                     .p_0()
-                                                    .map(|this| match self.size {
-                                                        Size::Small => {
-                                                            this.w(px(196.) * month_count)
-                                                        }
-                                                        Size::Large => {
-                                                            this.w(px(280.) * month_count)
-                                                        }
-                                                        _ => this.w(px(224.) * month_count),
-                                                    })
+                                                    .w(calendar_width)
                                                     .with_size(self.size),
                                             )
                                             .when_some(state.edited_time_precision(), |this, _| {

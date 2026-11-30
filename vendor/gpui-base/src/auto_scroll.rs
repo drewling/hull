@@ -4,7 +4,13 @@ use std::time::Duration;
 use gpui::{AsyncApp, Bounds, Context, Pixels, Point, ScrollHandle, Task, WeakEntity, px};
 
 /// Scrolls only as far as needed to reveal bounds within a scroll viewport.
-pub fn reveal_scroll_bounds(scroll: &ScrollHandle, bounds: Bounds<Pixels>, inset: Pixels) -> bool {
+/// Vertical-only callers leave their horizontal offset untouched.
+pub fn reveal_scroll_bounds(
+    scroll: &ScrollHandle,
+    bounds: Bounds<Pixels>,
+    inset: Pixels,
+    horizontal: bool,
+) -> bool {
     let viewport = scroll.bounds();
     let delta = if bounds.top() < viewport.top() + inset {
         viewport.top() + inset - bounds.top()
@@ -13,12 +19,27 @@ pub fn reveal_scroll_bounds(scroll: &ScrollHandle, bounds: Bounds<Pixels>, inset
     } else {
         px(0.)
     };
+    let delta_x = if !horizontal {
+        px(0.)
+    } else if bounds.left() < viewport.left() + inset {
+        viewport.left() + inset - bounds.left()
+    } else if bounds.right() > viewport.right() - inset {
+        viewport.right() - inset - bounds.right()
+    } else {
+        px(0.)
+    };
     let mut offset = scroll.offset();
-    let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-    if next == offset.y {
+    let next_x = if horizontal {
+        (offset.x + delta_x).clamp(-scroll.max_offset().x, px(0.))
+    } else {
+        offset.x
+    };
+    let next_y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+    if next_x == offset.x && next_y == offset.y {
         return false;
     }
-    offset.y = next;
+    offset.x = next_x;
+    offset.y = next_y;
     scroll.set_offset(offset);
     true
 }
