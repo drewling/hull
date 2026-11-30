@@ -368,8 +368,10 @@ impl Render for ModelMenu {
                                 .text_color(cx.hull_theme().text_muted),
                         )
                         .child("Manage providers…")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.activate(settings_index, window, cx);
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if this.show_settings {
+                                this.activate(this.choices.len(), window, cx);
+                            }
                         }))
                         .test_support(),
                 )
