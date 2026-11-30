@@ -156,7 +156,9 @@ async fn a_plain_file_where_the_model_belongs_is_left_alone_and_says_so(
 }
 
 #[gpui::test]
-async fn a_complete_model_shows_ready_and_offers_no_action(test_cx: &mut gpui::TestAppContext) {
+async fn present_model_files_are_named_without_claiming_validation(
+    test_cx: &mut gpui::TestAppContext,
+) {
     let root = tempfile::tempdir().unwrap();
     let directory = model_files(root.path());
     for name in [
@@ -169,11 +171,10 @@ async fn a_complete_model_shows_ready_and_offers_no_action(test_cx: &mut gpui::T
     }
     let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
     window.update(|_, cx| assert_eq!(view.read(cx).state, InstallState::Installed));
-    assert!(
-        !labels(window)
-            .iter()
-            .any(|label| label.contains("Download"))
-    );
+    let shown = labels(window);
+    assert!(shown.iter().any(|label| label == "Model files present"));
+    assert!(shown.iter().any(|label| label == "NVIDIA · CC BY 4.0"));
+    assert!(!shown.iter().any(|label| label.contains("Download")));
 }
 
 #[gpui::test]
@@ -338,7 +339,7 @@ async fn focus_returns_to_the_button_after_a_cancelled_install(test_cx: &mut gpu
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             let token = view.cancellation.clone().unwrap();
-            view.cancel(&token, window, cx);
+            view.cancel(&token, true, window, cx);
         })
     });
     labels(window);
@@ -442,7 +443,7 @@ async fn cancel_completion_does_not_take_focus_from_another_control(
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             let token = view.cancellation.clone().unwrap();
-            view.cancel(&token, window, cx);
+            view.cancel(&token, true, window, cx);
         })
     });
     labels(window);
@@ -478,13 +479,18 @@ async fn a_pointer_cancel_does_not_pull_focus_onto_the_button(test_cx: &mut gpui
         });
     });
     labels(window);
-    // Nothing in the card has keyboard focus, as after a mouse click on Cancel.
-    window.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            let token = view.cancellation.clone().unwrap();
-            view.cancel(&token, window, cx);
-        })
+    window.update(|window, cx| window.focus_next(cx));
+    let cancel = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let item = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Cancel"))
+            .unwrap();
+        assert_eq!(item.focused(), Some(true));
+        item.bounds().center()
     });
+    window.simulate_click(cancel, gpui::Modifiers::default());
+    window.update(|_, cx| assert!(!view.read(cx).restore_focus));
     labels(window);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {

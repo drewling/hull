@@ -130,6 +130,7 @@ impl VoiceInstall {
         &mut self,
         rendered_state: &InstallState,
         cancellation: Option<&CancellationToken>,
+        keyboard: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -137,7 +138,7 @@ impl VoiceInstall {
             if let Some(token) = cancellation.filter(|token| !token.is_cancelled())
                 && matches!(self.state, InstallState::Installing(_))
             {
-                self.cancel(token, window, cx);
+                self.cancel(token, keyboard, window, cx);
             }
         } else if &self.state == rendered_state {
             self.start(cx);
@@ -154,11 +155,12 @@ impl VoiceInstall {
     fn cancel(
         &mut self,
         cancellation: &CancellationToken,
+        keyboard: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         cancellation.cancel();
-        self.restore_focus = self.focus_anchor.contains_focused(window, cx);
+        self.restore_focus = keyboard && self.focus_anchor.contains_focused(window, cx);
         if self.restore_focus {
             self.focus_anchor.focus(window, cx);
         }
@@ -244,8 +246,8 @@ impl VoiceInstall {
                 None,
             ),
             InstallState::Installed => (
-                "Ready to use",
-                "Installed · NVIDIA · CC BY 4.0".into(),
+                "Model files present",
+                "NVIDIA · CC BY 4.0".into(),
                 None,
             ),
         }
@@ -317,10 +319,11 @@ impl Render for VoiceInstall {
                             .when(label == "Cancel", |button| button.w(px(100.0)).max_w_full())
                             .label(label)
                             .on_click(cx.listener(
-                                move |this, _, window, cx| {
+                                move |this, event, window, cx| {
                                     this.activate(
                                         &rendered_state,
                                         cancellation.as_ref(),
+                                        matches!(event, gpui::ClickEvent::Keyboard(_)),
                                         window,
                                         cx,
                                     )
@@ -380,7 +383,16 @@ impl VoiceInstall {
                     .when(in_flight, |row| {
                         row.child(crate::hull_spinner::hull_spinner(16.0, true, cx))
                     })
-                    .child(detail),
+                    .when(!detail.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .id("voice-model-detail")
+                                .role(gpui::Role::Label)
+                                .aria_label(detail.clone())
+                                .child(detail)
+                                .test_support(),
+                        )
+                    }),
             )
     }
 
