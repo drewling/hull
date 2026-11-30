@@ -193,6 +193,9 @@ impl RenderOnce for Calendar {
                     this.bg(cx.theme().accent)
                         .text_color(cx.theme().accent_foreground)
                 })
+                .when(state.is_keyboard_highlighted(), |this| {
+                    this.border_1().border_color(cx.theme().ring)
+                })
                 .into_any_element()
             })
             .border_1()

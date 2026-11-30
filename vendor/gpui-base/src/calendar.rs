@@ -1,11 +1,22 @@
 use crate::TestSupportExt as _;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use crate::{h_flex, styled::StyledExt as _, v_flex};
+use crate::{ElementExt as _, h_flex, styled::StyledExt as _, v_flex};
 use chrono::{Datelike, Local, NaiveDate, Weekday};
+
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new(
+            "enter",
+            crate::actions::Confirm { secondary: false },
+            Some("Calendar"),
+        ),
+        gpui::KeyBinding::new("escape", crate::actions::Cancel, Some("Calendar")),
+    ]);
+}
 use gpui::{
     AnyElement, App, Context, ElementId, Empty, Entity, EventEmitter, FocusHandle,
-    InteractiveElement, IntoElement, ParentElement, Render, RenderOnce, SharedString,
+    InteractiveElement, IntoElement, ParentElement, Render, RenderOnce, ScrollHandle, SharedString,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
 };
 
@@ -175,6 +186,10 @@ pub struct CalendarState {
     years: Vec<Vec<i32>>,
     year_page: i32,
     today: NaiveDate,
+    keyboard_date: NaiveDate,
+    reveal_pending: Rc<Cell<bool>>,
+    scroll: ScrollHandle,
+    outer_scroll: Option<ScrollHandle>,
     number_of_months: usize,
     disabled_matcher: Option<Rc<Matcher>>,
 }
@@ -191,11 +206,32 @@ impl CalendarState {
             years: vec![],
             year_page: 0,
             today,
+            keyboard_date: today,
+            reveal_pending: Rc::default(),
+            scroll: ScrollHandle::new(),
+            outer_scroll: None,
             number_of_months: 1,
             disabled_matcher: None,
         }
         .year_range((today.year() - 50, today.year() + 50))
     }
+    /// Links the calendar to an enclosing scrolling popup when chrome cannot fit.
+    pub fn set_outer_scroll(&mut self, scroll: ScrollHandle) {
+        self.outer_scroll = Some(scroll);
+    }
+
+    /// Prepares the calendar for a fresh popup, focusing its cursor for keyboard opens.
+    pub fn open_popup(&mut self, keyboard: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        self.reveal_pending.set(keyboard);
+        if keyboard {
+            self.keyboard_date = self.date.start().unwrap_or(self.today);
+            self.current_year = self.keyboard_date.year();
+            self.current_month = self.keyboard_date.month() as u8;
+            self.focus_handle.focus(window, cx);
+        }
+    }
+
     pub fn disabled_matcher(mut self, matcher: impl Into<Matcher>) -> Self {
         self.disabled_matcher = Some(Rc::new(matcher.into()));
         self
@@ -229,6 +265,7 @@ impl CalendarState {
         }
         self.date = date;
         if let Some(v) = date.start() {
+            self.keyboard_date = v;
             self.current_month = v.month() as u8;
             self.current_year = v.year();
         }
@@ -348,6 +385,7 @@ impl CalendarState {
         } else {
             self.current_month -= 1;
         }
+        self.sync_keyboard_date();
     }
     pub fn next_month(&mut self) {
         if self.current_month == 12 {
@@ -355,6 +393,14 @@ impl CalendarState {
             self.current_month = 1;
         } else {
             self.current_month += 1;
+        }
+        self.sync_keyboard_date();
+    }
+    fn sync_keyboard_date(&mut self) {
+        if let Some(date) = NaiveDate::from_ymd_opt(self.current_year, self.current_month as u32, 1)
+        {
+            self.keyboard_date = date;
+            self.reveal_pending.set(true);
         }
     }
     pub fn view(&self) -> CalendarView {
@@ -380,10 +426,12 @@ impl CalendarState {
     }
     pub fn select_month(&mut self, month: u8) {
         self.current_month = month;
+        self.sync_keyboard_date();
         self.view = CalendarView::Day;
     }
     pub fn select_year(&mut self, year: i32) {
         self.current_year = year;
+        self.sync_keyboard_date();
         self.view = CalendarView::Day;
     }
 }
@@ -420,6 +468,7 @@ pub struct CalendarItemState {
     muted: bool,
     disabled: bool,
     today: bool,
+    keyboard_highlight: bool,
 }
 
 impl CalendarItemState {
@@ -432,6 +481,7 @@ impl CalendarItemState {
             muted: false,
             disabled: false,
             today: false,
+            keyboard_highlight: false,
         }
     }
 
@@ -485,6 +535,15 @@ impl CalendarItemState {
 
     pub fn is_today(&self) -> bool {
         self.today
+    }
+
+    pub fn keyboard_highlight(mut self, highlighted: bool) -> Self {
+        self.keyboard_highlight = highlighted;
+        self
+    }
+
+    pub fn is_keyboard_highlighted(&self) -> bool {
+        self.keyboard_highlight
     }
 }
 
@@ -768,11 +827,36 @@ impl RenderOnce for Calendar {
                                 .muted(date.month() != m || disabled)
                                 .disabled(disabled)
                                 .today(date == s.today())
+                                .keyboard_highlight(
+                                    s.focus_handle.is_focused(window)
+                                        && s.keyboard_date == date
+                                        && date.month() == m,
+                                )
                         };
                         let mut item =
                             CalendarItem::new(format!("calendar-{date}-{offset}-{week_index}"), st)
                                 .with_label((self.label)(st.kind(), date.day() as i32))
                                 .aria_label(date.to_string());
+                        if st.is_keyboard_highlighted() {
+                            item = item.aria_active_descendant();
+                            let state = self.state.read(cx);
+                            let pending = state.reveal_pending.clone();
+                            let scroll = state.scroll.clone();
+                            let outer = state.outer_scroll.clone();
+                            item = item.on_prepaint(move |bounds, _, cx| {
+                                if !pending.replace(false) {
+                                    return;
+                                }
+                                if crate::reveal_scroll_bounds(&scroll, bounds, px(2.)) {
+                                    pending.set(true);
+                                    cx.refresh_windows();
+                                } else if outer.as_ref().is_some_and(|outer| {
+                                    crate::reveal_scroll_bounds(outer, bounds, px(2.))
+                                }) {
+                                    cx.refresh_windows();
+                                }
+                            });
+                        }
                         if !st.is_disabled() {
                             let entity = self.state.clone();
                             item = item.on_click(move |_, _, cx| {
@@ -822,11 +906,55 @@ impl RenderOnce for Calendar {
         v_flex()
             .id(self.id)
             .track_focus(&self.state.read(cx).focus_handle)
+            .key_context("Calendar")
+            .on_action({
+                let state = self.state.clone();
+                move |_: &crate::actions::Confirm, _, cx| {
+                    if state.read(cx).view.is_day() {
+                        state.update(cx, |state, cx| {
+                            state.activate_date(state.keyboard_date, cx);
+                        });
+                    } else {
+                        cx.propagate();
+                    }
+                }
+            })
+            .on_key_down({
+                let state = self.state.clone();
+                move |event: &gpui::KeyDownEvent, _, cx| {
+                    if !state.read(cx).view.is_day()
+                        || event.keystroke.modifiers != gpui::Modifiers::default()
+                    {
+                        return;
+                    }
+                    let days = match event.keystroke.key.as_str() {
+                        "left" => -1,
+                        "right" => 1,
+                        "up" => -7,
+                        "down" => 7,
+                        _ => return,
+                    };
+                    state.update(cx, |state, cx| {
+                        if let Some(date) = state
+                            .keyboard_date
+                            .checked_add_signed(chrono::Duration::days(days))
+                        {
+                            state.keyboard_date = date;
+                            state.reveal_pending.set(true);
+                            state.current_year = date.year();
+                            state.current_month = date.month() as u8;
+                            cx.notify();
+                        }
+                    });
+                    cx.stop_propagation();
+                }
+            })
             .child(header.flex_shrink_0())
             .child(
                 body.id("calendar-scroll")
                     .min_h_0()
                     .flex_1()
+                    .track_scroll(&self.state.read(cx).scroll)
                     .overflow_y_scroll(),
             )
             .refine_style(&self.style)
