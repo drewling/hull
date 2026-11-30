@@ -31,6 +31,7 @@ enum SkillDetailMode {
 pub(super) struct SkillsView {
     data: Option<RuntimeHostData>,
     project: Option<ProjectId>,
+    window_handle: gpui::AnyWindowHandle,
     filter: Entity<InputState>,
     pub(super) scroll: gpui::ScrollHandle,
     row_focus: HashMap<SkillDefinitionIdentity, (gpui::FocusHandle, Rc<Cell<bool>>)>,
@@ -47,6 +48,7 @@ pub(super) struct SkillsView {
     busy: bool,
     loading: bool,
     refresh_task: Option<gpui::Task<()>>,
+    toggle_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
     toggle_retry: Option<(
         (SkillDefinitionIdentity, Option<hull_core::ContentHash>),
@@ -78,6 +80,7 @@ impl SkillsView {
         let mut view = Self {
             data,
             project,
+            window_handle: window.window_handle(),
             filter,
             scroll: gpui::ScrollHandle::new(),
             row_focus: HashMap::new(),
@@ -94,6 +97,7 @@ impl SkillsView {
             busy: false,
             loading: false,
             refresh_task: None,
+            toggle_task: None,
             detail: None,
             toggle_retry: None,
             discover: None,
@@ -123,6 +127,24 @@ impl SkillsView {
             .zip(data.as_ref())
             .is_some_and(|(current, next)| current.same_host(next));
         if !same_host {
+            if self.toggle_task.take().is_some() {
+                self.busy = false;
+            }
+            if self.toggle_retry.take().is_some() {
+                let window = self.window_handle;
+                let view = cx.weak_entity();
+                cx.defer(move |cx| {
+                    if view
+                        .read_with(cx, |view, _| view.toggle_retry.is_none())
+                        .is_ok_and(|current| current)
+                    {
+                        drop(window.update(cx, |_, window, cx| {
+                            use crate::toast_stack::ToastWindowExt as _;
+                            window.remove_toast::<SkillToggleToast>(cx);
+                        }));
+                    }
+                });
+            }
             self.agent_install_read_task.take();
             self.agent_install_write_task.take();
             self.agent_install_enabled = None;
@@ -331,7 +353,7 @@ impl SkillsView {
         let project = self.project;
         let window_handle = window.window_handle();
         let retry = (identity.clone(), revision.clone());
-        cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
                     runtime
@@ -341,6 +363,7 @@ impl SkillsView {
                 .await;
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |view, cx| {
+                    view.toggle_task = None;
                     view.busy = false;
                     if view.project != project {
                         cx.notify();
@@ -356,8 +379,8 @@ impl SkillsView {
                 .ok();
             })
             .ok();
-        })
-        .detach();
+        });
+        self.toggle_task = Some(task);
     }
 
     fn show_toggle_error(
@@ -370,6 +393,7 @@ impl SkillsView {
         use crate::toast_stack::ToastWindowExt as _;
         let weak = cx.weak_entity();
         let project = self.project;
+        let host = self.data.clone();
         window.push_toast(
             crate::toast_stack::Notice::error()
                 .id::<SkillToggleToast>()
@@ -377,10 +401,14 @@ impl SkillsView {
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let retry = retry.clone();
+                    let host = host.clone();
                     crate::theme::toast_retry("retry-skill-enabled").on_click(
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
                                 if view.project == project
+                                    && view.data.as_ref().zip(host.as_ref()).is_some_and(
+                                        |(current, rendered)| current.same_host(rendered),
+                                    )
                                     && view.toggle_retry.as_ref() == Some(&(retry.clone(), enabled))
                                 {
                                     view.set_enabled(retry.clone(), enabled, window, cx);
