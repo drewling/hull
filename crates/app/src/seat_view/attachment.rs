@@ -98,7 +98,7 @@ fn safe_basename(path: &Path) -> String {
 
 impl SeatView {
     pub(super) fn select_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.attachment_task.is_some() || self.composer_sending {
+        if !self.active || self.attachment_task.is_some() || self.composer_sending {
             return;
         }
         self.attachment_retry = false;
@@ -194,6 +194,9 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) {
         self.attachment_retry = retry;
+        if retry && !self.active {
+            return;
+        }
         let target = self.target;
         let weak = cx.weak_entity();
         let note = crate::toast_stack::Notice::error()
@@ -228,12 +231,36 @@ impl SeatView {
         window.push_toast(note, cx);
     }
 
+    pub(super) fn dismiss_attachment_retry_toast(&self, cx: &mut Context<Self>) {
+        if !self.attachment_retry {
+            return;
+        }
+        let window = self.window_handle;
+        let seat = cx.weak_entity();
+        let key = ("attachment", cx.entity_id());
+        cx.defer(move |cx| {
+            if seat
+                .read_with(cx, |view, _| view.active || !view.attachment_retry)
+                .is_ok_and(|keep_toast| keep_toast)
+            {
+                return;
+            }
+            // The window or seat may already be closed.
+            drop(window.update(cx, |_, window, cx| {
+                window.remove_toast1::<Self>(key, cx);
+            }));
+        });
+    }
+
     pub(super) fn render_attachment_recovery(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !self.attachment_retry || window.has_toast1::<Self>(("attachment", cx.entity_id()), cx) {
+        if !self.active
+            || !self.attachment_retry
+            || window.has_toast1::<Self>(("attachment", cx.entity_id()), cx)
+        {
             return None;
         }
         let target = self.target;
