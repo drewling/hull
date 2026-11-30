@@ -53,7 +53,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P8-01 · Runtime:** Voice model download, progress, installed and cancel states match page 12 (12).
   - **P8-02 · Flow audit:** Learned refresh and rebuild failures say what actually happened, with truthful recovery (09).
   - **P8-03 · Review:** File viewer opens, resizes and moves focus with the shared motion and focus system (02a).
-  - **P8-05 · App:** the Settings default model picker shows a trailing check on the saved model (06).
   - **P8-06 · Cleanup:** shared components match the page 00 component sheet (00).
   - **P8-07 · Design:** Composer and skill command states on pages 04 and 05 render as designed (04, 05).
   - **P8-08 · Cleanup:** the Skills Discover install destination menu uses the shared configured menu with a trailing check on the current source and reveals it (10).
@@ -68,7 +67,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P8-17 · Cleanup:** the titlebar switcher keeps its name at 960 pt and wider with the sidebar collapsed (01).
   - **P8-19 · Visual audit:** disconnected Anthropic shows Connect with the Claude Code login on its own line (06).
   - **P8-20 · Visual audit:** File viewer read and decode failures share one centered error with Retry (02a).
-  - **P8-21 · Runtime:** File viewer source files are syntax-coloured within the shared size bound (02a).
   - **P8-22 · Visual audit:** Away briefing Loading uses the same spacing with or without a known interval (01c).
   - **P8-23 · App:** every toast shows in one top-centred host (no bottom lane, no duplicate of the same notice), auto-dismisses 8 seconds after it is first shown without resolving its underlying state, keeps one fixed height for one or two lines with equal action insets, and an unresolved state keeps one Retry in page content after its toast expires.
   - P8-24 to P8-30 share these done conditions: each family owns its normal, hover, pressed, disabled, focus, loading and selected states in one place; callers keep only intentional variants; legacy caller overrides and old builders are deleted. A new helper while old builders remain is not done.
