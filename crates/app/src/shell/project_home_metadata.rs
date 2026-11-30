@@ -9,6 +9,7 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 pub(super) fn project_home_metadata(
     model: Option<&ProjectHomeModel>,
     root_recovery_visible: bool,
+    shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
@@ -47,11 +48,32 @@ pub(super) fn project_home_metadata(
             },
             ProjectHomeSection::Loading => properties = properties.child("Loading folder"),
             ProjectHomeSection::Failed(error) => {
-                properties = properties.child(match error {
+                let message = match error {
                     ProjectLoadError::Busy => "Project data is busy",
                     ProjectLoadError::ExecutorStopped => "Project data service stopped",
                     Runtime(_) | TaskFailed(_) => "Couldn't load project data",
-                });
+                };
+                let selection = model.selection;
+                let read = model.metadata_read;
+                let weak = shell.clone();
+                properties = properties
+                    .child(message)
+                    .when(!root_recovery_visible, |properties| {
+                        properties.child(
+                            action_button(
+                                "retry-project-home-metadata",
+                                ActionVariant::Ghost,
+                                ActionSize::Small,
+                            )
+                            .label("Retry")
+                            .on_click(move |_, _, cx| {
+                                weak.update(cx, |shell, cx| {
+                                    shell.retry_project_metadata(selection, read, cx)
+                                })
+                                .ok();
+                            }),
+                        )
+                    });
             }
         }
         match &model.seats {
