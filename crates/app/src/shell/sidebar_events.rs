@@ -20,8 +20,13 @@ impl AppShell {
             }
             SidebarEvent::AddProject => self.create_project_from_picker(cx),
             SidebarEvent::RenameProject(id) => self.rename_project(*id, window, cx),
-            SidebarEvent::ArchiveProject { id, archived } => {
+            SidebarEvent::ArchiveProject {
+                id,
+                archived,
+                keyboard,
+            } => {
                 let (project, archived) = (*id, *archived);
+                let focus = keyboard.then(|| window.focused(cx)).flatten();
                 self.submit_project_command(
                     move |runtime| async move {
                         runtime
@@ -30,6 +35,7 @@ impl AppShell {
                             .map(|()| ProjectCommandOutcome::Saved)
                     },
                     None,
+                    focus,
                     cx,
                 );
             }

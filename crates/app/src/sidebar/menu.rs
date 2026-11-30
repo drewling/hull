@@ -199,28 +199,30 @@ pub(super) fn project_actions_menu(
     let ProjectMenu {
         id, active, busy, ..
     } = menu;
-    let item = |label: &'static str, event: fn(ProjectId, bool) -> SidebarEvent| {
+    let item = |label: &'static str, event: fn(ProjectId, bool, bool) -> SidebarEvent| {
         let weak = weak.clone();
         PopupMenuItem::new(label)
             .disabled(busy)
-            .on_click(move |_, _, cx| {
+            .on_click(move |click, _, cx| {
+                let keyboard = matches!(click, gpui::ClickEvent::Keyboard(_));
                 // The view or window may already be closed.
                 weak.update(cx, |sidebar, cx| {
                     sidebar.menu_project = None;
-                    cx.emit(event(id, active));
+                    cx.emit(event(id, active, keyboard));
                 })
                 .ok();
             })
     };
     popup
-        .item(item("Routines", |id, _| SidebarEvent::OpenRoutines(id)).disabled(busy || !active))
-        .item(item("Rename", |id, _| SidebarEvent::RenameProject(id)))
+        .item(item("Routines", |id, _, _| SidebarEvent::OpenRoutines(id)).disabled(busy || !active))
+        .item(item("Rename", |id, _, _| SidebarEvent::RenameProject(id)))
         .item(PopupMenuItem::separator())
         .item(item(
             if active { "Archive" } else { "Restore" },
-            |id, active| SidebarEvent::ArchiveProject {
+            |id, active, keyboard| SidebarEvent::ArchiveProject {
                 id,
                 archived: active,
+                keyboard,
             },
         ))
 }
