@@ -227,6 +227,18 @@ pub(super) fn project_scope_view(
         } else {
             content.child(
                 div()
+                    .id("mission-details-unavailable")
+                    .when(
+                        matches!(
+                            model.map(|model| &model.mission_tree),
+                            Some(ProjectHomeSection::Failed(_))
+                        ),
+                        |message| {
+                            message
+                                .role(gpui::Role::Status)
+                                .aria_label(unresolved_message)
+                        },
+                    )
                     .text_size(px(BODY_SIZE))
                     .text_color(theme.text_muted)
                     .child(unresolved_message),
@@ -283,6 +295,9 @@ fn mission_usage_header(
             matches!(usage, Some(ProjectHomeSection::Loading) | None),
             |row| row.role(gpui::Role::Status).aria_label("Loading usage…"),
         )
+        .when(show_retry, |row| {
+            row.role(gpui::Role::Status).aria_label("Usage unavailable")
+        })
         .items_center()
         .min_h(px(CONTROL_HEIGHT_SM))
         .text_size(px(META_SIZE))
