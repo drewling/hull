@@ -61,6 +61,7 @@ mod capture;
 mod install;
 mod render;
 mod scan_feedback;
+mod source;
 
 use scan_feedback::scan_source;
 
