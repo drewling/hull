@@ -180,11 +180,7 @@ impl Sidebar {
                     more.update(cx, |sidebar, cx| {
                         if !sidebar.error
                             && sidebar.next_offset == Some(offset)
-                            && sidebar
-                                .data
-                                .as_ref()
-                                .zip(host.as_ref())
-                                .is_some_and(|(current, rendered)| current.same_host(rendered))
+                            && sidebar.matches_rendered_host(host.as_ref())
                         {
                             sidebar.load_more(cx);
                         }
@@ -237,11 +233,7 @@ impl Sidebar {
                         if sidebar.error
                             && failed_offset.is_some()
                             && sidebar.failed_offset == failed_offset
-                            && sidebar
-                                .data
-                                .as_ref()
-                                .zip(host.as_ref())
-                                .is_some_and(|(current, rendered)| current.same_host(rendered))
+                            && sidebar.matches_rendered_host(host.as_ref())
                         {
                             sidebar.retry(cx);
                         }
@@ -350,12 +342,7 @@ impl Sidebar {
                     };
                     let sidebar_event = {
                         let sidebar = sidebar.read(cx);
-                        if !sidebar
-                            .data
-                            .as_ref()
-                            .zip(host.as_ref())
-                            .is_some_and(|(current, rendered)| current.same_host(rendered))
-                        {
+                        if !sidebar.matches_rendered_host(host.as_ref()) {
                             return;
                         }
                         let Some(project) = sidebar.projects.iter().find(|project| {

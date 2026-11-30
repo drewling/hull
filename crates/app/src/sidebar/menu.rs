@@ -260,11 +260,7 @@ pub(super) fn project_actions_menu(
                     let keyboard = matches!(click, gpui::ClickEvent::Keyboard(_));
                     // The view or window may already be closed.
                     weak.update(cx, |sidebar, cx| {
-                        let current_host = sidebar
-                            .data
-                            .as_ref()
-                            .zip(host.as_ref())
-                            .is_some_and(|(current, rendered)| current.same_host(rendered));
+                        let current_host = sidebar.matches_rendered_host(host.as_ref());
                         let current_project = sidebar.projects.iter().any(|project| {
                             project.id == id && project.archived_at.is_none() == active
                         });
