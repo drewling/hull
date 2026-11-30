@@ -135,6 +135,14 @@ fn render_tool_call_card(
             .on_click(move |_, _, cx| {
                 // The view or window may already be closed.
                 let _released_view = weak.update(cx, |this, cx| {
+                    if !this.rows.iter().any(|row| {
+                        row.key() == message_key
+                            && row.message().content().iter().any(|block| {
+                                matches!(block, ContentBlock::ToolCall(call) if call.id() == call_key.1)
+                            })
+                    }) {
+                        return;
+                    }
                     if !this.expanded_tool_calls.remove(&call_key) {
                         this.expanded_tool_calls.insert(call_key);
                     }
