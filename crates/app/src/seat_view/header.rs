@@ -13,8 +13,9 @@ use super::{RuntimeSeatView, SeatView};
 const SEAT_ACTIONS_MENU_WIDTH: f32 = 176.0;
 
 const HEADER_HEIGHT: f32 = 49.0;
+const WORK_PLAN_TRIGGER_SIZE: f32 = 32.0;
 const WORK_PLAN_HORIZONTAL_OFFSET: f32 = 43.0;
-const WORK_PLAN_VERTICAL_GAP: f32 = 26.0;
+const WORK_PLAN_VERTICAL_GAP: f32 = 24.0;
 
 #[derive(Default, Eq, PartialEq)]
 pub(super) struct HeaderDetails {
@@ -151,6 +152,8 @@ impl SeatView {
             crate::components::ActionVariant::IconSquare,
             crate::components::ActionSize::Default,
         )
+        .w(px(WORK_PLAN_TRIGGER_SIZE))
+        .h(px(WORK_PLAN_TRIGGER_SIZE))
         .accessibility_id("seat-work-plan")
         .accessibility_label(if open {
             "Hide work plan"
