@@ -52,7 +52,7 @@ impl AppShell {
             && destination != self.destination
             && let Some(inbox) = &self.inbox
         {
-            inbox.update(cx, |inbox, _| inbox.cancel_initial_focus());
+            inbox.update(cx, |inbox, _| inbox.cancel_pending_focus());
         }
         if self.destination == AppDestination::Settings && destination != AppDestination::Settings {
             self.settings_return = None;
