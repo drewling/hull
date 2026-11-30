@@ -22,7 +22,7 @@ struct FolderDialogState {
     sources: Option<Vec<SkillSourceView>>,
     loading: bool,
     error: Option<String>,
-    connected: bool,
+    host: Option<RuntimeHostData>,
     project: Option<hull_core::ProjectId>,
     busy: bool,
     weak: WeakEntity<SkillsView>,
@@ -62,7 +62,7 @@ fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<Skill
             }),
             loading: view.loading,
             error: view.error.clone(),
-            connected: view.data.is_some(),
+            host: view.data.clone(),
             project: view.project,
             busy: view.busy,
             weak: weak.clone(),
@@ -152,7 +152,7 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
             .aria_label("Loading skill folders…");
         status.push(loading.into_any_element());
     }
-    if state.connected
+    if state.host.is_some()
         && (!state.loading || state.sources.is_some())
         && let Some(error) = state.error.clone()
     {
@@ -162,10 +162,18 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
         let action_focus = focus.clone();
         let retry = state.weak.clone();
         let project = state.project;
+        let host = state.host.clone();
+        let rendered_error = error.clone();
         let activate = Rc::new(move |window: &mut gpui::Window, app: &mut App| {
             retry
                 .update(app, |view, cx| {
-                    if view.project == project && view.data.is_some() && !view.loading {
+                    if view.project == project
+                        && host.as_ref().is_some_and(|host| {
+                            view.data.as_ref().is_some_and(|data| data.same_host(host))
+                        })
+                        && view.error.as_ref() == Some(&rendered_error)
+                        && !view.loading
+                    {
                         if retry_focus.contains_focused(window, cx) {
                             window.focus_next(cx);
                         }
@@ -203,7 +211,7 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
     } else {
         state.retry_focus.1.set(false);
     }
-    if !state.connected && state.sources.is_none() {
+    if state.host.is_none() && state.sources.is_none() {
         let unavailable = div().child("Connect Hull to manage skill folders.");
         status.push(unavailable.into_any_element());
     }
