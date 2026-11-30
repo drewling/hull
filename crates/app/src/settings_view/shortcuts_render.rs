@@ -257,14 +257,14 @@ pub(super) fn render_shortcut_notice(
     let theme = cx.hull_theme();
     div()
         .debug_selector(|| "settings-notice".to_owned())
-        .role(gpui::Role::Status)
-        .aria_label(text.clone())
-        .text_color(theme.text)
-        .child(text)
         .id(format!(
             "shortcut-notice-{}",
             id.map_or("page", ActionId::key)
         ))
+        .role(gpui::Role::Status)
+        .aria_label(text.clone())
+        .text_color(theme.text)
+        .child(text)
 }
 
 fn render_group(title: &str, rows: Vec<gpui::AnyElement>, cx: &gpui::App) -> gpui::Div {
