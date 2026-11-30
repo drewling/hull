@@ -124,8 +124,11 @@ impl ProviderProfiles {
         data: Option<RuntimeHostData>,
         cx: &mut Context<SettingsView>,
     ) {
-        if self.data.as_ref().and_then(|data| data.data_dir())
-            != data.as_ref().and_then(|data| data.data_dir())
+        if !self
+            .data
+            .as_ref()
+            .zip(data.as_ref())
+            .is_some_and(|(current, next)| current.same_host(next))
         {
             self.model_page = None;
             self.model_drafts.clear();

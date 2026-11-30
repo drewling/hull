@@ -68,7 +68,7 @@ impl RuntimeHostData {
             })
             .await
             .map_err(|_| ProviderConnectionError::RuntimeUnavailable)?
-            .map_err(|_| ProviderConnectionError::RuntimeUnavailable)
+            .map_err(ProviderConnectionError::from)
     }
 
     /// Reads the safe provider-route snapshot away from the UI thread.
