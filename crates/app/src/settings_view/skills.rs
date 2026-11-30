@@ -47,6 +47,7 @@ pub(super) struct SkillsView {
     busy: bool,
     loading: bool,
     refresh_task: Option<gpui::Task<()>>,
+    definition_task: Option<gpui::Task<()>>,
     toggle_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
     toggle_retry: Option<(
@@ -95,6 +96,7 @@ impl SkillsView {
             busy: false,
             loading: false,
             refresh_task: None,
+            definition_task: None,
             toggle_task: None,
             detail: None,
             toggle_retry: None,
@@ -154,10 +156,10 @@ impl SkillsView {
         if project_changed {
             self.project = project;
         }
+        if project_changed || !same_host {
+            self.clear_library_reads();
+        }
         if project_changed || disconnected {
-            self.snapshot = None;
-            self.error = None;
-            self.detail = None;
             self.toggle_retry = None;
         }
         if let Some(discover) = &self.discover {
@@ -171,9 +173,7 @@ impl SkillsView {
     pub(super) fn set_project(&mut self, project: Option<ProjectId>, cx: &mut Context<Self>) {
         if self.project != project {
             self.project = project;
-            self.snapshot = None;
-            self.error = None;
-            self.detail = None;
+            self.clear_library_reads();
             self.toggle_retry = None;
             if let Some(discover) = &self.discover {
                 discover.update(cx, |view, cx| {
@@ -183,6 +183,15 @@ impl SkillsView {
             self.refresh(cx);
             cx.notify();
         }
+    }
+
+    fn clear_library_reads(&mut self) {
+        if self.definition_task.take().is_some() {
+            self.busy = false;
+        }
+        self.snapshot = None;
+        self.error = None;
+        self.detail = None;
     }
 
     fn open_discover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -431,7 +440,7 @@ impl SkillsView {
         let project = self.project;
         let identity = detail.identity.clone();
         let revision = detail.revision.clone();
-        cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
                     runtime
@@ -440,6 +449,7 @@ impl SkillsView {
                 })
                 .await;
             this.update(cx, |view, cx| {
+                view.definition_task = None;
                 view.busy = false;
                 match result {
                     Ok(skill) => {
@@ -454,8 +464,8 @@ impl SkillsView {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        });
+        self.definition_task = Some(task);
     }
 
     fn reveal_definition(
