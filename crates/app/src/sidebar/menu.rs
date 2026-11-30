@@ -135,9 +135,19 @@ impl Sidebar {
                         focus.focus(window, cx);
                     }
                 });
+                let dismiss_menu = std::rc::Rc::downgrade(&content_menu);
                 window
-                    .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
-                        if let Some(popover) = popover.upgrade() {
+                    .subscribe(&menu, cx, move |menu, _: &DismissEvent, window, cx| {
+                        let current = dismiss_menu.upgrade().is_some_and(|cache| {
+                            cache
+                                .borrow()
+                                .as_ref()
+                                .is_some_and(|current| current.entity_id() == menu.entity_id())
+                        });
+                        if current
+                            && let Some(popover) = popover.upgrade()
+                            && popover.read(cx).is_open()
+                        {
                             popover.update(cx, |state, cx| state.dismiss(window, cx));
                         }
                     })
