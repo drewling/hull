@@ -431,6 +431,8 @@ fn render_accept_action(
         item.title.clone()
     };
     let pending = model.accepting == Some(task);
+    let rendered = item.clone();
+    let selection = model.selection;
     let weak = shell.clone();
     action_button(
         format!("project-home-accept-{task}"),
@@ -447,8 +449,7 @@ fn render_accept_action(
     })
     .on_click(move |_, window, cx| {
         weak.update(cx, |results, cx| {
-            results.focus.focus(window, cx);
-            results.accept(task, cx);
+            results.accept(&rendered, selection, window, cx);
         })
         .ok();
     })
