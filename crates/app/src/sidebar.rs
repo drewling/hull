@@ -53,6 +53,7 @@ pub(crate) enum SidebarEvent {
         id: ProjectId,
         archived: bool,
         keyboard: bool,
+        owner: FocusHandle,
     },
     OpenRoutines(ProjectId),
     OpenSeat(hull_core::SeatId),
@@ -320,7 +321,12 @@ impl Sidebar {
                         cx,
                     )),
             )
-            .child(self.project_list(props, width - SIDEBAR_ROW_INSET * 2.0, roster_focus, cx));
+            .child(self.project_list(
+                props,
+                (width - SIDEBAR_ROW_INSET * 2.0, roster_focus),
+                window,
+                cx,
+            ));
         let footer = div()
             .w_full()
             .flex()

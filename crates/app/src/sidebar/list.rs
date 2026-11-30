@@ -1,7 +1,7 @@
 use crate::view_model::app_seat_status_for_view;
 use gpui::{
     AnyElement, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, WeakEntity, div, prelude::*, px,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_component::button::Button;
 use gpui_component::menu::ContextMenuExt as _;
@@ -34,10 +34,11 @@ impl Sidebar {
     pub(super) fn project_list(
         &self,
         props: &SidebarProps,
-        width: f32,
-        ring: bool,
+        layout: (f32, bool),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let (width, ring) = layout;
         let weak = cx.weak_entity();
         let loading = (self.loading && !self.refreshing) || (props.screen_loading && !self.error);
         let empty = self.empty_project_rows(loading, &weak, cx);
@@ -61,7 +62,13 @@ impl Sidebar {
             ))
             .children(empty);
         for project in &self.projects {
-            rows = rows.child(self.project_row(project, props, width, &weak, cx));
+            let focus = window
+                .use_keyed_state(format!("project-row-focus-{}", project.id), cx, |_, cx| {
+                    cx.focus_handle()
+                })
+                .read(cx)
+                .clone();
+            rows = rows.child(self.project_row(project, props, width, &focus, cx));
             before += 1;
             if project.archived_at.is_none() && props.selected_project == Some(project.id) {
                 let first_seat = before + usize::from(props.root_issue.is_some());
@@ -224,9 +231,10 @@ impl Sidebar {
         project: &ProjectListItem,
         props: &SidebarProps,
         width: f32,
-        weak: &WeakEntity<Self>,
+        focus: &FocusHandle,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let weak = cx.weak_entity();
         let theme = cx.hull_theme();
         let id = project.id;
         let active = project.archived_at.is_none();
@@ -324,11 +332,14 @@ impl Sidebar {
                 div()
                     .flex_none()
                     .mr(px(spacing::XXXS))
-                    .child(project_actions_button(menu, &group, weak, cx)),
+                    .child(project_actions_button(menu, &group, &weak, focus, cx)),
             );
         let context = weak.clone();
+        let owner = focus.clone();
         let wrapper = div()
             .id(format!("project-row-context-menu-{id:?}"))
+            .track_focus(focus)
+            .tab_stop(false)
             .w(px(width))
             .h(px(PROJECT_LIST_ROW_HEIGHT));
         #[cfg(test)]
@@ -338,7 +349,7 @@ impl Sidebar {
         });
         wrapper
             .child(row)
-            .context_menu(move |popup, _, _| project_actions_menu(popup, menu, &context))
+            .context_menu(move |popup, _, _| project_actions_menu(popup, menu, &context, &owner))
             .into_any_element()
     }
 }

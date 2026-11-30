@@ -24,9 +24,12 @@ impl AppShell {
                 id,
                 archived,
                 keyboard,
+                owner,
             } => {
                 let (project, archived) = (*id, *archived);
-                let focus = keyboard.then(|| window.focused(cx)).flatten();
+                let focus = (*keyboard && owner.contains_focused(window, cx))
+                    .then(|| window.focused(cx))
+                    .flatten();
                 self.submit_project_command(
                     move |runtime| async move {
                         runtime
