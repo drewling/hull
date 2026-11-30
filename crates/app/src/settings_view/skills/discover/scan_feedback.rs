@@ -57,8 +57,7 @@ impl DiscoverSkillsView {
             return;
         }
         let view = cx.weak_entity();
-        let host = self.data.clone();
-        let project = self.project;
+        let context = self.install_context.clone();
         window.push_toast(
             Notice::error()
                 .id1::<PartialSkillScan>(key)
@@ -67,15 +66,11 @@ impl DiscoverSkillsView {
                     let notice = cx.weak_entity();
                     let view = view.clone();
                     let repository = repository.clone();
-                    let host = host.clone();
+                    let context = context.clone();
                     crate::theme::toast_retry("retry-skill-scan").on_click(move |_, window, cx| {
                         let dismiss = view
                             .update(cx, |view, cx| {
-                                if view.project != project
-                                    || !host.as_ref().is_some_and(|host| {
-                                        view.data.as_ref().is_some_and(|data| data.same_host(host))
-                                    })
-                                {
+                                if context.is_cancelled() {
                                     return true;
                                 }
                                 if view.busy {

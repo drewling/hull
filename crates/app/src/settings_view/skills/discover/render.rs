@@ -274,8 +274,7 @@ fn render_scan_statuses(
         .children(incomplete.into_iter().map(|(scan, issue)| {
             use crate::toast_stack::ToastWindowExt as _;
             let repository = scan.repository.id.clone();
-            let host = view.data.clone();
-            let project = view.project;
+            let context = view.install_context.clone();
             let key = format!("{}/{}", repository.owner, repository.repo);
             let show_retry =
                 !window.has_toast1::<super::scan_feedback::PartialSkillScan>(key.clone(), cx);
@@ -304,11 +303,12 @@ fn render_scan_statuses(
                         .disabled(view.busy)
                         .on_click(cx.listener(
                             move |view, _, window, cx| {
-                                if !view.busy
-                                    && view.project == project
-                                    && host.as_ref().is_some_and(|host| {
-                                        view.data.as_ref().is_some_and(|data| data.same_host(host))
-                                    })
+                                if !context.is_cancelled()
+                                    && !view.busy
+                                    && !window.has_toast1::<super::scan_feedback::PartialSkillScan>(
+                                        key.clone(),
+                                        cx,
+                                    )
                                     && view.scans.iter().any(|scan| {
                                         scan.repository.id == repository
                                             && matches!(
