@@ -1740,6 +1740,90 @@ async fn retained_startup_details_does_not_expand_a_new_failure_or_pending_retry
 }
 
 #[gpui::test]
+async fn retained_startup_retry_does_not_retry_a_replacement_failure(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent};
+
+    let clock = cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "exit 7");
+    let launch = failed_login_launch(cx, root.path(), &shell);
+    let (view, window) = mount_shell_with_toasts(cx, launch);
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    for (id, expire) in [
+        ("runtime-bootstrap-retry", false),
+        ("runtime-bootstrap-content-retry", true),
+    ] {
+        if expire {
+            clock.advance_clock(std::time::Duration::from_secs(8));
+            window.run_until_parked();
+            clock.advance_clock(std::time::Duration::from_millis(300));
+            window.run_until_parked();
+        }
+        let id = gpui::ElementId::from(id);
+        let items = crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| {
+                items
+                    .iter()
+                    .any(|item| item.visible() && item.path().last() == Some(&id))
+            },
+        )
+        .await;
+        let position = items
+            .iter()
+            .find(|item| item.visible() && item.path().last() == Some(&id))
+            .unwrap()
+            .bounds()
+            .center();
+        window.update(|window, cx| {
+            window.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            view.update(cx, |shell, cx| {
+                let text = shell.runtime_startup_error.as_ref().unwrap().to_string();
+                shell.runtime_startup_error = Some(text.into());
+                cx.notify();
+            });
+            window.dispatch_event(
+                MouseUpEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: MouseButton::Left,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            let shell = view.read(cx);
+            assert!(
+                shell.runtime_bootstrap_task.is_none(),
+                "stale {id:?} must not retry a same-copy replacement"
+            );
+            assert!(
+                shell.runtime_startup_toast_visible,
+                "stale Retry must not dismiss the current notice"
+            );
+        });
+    }
+}
+
+#[gpui::test]
 async fn failed_login_details_start_collapsed_and_expand_on_request(
     test_cx: &mut gpui::TestAppContext,
 ) {
