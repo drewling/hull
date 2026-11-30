@@ -148,19 +148,18 @@ impl ModelMenu {
         cx.notify();
     }
 
-    fn visible(&self, choice: &ModelPickerChoice, cx: &App) -> bool {
-        let query = self.search.read(cx).value().to_lowercase();
+    fn visible(choice: &ModelPickerChoice, query: &str) -> bool {
         query.is_empty()
             || !is_model(choice)
-            || choice.label.to_lowercase().contains(&query)
+            || choice.label.to_lowercase().contains(query)
             || choice
                 .heading
                 .as_ref()
-                .is_some_and(|heading| heading.to_lowercase().contains(&query))
+                .is_some_and(|heading| heading.to_lowercase().contains(query))
             || choice
                 .route_label
                 .as_ref()
-                .is_some_and(|label| label.to_lowercase().contains(&query))
+                .is_some_and(|label| label.to_lowercase().contains(query))
     }
 
     fn no_provider_state(&self) -> bool {
@@ -190,16 +189,19 @@ impl ModelMenu {
     }
 
     fn select_visible(&mut self, cx: &App) {
-        let searching = !self.no_search_state() && !self.search.read(cx).value().is_empty();
+        let query = self.search.read(cx).value().to_lowercase();
+        let searching = !self.no_search_state() && !query.is_empty();
         let current_visible = self.choices.get(self.selected).is_some_and(|choice| {
-            enabled(choice) && self.visible(choice, cx) && (!searching || is_model(choice))
+            enabled(choice) && Self::visible(choice, &query) && (!searching || is_model(choice))
         });
         if (searching || !self.settings_highlighted) && !current_visible {
             self.selected = self
                 .choices
                 .iter()
                 .position(|choice| {
-                    enabled(choice) && self.visible(choice, cx) && (!searching || is_model(choice))
+                    enabled(choice)
+                        && Self::visible(choice, &query)
+                        && (!searching || is_model(choice))
                 })
                 .unwrap_or(self.choices.len() + usize::from(searching));
             self.settings_highlighted = self.selected == self.choices.len();
@@ -208,12 +210,13 @@ impl ModelMenu {
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let settings_index = self.show_settings.then_some(self.choices.len());
+        let query = self.search.read(cx).value().to_lowercase();
         let indices: Vec<_> = self
             .choices
             .iter()
             .enumerate()
             .filter_map(|(index, choice)| {
-                (enabled(choice) && self.visible(choice, cx)).then_some(index)
+                (enabled(choice) && Self::visible(choice, &query)).then_some(index)
             })
             .chain(settings_index)
             .collect();
@@ -227,22 +230,23 @@ impl ModelMenu {
         }
     }
 
-    fn shows_no_models_row(&self, has_visible_model: bool, cx: &App) -> bool {
-        !self.no_search_state() && !self.search.read(cx).value().is_empty() && !has_visible_model
+    fn shows_no_models_row(&self, has_visible_model: bool, query: &str) -> bool {
+        !self.no_search_state() && !query.is_empty() && !has_visible_model
     }
 
     fn reveal_selected(&self, cx: &App) {
         if self.fallback_scroll.1.get() || self.selected >= self.choices.len() {
             return;
         }
+        let query = self.search.read(cx).value().to_lowercase();
         let visible: Vec<_> = self
             .choices
             .iter()
             .enumerate()
-            .filter(|(_, choice)| self.visible(choice, cx))
+            .filter(|(_, choice)| Self::visible(choice, &query))
             .collect();
         let no_models =
-            self.shows_no_models_row(visible.iter().any(|(_, choice)| is_model(choice)), cx);
+            self.shows_no_models_row(visible.iter().any(|(_, choice)| is_model(choice)), &query);
         let prefix = usize::from(self.no_provider_state())
             + usize::from(self.status.is_some() && self.status_has_row())
             + usize::from(no_models);
