@@ -335,7 +335,12 @@ async fn focus_returns_to_the_button_after_a_cancelled_install(test_cx: &mut gpu
     labels(window);
     window.update(|window, cx| window.focus_next(cx));
     // While cancelling there is no button, so focus has nowhere to stay.
-    window.update(|window, cx| view.update(cx, |view, cx| view.cancel(window, cx)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let token = view.cancellation.clone().unwrap();
+            view.cancel(&token, window, cx);
+        })
+    });
     labels(window);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
@@ -434,7 +439,12 @@ async fn cancel_completion_does_not_take_focus_from_another_control(
     });
     labels(window);
     window.update(|window, cx| window.focus_next(cx));
-    window.update(|window, cx| view.update(cx, |view, cx| view.cancel(window, cx)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let token = view.cancellation.clone().unwrap();
+            view.cancel(&token, window, cx);
+        })
+    });
     labels(window);
     window.update(|window, cx| other.focus(window, cx));
     window.update(|_, cx| {
@@ -469,7 +479,12 @@ async fn a_pointer_cancel_does_not_pull_focus_onto_the_button(test_cx: &mut gpui
     });
     labels(window);
     // Nothing in the card has keyboard focus, as after a mouse click on Cancel.
-    window.update(|window, cx| view.update(cx, |view, cx| view.cancel(window, cx)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let token = view.cancellation.clone().unwrap();
+            view.cancel(&token, window, cx);
+        })
+    });
     labels(window);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
