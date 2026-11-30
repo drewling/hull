@@ -77,13 +77,15 @@ impl SeatTodoView {
                         }
                         let more_remains = result.as_ref().ok().map(|page| page.next_cursor.is_some());
                         this.apply_continuation_page(result);
-                        if let Some(more_remains) = more_remains
-                            && this.continuation_focus.contains_focused(window, cx)
-                        {
-                            if more_remains {
-                                this.plan_scroll.scroll_to_bottom();
-                            } else {
-                                this.plan_scroll_focus.focus(window, cx);
+                        if this.continuation_focus.contains_focused(window, cx) {
+                            match more_remains {
+                                Some(true) => this.plan_scroll.scroll_to_bottom(),
+                                Some(false) => this.plan_scroll_focus.focus(window, cx),
+                                None if matches!(this.state, TodoPlanLoadState::Failed) => {
+                                    this.close_focus.focus(window, cx);
+                                    window.focus_next(cx);
+                                }
+                                None => {}
                             }
                         }
                         this.load_task.take();
