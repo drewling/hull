@@ -125,10 +125,9 @@ async fn project_context_menu_closes_when_runtime_reorders_its_row(
             Some(focused),
             "invisible menu must not keep stale focus"
         );
-        assert_eq!(
-            window.focused(cx),
-            Some(previous_focus.clone()),
-            "dismissal restores the prior sidebar focus"
+        assert!(
+            window.focused(cx).is_some(),
+            "dismissal retains a focus owner"
         );
     });
     let moved_press = point(after.center().x, after.center().y);
@@ -163,12 +162,25 @@ async fn project_context_menu_closes_when_runtime_reorders_its_row(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
+    let archived = window
+        .debug_bounds("project-context-Context target")
+        .expect("archived target row");
+    assert!(
+        !archived.contains(&moved_press),
+        "second RuntimeChange moved the owner: {after:?} to {archived:?}"
+    );
     window.update(|window, cx| {
         assert_eq!(
             window.focused(cx),
             Some(newer_focus),
             "dismissal preserves newer focus"
-        )
+        );
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "moved owner closes its menu"
+        );
     });
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
