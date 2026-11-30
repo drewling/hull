@@ -257,6 +257,8 @@ pub(super) fn render_shortcut_notice(
     let theme = cx.hull_theme();
     div()
         .debug_selector(|| "settings-notice".to_owned())
+        .role(gpui::Role::Status)
+        .aria_label(text.clone())
         .text_color(theme.text)
         .child(text)
         .id(format!(
@@ -395,11 +397,25 @@ fn render_row(
     result.child(controls)
 }
 
-fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> gpui::Div {
+fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoElement + use<> {
     let theme = cx.hull_theme();
     let binding = row.binding;
     let id = binding.id;
-    let has_detail = row.recording || row.conflict.is_some() || row.notice.is_some();
+    let conflict = row.conflict.map(|(first, second)| {
+        let winner = keymap::binding(first).map_or("Unknown action", |binding| binding.label);
+        let other = if id == first { second } else { first };
+        let other_label = keymap::binding(other).map_or("Unknown action", |binding| binding.label);
+        format!("Conflict with {other_label}. {winner} wins.")
+    });
+    let recording = "Press Escape to cancel. Backspace or Delete clears.";
+    let details = conflict
+        .as_deref()
+        .into_iter()
+        .chain(row.notice)
+        .chain(row.recording.then_some(recording))
+        .collect::<Vec<_>>();
+    let has_detail = !details.is_empty();
+    let status = format!("{}: {}", binding.label, details.join(" "));
     let label = div()
         .flex()
         .flex_col()
@@ -419,6 +435,10 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> gpui::Div {
             )
         });
     div()
+        .id(format!("shortcut-feedback-{}", id.key()))
+        .when(has_detail, |this| {
+            this.role(gpui::Role::Status).aria_label(status)
+        })
         .flex_1()
         .flex()
         .flex_col()
@@ -428,8 +448,13 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> gpui::Div {
             spacing::XXXS
         }))
         .child(label)
-        .when_some(row.conflict, |this, (first, second)| {
-            this.child(render_conflict_detail(id, first, second, cx))
+        .when_some(conflict, |this, text| {
+            this.child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.status_error)
+                    .child(text),
+            )
         })
         .when_some(row.notice, |this, notice| {
             this.child(
@@ -444,7 +469,7 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> gpui::Div {
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Press Escape to cancel. Backspace or Delete clears."),
+                    .child(recording),
             )
         })
 }
@@ -463,22 +488,6 @@ struct ShortcutChip<'a, 'window> {
     recording: bool,
     weak: &'a gpui::WeakEntity<SettingsView>,
     focus: &'a ChipFocus<'window>,
-}
-
-fn render_conflict_detail(
-    id: ActionId,
-    first: ActionId,
-    second: ActionId,
-    cx: &gpui::App,
-) -> gpui::Div {
-    let theme = cx.hull_theme();
-    let winner = keymap::binding(first).map_or("Unknown action", |binding| binding.label);
-    let other = if id == first { second } else { first };
-    let other_label = keymap::binding(other).map_or("Unknown action", |binding| binding.label);
-    div()
-        .text_size(px(META_SIZE))
-        .text_color(theme.status_error)
-        .child(format!("Conflict with {other_label}. {winner} wins."))
 }
 
 fn render_shortcut_chip(chip: &ShortcutChip<'_, '_>, cx: &gpui::App) -> impl IntoElement + use<> {
