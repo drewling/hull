@@ -221,18 +221,22 @@ impl SwitcherMenu {
     fn loading_status(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let more = self.data.status == ProjectStatus::LoadingMore;
+        let label = if more {
+            "Loading more…"
+        } else {
+            "Loading projects…"
+        };
         div()
+            .role(gpui::Role::Status)
+            .aria_label(label)
+            .test_support()
             .px(px(spacing::XS))
             .h(px(ROW_HEIGHT))
             .flex()
             .items_center()
             .text_size(px(if more { BODY_SIZE } else { META_SIZE }))
             .text_color(if more { theme.text } else { theme.text_muted })
-            .child(if more {
-                "Loading more…"
-            } else {
-                "Loading projects…"
-            })
+            .child(label)
             .when(more, |row| {
                 row.justify_between()
                     .child(crate::hull_spinner::hull_spinner(
