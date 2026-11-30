@@ -410,7 +410,14 @@ impl DecisionsView {
             }
             if requester_available {
                 content = content.child(
-                    div().mt(px(spacing::MD)).flex().child(
+                    crate::components::focus_reveal_region(
+                        self.detail_scroll.clone(),
+                        &self.requester_focus,
+                        &self.requester_was_focused,
+                    )
+                    .mt(px(spacing::MD))
+                    .flex()
+                    .child(
                         action_button(
                             "open-requesting-seat",
                             ActionVariant::Outline,
