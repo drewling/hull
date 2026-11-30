@@ -137,12 +137,12 @@ impl Render for AppShell {
         {
             root = root.child(palette.clone());
         }
-        if self.rename_project.is_some() {
+        if let Some(project) = self.rename_project {
             root = root.child(super::project_rename::project_rename_overlay(
                 &self.rename_input,
                 cx.entity().downgrade(),
                 self.project_notice.as_deref(),
-                self.project_command_task.is_some(),
+                (project, self.project_command_task.is_some()),
                 cx,
             ));
         }
