@@ -16,6 +16,8 @@ pub(super) struct ProjectHomeViewInput<'a> {
     pub(super) scroll: &'a gpui::ScrollHandle,
     pub(super) completed_results:
         Option<&'a gpui::Entity<super::completed_results::CompletedResults>>,
+    pub(super) lead_read_failure: Option<&'a std::rc::Rc<super::project_events::LeadReadFailure>>,
+    pub(super) lead_read_busy: bool,
 }
 
 pub(super) fn project_home_view(
@@ -40,6 +42,17 @@ pub(super) fn project_home_view(
         ));
     if let Some(model) = model {
         content = content
+            .when(input.lead_read_failure.is_some_and(|failure| failure.selection == model.selection), |content| {
+                content.child(
+                    div()
+                        .id("project-home-lead-read-error")
+                        .role(gpui::Role::Status)
+                        .aria_label("Couldn’t load the project lead.")
+                        .text_color(theme.status_error)
+                        .child("Couldn’t load the project lead.")
+                        .test_support(),
+                )
+            })
             .when(model.team_file_rejected, |content| {
                 content.child(
                     div()
@@ -380,6 +393,11 @@ fn project_home_header(
         .and_then(|keymap| keymap.chord(crate::keymap::ActionId::NewWork))
         .map(str::to_owned);
     let theme = cx.hull_theme();
+    let lead_failure = input
+        .lead_read_failure
+        .filter(|failure| model.is_some_and(|model| model.selection == failure.selection))
+        .cloned();
+    let lead_read_busy = input.lead_read_busy;
     let root_recovery = model.and_then(|model| {
         super::project_root_recovery::project_root_recovery_notice(model, shell, cx)
     });
@@ -451,9 +469,23 @@ fn project_home_header(
                             crate::components::ActionVariant::Primary,
                             crate::components::ActionSize::Default,
                         )
-                        .label("Message lead")
+                        .label(if lead_failure.is_some() {
+                            "Retry"
+                        } else {
+                            "Message lead"
+                        })
+                        .accessibility_label(if lead_failure.is_some() {
+                            "Retry loading project lead"
+                        } else {
+                            "Message lead"
+                        })
+                        .disabled(lead_failure.is_some() && lead_read_busy)
                         .when_some(
-                            new_work_shortcut.and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
+                            lead_failure
+                                .is_none()
+                                .then_some(new_work_shortcut)
+                                .flatten()
+                                .and_then(|shortcut| Keystroke::parse(&shortcut).ok()),
                             |button, shortcut| button.child(Kbd::new(shortcut)),
                         )
                         .on_click(move |_, window, cx| {
@@ -466,7 +498,15 @@ fn project_home_header(
                                 if shell.destination == AppDestination::ProjectHome
                                     && current_project == project_id
                                 {
-                                    shell.open_lead_chat(window, cx);
+                                    if let Some(failure) = &lead_failure {
+                                        shell.retry_project_lead_read(failure.clone(), window, cx);
+                                    } else if shell
+                                        .lead_read_failure
+                                        .as_ref()
+                                        .is_none_or(|failure| !failure.is_current(shell))
+                                    {
+                                        shell.open_lead_chat(window, cx);
+                                    }
                                 }
                             })
                             .ok();

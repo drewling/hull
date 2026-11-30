@@ -45,6 +45,9 @@ impl AppShell {
     }
 
     pub(super) fn set_destination(&mut self, destination: AppDestination, cx: &mut Context<Self>) {
+        if destination != AppDestination::ProjectHome {
+            drop(self.lead_read_retry_task.take());
+        }
         if !self.destination_restore_finished {
             self.destination_restore_overridden = true;
         }
