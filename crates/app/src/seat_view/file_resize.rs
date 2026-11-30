@@ -33,6 +33,7 @@ pub(super) enum FileDivider {
 #[derive(Clone)]
 struct FileResize {
     divider: FileDivider,
+    owner: Option<Rc<()>>,
     start: Rc<Cell<Pixels>>,
 }
 
@@ -63,6 +64,13 @@ impl SeatView {
         };
         let focused = focus.is_focused(window);
         let focus = focus.clone();
+        let owner = match divider {
+            FileDivider::Viewer => Some(self.file_viewer_resize_owner.clone()),
+            FileDivider::Tree => self.file_tree.as_ref().map(|tree| tree.identity.clone()),
+        };
+        let pointer_owner = owner.clone();
+        let left_owner = owner.clone();
+        let right_owner = owner.clone();
         let start = Rc::new(Cell::new(Pixels::ZERO));
         div()
             .id(id)
@@ -90,11 +98,20 @@ impl SeatView {
                             gpui::Axis::Horizontal,
                         )
                         .debug_selector(move || id.to_owned())
-                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                            focus.focus(window, cx)
-                        })
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |view, _, window, cx| {
+                                if view.owns_file_divider(divider, pointer_owner.as_ref(), window) {
+                                    focus.focus(window, cx);
+                                }
+                            }),
+                        )
                         .on_drag(
-                            FileResize { divider, start },
+                            FileResize {
+                                divider,
+                                owner,
+                                start,
+                            },
                             |drag, offset, window, cx| {
                                 drag.start.set(
                                     window.mouse_position().x - offset.x
@@ -106,10 +123,14 @@ impl SeatView {
                     ),
             )
             .on_action(cx.listener(move |view, _: &ResizeLeft, window, cx| {
-                view.resize_file_divider(divider, -spacing::SM, window, cx);
+                if view.owns_file_divider(divider, left_owner.as_ref(), window) {
+                    view.resize_file_divider(divider, -spacing::SM, window, cx);
+                }
             }))
             .on_action(cx.listener(move |view, _: &ResizeRight, window, cx| {
-                view.resize_file_divider(divider, spacing::SM, window, cx);
+                if view.owns_file_divider(divider, right_owner.as_ref(), window) {
+                    view.resize_file_divider(divider, spacing::SM, window, cx);
+                }
             }))
     }
 
@@ -117,11 +138,35 @@ impl SeatView {
         panel.on_drag_move(cx.listener(
             |view, event: &gpui::DragMoveEvent<FileResize>, window, cx| {
                 let drag = event.drag(cx);
+                if !view.owns_file_divider(drag.divider, drag.owner.as_ref(), window) {
+                    return;
+                }
                 let position = event.event.position.x;
                 let delta = f32::from(position - drag.start.replace(position));
                 view.resize_file_divider(drag.divider, delta, window, cx);
             },
         ))
+    }
+
+    fn owns_file_divider(
+        &self,
+        divider: FileDivider,
+        owner: Option<&Rc<()>>,
+        window: &Window,
+    ) -> bool {
+        if !self.active || self.file_viewer.is_none() {
+            return false;
+        }
+        owner.is_some_and(|owner| match divider {
+            FileDivider::Viewer => {
+                window.viewport_size().width >= px(FILE_VIEWER_NARROW_WINDOW)
+                    && Rc::ptr_eq(owner, &self.file_viewer_resize_owner)
+            }
+            FileDivider::Tree => self
+                .file_tree
+                .as_ref()
+                .is_some_and(|tree| tree.visible && Rc::ptr_eq(owner, &tree.identity)),
+        })
     }
 
     pub(super) fn file_panel_width(&self, divider: FileDivider, window: &Window) -> f32 {

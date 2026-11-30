@@ -143,6 +143,7 @@ impl SeatView {
         });
         self.file_tree = None;
         self.file_viewer = None;
+        self.file_viewer_resize_owner = std::rc::Rc::new(());
         if let Some(closing_focus) = closing_focus {
             let target = self.target;
             cx.on_next_frame(window, move |_, window, cx| {
