@@ -52,10 +52,10 @@ impl DockAreaRenderer for DockSkin {
     fn render_split_handle(
         &self,
         handle: &ResizeHandleContext,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        Some(render_resize_handle(handle, cx))
+        Some(render_resize_handle(handle, window, cx))
     }
 
     fn split_frame(&self, node: NodeId, _: Axis, _: &mut Window, cx: &mut App) -> Stateful<Div> {
