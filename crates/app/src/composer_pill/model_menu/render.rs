@@ -35,6 +35,7 @@ impl Render for ModelMenu {
             self.fallback_reveal_pending.set(true);
         }
         self.was_fallback = fallback;
+        let query = self.search.read(cx).value().to_lowercase();
         let mut pending_heading = None;
         let rows: Vec<_> = self
             .choices
@@ -44,14 +45,13 @@ impl Render for ModelMenu {
                 if choice.heading.is_some() {
                     pending_heading = choice.heading.clone();
                 }
-                self.visible(choice, cx)
-                    .then(|| (index, pending_heading.take()))
+                Self::visible(choice, &query).then(|| (index, pending_heading.take()))
             })
             .collect();
         let no_models = self.shows_no_models_row(
             rows.iter()
                 .any(|(index, _)| self.choices.get(*index).is_some_and(is_model)),
-            cx,
+            &query,
         );
         crate::components::composer_menu_shell("model-menu", cx)
             .when(fallback, |menu| {
