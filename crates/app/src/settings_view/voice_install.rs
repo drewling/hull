@@ -425,13 +425,13 @@ fn download_bar(fraction: f32, cx: &gpui::App) -> impl gpui::IntoElement {
         .max_w(px(PROGRESS_WIDTH))
         .h(px(spacing::XXS))
         .rounded(px(spacing::XXS))
-        .bg(theme.border)
+        .bg(theme.surface)
         .child(
             div()
                 .h_full()
                 .w(gpui::relative(fraction))
                 .rounded(px(spacing::XXS))
-                .bg(theme.text),
+                .bg(theme.accent),
         )
 }
 
