@@ -112,6 +112,7 @@ pub struct Popup {
     style: StyleRefinement,
     anchor: Anchor,
     offset: Pixels,
+    horizontal_offset: Pixels,
     match_trigger_width: bool,
     constrain_height: bool,
     minimum_chrome_height: Pixels,
@@ -130,6 +131,7 @@ impl Popup {
             style: StyleRefinement::default(),
             anchor: Anchor::TopLeft,
             offset: px(0.),
+            horizontal_offset: px(0.),
             match_trigger_width: false,
             constrain_height: false,
             minimum_chrome_height: px(0.),
@@ -148,6 +150,11 @@ impl Popup {
     /// Gap from the trigger along the anchor's outward direction, zero by default.
     pub fn offset(mut self, offset: Pixels) -> Self {
         self.offset = offset;
+        self
+    }
+
+    pub(crate) fn horizontal_offset(mut self, offset: Pixels) -> Self {
+        self.horizontal_offset = offset;
         self
     }
 
@@ -351,6 +358,7 @@ impl RenderOnce for Popup {
             .placement(placement)
             .align(align)
             .offset(offset)
+            .horizontal_offset(self.horizontal_offset)
             .tracked_side_bounds(trigger_bounds.clone())
             .settled_side(state.read(cx).side.clone())
             .refresh_on_side(constrain_height);

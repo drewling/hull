@@ -104,6 +104,7 @@ pub struct Popover {
     style: StyleRefinement,
     anchor: Anchor,
     offset: Option<Pixels>,
+    horizontal_offset: Pixels,
     match_trigger_width: bool,
     constrain_height: bool,
     minimum_chrome_height: Pixels,
@@ -137,6 +138,7 @@ impl Popover {
             style: StyleRefinement::default(),
             anchor: Anchor::TopLeft,
             offset: None,
+            horizontal_offset: px(0.),
             match_trigger_width: false,
             constrain_height: false,
             minimum_chrome_height: px(0.),
@@ -170,6 +172,12 @@ impl Popover {
     /// Preserves the anchor and does not enable automatic flipping.
     pub fn offset(mut self, offset: impl Into<Pixels>) -> Self {
         self.offset = Some(offset.into());
+        self
+    }
+
+    /// Moves the horizontal anchor before the popup is clamped to the window.
+    pub fn horizontal_offset(mut self, offset: Pixels) -> Self {
+        self.horizontal_offset = offset;
         self
     }
 
@@ -367,6 +375,7 @@ impl RenderOnce for Popover {
         BasePopover::new(self.id)
             .anchor(self.anchor)
             .offset(offset)
+            .horizontal_offset(self.horizontal_offset)
             .match_trigger_width(self.match_trigger_width)
             .constrain_height(constrain_height)
             .minimum_chrome_height(self.minimum_chrome_height)

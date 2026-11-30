@@ -162,6 +162,7 @@ impl SeatView {
                 .trigger(button)
                 .anchor(Anchor::TopRight)
                 .offset(px(WORK_PLAN_VERTICAL_GAP))
+                .horizontal_offset(px(WORK_PLAN_HORIZONTAL_OFFSET))
                 .open(open)
                 .content(move |_, window, cx| {
                     let popover = cx.entity().downgrade();
@@ -177,8 +178,6 @@ impl SeatView {
                         )
                         .detach();
                     div()
-                        .relative()
-                        .left(px(WORK_PLAN_HORIZONTAL_OFFSET))
                         .min_h_0()
                         .flex()
                         .flex_col()
