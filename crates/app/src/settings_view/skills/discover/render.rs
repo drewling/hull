@@ -143,7 +143,7 @@ fn render_toolbar(
                 .flex_wrap()
                 .gap(px(spacing::SM))
                 .child(render_manage_button(view, can_manage, cx))
-                .child(render_add_dialog(can_add, cx)),
+                .child(render_add_dialog(view, can_add, cx)),
         )
 }
 
@@ -402,8 +402,13 @@ fn render_candidate(
         .into_any_element()
 }
 
-fn render_add_dialog(enabled: bool, cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
+fn render_add_dialog(
+    view: &DiscoverSkillsView,
+    enabled: bool,
+    cx: &mut Context<DiscoverSkillsView>,
+) -> impl IntoElement {
     let border = cx.hull_theme().border;
+    let context = view.install_context.clone();
     action_button(
         "add-github-repository",
         ActionVariant::Outline,
@@ -412,7 +417,16 @@ fn render_add_dialog(enabled: bool, cx: &mut Context<DiscoverSkillsView>) -> imp
     .label("Add repository")
     .when(enabled, |button| button.border_color(border))
     .disabled(!enabled)
-    .on_click(cx.listener(|view, _, window, cx| view.open_add_repository_dialog(window, cx)))
+    .on_click(cx.listener(move |view, _, window, cx| {
+        if !context.is_cancelled()
+            && view.data.is_some()
+            && !view.loading
+            && view.repositories.is_some()
+            && !view.busy
+        {
+            view.open_add_repository_dialog(window, cx);
+        }
+    }))
 }
 
 impl DiscoverSkillsView {
