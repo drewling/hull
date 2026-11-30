@@ -819,11 +819,7 @@ impl DecisionsView {
                 div().flex().items_center().gap_2().child(
                     action_button(
                         "answer-decision-footer",
-                        if answer_disabled {
-                            ActionVariant::Outline
-                        } else {
-                            ActionVariant::Primary
-                        },
+                        ActionVariant::Primary,
                         ActionSize::Default,
                     )
                     .debug_selector(|| "answer-decision-footer".to_owned())
