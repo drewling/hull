@@ -231,12 +231,15 @@ impl Composer {
                         });
                         window
                             .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
-                                let focus = return_focus.clone();
-                                if popover
-                                    .update(cx, |state, cx| state.dismiss(window, cx))
-                                    .is_ok()
+                                if let Some(popover) = popover.upgrade()
+                                    && popover.read(cx).is_open()
                                 {
-                                    focus.focus(window, cx);
+                                    let restore =
+                                        popover.focus_handle(cx).contains_focused(window, cx);
+                                    popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                    if restore {
+                                        return_focus.focus(window, cx);
+                                    }
                                 }
                             })
                             .detach();
