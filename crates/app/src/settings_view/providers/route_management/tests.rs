@@ -127,7 +127,9 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
 }
 
 #[gpui::test]
-async fn default_model_menu_reveals_the_saved_route_on_open(test_cx: &mut TestAppContext) {
+async fn default_model_menu_reveals_saved_route_and_dismisses_when_anchor_scrolls_out(
+    test_cx: &mut TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -165,6 +167,58 @@ async fn default_model_menu_reveals_the_saved_route_on_open(test_cx: &mut TestAp
             item.visible(),
             "saved row must be visible when menu opens: {:?}",
             item.bounds()
+        );
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(px(700.), px(400.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-120.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let trigger = items
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Model L"))
+            .expect("model trigger")
+            .bounds();
+        assert!(
+            trigger.top() < px(0.) && trigger.bottom() > px(0.),
+            "trigger is partly visible: {trigger:?}"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.role() == Some(gpui::Role::MenuItemRadio)),
+            "partially visible trigger keeps menu open"
+        );
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(px(700.), px(400.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let trigger = items
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Model L"))
+            .expect("model trigger")
+            .bounds();
+        assert!(
+            trigger.bottom() <= px(0.),
+            "trigger is outside viewport: {trigger:?}"
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.role() == Some(gpui::Role::MenuItemRadio)),
+            "menu dismissed after scrolling trigger out"
         );
     });
     let saved: serde_json::Value = serde_json::from_slice(
