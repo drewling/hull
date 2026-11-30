@@ -312,6 +312,7 @@ impl Runtime {
                     tools: host_tools,
                     sessions: host_sessions,
                     retired: Vec::new(),
+                    refresh_failed: false,
                 };
                 if let Err(error) = runtime.pin_project_roots().await {
                     if let Err(shutdown_error) = runtime.shutdown(crate::ShutdownMode::Drain).await

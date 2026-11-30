@@ -404,6 +404,7 @@ struct HostMcpContext {
     tools: HashMap<String, ToolRegistration>,
     sessions: Vec<Arc<McpSession>>,
     retired: Vec<Arc<McpSession>>,
+    refresh_failed: bool,
 }
 
 struct PreToolUseSpec<'a> {

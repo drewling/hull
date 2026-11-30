@@ -9,7 +9,6 @@ use crate::{
     tool_schema,
     tools::{RuntimeTool, ToolBackend, invalid_tool_arguments},
 };
-use hull_core::{McpCall, Timestamp};
 use hull_core::{ProjectId, ToolCall, ToolOutcome};
 use hull_mcp::{McpError, McpSession};
 use hull_providers::ProviderError;
@@ -424,30 +423,14 @@ impl Runtime {
             )
         };
         let outcome = match &registration.backend {
-            ToolBackend::Mcp {
-                session,
-                catalog_revision,
-                ..
-            } => {
-                let activity_registry = self.inner.tool_activity.clone();
-                let activity_run = context.run;
-                let activity_call = call.id();
-                let deadline = Timestamp::now()
-                    .as_utc()
-                    .checked_add(jiff::SignedDuration::from_secs(30))
-                    .ok()
-                    .and_then(Timestamp::from_utc)
-                    .ok_or(RuntimeError::McpCallRejected)?;
-                let request = McpCall::new(
-                    context.clone(),
-                    call.clone(),
-                    catalog_revision.clone(),
-                    registration.schema().schema_hash.clone(),
-                    deadline,
-                );
-                mcp::invoke_mcp_tool(&request, session, cancellation, move || {
-                    activity_registry.begin(activity_run, attempt, activity_call, None)
-                })
+            ToolBackend::Mcp { .. } => {
+                mcp::invoke_registered_mcp(
+                    self,
+                    &execution_context,
+                    &call,
+                    &registration,
+                    cancellation,
+                )
                 .await?
             }
             ToolBackend::Host(_) | ToolBackend::BuiltinWeb(_) if cancellation.is_cancelled() => {
@@ -514,35 +497,8 @@ impl Runtime {
         if cancellation.is_cancelled() {
             return finish_tool_call(call, ToolOutcome::Cancelled);
         }
-        let ToolBackend::Mcp {
-            session,
-            catalog_revision,
-            ..
-        } = &registration.backend
-        else {
-            return Err(RuntimeError::UnknownTool);
-        };
-        let deadline = Timestamp::now()
-            .as_utc()
-            .checked_add(jiff::SignedDuration::from_secs(30))
-            .ok()
-            .and_then(Timestamp::from_utc)
-            .ok_or(RuntimeError::McpCallRejected)?;
-        let request = McpCall::new(
-            context.clone(),
-            call.clone(),
-            catalog_revision.clone(),
-            registration.schema().schema_hash.clone(),
-            deadline,
-        );
-        let activity = self.inner.tool_activity.clone();
-        let run = context.run;
-        let attempt = execution.attempt;
-        let call_id = call.id();
-        let outcome = mcp::invoke_mcp_tool(&request, session, cancellation, move || {
-            activity.begin(run, attempt, call_id, None)
-        })
-        .await?;
+        let outcome =
+            mcp::invoke_registered_mcp(self, &execution, &call, registration, cancellation).await?;
         tracing::info!(
             outcome = tool_outcome_class(&outcome),
             "tool execution finished"
