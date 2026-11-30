@@ -990,9 +990,74 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
             !items.iter().any(|item| item.label() == Some("‹")),
             "calendar closes after date leaves the editor viewport"
         );
+        let date = items
+            .iter()
+            .find(|item| item.label() == Some("Date"))
+            .expect("date field");
+        assert!(
+            !date.visible(),
+            "dismissal must not scroll the clipped field back into view: {:?}",
+            date.bounds()
+        );
+        assert_eq!(
+            view.read(cx).editor_scroll.offset().y,
+            gpui::px(0.),
+            "the user's upward wheel remains at the top"
+        );
         assert!(
             view.read(cx).editor_open,
             "closing calendar keeps editor open"
+        );
+        assert_eq!(
+            view.read(cx).outcome_input.read(cx).value(),
+            "Preserve draft"
+        );
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).date_picker.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+    });
+    window.simulate_keystrokes("enter");
+    let newer = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("‹")),
+            "calendar reopens while field is visible"
+        );
+        let focus = view.read(cx).outcome_input.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        focus
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        assert!(
+            newer.is_focused(window),
+            "automatic dismissal preserves newer input focus"
+        );
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("‹")),
+            "calendar stays closed"
         );
         assert_eq!(
             view.read(cx).outcome_input.read(cx).value(),
