@@ -1,10 +1,8 @@
 mod away;
 mod compact;
 mod decisions;
-mod mcp_startup_snapshot;
 mod model_routes;
 mod triage;
-pub(crate) use mcp_startup_snapshot::McpStartupSnapshotState;
 pub(crate) use model_routes::RuntimeModelData;
 mod portable_project;
 mod project_home;

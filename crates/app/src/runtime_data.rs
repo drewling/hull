@@ -5,7 +5,6 @@ pub(crate) use bootstrap::{
     AnswerSubmissionError, AttachmentContent, HostStartupError, HostStartupIssue, InboxQuery,
     PendingAttachment,
 };
-pub(crate) use bootstrap::{McpStartupSnapshotState, RuntimeModelData, TranscriptFragmentAssembly};
 pub(crate) use bootstrap::{
     PortableProjectFolderOutcome, ProjectCommandError, RunProvisionalEvent, RunProvisionalReceiver,
     SeatMessageResult, StartedRun, routines, user_model,
@@ -17,3 +16,4 @@ pub use bootstrap::{
     ProjectLoadError, ProjectLoadOutcome, ProjectSelection, ProjectSelectionEpoch, RuntimeHost,
     RuntimeHostData, RuntimeProjectData,
 };
+pub(crate) use bootstrap::{RuntimeModelData, TranscriptFragmentAssembly};

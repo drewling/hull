@@ -1,193 +1,190 @@
+mod actions;
+mod editor;
+mod editor_render;
+mod import;
+mod import_render;
+#[cfg(test)]
+mod tests;
+
 use gpui::{Context, Render, Task, Window, div, prelude::*, px};
-use hull_core::ProjectId;
-use hull_runtime::{ProjectMcpStartupOutcome, ProjectMcpStartupServer, ProjectMcpTransportKind};
+use gpui_component::Disableable as _;
+use hull_runtime::{HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
-    components::{empty_state_note, loading_status, settings_section},
-    runtime_data::{McpStartupSnapshotState, RuntimeHostData},
+    components::{
+        ActionSize, ActionVariant, action_button, empty_state_note, loading_status,
+        settings_section,
+    },
+    runtime_data::RuntimeHostData,
     theme::{
         ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE,
         SETTINGS_ROW_META_LINE_HEIGHT, SETTINGS_ROW_TEXT_GAP, spacing,
     },
 };
 
-const SNAPSHOT_ROW_MIN_HEIGHT: f32 = 58.0;
+const SERVER_ROW_MIN_HEIGHT: f32 = 58.0;
 
 pub(super) struct McpSettingsView {
     data: Option<RuntimeHostData>,
-    project: Option<ProjectId>,
     runtime_starting: bool,
-    state: McpViewState,
-    refresh_task: Option<Task<()>>,
-}
-
-enum McpViewState {
-    NoProject,
-    Loading,
-    NoObservation,
-    Unavailable,
-    Snapshot {
-        snapshot: hull_runtime::ProjectMcpStartupSnapshot,
-        project_open_issue_recorded: bool,
-    },
+    servers: Option<Vec<HostMcpSummary>>,
+    task: Option<Task<()>>,
+    context: CancellationToken,
+    dialog_context: CancellationToken,
+    pending_action: Option<actions::PendingAction>,
+    import_result: Vec<String>,
+    notice: Option<String>,
+    busy: bool,
+    error: Option<String>,
+    editor: Option<editor::McpEditor>,
+    import_draft: Option<import::ImportDraft>,
 }
 
 impl McpSettingsView {
     pub(super) fn new(
         data: Option<RuntimeHostData>,
-        project: Option<ProjectId>,
         runtime_starting: bool,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
             data: None,
-            project: None,
             runtime_starting: false,
-            state: McpViewState::NoProject,
-            refresh_task: None,
+            servers: None,
+            task: None,
+            context: CancellationToken::new(),
+            dialog_context: CancellationToken::new(),
+            pending_action: None,
+            import_result: Vec::new(),
+            notice: None,
+            busy: false,
+            error: None,
+            editor: None,
+            import_draft: None,
         };
-        view.set_context(data, project, runtime_starting, cx);
+        view.set_context(data, runtime_starting, cx);
         view
     }
 
     pub(super) fn set_context(
         &mut self,
         data: Option<RuntimeHostData>,
-        project: Option<ProjectId>,
         runtime_starting: bool,
         cx: &mut Context<Self>,
     ) {
+        let same_host = self
+            .data
+            .as_ref()
+            .zip(data.as_ref())
+            .is_some_and(|(current, next)| current.same_host(next));
+        if !same_host {
+            self.context.cancel();
+            self.dialog_context.cancel();
+            self.context = CancellationToken::new();
+            self.dialog_context = CancellationToken::new();
+            self.pending_action = None;
+            self.import_result.clear();
+            self.notice = None;
+            self.task.take();
+            self.servers = None;
+            self.busy = false;
+            self.error = None;
+            self.editor = None;
+            self.import_draft = None;
+        }
         self.data = data;
-        self.project = project;
         self.runtime_starting = runtime_starting;
-        self.refresh(cx);
+        if !same_host {
+            self.refresh(cx);
+        }
         cx.notify();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.refresh_task.take();
-        let Some(project) = self.project else {
-            self.state = McpViewState::NoProject;
-            return;
-        };
         let Some(data) = self.data.clone() else {
-            self.state = if self.runtime_starting {
-                McpViewState::Loading
-            } else {
-                McpViewState::Unavailable
-            };
             return;
         };
-        self.state = McpViewState::Loading;
-        self.refresh_task = Some(cx.spawn(async move |this, cx| {
-            let result = data.mcp_startup_snapshot_state(project).await;
-            this.update(cx, |view, cx| {
-                view.refresh_task = None;
-                view.state = match result {
-                    McpStartupSnapshotState::NoObservation => McpViewState::NoObservation,
-                    McpStartupSnapshotState::Unavailable => McpViewState::Unavailable,
-                    McpStartupSnapshotState::Snapshot {
-                        snapshot,
-                        project_open_issue_recorded,
-                    } => McpViewState::Snapshot {
-                        snapshot,
-                        project_open_issue_recorded,
-                    },
-                };
+        let context = self.context.clone();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = data
+                .submit_project_command(|runtime| async move { runtime.host_mcp_servers().await })
+                .await;
+            if context.is_cancelled() {
+                return;
+            }
+            drop(this.update(cx, |view, cx| {
+                view.task = None;
+                match result {
+                    Ok(servers) => {
+                        view.servers = Some(servers);
+                        view.error = None;
+                    }
+                    Err(_) => view.error = Some("Couldn’t load MCP servers.".into()),
+                }
                 cx.notify();
-            })
-            .ok();
+            }));
         }));
     }
 
-    fn render_content(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        match &self.state {
-            McpViewState::NoProject => {
-                empty_state_note("Open a project to see its MCP servers.", cx).into_any_element()
+    fn render_servers(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let Some(servers) = &self.servers else {
+            if self.error.is_some() {
+                return div().into_any_element();
             }
-            McpViewState::Loading => loading_status(
-                "mcp-servers-loading",
-                "Reading MCP servers for this project…",
-                cx,
-            )
-            .into_any_element(),
-            McpViewState::NoObservation => {
-                empty_state_note("No successful observation yet for this project.", cx)
-                    .into_any_element()
-            }
-            McpViewState::Unavailable => {
-                empty_state_note("MCP servers couldn't be read for this project.", cx)
-                    .id("mcp-servers-unavailable")
-                    .role(gpui::Role::Status)
-                    .aria_label("MCP servers couldn't be read for this project.")
-                    .into_any_element()
-            }
-            McpViewState::Snapshot {
-                snapshot,
-                project_open_issue_recorded,
-            } => {
-                let mut content = div().w_full().flex().flex_col().gap(px(spacing::SM));
-                if *project_open_issue_recorded {
-                    content = content.child(empty_state_note(
-                        "A project-open issue is recorded; its recency is unknown.",
-                        cx,
-                    ));
-                }
-                if snapshot.servers.is_empty() {
-                    content = content.child(empty_state_note(
-                        "No MCP servers were configured at the last project open. Add servers in .mcp.json in your project folder, then quit and reopen Hull to refresh this list.",
-                        cx,
-                    ));
-                } else {
-                    content = content.child(self.render_servers(snapshot, cx));
-                }
-                content.into_any_element()
-            }
+            return if self.data.is_some() || self.runtime_starting {
+                loading_status("mcp-servers-loading", "Reading MCP servers…", cx).into_any_element()
+            } else {
+                empty_state_note("MCP servers are unavailable.", cx).into_any_element()
+            };
+        };
+        if servers.is_empty() {
+            return empty_state_note("No MCP servers added yet.", cx).into_any_element();
         }
-    }
-
-    fn render_servers(
-        &self,
-        snapshot: &hull_runtime::ProjectMcpStartupSnapshot,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
         div()
             .w_full()
             .flex()
             .flex_col()
             .children(
-                snapshot
-                    .servers
+                servers
                     .iter()
-                    .map(|server| self.render_server(server, cx)),
+                    .enumerate()
+                    .map(|(index, server)| self.render_server(index, server, cx)),
             )
             .into_any_element()
     }
 
     fn render_server(
         &self,
-        server: &ProjectMcpStartupServer,
+        index: usize,
+        server: &HostMcpSummary,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
-        let name = safe_server_name(server.name.as_deref());
-        let transport = match server.transport.as_ref() {
-            Some(ProjectMcpTransportKind::Stdio) => "stdio",
-            Some(ProjectMcpTransportKind::StreamableHttp) => "Streamable HTTP",
-            None => "Unknown transport",
+        let transport = match server.transport {
+            HostMcpTransport::Stdio => "stdio",
+            HostMcpTransport::Http => "Streamable HTTP",
+            HostMcpTransport::Unknown => "Unknown transport",
         };
-        let outcome = match &server.outcome {
-            ProjectMcpStartupOutcome::Registered => "Registered",
-            ProjectMcpStartupOutcome::Skipped => "Skipped",
-            ProjectMcpStartupOutcome::Unknown => "Unknown",
+        let status = match server.status {
+            HostMcpRecordedStatus::NotObserved => "Not observed",
+            HostMcpRecordedStatus::Registered => "Registered",
+            HostMcpRecordedStatus::Skipped => "Skipped",
         };
+        let name = safe_server_name(Some(&server.name));
+        let edit = server.clone();
+        let remove = server.clone();
+        let toggle = server.clone();
+        let weak = cx.weak_entity();
+        let toggle_context = self.context.clone();
+        let edit_context = self.context.clone();
+        let remove_context = self.context.clone();
         div()
             .w_full()
             .min_w_0()
-            .min_h(px(SNAPSHOT_ROW_MIN_HEIGHT))
+            .min_h(px(SERVER_ROW_MIN_HEIGHT))
             .flex()
-            .items_start()
+            .items_center()
             .gap(px(spacing::MD))
             .py(px(spacing::XS))
             .border_b_1()
@@ -207,24 +204,59 @@ impl McpSettingsView {
                             .line_height(px(BODY_LINE_HEIGHT))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
-                            .child(name),
+                            .child(name.clone()),
                     )
                     .child(
                         div()
                             .text_size(px(META_SIZE))
                             .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
-                            .child(transport),
+                            .child(format!("{transport} · Last recorded: {status}")),
                     ),
             )
             .child(
-                div()
-                    .flex_shrink_0()
-                    .self_center()
-                    .text_size(px(META_SIZE))
-                    .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
-                    .text_color(theme.text_muted)
-                    .child(outcome),
+                crate::components::toggle(
+                    format!("mcp-enabled-{index}"),
+                    server.enabled,
+                    self.busy,
+                    cx,
+                )
+                .accessibility_label(format!("Enable {name}"))
+                .on_change(move |_, _, _, app| {
+                    if !toggle_context.is_cancelled() {
+                        drop(weak.update(app, |view, cx| view.set_enabled(toggle.clone(), cx)));
+                    }
+                }),
+            )
+            .child(
+                action_button(
+                    format!("mcp-edit-{index}"),
+                    ActionVariant::Outline,
+                    ActionSize::Small,
+                )
+                .label("Edit")
+                .accessibility_label(format!("Edit {name}"))
+                .disabled(self.busy)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if !edit_context.is_cancelled() {
+                        view.open_editor(Some(edit.clone()), window, cx);
+                    }
+                })),
+            )
+            .child(
+                action_button(
+                    format!("mcp-remove-{index}"),
+                    ActionVariant::Outline,
+                    ActionSize::Small,
+                )
+                .label("Remove")
+                .accessibility_label(format!("Remove {name}"))
+                .disabled(self.busy)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if !remove_context.is_cancelled() {
+                        view.confirm_remove(remove.clone(), window, cx);
+                    }
+                })),
             )
             .into_any_element()
     }
@@ -232,54 +264,80 @@ impl McpSettingsView {
 
 impl Render for McpSettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let subtitle = match &self.state {
-            McpViewState::Snapshot {
-                project_open_issue_recorded: true,
-                ..
-            } => "Last successful registration",
-            _ => "As of the last project open",
-        };
-        settings_section("MCP servers", subtitle, None, self.render_content(cx), cx)
+        let add = action_button("mcp-add", ActionVariant::Primary, ActionSize::Default)
+            .label("Add server")
+            .disabled(self.data.is_none() || self.busy)
+            .on_click(cx.listener(|view, _, window, cx| view.open_editor(None, window, cx)))
+            .into_any_element();
+        let import = action_button("mcp-import", ActionVariant::Outline, ActionSize::Default)
+            .label("Import from project")
+            .disabled(self.data.is_none() || self.busy)
+            .on_click(cx.listener(|view, _, window, cx| view.open_import(window, cx)));
+        let content = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::SM))
+            .child(import)
+            .when_some(self.notice.as_ref(), |body, message| {
+                body.child(
+                    empty_state_note(message.clone(), cx)
+                        .id("mcp-settings-notice")
+                        .role(gpui::Role::Status)
+                        .aria_label(message.clone()),
+                )
+            })
+            .children(
+                self.import_result
+                    .iter()
+                    .enumerate()
+                    .map(|(index, message)| {
+                        empty_state_note(message.clone(), cx)
+                            .id(format!("mcp-import-result-{index}"))
+                            .role(gpui::Role::Status)
+                            .aria_label(message.clone())
+                    }),
+            )
+            .child(self.render_servers(cx))
+            .when_some(
+                self.error
+                    .as_ref()
+                    .filter(|_| self.editor.is_none() && self.import_draft.is_none()),
+                |body, error| {
+                    body.child(crate::components::error_row(
+                        empty_state_note(error.clone(), cx)
+                            .id("mcp-settings-error")
+                            .role(gpui::Role::Status)
+                            .aria_label(error.clone()),
+                        action_button(
+                            "mcp-settings-retry",
+                            ActionVariant::Outline,
+                            ActionSize::Small,
+                        )
+                        .label("Retry")
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|view, _, _, cx| view.retry_action(cx))),
+                    ))
+                },
+            );
+        settings_section(
+            "MCP servers",
+            "Available to all seats.",
+            Some(add),
+            content,
+            cx,
+        )
     }
 }
 
 fn safe_server_name(name: Option<&str>) -> String {
-    // Configured names are untrusted display text; suppress control and bidi formatting characters.
-    let cleaned = name
-        .unwrap_or_default()
-        .chars()
-        .filter(|character| {
-            !character.is_control()
-                && !matches!(
-                    character,
-                    '\u{061c}'
-                        | '\u{200e}'
-                        | '\u{200f}'
-                        | '\u{202a}'..='\u{202e}'
-                        | '\u{2066}'..='\u{2069}'
-                )
-        })
-        .collect::<String>();
+    let cleaned = name.unwrap_or_default().chars().filter(|character| {
+        !character.is_control() && !matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    }).collect::<String>();
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         "Unnamed server".to_owned()
     } else {
         trimmed.to_owned()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::safe_server_name;
-
-    #[test]
-    fn server_names_drop_control_and_bidi_characters() {
-        assert_eq!(safe_server_name(Some("MCP\u{202e}\nserver")), "MCPserver");
-    }
-
-    #[test]
-    fn missing_or_blank_server_names_use_neutral_copy() {
-        assert_eq!(safe_server_name(None), "Unnamed server");
-        assert_eq!(safe_server_name(Some(" \u{200e} ")), "Unnamed server");
     }
 }

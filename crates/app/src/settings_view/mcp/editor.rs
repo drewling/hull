@@ -1,0 +1,200 @@
+use gpui::{Context, Entity, Window};
+use gpui_component::input::{InputEvent, InputState};
+use hull_runtime::{
+    HostMcpEdit, HostMcpFieldPresence, HostMcpSummary, HostMcpTransport, McpFieldChange,
+};
+use std::collections::BTreeMap;
+
+use super::McpSettingsView;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FieldMode {
+    Preserve,
+    Replace,
+    Clear,
+}
+
+pub(super) struct SecretField {
+    pub input: Entity<InputState>,
+    pub configured: bool,
+    pub mode: FieldMode,
+}
+
+impl SecretField {
+    fn new(
+        configured: bool,
+        window: &mut Window,
+        cx: &mut Context<McpSettingsView>,
+        context: tokio_util::sync::CancellationToken,
+    ) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).masked(true));
+        cx.subscribe(&input, move |view, _, event, cx| {
+            if !context.is_cancelled() && matches!(event, InputEvent::Change) {
+                view.error = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        Self {
+            input,
+            configured,
+            mode: FieldMode::Preserve,
+        }
+    }
+
+    fn value(&self, cx: &gpui::App) -> McpFieldChange<String> {
+        match self.mode {
+            FieldMode::Preserve => McpFieldChange::Preserve,
+            FieldMode::Clear => McpFieldChange::Clear,
+            FieldMode::Replace => McpFieldChange::Replace(self.input.read(cx).value().to_string()),
+        }
+    }
+
+    fn is_absent(&self) -> bool {
+        self.mode == FieldMode::Clear || (!self.configured && self.mode == FieldMode::Preserve)
+    }
+
+    fn parsed<T: serde::de::DeserializeOwned>(
+        &self,
+        cx: &gpui::App,
+    ) -> Result<McpFieldChange<T>, ()> {
+        match self.value(cx) {
+            McpFieldChange::Preserve => Ok(McpFieldChange::Preserve),
+            McpFieldChange::Clear => Ok(McpFieldChange::Clear),
+            McpFieldChange::Replace(value) => serde_json::from_str(&value)
+                .map(McpFieldChange::Replace)
+                .map_err(|_| ()),
+        }
+    }
+}
+
+pub(super) struct McpEditor {
+    pub name: Entity<InputState>,
+    pub original: Option<(String, String)>,
+    pub stale: bool,
+    pub latest: Option<HostMcpSummary>,
+    pub reviewed: bool,
+    pub transport: HostMcpTransport,
+    pub enabled: bool,
+    pub command: SecretField,
+    pub args: SecretField,
+    pub cwd: SecretField,
+    pub endpoint: SecretField,
+    pub env: SecretField,
+    pub headers: SecretField,
+}
+
+impl McpEditor {
+    pub fn new(
+        summary: Option<&HostMcpSummary>,
+        window: &mut Window,
+        cx: &mut Context<McpSettingsView>,
+        context: tokio_util::sync::CancellationToken,
+    ) -> Self {
+        let name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(summary.map_or("", |item| item.name.as_str()).to_owned())
+        });
+        let name_context = context.clone();
+        cx.subscribe(&name, move |view, _, event, cx| {
+            if !name_context.is_cancelled() && matches!(event, InputEvent::Change) {
+                if let Some(editor) = &mut view.editor {
+                    if editor.original.is_none() {
+                        editor.stale = false;
+                    }
+                }
+                view.error = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        let fields = summary.map_or(HostMcpFieldPresence::default(), |item| item.fields);
+        Self {
+            name,
+            original: summary.map(|item| (item.name.clone(), item.revision.clone())),
+            stale: false,
+            latest: None,
+            reviewed: false,
+            transport: summary.map_or(HostMcpTransport::Stdio, |item| item.transport),
+            enabled: summary.is_some_and(|item| item.enabled),
+            command: SecretField::new(fields.command, window, cx, context.clone()),
+            args: SecretField::new(fields.args, window, cx, context.clone()),
+            cwd: SecretField::new(fields.cwd, window, cx, context.clone()),
+            endpoint: SecretField::new(fields.endpoint, window, cx, context.clone()),
+            env: SecretField::new(fields.env, window, cx, context.clone()),
+            headers: SecretField::new(fields.headers, window, cx, context),
+        }
+    }
+
+    pub fn use_current(&mut self, current: &HostMcpSummary) {
+        self.original = Some((current.name.clone(), current.revision.clone()));
+        self.command.configured = current.fields.command;
+        self.args.configured = current.fields.args;
+        self.cwd.configured = current.fields.cwd;
+        self.endpoint.configured = current.fields.endpoint;
+        self.env.configured = current.fields.env;
+        self.headers.configured = current.fields.headers;
+        self.stale = false;
+        self.latest = None;
+        self.reviewed = false;
+    }
+
+    pub fn start_as_new(&mut self) {
+        self.original = None;
+        self.command.configured = false;
+        self.args.configured = false;
+        self.cwd.configured = false;
+        self.endpoint.configured = false;
+        self.env.configured = false;
+        self.headers.configured = false;
+        self.stale = false;
+        self.latest = None;
+        self.reviewed = false;
+    }
+
+    pub fn payload(&self, cx: &gpui::App) -> Result<(String, HostMcpEdit), ()> {
+        let name = self.name.read(cx).value().trim().to_owned();
+        if self.stale || name.is_empty() {
+            return Err(());
+        }
+        let required = match self.transport {
+            HostMcpTransport::Stdio => &self.command,
+            HostMcpTransport::Http => &self.endpoint,
+            HostMcpTransport::Unknown => return Err(()),
+        };
+        match required.value(cx) {
+            McpFieldChange::Preserve if required.configured => {}
+            McpFieldChange::Replace(value) if !value.trim().is_empty() => {}
+            _ => return Err(()),
+        }
+        if self.transport == HostMcpTransport::Stdio {
+            if !self.endpoint.is_absent() || !self.headers.is_absent() {
+                return Err(());
+            }
+            match self.cwd.value(cx) {
+                McpFieldChange::Preserve if self.cwd.configured => {}
+                McpFieldChange::Replace(value) if std::path::Path::new(&value).is_absolute() => {}
+                _ => return Err(()),
+            }
+        } else if !self.command.is_absent()
+            || !self.args.is_absent()
+            || !self.cwd.is_absent()
+            || !self.env.is_absent()
+        {
+            return Err(());
+        }
+        Ok((
+            name,
+            HostMcpEdit {
+                transport: self.transport,
+                command: self.command.value(cx),
+                args: self.args.parsed::<Vec<String>>(cx)?,
+                cwd: self.cwd.value(cx),
+                endpoint: self.endpoint.value(cx),
+                env: self.env.parsed::<BTreeMap<String, String>>(cx)?,
+                headers: self.headers.parsed::<BTreeMap<String, String>>(cx)?,
+                enabled: self.enabled,
+            },
+        ))
+    }
+}
