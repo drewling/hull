@@ -54,7 +54,9 @@ fn failed_login_launch(
 }
 
 #[gpui::test]
-fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestAppContext) {
+fn preserved_data_notice_survives_toast_expiry_until_keyboard_dismissed(
+    test_cx: &mut gpui::TestAppContext,
+) {
     use crate::toast_stack::ToastWindowExt as _;
     use std::time::Duration;
 
@@ -78,15 +80,15 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
     });
     window.run_until_parked();
     window.update(|window, cx| assert_eq!(window.toasts(cx).len(), 1));
-    clock.advance_clock(Duration::from_secs(6));
+    clock.advance_clock(Duration::from_secs(9));
     window.run_until_parked();
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        assert_eq!(window.toasts(cx).len(), 1);
+        assert!(window.toasts(cx).is_empty());
+        assert!(gpui_kit::base::test_support::snapshots(window).iter().any(|item| {
+            item.label() == Some("Previous Hull data is preserved in the data folder as hull.sqlite.v99.bak.")
+        }));
     });
-    let viewport = window.debug_bounds("hull-toasts-flow-scroll").unwrap();
-    let toast = window.debug_bounds("hull-toast-content").unwrap();
-    assert!(viewport.size.height >= toast.size.height);
     assert!((0..32).any(|_| {
         window.simulate_keystrokes("tab");
         window.update(|window, cx| {
@@ -131,6 +133,7 @@ fn preserved_data_toast_stays_until_keyboard_dismissed(test_cx: &mut gpui::TestA
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(window.toasts(cx).is_empty());
+        assert!(shell.read(cx).data_reset_notice.is_none());
     });
     assert!(
         (0..32).any(|_| {
