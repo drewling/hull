@@ -202,18 +202,19 @@ fn render_install_trigger(display: &InstallDialogDisplay, candidate_key: &str) -
         InstallDialogStatus::Idle if display.busy => "Working…",
         InstallDialogStatus::Idle => "Add",
     };
-    Button::new(format!("add-github-skill-{candidate_key}"))
-        .label(label)
-        .outline()
-        .small()
-        .map(crate::components::pill_button)
-        .disabled(
-            display.busy
-                || matches!(
-                    display.status,
-                    InstallDialogStatus::Installing | InstallDialogStatus::Installed
-                ),
-        )
+    crate::components::action_button(
+        format!("add-github-skill-{candidate_key}"),
+        crate::components::ActionVariant::Outline,
+        crate::components::ActionSize::Default,
+    )
+    .label(label)
+    .disabled(
+        display.busy
+            || matches!(
+                display.status,
+                InstallDialogStatus::Installing | InstallDialogStatus::Installed
+            ),
+    )
 }
 
 fn render_install_content(
