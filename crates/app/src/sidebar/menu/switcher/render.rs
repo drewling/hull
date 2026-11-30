@@ -260,8 +260,18 @@ impl SwitcherMenu {
             .map(|panel| navigation(panel, cx.entity()))
             .on_scroll_wheel(
                 cx.listener(|this, event: &gpui::ScrollWheelEvent, window, _| {
+                    let scroll = if this.fallback_scroll.1.get() {
+                        &this.fallback_scroll.0
+                    } else {
+                        &this.scroll
+                    };
+                    let offset = scroll.offset().y;
+                    let max = scroll.max_offset().y;
                     let delta = event.delta.pixel_delta(window.line_height());
-                    if delta.x != px(0.) || delta.y != px(0.) {
+                    let delta = if delta.y == px(0.) { delta.x } else { delta.y };
+                    if scroll.bounds().contains(&event.position)
+                        && offset.clamp(-max, px(0.)) != (offset - delta).clamp(-max, px(0.))
+                    {
                         this.pending_page = None;
                     }
                 }),

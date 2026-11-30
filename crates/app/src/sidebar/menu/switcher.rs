@@ -668,6 +668,126 @@ mod tests {
     }
 
     #[gpui::test]
+    fn footer_wheel_does_not_cancel_keyboard_page_reveal(cx: &mut TestAppContext) {
+        use gpui::{point, px, size};
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.bind_keys(bindings());
+        });
+        let (_root, _runtime, _executor, data) =
+            crate::runtime_data::test_support::local_project_fixture();
+        let host = data.host_data();
+        let holder = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let capture = holder.clone();
+        let (menu, window) = cx.add_window_view(move |_, cx| {
+            let sidebar = cx.new(|_| {
+                let mut sidebar = Sidebar::new(Vec::new());
+                sidebar.data = Some(host.clone());
+                sidebar.next_offset = Some(30);
+                sidebar
+            });
+            *capture.borrow_mut() = Some(sidebar.clone());
+            let data = SwitcherData {
+                projects: (0..30)
+                    .map(|index| (ProjectId::new(), format!("Project {index}")))
+                    .collect(),
+                selected: None,
+                status: ProjectStatus::Ready,
+                next_offset: Some(30),
+                failed_offset: None,
+                host: Some(host),
+                add: AddState::Ready,
+            };
+            SwitcherMenu::new(
+                data,
+                sidebar.downgrade(),
+                cx.focus_handle(),
+                (gpui::ScrollHandle::new(), std::rc::Rc::default()),
+                cx,
+            )
+        });
+        let _sidebar = holder.borrow().clone().unwrap();
+        window.simulate_resize(size(px(400.), px(240.)));
+        let footer = window.update(|window, cx| {
+            menu.focus_handle(cx).focus(window, cx);
+            window.draw(cx).clear(cx);
+            let footer = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Quit Hull"))
+                .expect("pinned footer")
+                .bounds();
+            let bounds = menu.read(cx).scroll.bounds();
+            assert!(
+                menu.read(cx).scroll.max_offset().y > px(0.),
+                "project list has a scroll range"
+            );
+            assert!(
+                footer.top() >= px(0.) && footer.bottom() <= window.viewport_size().height,
+                "footer is visible in the viewport"
+            );
+            assert!(
+                !bounds.contains(&footer.center()),
+                "footer is outside scrollable project list"
+            );
+            footer
+        });
+        window.update(|window, cx| {
+            let focus = menu.focus_handle(cx);
+            for _ in 0..30 {
+                focus.dispatch_action(&Next, window, cx);
+            }
+            focus.dispatch_action(&Activate, window, cx);
+            assert_eq!(
+                menu.read(cx).pending_page,
+                Some(30),
+                "keyboard paging started"
+            );
+            let offset = menu.read(cx).scroll.offset();
+            window.dispatch_event(
+                gpui::ScrollWheelEvent {
+                    position: footer.center(),
+                    delta: gpui::ScrollDelta::Lines(point(0., -1.)),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(
+                menu.read(cx).scroll.offset(),
+                offset,
+                "footer wheel does not move the list"
+            );
+            assert_eq!(
+                menu.read(cx).pending_page,
+                Some(30),
+                "footer wheel must not cancel keyboard page reveal"
+            );
+            let scroll = &menu.read(cx).scroll;
+            let max = scroll.max_offset().y;
+            let before = scroll.offset().y.clamp(-max, px(0.));
+            let direction = if before > -max { -1.0 } else { 1.0 };
+            let position = scroll.bounds().center();
+            window.dispatch_event(
+                gpui::ScrollWheelEvent {
+                    position,
+                    delta: gpui::ScrollDelta::Lines(point(0., direction)),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            let after = menu.read(cx).scroll.offset().y.clamp(-max, px(0.));
+            assert_ne!(before, after, "wheel over list actually moves it");
+            assert_eq!(
+                menu.read(cx).pending_page,
+                None,
+                "real wheel cancels pending keyboard reveal"
+            );
+        });
+    }
+
+    #[gpui::test]
     fn stale_switcher_page_rows_do_not_target_a_new_offset_or_host(cx: &mut TestAppContext) {
         cx.update(crate::theme::init_test_app);
         let (_root_a, _runtime_a, _executor_a, data_a) =
