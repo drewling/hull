@@ -130,7 +130,12 @@ pub(crate) fn reveal_keyboard_highlight(
 
 fn reveal_bounds(scroll: RevealScroll, bounds: gpui::Bounds<gpui::Pixels>, cx: &mut gpui::App) {
     let viewport = match &scroll {
-        RevealScroll::Container(scroll) => scroll.bounds(),
+        RevealScroll::Container(scroll) => {
+            if gpui_kit::base::reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET)) {
+                cx.refresh_windows();
+            }
+            return;
+        }
         RevealScroll::List(list) => list.viewport_bounds(),
     };
     let inset = px(FOCUS_REVEAL_INSET);
@@ -142,17 +147,8 @@ fn reveal_bounds(scroll: RevealScroll, bounds: gpui::Bounds<gpui::Pixels>, cx: &
         px(0.)
     };
     if delta != px(0.) {
-        match scroll {
-            RevealScroll::Container(scroll) => {
-                let mut offset = scroll.offset();
-                let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-                if next == offset.y {
-                    return;
-                }
-                offset.y = next;
-                scroll.set_offset(offset);
-            }
-            RevealScroll::List(list) => list.scroll_by(-delta),
+        if let RevealScroll::List(list) = scroll {
+            list.scroll_by(-delta);
         }
         cx.refresh_windows();
     }

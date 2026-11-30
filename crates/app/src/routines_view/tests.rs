@@ -652,6 +652,185 @@ fn date_picker_time_pin_threshold_includes_calendar_gap(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+fn date_picker_selects_a_calendar_date_with_keyboard(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, div, prelude::*};
+    struct Root(gpui::Entity<gpui_component::date_picker::DatePickerState>);
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div()
+                .size_full()
+                .child(gpui_component::date_picker::DatePicker::new(&self.0))
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let date = cx.new(|cx| gpui_component::date_picker::DatePickerState::new(window, cx));
+        *capture.borrow_mut() = Some(date.clone());
+        let root = cx.new(|_| Root(date));
+        gpui_kit::base::Root::new(root, window, cx)
+    });
+    let state = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(160.)));
+    window.update(|window, cx| {
+        window.activate_window();
+        window.draw(cx).clear(cx);
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("‹")),
+            "Enter opens calendar"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    let first = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        state
+            .read(cx)
+            .date()
+            .start()
+            .expect("Enter selects highlighted day")
+    });
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(100.)));
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("down");
+    let mut target = first;
+    for _ in 0..7 {
+        target = target.succ_opt().unwrap();
+    }
+    let revealed = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let label = target.to_string();
+        let date = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some(label.as_str()))
+            .expect("highlighted day")
+            .bounds();
+        assert!(
+            date.top() >= gpui::px(0.) && date.bottom() <= window.viewport_size().height,
+            "keyboard day must be revealed: {date:?}"
+        );
+        date
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(100.), gpui::px(50.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let label = target.to_string();
+        let date = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some(label.as_str()))
+            .unwrap()
+            .bounds();
+        assert!(
+            date.top() > revealed.top(),
+            "opposite wheel remains effective after redraw"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            state.read(cx).date().start(),
+            Some(target),
+            "Down moves seven days before activation"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("down escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !items.iter().any(|item| item.label() == Some("‹")),
+            "Escape closes calendar"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Date") && item.focused() == Some(true)),
+            "Escape restores date focus"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            state.read(cx).date().start(),
+            Some(target),
+            "reopening restores the saved cursor, not the abandoned one"
+        );
+    });
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(160.)));
+    window.simulate_keystrokes("enter");
+    let previous = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(previous, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let chosen = state.read(cx).date().start().unwrap();
+        assert_ne!(chosen, target, "month browsing updates the keyboard cursor");
+        assert!(
+            chosen.to_string().ends_with("-01"),
+            "browse starts the cursor in the visible month"
+        );
+    });
+}
+
+#[gpui::test]
 async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext as _, Focusable as _};
     use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -689,6 +868,8 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
     window.update(|window, cx| view.update(cx, |view, cx| view.open_editor(None, window, cx)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
         assert!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
@@ -725,6 +906,91 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
         }
     }
     assert!(reached, "Tab reaches Schedule");
+    let mut date_focused = false;
+    for _ in 0..15 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        date_focused = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Date") && item.focused() == Some(true))
+        });
+        if date_focused {
+            break;
+        }
+    }
+    assert!(date_focused, "Date is keyboard reachable");
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.outcome_input.update(cx, |input, cx| {
+                input.set_value("Preserve draft", window, cx)
+            })
+        })
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("‹")),
+            "calendar is open"
+        );
+    });
+    window.simulate_keystrokes("down enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).date_picker.read(cx).date().is_some(),
+            "keyboard selects a date in the routine editor"
+        );
+        assert_eq!(
+            view.read(cx).outcome_input.read(cx).value(),
+            "Preserve draft"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).editor_open,
+            "first Escape keeps routine editor open"
+        );
+        assert_eq!(
+            view.read(cx).outcome_input.read(cx).value(),
+            "Preserve draft"
+        );
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !items.iter().any(|item| item.label() == Some("‹")),
+            "first Escape closes calendar"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Date") && item.focused() == Some(true)),
+            "first Escape restores Date focus, actual {:?} expected {:?}",
+            window.focused(cx),
+            view.read(cx).date_picker.read(cx).focus_handle(cx)
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|_, cx| {
+        assert!(
+            !view.read(cx).editor_open,
+            "second Escape closes routine editor"
+        )
+    });
     executor
         .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
         .unwrap();

@@ -155,6 +155,7 @@ pub struct DatePickerState {
     date: Date,
     open: bool,
     calendar: Entity<CalendarState>,
+    popup_scroll: gpui::ScrollHandle,
     date_format: Option<SharedString>,
     number_of_months: usize,
     disabled_matcher: Option<Rc<Matcher>>,
@@ -199,9 +200,11 @@ impl DatePickerState {
             Date::Single(None)
         };
 
+        let popup_scroll = gpui::ScrollHandle::new();
         let calendar = cx.new(|cx| {
             let mut this = CalendarState::new(window, cx);
             this.set_date(date, window, cx);
+            this.set_outer_scroll(popup_scroll.clone());
             this
         });
         let time_field = cx.new(|cx| TimeFieldState::new(window, cx));
@@ -232,6 +235,7 @@ impl DatePickerState {
             focus_handle: cx.focus_handle(),
             date,
             calendar,
+            popup_scroll,
             open: false,
             date_format: None,
             number_of_months: 1,
@@ -444,9 +448,31 @@ impl DatePickerState {
     fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !open {
             self.focus_back_if_need(window, cx);
+        } else {
+            self.popup_scroll.set_offset(gpui::point(px(0.), px(0.)));
+            let keyboard = window.last_input_was_keyboard();
+            self.calendar
+                .update(cx, |calendar, cx| calendar.open_popup(false, window, cx));
+            if keyboard {
+                cx.on_next_frame(window, |this, window, cx| {
+                    if this.open && this.focus_handle.is_focused(window) {
+                        this.calendar
+                            .update(cx, |calendar, cx| calendar.open_popup(true, window, cx));
+                    }
+                });
+            }
         }
         self.open = open;
         cx.notify();
+    }
+
+    /// Dismisses the open calendar before its containing dialog handles Escape.
+    pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.open {
+            return false;
+        }
+        self.set_open(false, window, cx);
+        true
     }
 
     fn on_escape(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
@@ -473,8 +499,11 @@ impl DatePickerState {
         }
 
         if let Some(focused) = window.focused(cx) {
+            let calendar_focus = &self.calendar.read(cx).focus_handle;
             if focused.contains(&self.focus_handle, window)
                 || self.focus_handle.contains_focused(window, cx)
+                || focused == *calendar_focus
+                || calendar_focus.contains_focused(window, cx)
             {
                 self.focus_handle.focus(window, cx);
             }
@@ -823,10 +852,12 @@ impl RenderOnce for DatePicker {
                         div()
                             .id("date-picker-calendar-scroll")
                             .max_h(calendar_height)
+                            .track_scroll(&state.popup_scroll)
                             .overflow_y_scroll()
                             .occlude()
                             .p_3()
                             .popover_style(cx)
+                            .on_action(window.listener_for(&self.state, DatePickerState::on_escape))
                             .on_mouse_up_out(
                                 MouseButton::Left,
                                 window.listener_for(&self.state, |view, _, window, cx| {
