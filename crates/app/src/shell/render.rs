@@ -86,17 +86,12 @@ impl Render for AppShell {
         if let Some(message) = self.pending_data_reset_notice.take() {
             use crate::toast_stack::{Notice, ToastWindowExt as _};
 
-            cx.defer_in(window, move |shell, window, cx| {
-                shell.data_reset_notice = Some(message.clone());
-                let shell = cx.weak_entity();
-                let notice_message = message.clone();
+            cx.defer_in(window, move |_, window, cx| {
                 window.push_toast(
                     Notice::default()
                         .id::<DataResetToast>()
                         .message(message)
                         .action(move |_, cx| {
-                            let shell = shell.clone();
-                            let message = notice_message.clone();
                             crate::components::action_button(
                                 "data-reset-dismiss",
                                 crate::components::ActionVariant::Outline,
@@ -105,16 +100,7 @@ impl Render for AppShell {
                             .label("Dismiss")
                             .flex_shrink_0()
                             .on_click(cx.listener(
-                                move |notice, _, window, cx| {
-                                    // The shell may have closed before dismissal.
-                                    drop(shell.update(cx, |shell, cx| {
-                                        if shell.data_reset_notice.as_deref()
-                                            == Some(message.as_str())
-                                        {
-                                            shell.data_reset_notice = None;
-                                            cx.notify();
-                                        }
-                                    }));
+                                |notice, _, window, cx| {
                                     notice.dismiss(window, cx);
                                 },
                             ))
@@ -336,38 +322,6 @@ impl AppShell {
             .tab_stop(false)
             .children(crate::toast_stack::ToastLayer::flow_top(window, cx));
         use crate::toast_stack::ToastWindowExt as _;
-        if let Some(message) = self
-            .data_reset_notice
-            .as_ref()
-            .filter(|_| !window.has_toast::<DataResetToast>(cx))
-        {
-            main_panel = main_panel.child(
-                crate::components::error_row(
-                    crate::components::empty_state_note(message.clone(), cx)
-                        .id("data-reset-notice")
-                        .role(gpui::Role::Status)
-                        .aria_label(message.clone())
-                        .test_support(),
-                    crate::components::action_button(
-                        "dismiss-data-reset-notice",
-                        crate::components::ActionVariant::Outline,
-                        crate::components::ActionSize::Small,
-                    )
-                    .label("Dismiss")
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.data_reset_notice = None;
-                        if shell.data_reset_notice_focus.contains_focused(window, cx) {
-                            shell.focus_handle.focus(window, cx);
-                        }
-                        cx.notify();
-                    })),
-                )
-                .id("data-reset-notice-region")
-                .track_focus(&self.data_reset_notice_focus)
-                .w_full()
-                .px(px(spacing::LG)),
-            );
-        }
         for (id, failure) in [
             ("last-screen-read-error", &self.destination_read_error),
             ("last-screen-restore-error", &self.destination_restore_error),
