@@ -224,13 +224,18 @@ pub(super) fn render_no_shortcut_matches(
         )
         .child(
             crate::components::action_button(
-                "clear-shortcut-filter",
+                format!("clear-shortcut-filter-{query}"),
                 crate::components::ActionVariant::Ghost,
                 crate::components::ActionSize::Default,
             )
             .label("Clear filter")
-            .on_click(cx.listener(move |_, _, window, cx| {
-                filter.update(cx, |input, cx| input.set_value("", window, cx));
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if this.page == super::SettingsPage::Shortcuts
+                    && this.filter == filter
+                    && filter.read(cx).value() == query
+                {
+                    filter.update(cx, |input, cx| input.set_value("", window, cx));
+                }
             })),
         )
 }
