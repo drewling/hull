@@ -99,6 +99,111 @@ fn stale_unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn retained_retry_does_not_switch_viewer_failure_operations(cx: &mut gpui::TestAppContext) {
+    use gpui::InputEvent as _;
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap().join("missing.md");
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    for (painted_resolution, live_resolution, active) in [
+        (false, true, true),
+        (true, false, true),
+        (false, false, false),
+        (true, true, true),
+        (false, false, true),
+    ] {
+        window.update(|window, cx| {
+            let view = harness.read(cx).view.clone();
+            let failure = |resolution| FileViewer {
+                path: path.clone(),
+                content: if resolution {
+                    FileContent::ResolutionError
+                } else {
+                    FileContent::Error
+                },
+            };
+            view.update(cx, |view, cx| {
+                view.set_active(true, cx);
+                view.file_viewer = Some(failure(painted_resolution));
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            let position = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.visible() && item.label() == Some("Retry"))
+                .expect("mounted Viewer Retry")
+                .bounds()
+                .center();
+            window.dispatch_event(
+                gpui::MouseDownEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            view.update(cx, |view, cx| {
+                view.set_active(active, cx);
+                if painted_resolution != live_resolution {
+                    view.file_viewer = Some(failure(live_resolution));
+                    cx.notify();
+                }
+            });
+            let focus = window.focused(cx);
+            window.dispatch_event(
+                gpui::MouseUpEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            view.update(cx, |view, cx| {
+                let admitted = active && painted_resolution == live_resolution;
+                assert_eq!(
+                    view.file_request_task.is_some(),
+                    admitted && live_resolution,
+                    "only a live resolution Retry may request resolution"
+                );
+                assert_eq!(
+                    view.file_viewer_task.is_some(),
+                    admitted && !live_resolution,
+                    "only a live read Retry may start a read"
+                );
+                if !admitted {
+                    assert_eq!(window.focused(cx), focus);
+                }
+                drop(view.file_request_task.take());
+                drop(view.file_viewer_task.take());
+            });
+        });
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "One mounted read from Loading to content."
