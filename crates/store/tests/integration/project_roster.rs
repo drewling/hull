@@ -229,6 +229,36 @@ fn project_list_persists_roots_and_mutations() {
 }
 
 #[test]
+fn archive_retry_rejects_a_changed_persisted_state() {
+    let directory = TempDir::new().unwrap();
+    let store = open_store(&directory);
+    let project = ProjectId::new();
+    store
+        .create_project(project, "Project", directory.path())
+        .unwrap();
+
+    assert!(store.set_project_archived_if(project, None, true).unwrap());
+    let archived_at = store.list_projects(0, 10).unwrap().projects[0].archived_at;
+    assert!(archived_at.is_some());
+    assert!(!store.set_project_archived_if(project, None, true).unwrap());
+    assert!(
+        store
+            .set_project_archived_if(project, archived_at, false)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .set_project_archived_if(project, archived_at, false)
+            .unwrap()
+    );
+    assert!(
+        store.list_projects(0, 10).unwrap().projects[0]
+            .archived_at
+            .is_none()
+    );
+}
+
+#[test]
 fn project_list_entries_include_leads_and_preserve_archived_page_order() {
     let directory = TempDir::new().unwrap();
     let store = open_store(&directory);
