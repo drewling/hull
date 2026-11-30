@@ -11,6 +11,7 @@ use gpui_component::{
     tooltip::{ManagedTooltipExt as _, Tooltip},
 };
 use gpui_kit::{
+    TestSupportExt as _,
     assets::IconName,
     base::{
         Theme as PreviewTheme,
@@ -382,6 +383,9 @@ impl SeatView {
                 .child("Select a file to preview")
                 .into_any_element(),
             FileContent::Loading => div()
+                .id("file-viewer-loading")
+                .role(gpui::Role::Status)
+                .aria_label("Opening file…")
                 .debug_selector(|| "file-viewer-loading".into())
                 .my_auto()
                 .flex_shrink_0()
@@ -596,6 +600,7 @@ impl SeatView {
 }
 
 fn file_viewer_error(retry: Button, theme: crate::theme::Theme) -> gpui::AnyElement {
+    let message = "Couldn’t open this file.";
     div()
         .my_auto()
         .flex_shrink_0()
@@ -611,13 +616,17 @@ fn file_viewer_error(retry: Button, theme: crate::theme::Theme) -> gpui::AnyElem
         )
         .child(
             div()
+                .id("file-viewer-error-status")
+                .role(gpui::Role::Status)
+                .aria_label(message)
                 .debug_selector(|| "file-viewer-error-message".into())
                 .mb(px(FILE_VIEWER_RETRY_GAP))
                 .text_size(px(crate::theme::LARGE_BODY_SIZE))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_center()
                 .text_color(theme.text)
-                .child("Couldn’t open this file."),
+                .child(message)
+                .test_support(),
         )
         .child(retry.label("Retry").w(px(FILE_VIEWER_RETRY_WIDTH)))
         .into_any_element()

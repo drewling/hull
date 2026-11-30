@@ -238,7 +238,7 @@ pub(super) fn render_profile_row(
                 )
             },
         );
-    theme.list_row(content, false).into_any_element()
+    content.rounded_none().into_any_element()
 }
 
 pub(super) fn render_saved_route_row(

@@ -175,7 +175,6 @@ impl Composer {
             .managed_tooltip(move |window, cx| {
                 Tooltip::new(tooltip_name.clone())
                     .min_h(px(CONTROL_HEIGHT_SM + spacing::XXXS))
-                    .items_center()
                     .rounded(px(spacing::XXS))
                     .text_size(px(META_SIZE))
                     .build(window, cx)
