@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read, path::Path, sync::Arc};
+use std::{fs::File, io::Read, path::Path, rc::Rc, sync::Arc};
 
 use crate::toast_stack::ToastWindowExt as _;
 use gpui::{
@@ -101,7 +101,7 @@ impl SeatView {
         if !self.active || self.attachment_task.is_some() || self.composer_sending {
             return;
         }
-        self.attachment_retry = false;
+        self.attachment_retry = None;
         window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
         let window_handle = window.window_handle();
         let response = cx.prompt_for_paths(PathPromptOptions {
@@ -193,7 +193,8 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.attachment_retry = retry;
+        let failure = retry.then(|| Rc::new(()));
+        self.attachment_retry = failure.clone();
         if retry && !self.active {
             return;
         }
@@ -211,13 +212,14 @@ impl SeatView {
                     .test_support()
                     .into_any_element()
             });
-        let note = if retry {
+        let note = if let Some(failure) = failure {
             note.action(move |_, _| {
                 let weak = weak.clone();
+                let failure = failure.clone();
                 crate::theme::toast_retry("attachment-error-retry").on_click(
                     move |_, window, cx| {
                         weak.update(cx, |view, cx| {
-                            view.retry_attachment(target, window, cx);
+                            view.retry_attachment(target, &failure, window, cx);
                         })
                         .ok();
                     },
@@ -230,7 +232,7 @@ impl SeatView {
     }
 
     pub(super) fn dismiss_attachment_retry_toast(&self, cx: &mut Context<Self>) {
-        if !self.attachment_retry {
+        if self.attachment_retry.is_none() {
             return;
         }
         let window = self.window_handle;
@@ -238,7 +240,7 @@ impl SeatView {
         let key = ("attachment", cx.entity_id());
         cx.defer(move |cx| {
             if seat
-                .read_with(cx, |view, _| view.active || !view.attachment_retry)
+                .read_with(cx, |view, _| view.active || view.attachment_retry.is_none())
                 .is_ok_and(|keep_toast| keep_toast)
             {
                 return;
@@ -255,19 +257,17 @@ impl SeatView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        if !self.active
-            || !self.attachment_retry
-            || window.has_toast1::<Self>(("attachment", cx.entity_id()), cx)
-        {
+        if !self.active || window.has_toast1::<Self>(("attachment", cx.entity_id()), cx) {
             return None;
         }
+        let failure = self.attachment_retry.clone()?;
         let target = self.target;
         Some(crate::components::error_state(
             "composer-attachment-content-retry",
             "Couldn’t open the file picker.",
             self.attachment_task.is_some() || self.composer_sending,
             cx.listener(move |view, _, window, cx| {
-                view.retry_attachment(target, window, cx);
+                view.retry_attachment(target, &failure, window, cx);
             }),
             cx,
         ))
@@ -276,10 +276,16 @@ impl SeatView {
     fn retry_attachment(
         &mut self,
         target: super::SeatViewTarget,
+        failure: &Rc<()>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.target == target && self.attachment_retry {
+        if self.target == target
+            && self
+                .attachment_retry
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, failure))
+        {
             self.select_attachment(window, cx);
         }
     }
