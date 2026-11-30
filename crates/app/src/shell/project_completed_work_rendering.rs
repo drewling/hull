@@ -86,6 +86,13 @@ fn render_failed(
                 .label("Retry")
                 .on_click(move |_, window, cx| {
                     weak.update(cx, |results, cx| {
+                        if results.offset != offset
+                            || !matches!(results.items, ProjectHomeSection::Failed(_))
+                            || results.loading_offset.is_some()
+                            || results.accepting.is_some()
+                        {
+                            return;
+                        }
                         results.focus.focus(window, cx);
                         results.notice = None;
                         results.error = None;
