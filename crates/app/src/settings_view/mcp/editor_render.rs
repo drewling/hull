@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement,
+    AnyElement, App, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
 };
 use gpui_component::{
@@ -7,6 +7,7 @@ use gpui_component::{
     dialog::DialogFooter,
     input::{Input, InputContentType},
 };
+use gpui_kit::TestSupportExt as _;
 use hull_runtime::HostMcpTransport;
 
 use super::{
@@ -42,7 +43,7 @@ impl McpEditor {
 }
 
 pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSettingsView>) {
-    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
+    gpui_component::WindowExt::open_dialog(window, app, move |dialog, window, app| {
         let Some(entity) = weak.upgrade() else {
             return dialog;
         };
@@ -66,7 +67,7 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
                 view.error.as_deref()
             },
             (weak.clone(), context.clone()),
-            app,
+            (window, app),
         );
         let footer = render_footer(
             editor,
@@ -172,7 +173,7 @@ fn render(
         WeakEntity<McpSettingsView>,
         tokio_util::sync::CancellationToken,
     ),
-    app: &App,
+    (window, app): (&Window, &App),
 ) -> AnyElement {
     let theme = app.hull_theme();
     let mut body = div()
@@ -199,7 +200,7 @@ fn render(
         editor,
         busy,
         (weak.clone(), context.clone()),
-        app,
+        (window, app),
     ));
     if editor.stale {
         body = body.child(render_stale(editor, busy, weak.clone(), context.clone()));
@@ -295,7 +296,7 @@ fn render_fields(
         WeakEntity<McpSettingsView>,
         tokio_util::sync::CancellationToken,
     ),
-    app: &App,
+    (window, app): (&Window, &App),
 ) -> AnyElement {
     let mut body = div().w_full().flex().flex_col().gap(px(spacing::SM));
     for (field, label, value, optional) in [
@@ -326,8 +327,8 @@ fn render_fields(
             true,
         ),
     ] {
-        if editor.direct_new {
-            let applicable = match editor.transport {
+        let applicable = !editor.direct_new
+            || match editor.transport {
                 HostMcpTransport::Stdio => matches!(
                     field,
                     Field::Command | Field::Args | Field::Cwd | Field::Env
@@ -335,6 +336,7 @@ fn render_fields(
                 HostMcpTransport::Http => matches!(field, Field::Endpoint | Field::Headers),
                 HostMcpTransport::Unknown => false,
             };
+        if editor.direct_new {
             if applicable {
                 body = body.child(
                     div()
@@ -360,6 +362,33 @@ fn render_fields(
                 (weak.clone(), context.clone(), editor.intent.clone()),
                 app,
             ));
+        }
+        if applicable
+            && matches!(field, Field::Env | Field::Headers)
+            && value.mode == FieldMode::Replace
+        {
+            let input = value.input.read(app);
+            let text = input.value();
+            if !text.trim().is_empty()
+                && !input.focus_handle(app).is_focused(window)
+                && serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text)
+                    .is_err()
+            {
+                body = body.child(
+                    div()
+                        .id(if matches!(field, Field::Env) {
+                            "mcp-env-json-error"
+                        } else {
+                            "mcp-headers-json-error"
+                        })
+                        .role(gpui::Role::Status)
+                        .aria_label("Enter a JSON object with string values.")
+                        .text_color(app.hull_theme().status_error)
+                        .text_size(px(META_SIZE))
+                        .child("Enter a JSON object with string values.")
+                        .test_support(),
+                );
+            }
         }
     }
     body.into_any_element()

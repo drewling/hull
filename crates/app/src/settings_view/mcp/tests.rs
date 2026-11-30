@@ -60,6 +60,23 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
     click(window, "Stdio");
     click(window, "Working directory (absolute path)");
     window.simulate_input(root.path().to_str().unwrap());
+    click(window, "Environment (JSON object)");
+    window.simulate_input("{\"private\":3}");
+    click(window, "Working directory (absolute path)");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.visible()
+                        && item.label() == Some("Enter a JSON object with string values.")
+                })
+        );
+    });
+    click(window, "Environment (JSON object)");
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_input("{\"private\":\"value\"}");
     click(window, "Confirm add server");
     window
         .real_condition(&view, "new disabled host server", |view, _| {

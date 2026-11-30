@@ -30,11 +30,19 @@ impl SecretField {
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).masked(true));
         cx.subscribe(&input, move |view, _, event, cx| {
-            if !context.is_cancelled() && matches!(event, InputEvent::Change) {
+            if context.is_cancelled() {
+                return;
+            }
+            if matches!(event, InputEvent::Change) {
                 if let Some(editor) = &mut view.editor {
                     editor.intent = Rc::new(());
                 }
                 view.error = None;
+            }
+            if matches!(
+                event,
+                InputEvent::Change | InputEvent::Focus | InputEvent::Blur
+            ) {
                 cx.notify();
             }
         })
