@@ -7,6 +7,8 @@ use hull_core::{
     AwayInterval, AwayIntervalId, AwayPolicy, BriefingItem, DecisionId, PresenceMode, ProjectId,
 };
 
+use std::rc::Rc;
+
 use crate::runtime_data::RuntimeHostData;
 use footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
 
@@ -46,7 +48,7 @@ pub(crate) fn status_badge(cx: &gpui::App) -> impl IntoElement {
 pub(crate) enum AwayEvent {
     ShowBriefing,
     Dismissed,
-    BriefingFailed,
+    BriefingFailed(Rc<()>),
     OpenDecision {
         project: Option<ProjectId>,
         decision: DecisionId,
@@ -87,7 +89,7 @@ pub(crate) struct AwayView {
     briefing_loaded: bool,
     pub(crate) items: Vec<BriefingItem>,
     briefing_loading: bool,
-    pub(crate) briefing_failed: bool,
+    pub(crate) briefing_failure: Option<Rc<()>>,
     /// The user asked to return; cleared when they navigate elsewhere before the return lands.
     returning: bool,
     open_on_return: Option<AwayIntervalId>,
@@ -128,12 +130,14 @@ impl AwayView {
         use crate::toast_stack::ToastWindowExt as _;
 
         self.focus_done_pending = true;
-        if self.briefing_failed && !window.has_toast::<Self>(cx) {
-            cx.emit(AwayEvent::BriefingFailed);
+        if let Some(failure) = &self.briefing_failure
+            && !window.has_toast::<Self>(cx)
+        {
+            cx.emit(AwayEvent::BriefingFailed(failure.clone()));
         }
         let needs_load = self.work == Work::Idle
             && self.returned != Returned::Loading
-            && !self.briefing_failed
+            && self.briefing_failure.is_none()
             && (self.interval.is_none() || !self.briefing_loaded);
         if needs_load {
             self.load_briefing(cx);
@@ -172,7 +176,7 @@ impl AwayView {
                 None => AwayFooterStatus::Unavailable,
             }
         };
-        let briefing = if self.briefing_failed || self.interval.is_some() {
+        let briefing = if self.briefing_failure.is_some() || self.interval.is_some() {
             AwayBriefingState::Available
         } else {
             AwayBriefingState::Hidden
@@ -182,6 +186,12 @@ impl AwayView {
             busy: self.work != Work::Idle,
             briefing,
         }
+    }
+
+    pub(crate) fn fail_briefing(&mut self, cx: &mut Context<Self>) {
+        let failure = Rc::new(());
+        self.briefing_failure = Some(failure.clone());
+        cx.emit(AwayEvent::BriefingFailed(failure));
     }
 
     fn clear_loaded(&mut self) {

@@ -104,15 +104,20 @@ impl AwayView {
     }
 
     pub(super) fn can_retry_briefing(&self) -> bool {
-        self.briefing_failed
+        self.briefing_failure.is_some()
             && self.work == Work::Idle
             && !self.briefing_loading
             && self.returned != Returned::Loading
             && self.data.is_some()
     }
 
-    pub(crate) fn retry(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.can_retry_briefing() {
+    pub(crate) fn retry(&mut self, failure: &Rc<()>, cx: &mut Context<Self>) -> bool {
+        if !self.can_retry_briefing()
+            || !self
+                .briefing_failure
+                .as_ref()
+                .is_some_and(|live| Rc::ptr_eq(live, failure))
+        {
             return false;
         }
         self.load_briefing(cx);
@@ -121,7 +126,7 @@ impl AwayView {
 
     pub(super) fn load_briefing(&mut self, cx: &mut Context<Self>) {
         self.focus_done_pending = true;
-        self.briefing_failed = self.data.is_none();
+        self.briefing_failure = self.data.is_none().then(|| Rc::new(()));
         if self.data.is_some() {
             if let Some(interval) = self.interval.as_ref().map(|interval| interval.id) {
                 self.start(Stage::Briefing(interval), cx);
@@ -214,8 +219,11 @@ impl AwayView {
         let present = policy.mode == PresenceMode::Present;
         self.policy = Some(policy);
         self.status_error = None;
-        if retrying && (self.interval.is_some() || self.briefing_failed) {
+        if retrying && (self.interval.is_some() || self.briefing_failure.is_some()) {
             return None;
+        }
+        if self.interval.is_some() {
+            self.briefing_failure = None;
         }
         self.clear_loaded();
         #[cfg(feature = "offscreen-capture")]
@@ -224,7 +232,7 @@ impl AwayView {
         }
         if present {
             self.returned = Returned::Loading;
-            self.briefing_failed = false;
+            self.briefing_failure = None;
             Some(Stage::Interval)
         } else {
             self.cancel_return();
@@ -256,8 +264,7 @@ impl AwayView {
             Err(()) => {
                 self.interval = None;
                 self.cancel_return();
-                self.briefing_failed = true;
-                cx.emit(AwayEvent::BriefingFailed);
+                self.fail_briefing(cx);
                 None
             }
         }
@@ -267,13 +274,12 @@ impl AwayView {
         self.briefing_loading = false;
         let Some(briefing) = briefing else {
             self.cancel_return();
-            self.briefing_failed = true;
-            cx.emit(AwayEvent::BriefingFailed);
+            self.fail_briefing(cx);
             return;
         };
         self.briefing_loaded = true;
         self.items = briefing.items;
-        self.briefing_failed = false;
+        self.briefing_failure = None;
         #[cfg(feature = "offscreen-capture")]
         if cx
             .try_global::<crate::offscreen_capture::CaptureScenario>()
@@ -284,8 +290,7 @@ impl AwayView {
             cx.update_global::<crate::offscreen_capture::CaptureScenario, _>(|scenario, _| {
                 scenario.away = None
             });
-            self.briefing_failed = true;
-            cx.emit(AwayEvent::BriefingFailed);
+            self.fail_briefing(cx);
         }
         self.returning = false;
         if self.open_on_return.take().is_some() && !self.items.is_empty() {

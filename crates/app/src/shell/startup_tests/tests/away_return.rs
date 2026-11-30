@@ -43,11 +43,14 @@ async fn reopening_failed_briefing_keeps_retry_after_toast_expiry(cx: &mut gpui:
     let away = window.update(|_, cx| shell.read(cx).away.clone());
     window
         .condition(&away, |away, _| {
-            away.footer_state().status == AwayFooterStatus::Present && !away.footer_state().busy
+            away.footer_state().status == AwayFooterStatus::Present
+                && !away.footer_state().busy
+                && away.returned == crate::away::Returned::Checked
         })
         .await;
+    let failure = std::rc::Rc::new(());
     window.update(|window, cx| {
-        away.update(cx, |away, _| away.briefing_failed = true);
+        away.update(cx, |away, _| away.briefing_failure = Some(failure.clone()));
         shell.update(cx, |shell, cx| shell.open_away_briefing(window, cx));
     });
     window.run_until_parked();
@@ -59,8 +62,11 @@ async fn reopening_failed_briefing_keeps_retry_after_toast_expiry(cx: &mut gpui:
             shell.open_away_briefing(window, cx);
         });
         assert!(
-            away.read(cx).briefing_failed,
-            "reopening does not retry automatically"
+            away.read(cx)
+                .briefing_failure
+                .as_ref()
+                .is_some_and(|live| std::rc::Rc::ptr_eq(live, &failure)),
+            "reopening retains the same failure without retrying"
         );
     });
     let items = crate::notification_test_support::wait_for_rendered_view(
@@ -87,7 +93,7 @@ async fn reopening_failed_briefing_keeps_retry_after_toast_expiry(cx: &mut gpui:
     clock.advance_clock(Duration::from_millis(300));
     window.run_until_parked();
     let retry = window.update(|window, cx| {
-        assert!(away.read(cx).briefing_failed);
+        assert!(away.read(cx).briefing_failure.is_some());
         window.draw(cx).clear(cx);
         let items = gpui_kit::base::test_support::snapshots(window);
         let mut retries = items.iter().filter(|item| item.label() == Some("Retry"));
@@ -99,9 +105,41 @@ async fn reopening_failed_briefing_keeps_retry_after_toast_expiry(cx: &mut gpui:
         assert!(retries.next().is_none());
         retry.bounds()
     });
+    let replacement = std::rc::Rc::new(());
+    window.update(|window, cx| {
+        window.dispatch_event(
+            gpui::InputEvent::to_platform_input(gpui::MouseDownEvent {
+                position: retry.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        away.update(cx, |away, _| {
+            away.briefing_failure = Some(replacement.clone())
+        });
+        window.dispatch_event(
+            gpui::InputEvent::to_platform_input(gpui::MouseUpEvent {
+                position: retry.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+        assert!(
+            away.read(cx)
+                .briefing_failure
+                .as_ref()
+                .is_some_and(|live| std::rc::Rc::ptr_eq(live, &replacement))
+        );
+        window.draw(cx).clear(cx);
+    });
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window
-        .condition(&away, |away, _| !away.briefing_failed)
+        .condition(&away, |away, _| away.briefing_failure.is_none())
         .await;
 }
 
