@@ -183,6 +183,11 @@ async fn failed_last_screen_write_stays_recoverable_until_retry_succeeds(
     window
         .condition(&shell, |shell, _| shell.destination_write_failed.is_some())
         .await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
     let first_failure =
         window.update(|_, cx| shell.read(cx).destination_write_failed.clone().unwrap());
     window.update(|_, cx| {
@@ -196,10 +201,6 @@ async fn failed_last_screen_write_stays_recoverable_until_retry_succeeds(
                 .is_some_and(|failure| !std::sync::Arc::ptr_eq(failure, &first_failure))
         })
         .await;
-    window
-        .executor()
-        .advance_clock(std::time::Duration::from_secs(9));
-    window.run_until_parked();
     let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
