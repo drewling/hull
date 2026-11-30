@@ -97,7 +97,12 @@ impl SkillsView {
                 ))
             })
             .when(self.loading && self.snapshot.is_none(), |page| {
-                page.child(crate::components::loading_state("Loading skills…", cx))
+                page.child(
+                    crate::components::loading_state("Loading skills…", cx)
+                        .id("skills-library-loading")
+                        .role(gpui::Role::Status)
+                        .aria_label("Loading skills…"),
+                )
             })
             .when(!self.loading && self.snapshot.is_none(), |page| {
                 page.child("Connect Hull to manage skills.")
