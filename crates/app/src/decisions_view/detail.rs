@@ -563,7 +563,7 @@ impl DecisionsView {
                         && pending.answer.selected_option == option
                         && pending.answer.payload == payload =>
                 {
-                    Some("Your note is kept. If the question is still open and unchanged, Retry sends the selected choice.")
+                    Some("Your note is kept. Retry resends the same choice without it.")
                 }
                 None if self.state.can_answer() => {
                     Some("Your note is kept. Answer sends the selected choice.")
