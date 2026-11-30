@@ -331,13 +331,7 @@ fn render_scan_statuses(
                                         key.clone(),
                                         cx,
                                     )
-                                    && view.scans.iter().any(|scan| {
-                                        scan.repository.id == repository
-                                            && matches!(
-                                                scan.status,
-                                                GitHubSkillScanStatus::Incomplete(_)
-                                            )
-                                    })
+                                    && view.has_incomplete_scan(&repository)
                                 {
                                     view.scan_repository(repository.clone(), window, cx);
                                 }
