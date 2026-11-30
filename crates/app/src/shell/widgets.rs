@@ -278,28 +278,29 @@ pub(super) fn main_region(
                     .child("Hull couldn’t read the local workspace."),
             )
             .child(
-                crate::components::action_button(
-                    "Retry",
-                    crate::components::ActionVariant::Outline,
-                    crate::components::ActionSize::Default,
-                )
-                .label("Retry")
-                .track_focus(&retry_focus)
-                .on_click(cx.listener(move |this, event, window, cx| {
-                    if this.runtime_data.as_ref().map(|data| data.project()) == project
-                        && this.snapshot.project_name.is_some()
-                        && this.snapshot.availability
-                            == crate::view_model::RosterAvailability::Unavailable
-                        && !this.load_in_flight
-                    {
-                        if matches!(event, gpui::ClickEvent::Keyboard(_))
-                            && retry_focus.is_focused(window)
+                div().track_focus(&retry_focus).tab_stop(false).child(
+                    crate::components::action_button(
+                        "Retry",
+                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionSize::Default,
+                    )
+                    .label("Retry")
+                    .on_click(cx.listener(move |this, event, window, cx| {
+                        if this.runtime_data.as_ref().map(|data| data.project()) == project
+                            && this.snapshot.project_name.is_some()
+                            && this.snapshot.availability
+                                == crate::view_model::RosterAvailability::Unavailable
+                            && !this.load_in_flight
                         {
-                            this.sidebar_toggle_focus.focus(window, cx);
+                            if matches!(event, gpui::ClickEvent::Keyboard(_))
+                                && retry_focus.contains_focused(window, cx)
+                            {
+                                this.sidebar_toggle_focus.focus(window, cx);
+                            }
+                            this.request_project_load(cx);
                         }
-                        this.request_project_load(cx);
-                    }
-                })),
+                    })),
+                ),
             )
     } else if snapshot.seats.is_empty() {
         empty_state(
