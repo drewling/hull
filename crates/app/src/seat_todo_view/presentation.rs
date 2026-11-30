@@ -1,4 +1,4 @@
-use super::{SeatTodoView, TodoPlanPages, todo_item_row};
+use super::{SeatTodoView, TodoPlanLoadState, TodoPlanPages, todo_item_row};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{
     Context, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -45,7 +45,7 @@ fn render_ready_plan(
     scroll: &gpui::ScrollHandle,
     cx: &mut Context<SeatTodoView>,
 ) -> gpui::AnyElement {
-    let continuation = render_plan_continuation(plan, cx).map(|control| {
+    let continuation = render_plan_continuation(view, plan, cx).map(|control| {
         div()
             .p(px(crate::components::FOCUS_REVEAL_INSET))
             .track_focus(&view.continuation_focus)
@@ -110,16 +110,30 @@ fn render_ready_plan(
 }
 
 fn render_plan_continuation(
+    view: &SeatTodoView,
     plan: &TodoPlanPages,
     cx: &mut Context<SeatTodoView>,
 ) -> Option<gpui::AnyElement> {
-    plan.next_cursor.as_ref()?;
+    let cursor = plan.next_cursor.clone()?;
+    let target = view.target;
+    let was_error = plan.continuation_error;
     let action = crate::components::action_button(
         "seat-todo-plan-continuation",
         crate::components::ActionVariant::Ghost,
         crate::components::ActionSize::Small,
     )
-    .on_click(cx.listener(|this, _, window, cx| {
+    .on_click(cx.listener(move |this, _, window, cx| {
+        if this.target != target
+            || !matches!(
+                &this.state,
+                TodoPlanLoadState::Ready(current)
+                    if current.next_cursor.as_ref() == Some(&cursor)
+                        && current.continuation_error == was_error
+                        && !current.loading_more
+            )
+        {
+            return;
+        }
         this.load_more(window, cx);
     }));
     if plan.continuation_error {
