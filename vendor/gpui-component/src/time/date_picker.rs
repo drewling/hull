@@ -704,19 +704,20 @@ impl RenderOnce for DatePicker {
             };
         let padding = rem * 1.5;
         let time_height = if state.edited_time_precision().is_some() {
-            row_height
-                + rem
-                    * if matches!(self.size, Size::Small) {
-                        1.
-                    } else {
-                        1.5
-                    }
+            rem * match self.size {
+                Size::Small => 2.5,
+                Size::Large => 4.25,
+                Size::Medium => 3.5,
+                Size::XSmall => 2.75,
+                Size::Size(_) => 3.,
+            }
         } else {
             px(0.)
         };
-        let preset_height = self.presets.as_ref().map_or(px(0.), |presets| {
-            (row_height + rem * 0.5) * presets.len() as f32
-        });
+        let preset_height = self
+            .presets
+            .as_ref()
+            .map_or(px(0.), |presets| rem * (2. * presets.len() as f32));
         let pin_calendar_header = calendar_height >= padding + row_height * 3. + time_height
             && calendar_height >= padding + preset_height;
 
