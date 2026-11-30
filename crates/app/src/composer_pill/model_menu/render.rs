@@ -348,13 +348,7 @@ impl Render for ModelMenu {
                         .text_size(px(crate::theme::BODY_SIZE))
                         .when(self.selected == settings_index && keyboard, |row| {
                             row.bg(cx.hull_theme().hover).shadow(vec![
-                                gpui::BoxShadow::new(
-                                    gpui::Pixels::ZERO,
-                                    gpui::Pixels::ZERO,
-                                    cx.hull_theme().focus.into(),
-                                )
-                                .spread_radius(px(spacing::XXXS))
-                                .inset(),
+                                crate::theme::inset_focus_shadow(cx, px(spacing::XXXS)),
                             ])
                         })
                         .hover(|row| row.bg(cx.hull_theme().hover))
