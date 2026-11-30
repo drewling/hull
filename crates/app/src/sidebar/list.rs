@@ -150,6 +150,31 @@ impl Sidebar {
         if let Some(notice) = &props.notice {
             rows.push(status_line(notice, cx).into_any_element());
         }
+        if let Some(retry) = &props.archive_retry {
+            let retry = retry.clone();
+            let sidebar = weak.clone();
+            rows.push(
+                error_state_with_button(
+                    "archive-project-retry".into(),
+                    "Could not save project changes.",
+                    crate::components::action_button(
+                        "archive-project-retry",
+                        crate::components::ActionVariant::Ghost,
+                        crate::components::ActionSize::Small,
+                    )
+                    .label("Retry")
+                    .disabled(props.command_busy)
+                    .on_click(move |_, _, cx| {
+                        let retry = retry.clone();
+                        sidebar
+                            .update(cx, |_, cx| cx.emit(SidebarEvent::RetryArchive(retry)))
+                            .ok();
+                    }),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
         if self.error && !self.projects.is_empty() {
             rows.push(
                 self.retry_line(
@@ -281,6 +306,7 @@ impl Sidebar {
         let menu = ProjectMenu {
             id,
             active,
+            expected: project.archived_at,
             busy,
             open: self.menu_project == Some(id),
             selected,

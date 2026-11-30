@@ -370,6 +370,30 @@ impl Store {
         project: ProjectId,
         archived: bool,
     ) -> Result<(), StoreError> {
+        self.change_project_archived(project, archived, None)
+            .map(|_| ())
+    }
+
+    /// Changes archive state only if the last observed archive timestamp still matches.
+    /// An active project has no timestamp, so an intervening archive and restore is not detected.
+    ///
+    /// # Errors
+    /// Returns an error if the project does not exist or persistence fails.
+    pub fn set_project_archived_if(
+        &self,
+        project: ProjectId,
+        expected_archived_at: Option<Timestamp>,
+        archived: bool,
+    ) -> Result<bool, StoreError> {
+        self.change_project_archived(project, archived, Some(expected_archived_at))
+    }
+
+    fn change_project_archived(
+        &self,
+        project: ProjectId,
+        archived: bool,
+        expected: Option<Option<Timestamp>>,
+    ) -> Result<bool, StoreError> {
         self.with_connection(|connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -383,9 +407,12 @@ impl Store {
             let Some(current) = current else {
                 return Err(StoreError::Project(crate::ProjectErrorKind::NotFound));
             };
+            if expected.is_some_and(|expected| current != expected.map(timestamp_text)) {
+                return Ok(false);
+            }
             if current.is_some() == archived {
                 transaction.commit()?;
-                return Ok(());
+                return Ok(true);
             }
             let archived_at = archived.then(Timestamp::now);
             let order = if archived {
@@ -402,7 +429,7 @@ impl Store {
                 params![project.to_string(), archived_at.map(timestamp_text), order],
             )?;
             transaction.commit()?;
-            Ok(())
+            Ok(true)
         })
     }
 }
