@@ -259,6 +259,8 @@ impl SeatView {
         }
         let manage_skills =
             apply_action_variant(Button::new("manage-skills"), ActionVariant::Ghost);
+        let target = self.target;
+        let rendered_draft = text.to_string();
         Some(
             crate::components::composer_menu_shell("seat-command-suggestions", cx)
                 .max_h(height_limit)
@@ -325,8 +327,25 @@ impl SeatView {
                                         )
                                         .child("Manage skills…"),
                                 )
-                                .on_click(cx.listener(|_, _, window, cx| {
-                                    window.dispatch_action(Box::new(super::OpenSkillsSettings), cx);
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let current = this.editor.read(cx).value();
+                                    if this.active
+                                        && this.target == target
+                                        && current.as_str() == rendered_draft.as_str()
+                                        && this.command_dismissed.as_deref()
+                                            != Some(current.as_str())
+                                        && this.command_task.is_none()
+                                        && this.command_registry.is_some()
+                                        && !this
+                                            .transcript
+                                            .read(cx)
+                                            .is_initial_hull_history_pending()
+                                    {
+                                        window.dispatch_action(
+                                            Box::new(super::OpenSkillsSettings),
+                                            cx,
+                                        );
+                                    }
                                 })),
                         ),
                 ),
