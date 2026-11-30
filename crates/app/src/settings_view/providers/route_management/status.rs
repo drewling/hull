@@ -36,14 +36,11 @@ pub(in crate::settings_view::providers) fn render_status(
             cx.listener(move |view, _, _, cx| {
                 let routes = &mut view.provider_profiles.route_management;
                 if routes.has_load_error()
-                    && host.as_ref().is_some_and(|host| {
-                        routes
-                            .data
-                            .as_ref()
-                            .is_some_and(|data| data.same_host(host))
-                    })
+                    && let (Some(data), Some(host)) = (&routes.data, &host)
+                    && data.same_host(host)
                 {
-                    routes.retry_load(cx);
+                    routes.load_snapshot(data.clone(), cx);
+                    cx.notify();
                 }
             }),
             cx,
