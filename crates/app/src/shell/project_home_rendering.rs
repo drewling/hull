@@ -416,7 +416,10 @@ fn project_home_header(
                 .child(
                     h_flex().items_center().gap(px(spacing::XS)).child(
                         crate::components::action_button(
-                            "project-home-message-lead",
+                            project_id.map_or_else(
+                                || "project-home-message-lead".to_owned(),
+                                |project| format!("project-home-message-lead-{project}"),
+                            ),
                             crate::components::ActionVariant::Primary,
                             crate::components::ActionSize::Default,
                         )
@@ -427,8 +430,18 @@ fn project_home_header(
                         )
                         .on_click(move |_, window, cx| {
                             // The view or window may already be closed.
-                            weak.update(cx, |shell, cx| shell.open_lead_chat(window, cx))
-                                .ok();
+                            weak.update(cx, |shell, cx| {
+                                let current_project = shell
+                                    .runtime_data
+                                    .as_ref()
+                                    .map(crate::runtime_data::RuntimeProjectData::project);
+                                if shell.destination == AppDestination::ProjectHome
+                                    && current_project == project_id
+                                {
+                                    shell.open_lead_chat(window, cx);
+                                }
+                            })
+                            .ok();
                         }),
                     ),
                 ),
