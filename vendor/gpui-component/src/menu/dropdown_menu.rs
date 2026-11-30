@@ -164,14 +164,22 @@ where
                         window
                             .subscribe(&menu, cx, {
                                 let menu_state = menu_state.downgrade();
-                                move |_, _: &DismissEvent, window, cx| {
+                                move |menu, _: &DismissEvent, window, cx| {
+                                    let Some(menu_state) = menu_state.upgrade() else {
+                                        return;
+                                    };
+                                    if !menu_state.read(cx).menu.as_ref().is_some_and(|current| current.entity_id() == menu.entity_id()) {
+                                        return;
+                                    }
                                     if let Some(popover_state) = popover_state.upgrade() {
                                         popover_state.update(cx, |state, cx| {
                                             state.dismiss(window, cx);
                                         });
                                     }
-                                    _ = menu_state.update(cx, |state, _| {
-                                        state.menu = None;
+                                    menu_state.update(cx, |state, _| {
+                                        if state.menu.as_ref().is_some_and(|current| current.entity_id() == menu.entity_id()) {
+                                            state.menu = None;
+                                        }
                                     });
                                 }
                             })
