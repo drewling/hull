@@ -2420,8 +2420,8 @@ async fn project_archive_menu_focus_survives_row_reorder(cx: &mut gpui::TestAppC
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert!(
-            shell.read(cx).focus_handle.is_focused(window),
-            "successful keyboard Archive moves focus off the reordered row"
+            shell.read(cx).sidebar_toggle_focus.is_focused(window),
+            "successful keyboard Archive moves focus to visible navigation"
         );
         assert!(
             !gpui_kit::base::test_support::snapshots(window)
@@ -2433,11 +2433,22 @@ async fn project_archive_menu_focus_survives_row_reorder(cx: &mut gpui::TestAppC
     window.update(|window, cx| {
         window.focus_next(cx);
         window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            gpui_kit::base::test_support::snapshots(window)
+            items
                 .iter()
                 .any(|item| item.focused() == Some(true) && item.visible()),
-            "Tab reaches a visible control after Archive"
+            "Tab reaches a visible control after Archive, focused {:?}: {:?}",
+            window.focused(cx),
+            items
+                .iter()
+                .filter(|item| item.focused() == Some(true))
+                .map(|item| (
+                    item.label().map(str::to_owned),
+                    item.visible(),
+                    item.bounds()
+                ))
+                .collect::<Vec<_>>()
         );
     });
     window.simulate_event(gpui::ScrollWheelEvent {
@@ -2484,8 +2495,8 @@ async fn project_archive_menu_focus_survives_row_reorder(cx: &mut gpui::TestAppC
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert!(
-            shell.read(cx).focus_handle.is_focused(window),
-            "successful keyboard Restore keeps a stable focus owner"
+            shell.read(cx).sidebar_toggle_focus.is_focused(window),
+            "successful keyboard Restore keeps a visible focus owner"
         );
     });
 }
