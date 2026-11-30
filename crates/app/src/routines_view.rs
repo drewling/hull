@@ -33,7 +33,6 @@ use hull_core::{
 use hull_core::{CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, SetRoutinePausedInput};
 
 use crate::components::{empty_state, error_state, loading_status};
-use crate::runtime_data::ProjectLoadError;
 use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
 use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::theme::{BODY_SIZE, META_SIZE, TITLE_SIZE, spacing};
@@ -175,7 +174,7 @@ struct DeclaredResultDetail {
 
 enum DeclaredResultLoad {
     Loading,
-    Loaded(Result<DeclaredResultPages, ProjectLoadError>),
+    Loaded(Result<DeclaredResultPages, Rc<DeclaredResultPageError>>),
 }
 
 struct DeclaredResultPages {
@@ -186,7 +185,7 @@ struct DeclaredResultPages {
     evidence: Vec<hull_core::ArtifactRef>,
     total_evidence: u64,
     loading_more: bool,
-    error: Option<DeclaredResultPageError>,
+    error: Option<Rc<DeclaredResultPageError>>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -202,7 +201,7 @@ impl DeclaredResultPages {
         if self.loading_more {
             return None;
         }
-        match self.error {
+        match self.error.as_deref() {
             Some(DeclaredResultPageError::Changed) => Some(DeclaredResultAction::Reload),
             Some(DeclaredResultPageError::Request) => self
                 .next_cursor

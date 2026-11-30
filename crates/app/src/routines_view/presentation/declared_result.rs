@@ -50,7 +50,8 @@ fn render_declared_result_body(
         DeclaredResultLoad::Loading => {
             loading_status("routine-result-loading", "Loading result…", cx).into_any_element()
         }
-        DeclaredResultLoad::Loaded(Err(_)) => {
+        DeclaredResultLoad::Loaded(Err(failure)) => {
+            let failure = failure.clone();
             let retry_id = gpui::ElementId::from(format!("routine-result-retry-{routine}"));
             error_state_with_button(
                 retry_id.clone(),
@@ -64,7 +65,7 @@ fn render_declared_result_body(
                         if this.activate_declared_result_action(
                             routine,
                             last_run,
-                            &DeclaredResultAction::RetryFirstPage,
+                            (&DeclaredResultAction::RetryFirstPage, Some(&failure)),
                             cx,
                         ) && keyboard_owned
                             && this.declared_result.as_ref().is_some_and(|detail| {
@@ -96,7 +97,7 @@ fn render_declared_result_pages(
     let mut content = render_declared_result_value(routine, &pages.value, cx);
     if pages.loading_more {
         content = content.child(result_status("Loading next result page…", false, cx));
-    } else if let Some(error) = pages.error {
+    } else if let Some(error) = pages.error.as_deref() {
         let message = match error {
             DeclaredResultPageError::Request => {
                 "Couldn't load the next page. Loaded result content is preserved."
@@ -123,6 +124,7 @@ fn render_declared_result_pages(
         ));
     }
     if let Some(action) = pages.action() {
+        let failure = pages.error.clone();
         content = content.child(
             action_button(
                 format!("routine-result-page-{routine}"),
@@ -131,7 +133,12 @@ fn render_declared_result_pages(
             )
             .label(action.label())
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.activate_declared_result_action(routine, last_run, &action, cx);
+                this.activate_declared_result_action(
+                    routine,
+                    last_run,
+                    (&action, failure.as_ref()),
+                    cx,
+                );
             })),
         );
     }
@@ -210,7 +217,7 @@ mod tests {
             evidence: Vec::new(),
             total_evidence: 0,
             loading_more: false,
-            error: Some(DeclaredResultPageError::Changed),
+            error: Some(std::rc::Rc::new(DeclaredResultPageError::Changed)),
         };
         let action = pages.action().unwrap();
         assert_eq!(action, DeclaredResultAction::Reload);

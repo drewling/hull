@@ -179,7 +179,10 @@ fn routine_outcome_revision_change_discards_accumulated_pages() {
     );
 
     assert_eq!(pages.value, DeclaredResultValue::Text(String::new()));
-    assert_eq!(pages.error, Some(DeclaredResultPageError::Changed));
+    assert_eq!(
+        pages.error.as_deref(),
+        Some(&DeclaredResultPageError::Changed)
+    );
     assert_eq!(pages.next_cursor, None);
 }
 
@@ -191,7 +194,10 @@ fn revision_conflict_discards_routine_result_pages_but_transient_errors_preserve
     let DeclaredResultLoad::Loaded(Ok(pages)) = &detail.load else {
         panic!("the result remains available for an explicit reload");
     };
-    assert_eq!(pages.error, Some(DeclaredResultPageError::Changed));
+    assert_eq!(
+        pages.error.as_deref(),
+        Some(&DeclaredResultPageError::Changed)
+    );
     assert!(matches!(&pages.value, DeclaredResultValue::Text(text) if text.is_empty()));
     assert!(pages.next_cursor.is_none() && pages.outcome_revision.is_none());
     assert!(!pages.loading_more);
@@ -205,7 +211,10 @@ fn revision_conflict_discards_routine_result_pages_but_transient_errors_preserve
     let DeclaredResultLoad::Loaded(Ok(pages)) = &detail.load else {
         panic!("ordinary page failures preserve the loaded result");
     };
-    assert_eq!(pages.error, Some(DeclaredResultPageError::Request));
+    assert_eq!(
+        pages.error.as_deref(),
+        Some(&DeclaredResultPageError::Request)
+    );
     assert!(matches!(&pages.value, DeclaredResultValue::Text(text) if text.len() == 8_192));
     assert!(pages.next_cursor.is_some() && pages.outcome_revision.is_some());
     assert!(!pages.loading_more);
