@@ -49,10 +49,11 @@ impl ModelMenu {
                 let Some(target) = target.as_ref() else {
                     return;
                 };
+                let query = this.search.read(cx).value().to_lowercase();
                 let Some(index) = this.choices.iter().position(|choice| {
                     enabled(choice)
                         && choice.target.as_ref() == Some(target)
-                        && this.visible(choice, cx)
+                        && Self::visible(choice, &query)
                 }) else {
                     return;
                 };
