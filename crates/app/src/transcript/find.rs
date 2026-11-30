@@ -241,6 +241,15 @@ impl TranscriptView {
         let Some(find) = &self.find else {
             return gpui::div();
         };
+        let input_id = find.input.entity_id();
+        let target = self.target;
+        let owns_find = move |view: &Self| {
+            view.target == target
+                && view
+                    .find
+                    .as_ref()
+                    .is_some_and(|find| find.input.entity_id() == input_id)
+        };
         let count = find.results.matches.len();
         let position = if count == 0 {
             0
@@ -269,7 +278,7 @@ impl TranscriptView {
             )
             .child(
                 crate::components::action_button(
-                    "transcript-find-previous",
+                    format!("transcript-find-previous-{target:?}-{input_id:?}"),
                     crate::components::ActionVariant::IconSquare,
                     crate::components::ActionSize::Small,
                 )
@@ -277,11 +286,15 @@ impl TranscriptView {
                 .tooltip("Previous match (Shift-Enter)")
                 .accessibility_label("Previous match")
                 .disabled(count == 0)
-                .on_click(cx.listener(|this, _, _, cx| this.move_find_match(true, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if owns_find(this) {
+                        this.move_find_match(true, cx);
+                    }
+                })),
             )
             .child(
                 crate::components::action_button(
-                    "transcript-find-next",
+                    format!("transcript-find-next-{target:?}-{input_id:?}"),
                     crate::components::ActionVariant::IconSquare,
                     crate::components::ActionSize::Small,
                 )
@@ -289,19 +302,25 @@ impl TranscriptView {
                 .tooltip("Next match (Enter)")
                 .accessibility_label("Next match")
                 .disabled(count == 0)
-                .on_click(cx.listener(|this, _, _, cx| this.move_find_match(false, cx))),
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if owns_find(this) {
+                        this.move_find_match(false, cx);
+                    }
+                })),
             )
             .child(
                 crate::components::action_button(
-                    "transcript-find-close",
+                    format!("transcript-find-close-{target:?}-{input_id:?}"),
                     crate::components::ActionVariant::IconSquare,
                     crate::components::ActionSize::Small,
                 )
                 .icon(IconName::Close)
                 .tooltip("Close Find (Esc)")
                 .accessibility_label("Close Find")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.close_find(window, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if owns_find(this) {
+                        this.close_find(window, cx);
+                    }
                 })),
             )
     }
@@ -445,6 +464,8 @@ mod tests {
 
     #[gpui::test]
     fn find_searches_rendered_markdown_and_code_and_wraps(test_cx: &mut gpui::TestAppContext) {
+        use gpui::InputEvent as _;
+
         test_cx.update(crate::theme::init_test_app);
         let directory = tempfile::tempdir().unwrap();
         let host = crate::runtime_data::test_support::start_test_host(directory.path().to_owned())
@@ -492,6 +513,55 @@ mod tests {
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
             window.simulate_next_frame(cx);
+        });
+        window.update(|window, cx| {
+            let position = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Close Find"))
+                .unwrap()
+                .bounds()
+                .center();
+            window.dispatch_event(
+                gpui::MouseDownEvent {
+                    position,
+                    button: gpui::MouseButton::Left,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            let old_input = view.read(cx).find.as_ref().unwrap().input.entity_id();
+            view.update(cx, |view, cx| {
+                assert!(view.close_find(window, cx));
+                view.open_find(window, cx);
+            });
+            let new_input = view.read(cx).find.as_ref().unwrap().input.entity_id();
+            assert_ne!(old_input, new_input);
+            window.dispatch_event(
+                gpui::MouseUpEvent {
+                    position,
+                    button: gpui::MouseButton::Left,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            view.update(cx, |view, cx| {
+                let input = view
+                    .find
+                    .as_ref()
+                    .expect("replacement Find remains open")
+                    .input
+                    .clone();
+                assert_eq!(input.entity_id(), new_input);
+                input.update(cx, |input, cx| {
+                    input.set_value("éCHO", window, cx);
+                    cx.emit(InputEvent::Change);
+                });
+            });
         });
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
