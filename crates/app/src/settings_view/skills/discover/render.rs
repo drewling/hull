@@ -419,11 +419,21 @@ impl DiscoverSkillsView {
     fn open_add_repository_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let weak = cx.weak_entity();
         let input = self.repository_input.clone();
+        let host = self.data.clone();
+        let project = self.project;
         window.open_dialog(cx, move |dialog, _, cx| {
-            let enabled = weak.upgrade().is_some_and(|view| {
-                let view = view.read(cx);
-                view.data.is_some() && !view.loading && view.repositories.is_some() && !view.busy
-            });
+            let host = host.clone();
+            let current = move |view: &DiscoverSkillsView| {
+                view.project == project
+                    && host.as_ref().is_some_and(|host| {
+                        view.data.as_ref().is_some_and(|data| data.same_host(host))
+                    })
+                    && !view.loading
+                    && view.repositories.is_some()
+                    && !view.busy
+            };
+            let enabled = weak.upgrade().is_some_and(|view| current(view.read(cx)));
+            let action_current = current.clone();
             let can_add = enabled && !input.read(cx).value().trim().is_empty();
             let action_input = input.clone();
             let action_weak = weak.clone();
@@ -472,9 +482,14 @@ impl DiscoverSkillsView {
                         return false;
                     }
                     action_weak
-                        .update(cx, |view, cx| view.add_and_scan(repository, window, cx))
-                        .ok();
-                    true
+                        .update(cx, |view, cx| {
+                            if !action_current(view) {
+                                return false;
+                            }
+                            view.add_and_scan(repository, window, cx);
+                            true
+                        })
+                        .unwrap_or(false)
                 })
         });
     }
