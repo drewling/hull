@@ -109,6 +109,7 @@ fn render_footer(
 ) -> DialogFooter {
     let rendered = editor.payload(app).ok();
     let original = editor.original.clone();
+    let new_entry = original.is_none();
     let intent = editor.intent.clone();
     let valid = rendered.is_some() && !busy && !restart_required;
     DialogFooter::new()
@@ -131,8 +132,17 @@ fn render_footer(
             )
             .label(if failed && !restart_required {
                 "Retry"
+            } else if new_entry {
+                "Add server"
             } else {
                 "Save"
+            })
+            .accessibility_label(if failed && !restart_required {
+                "Retry saving server"
+            } else if new_entry {
+                "Confirm add server"
+            } else {
+                "Save server"
             })
             .disabled(!valid)
             .on_click(move |_, window, app| {
@@ -181,8 +191,10 @@ fn render(
             busy,
             (weak.clone(), context.clone()),
         ));
-    body = body.child(div().text_size(px(META_SIZE)).text_color(theme.text_muted)
-        .child("Existing values are never shown. Replace or clear only the fields you intend to change. Changing transport requires clearing incompatible fields."));
+    if !editor.direct_new {
+        body = body.child(div().text_size(px(META_SIZE)).text_color(theme.text_muted)
+            .child("Existing values are never shown. Replace or clear only the fields you intend to change. Changing transport requires clearing incompatible fields."));
+    }
     body = body.child(render_fields(
         editor,
         busy,
@@ -314,12 +326,41 @@ fn render_fields(
             true,
         ),
     ] {
-        body = body.child(render_field(
-            (field, label, value, optional),
-            busy,
-            (weak.clone(), context.clone(), editor.intent.clone()),
-            app,
-        ));
+        if editor.direct_new {
+            let applicable = match editor.transport {
+                HostMcpTransport::Stdio => matches!(
+                    field,
+                    Field::Command | Field::Args | Field::Cwd | Field::Env
+                ),
+                HostMcpTransport::Http => matches!(field, Field::Endpoint | Field::Headers),
+                HostMcpTransport::Unknown => false,
+            };
+            if applicable {
+                body = body.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(spacing::XS))
+                        .child(div().text_size(px(META_SIZE)).child(label))
+                        .child(crate::components::text_input_state(
+                            Input::new(&value.input)
+                                .aria_label(label)
+                                .content_type(InputContentType::Password),
+                            busy,
+                            false,
+                            app,
+                        )),
+                );
+            }
+        } else {
+            body = body.child(render_field(
+                (field, label, value, optional),
+                busy,
+                (weak.clone(), context.clone(), editor.intent.clone()),
+                app,
+            ));
+        }
     }
     body.into_any_element()
 }
