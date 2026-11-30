@@ -50,6 +50,7 @@ pub(super) struct SkillsView {
     refresh_task: Option<gpui::Task<()>>,
     definition_task: Option<gpui::Task<()>>,
     delete_task: Option<gpui::Task<()>>,
+    unregister_task: Option<gpui::Task<()>>,
     library_context: tokio_util::sync::CancellationToken,
     toggle_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
@@ -102,6 +103,7 @@ impl SkillsView {
             refresh_task: None,
             definition_task: None,
             delete_task: None,
+            unregister_task: None,
             library_context: tokio_util::sync::CancellationToken::new(),
             toggle_task: None,
             detail: None,
@@ -196,7 +198,8 @@ impl SkillsView {
         self.library_context = tokio_util::sync::CancellationToken::new();
         let reading = self.definition_task.take().is_some();
         let deleting = self.delete_task.take().is_some();
-        if reading || deleting {
+        let unregistering = self.unregister_task.take().is_some();
+        if reading || deleting || unregistering {
             self.busy = false;
         }
         self.snapshot = None;
@@ -639,21 +642,22 @@ impl SkillsView {
             return;
         };
         self.busy = true;
-        cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
                     runtime.unregister_skill_source(source.id).await
                 })
                 .await;
             this.update(cx, |view, cx| {
+                view.unregister_task = None;
                 view.busy = false;
                 view.error = result.err().map(|error| error.to_string());
                 view.refresh(cx);
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        });
+        self.unregister_task = Some(task);
     }
 }
 
