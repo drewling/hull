@@ -513,6 +513,48 @@ async fn confirming_reset_removes_the_profile_and_evidence(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn reset_confirmation_does_not_steal_newer_focus(test_cx: &mut gpui::TestAppContext) {
+    use gpui_component::WindowExt as _;
+
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::routed_question_runtime_fixture();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let mounted = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| UserModelView::new(data.host_data(), window.window_handle(), cx));
+        *mounted.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().expect("mounted Learned view");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| view.begin_confirmation(window, cx));
+        let newer = view.read(cx).focus.clone();
+        newer.focus(window, cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            newer.is_focused(window),
+            "opening must not override newer focus"
+        );
+    });
+    window.update(|window, cx| {
+        window.close_dialog(cx);
+        view.update(cx, |view, cx| view.cancel_confirmation(window, cx));
+        let newer = view.read(cx).focus.clone();
+        newer.focus(window, cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            newer.is_focused(window),
+            "cancel must not override newer focus"
+        );
+    });
+}
+
+#[gpui::test]
 async fn cancel_reset_restores_focus_to_reset(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
