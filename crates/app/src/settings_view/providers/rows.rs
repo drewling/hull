@@ -399,6 +399,7 @@ fn render_profile_action(
         ProfileActionKind::Loading => button
             .label(loading_label)
             .accessibility_label(loading_accessible)
+            .role(gpui::Role::Status)
             .disabled(true)
             .track_focus(action_focus),
         ProfileActionKind::SignOut => {
