@@ -488,7 +488,10 @@ impl SeatView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let picker = self.model_picker.as_ref()?;
-        let message = picker.read(cx).expired_discovery_error(window, cx)?;
+        let (message, failure) =
+            picker
+                .read(cx)
+                .expired_discovery_error(window, cx, picker.entity_id())?;
         let picker = picker.downgrade();
         Some(
             div()
@@ -500,7 +503,9 @@ impl SeatView {
                     false,
                     move |_, window, cx| {
                         picker
-                            .update(cx, |picker, cx| picker.retry_discovery(window, cx))
+                            .update(cx, |picker, cx| {
+                                picker.retry_discovery(&failure, window, cx)
+                            })
                             .ok();
                     },
                     cx,
