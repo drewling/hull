@@ -252,16 +252,6 @@ impl RouteManagement {
         cx.notify();
     }
 
-    fn back_to_choices(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
-        self.cancel_preview();
-        self.dialog_scroll
-            .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
-        if let Some(flow) = self.flow.take() {
-            clear_inputs(&flow, window, cx);
-        }
-        cx.notify();
-    }
-
     fn invalidate_preview(&mut self, cx: &mut Context<SettingsView>) {
         self.cancel_preview();
         if let Some(flow) = &mut self.flow {
@@ -506,7 +496,7 @@ impl RouteManagement {
         cx.notify();
     }
 
-    fn close_add(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
+    fn reset_add_form(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
         self.cancel_preview();
         self.dialog_scroll
             .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
