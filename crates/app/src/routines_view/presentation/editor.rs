@@ -337,6 +337,17 @@ impl RoutinesView {
                     .bg(theme.surface)
                     .text_size(px(crate::theme::BODY_SIZE))
                     .text_color(theme.text_muted)
+                    .when(self.instruction_load_task.is_some(), |field| {
+                        field.child(
+                            div()
+                                .role(gpui::Role::Status)
+                                .aria_label("Loading instruction…")
+                                .child(crate::components::loading_state(
+                                    "Loading instruction…",
+                                    cx,
+                                )),
+                        )
+                    })
                     .when(self.instruction_loaded, |field| {
                         field.child("This instruction has multiple parts and can’t be edited here.")
                     }),
