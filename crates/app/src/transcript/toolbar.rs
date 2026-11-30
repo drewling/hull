@@ -4,7 +4,7 @@ use crate::theme::{ActiveHullTheme as _, INLINE_ICON_SIZE, META_SIZE};
 use gpui::{Context, div, prelude::*, px};
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{Icon, IconName, Sizable, tooltip::Tooltip};
-use gpui_kit::base::Button as BaseButton;
+use gpui_kit::{TestSupportExt as _, base::Button as BaseButton};
 
 use super::{TranscriptPageLoadState, TranscriptView};
 const TRANSCRIPT_STATUS_ROW_HEIGHT: f32 = 36.0;
@@ -158,7 +158,8 @@ impl TranscriptView {
                 crate::components::loading_state(label, cx)
                     .id("transcript-continuation-loading")
                     .role(gpui::Role::Status)
-                    .aria_label(label),
+                    .aria_label(label)
+                    .test_support(),
             );
         }
         if let Some(error) = self.error {

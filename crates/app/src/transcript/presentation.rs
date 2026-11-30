@@ -150,8 +150,11 @@ impl TranscriptView {
                 return div().flex_1().p_4().child(
                     crate::components::loading_state("Loading transcript entries…", cx)
                         .id("transcript-entries-loading")
-                        .role(gpui::Role::Status)
                         .aria_label("Loading transcript entries…")
+                        .when(
+                            self.current_page_state() != TranscriptPageLoadState::LoadingNextPage,
+                            |loading| loading.role(gpui::Role::Status),
+                        )
                         .test_support(),
                 );
             }
