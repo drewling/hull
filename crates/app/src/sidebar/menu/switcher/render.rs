@@ -86,15 +86,12 @@ impl SwitcherMenu {
         let pending = self.fallback_reveal_pending.clone();
         div()
             .id(format!("project-switcher-reveal-{choice:?}"))
-            .on_prepaint(move |bounds, window, cx| {
-                if active.get()
-                    && highlighted
-                    && window.last_input_was_keyboard()
-                    && pending.replace(false)
-                {
-                    crate::components::reveal_bounds(scroll.into(), bounds, cx);
-                }
-            })
+            .on_prepaint(crate::components::reveal_keyboard_highlight(
+                scroll,
+                active,
+                highlighted,
+                pending,
+            ))
             .child(self.row_content(row, choice, label, cx))
             .into_any_element()
     }
