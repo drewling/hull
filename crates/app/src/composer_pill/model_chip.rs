@@ -415,6 +415,7 @@ impl Composer {
                         menu.focus_handle(cx).focus(window, cx);
                     }
                 });
+                let current_menu = std::rc::Rc::downgrade(&content_menu);
                 let return_focus = return_focus.clone();
                 let provider_focus = provider_focus.clone();
                 let focus_state = focus_state.clone();
@@ -424,10 +425,20 @@ impl Composer {
                         &menu,
                         cx,
                         move |menu, _: &gpui::DismissEvent, window, cx| {
+                            let current = current_menu.upgrade().is_some_and(|cache| {
+                                cache
+                                    .borrow()
+                                    .as_ref()
+                                    .is_some_and(|current| current.entity_id() == menu.entity_id())
+                            });
+                            let Some(popover) = popover
+                                .upgrade()
+                                .filter(|popover| popover.read(cx).is_open() && current)
+                            else {
+                                return;
+                            };
                             let restore_chip = menu.focus_handle(cx).contains_focused(window, cx);
-                            if let Some(popover) = popover.upgrade() {
-                                popover.update(cx, |state, cx| state.dismiss(window, cx));
-                            }
+                            popover.update(cx, |state, cx| state.dismiss(window, cx));
                             if restore_chip {
                                 restore_model_chip_focus(
                                     &focus_state,
