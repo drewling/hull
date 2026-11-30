@@ -20,10 +20,21 @@ impl RoutinesView {
         }
     }
 
-    pub(super) fn retry_conflict_refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(mut notice) = self.revision_conflict else {
+    pub(super) fn retry_conflict_refresh(
+        &mut self,
+        selection: ProjectSelection,
+        mut notice: RevisionConflictNotice,
+        request: Option<CommandId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selection != selection
+            || self.revision_conflict != Some(notice)
+            || notice.stage != RevisionConflictStage::RefreshFailed
+            || self.state.loading
+            || self.state.request() != request
+        {
             return;
-        };
+        }
         notice.stage = RevisionConflictStage::Refreshing;
         self.revision_conflict = Some(notice);
         self.reload(cx);

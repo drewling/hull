@@ -371,7 +371,7 @@ impl RoutinesView {
             content = content.child(h_flex().w_full().mt(px(spacing::XS)).child(control));
         }
         if let Some(notice) = self.revision_conflict {
-            content = content.child(Self::render_revision_conflict_notice(notice, cx));
+            content = content.child(self.render_revision_conflict_notice(notice, cx));
         } else if let Some(error) = self.mutation_error
             && !window.has_toast::<Self>(cx)
         {
@@ -402,6 +402,7 @@ impl RoutinesView {
     }
 
     fn render_revision_conflict_notice(
+        &self,
         notice: super::RevisionConflictNotice,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -442,6 +443,8 @@ impl RoutinesView {
         match notice.stage {
             super::RevisionConflictStage::Refreshing => {}
             super::RevisionConflictStage::RefreshFailed => {
+                let selection = self.selection;
+                let request = self.state.request();
                 notice_row = notice_row.child(
                     action_button(
                         "routine-conflict-refresh",
@@ -449,7 +452,9 @@ impl RoutinesView {
                         ActionSize::Small,
                     )
                     .label("Refresh list")
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_conflict_refresh(cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.retry_conflict_refresh(selection, notice, request, cx);
+                    })),
                 );
             }
             super::RevisionConflictStage::Refreshed => {
