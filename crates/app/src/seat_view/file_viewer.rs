@@ -44,8 +44,8 @@ pub(super) enum FileContent {
     Source(Entity<EditorState>),
     Image(Arc<Image>),
     Unsupported,
-    Error,
-    ResolutionError,
+    Error(Arc<()>),
+    ResolutionError(Arc<()>),
 }
 
 pub(super) struct FileViewer {
@@ -88,7 +88,7 @@ impl SeatView {
                         drop(this.file_viewer_task.take());
                         this.file_viewer = Some(FileViewer {
                             path,
-                            content: FileContent::ResolutionError,
+                            content: FileContent::ResolutionError(Arc::new(())),
                         });
                         this.focus_file_preview(window, cx);
                         cx.notify();
@@ -116,9 +116,10 @@ impl SeatView {
                         viewer.path == path && matches!(viewer.content, FileContent::Loading)
                     })
                 {
-                    let content = result.map_or(FileContent::Error, |bytes| {
-                        file_content(&path, bytes, window, cx)
-                    });
+                    let content = match result {
+                        Ok(bytes) => file_content(&path, bytes, window, cx),
+                        Err(_) => FileContent::Error(Arc::new(())),
+                    };
                     if let Some(viewer) = &mut this.file_viewer {
                         viewer.content = content;
                     }
@@ -383,8 +384,8 @@ impl SeatView {
                                         | FileContent::Image(_)
                                         | FileContent::Unsupported
                                         | FileContent::Loading
-                                        | FileContent::Error
-                                        | FileContent::ResolutionError
+                                        | FileContent::Error(_)
+                                        | FileContent::ResolutionError(_)
                                 ),
                                 |body| body.flex().flex_col(),
                             )
@@ -427,47 +428,50 @@ impl SeatView {
                         .child("Opening file…"),
                 )
                 .into_any_element(),
-            FileContent::Error | FileContent::ResolutionError => file_viewer_error(
-                crate::components::action_button(
-                    if matches!(viewer.content, FileContent::ResolutionError) {
-                        "retry-file-resolution"
-                    } else {
-                        "retry-file-viewer"
-                    },
-                    crate::components::ActionVariant::Outline,
-                    crate::components::ActionSize::Default,
+            FileContent::Error(failure) | FileContent::ResolutionError(failure) => {
+                file_viewer_error(
+                    crate::components::action_button(
+                        if matches!(viewer.content, FileContent::ResolutionError(_)) {
+                            "retry-file-resolution"
+                        } else {
+                            "retry-file-viewer"
+                        },
+                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionSize::Default,
+                    )
+                    .on_click(cx.listener({
+                        let path = viewer.path.clone();
+                        let target = self.target;
+                        let resolve = matches!(viewer.content, FileContent::ResolutionError(_));
+                        let failure = failure.clone();
+                        move |this, _, window, cx| {
+                            if !this.active || this.target != target {
+                                return;
+                            }
+                            match this
+                                .file_viewer
+                                .as_ref()
+                                .filter(|viewer| viewer.path == path)
+                            {
+                                Some(FileViewer {
+                                    content: FileContent::ResolutionError(live),
+                                    ..
+                                }) if resolve && Arc::ptr_eq(live, &failure) => {
+                                    this.request_file(path.clone(), window, cx);
+                                }
+                                Some(FileViewer {
+                                    content: FileContent::Error(live),
+                                    ..
+                                }) if !resolve && Arc::ptr_eq(live, &failure) => {
+                                    this.open_confirmed_file(path.clone(), window, cx);
+                                }
+                                _ => {}
+                            }
+                        }
+                    })),
+                    theme,
                 )
-                .on_click(cx.listener({
-                    let path = viewer.path.clone();
-                    let target = self.target;
-                    let resolve = matches!(viewer.content, FileContent::ResolutionError);
-                    move |this, _, window, cx| {
-                        if !this.active || this.target != target {
-                            return;
-                        }
-                        match this
-                            .file_viewer
-                            .as_ref()
-                            .filter(|viewer| viewer.path == path)
-                        {
-                            Some(FileViewer {
-                                content: FileContent::ResolutionError,
-                                ..
-                            }) if resolve => {
-                                this.request_file(path.clone(), window, cx);
-                            }
-                            Some(FileViewer {
-                                content: FileContent::Error,
-                                ..
-                            }) if !resolve => {
-                                this.open_confirmed_file(path.clone(), window, cx);
-                            }
-                            _ => {}
-                        }
-                    }
-                })),
-                theme,
-            ),
+            }
             FileContent::Unsupported => {
                 let weak = cx.weak_entity();
                 let target = self.target;
