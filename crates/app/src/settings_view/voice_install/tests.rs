@@ -266,6 +266,35 @@ async fn install_failure_offers_retry(test_cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+async fn finished_install_keeps_focus_in_the_voice_card(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state = InstallState::Installing(InstallPhase::Verifying);
+            cx.notify();
+        });
+    });
+    labels(window);
+    window.update(|window, cx| window.focus_next(cx));
+    window.update(|window, _| {
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| { item.label() == Some("Cancel") && item.focused() == Some(true) })
+        );
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.finish(&Ok(Ok(true)), cx)));
+    labels(window);
+    window.update(|window, cx| {
+        assert!(
+            view.read(cx).focus_anchor.contains_focused(window, cx),
+            "finishing must not leave focus on the removed Cancel button"
+        );
+    });
+}
+
+#[gpui::test]
 async fn focus_returns_to_the_button_after_a_cancelled_install(test_cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
