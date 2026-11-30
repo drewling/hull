@@ -112,7 +112,13 @@ impl DecisionsView {
                 ));
             }
         } else if self.direct_decision_loading.is_some() {
-            content = content.child(loading_state("Loading question…", cx));
+            let label = "Loading question…";
+            content = content.child(
+                loading_state(label, cx)
+                    .id("inline-question-loading")
+                    .role(gpui::Role::Status)
+                    .aria_label(label),
+            );
         }
         if self.answer_entry_visible() {
             content = content.child(self.render_answer_footer(cx));
@@ -175,10 +181,13 @@ impl DecisionsView {
             && self.state.direct_detail_id() == self.state.selected
             && self.direct_decision_loading == self.state.selected
         {
+            let label = "Loading decision…";
             content = content.child(
                 div()
                     .id("inbox-direct-detail-loading")
-                    .child(loading_state("Loading decision…", cx)),
+                    .role(gpui::Role::Status)
+                    .aria_label(label)
+                    .child(loading_state(label, cx)),
             );
         }
         content = self.render_detail_status(content, window, cx);
