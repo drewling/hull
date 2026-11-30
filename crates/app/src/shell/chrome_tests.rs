@@ -1388,6 +1388,68 @@ async fn project_actions_trigger_is_a_compact_square(test_cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn fixed_width_popup_fits_a_narrow_viewport(cx: &mut gpui::TestAppContext) {
+    use gpui_kit::TestSupportExt as _;
+    struct Root;
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div().size_full().child(
+                gpui_kit::base::Popup::new("wide-popup", div().size(px(24.)))
+                    .constrain_height(true)
+                    .content(
+                        div()
+                            .id("wide-popup-content")
+                            .w(px(280.))
+                            .max_w_full()
+                            .h(px(28.))
+                            .role(gpui::Role::Menu)
+                            .aria_label("Wide popup")
+                            .test_support(),
+                    ),
+            )
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let (_, window) =
+        cx.add_window_view(|window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
+    window.simulate_resize(size(px(120.), px(240.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Wide popup"))
+            .unwrap()
+            .bounds();
+        assert!(
+            menu.left() >= px(0.) && menu.right() <= window.viewport_size().width,
+            "popup fits narrow viewport: {menu:?}"
+        );
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Wide popup"))
+            .unwrap()
+            .bounds();
+        assert_eq!(
+            menu.size.width,
+            px(280.),
+            "normal popup keeps its preferred width"
+        );
+    });
+}
+
+#[gpui::test]
 async fn fixed_width_dropdown_fits_a_narrow_viewport(cx: &mut gpui::TestAppContext) {
     use gpui_component::{
         button::Button,
