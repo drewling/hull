@@ -41,9 +41,12 @@ impl SwitcherMenu {
         let selected = matches!(choice, Choice::Project(id) if self.data.selected == Some(id));
         let enabled = choice != Choice::Add || self.data.add == AddState::Ready;
         let is_project = matches!(choice, Choice::Project(_));
-        let host = matches!(choice, Choice::Retry(_) | Choice::LoadMore(_))
-            .then(|| self.data.host.clone())
-            .flatten();
+        let host = matches!(
+            choice,
+            Choice::Project(_) | Choice::Retry(_) | Choice::LoadMore(_)
+        )
+        .then(|| self.data.host.clone())
+        .flatten();
         let row = gpui_kit::base::Button::new(format!("project-switcher-{choice:?}"))
             .role(if is_project {
                 gpui::Role::MenuItemRadio
@@ -86,8 +89,10 @@ impl SwitcherMenu {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if matches!(choice, Choice::Retry(_) | Choice::LoadMore(_))
-                    && !this.page_host_matches(host.as_ref(), cx)
+                if matches!(
+                    choice,
+                    Choice::Project(_) | Choice::Retry(_) | Choice::LoadMore(_)
+                ) && !this.host_matches(host.as_ref(), cx)
                 {
                     return;
                 }
