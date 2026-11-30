@@ -181,10 +181,15 @@ impl UserModelView {
             .gap(px(spacing::LG))
             .child(self.render_learning(profile, cx));
         if !learning || profile.rewrite_required {
-            let message = if learning {
-                "The profile needs rebuilding before it can be used for decisions."
-            } else {
-                "Learning is paused. Update now is unavailable until learning resumes."
+            let message = match (learning, self.reload_error.is_some()) {
+                (true, true) => "This profile needed rebuilding when it last loaded.",
+                (false, true) => "Learning was paused when this profile last loaded.",
+                (true, false) => {
+                    "The profile needs rebuilding before it can be used for decisions."
+                }
+                (false, false) => {
+                    "Learning is paused. Update now is unavailable until learning resumes."
+                }
             };
             body = body.child(
                 div()
