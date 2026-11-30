@@ -493,10 +493,7 @@ async fn project_home_retries_failed_lead_read_without_resetting_other_sections(
             seat.seat,
         ))
         .unwrap();
-    let target = SeatViewTarget {
-        project: Some(seat.project),
-        seat: seat.seat,
-    };
+    let expected_lead = seat.seat;
     let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
     let selection = window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -528,13 +525,20 @@ async fn project_home_retries_failed_lead_read_without_resetting_other_sections(
     });
     window.simulate_click(retry, Modifiers::default());
     window
-        .real_condition(&shell, "lead retry opened the current lead", |shell, cx| {
-            shell
-                .active_seat_view(cx)
-                .is_some_and(|view| view.read(cx).target() == target)
+        .real_condition(&shell, "lead retry restored the designation", |shell, _| {
+            shell.lead_read_failure.is_none()
+                && shell.project_home.as_ref().is_some_and(|home| {
+                    matches!(&home.lead_designation, crate::project_home::ProjectHomeSection::Ready(lead) if lead.seat == Some(expected_lead))
+                })
         })
         .await;
-    window.update(|_, cx| {
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.visible() && item.label() == Some("Message lead"))
+        );
         let shell = shell.read(cx);
         let home = shell.project_home.as_ref().unwrap();
         assert_eq!(home.selection, selection);
@@ -543,6 +547,7 @@ async fn project_home_retries_failed_lead_read_without_resetting_other_sections(
             crate::project_home::ProjectHomeSection::Ready(_)
         ));
         assert!(shell.project_home_task.is_none());
+        assert_eq!(shell.destination, AppDestination::ProjectHome);
         assert!(shell.pending_lead_command.is_none());
     });
 }

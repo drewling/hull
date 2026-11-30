@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) struct LeadReadFailure {
     pub(super) selection: ProjectSelection,
-    host: crate::runtime_data::RuntimeHostData,
+    pub(super) host: crate::runtime_data::RuntimeHostData,
 }
 
 impl LeadReadFailure {
@@ -168,22 +168,7 @@ impl AppShell {
                     if let Some(model) = shell.project_home.as_mut()
                         && model.apply_sections(outcome)
                     {
-                        if let Some(failure) = shell
-                            .lead_read_failure
-                            .as_ref()
-                            .filter(|failure| failure.selection == selection)
-                        {
-                            shell.lead_read_failure = matches!(
-                                &model.lead_designation,
-                                crate::project_home::ProjectHomeSection::Failed(_)
-                            )
-                            .then(|| {
-                                Rc::new(LeadReadFailure {
-                                    selection,
-                                    host: failure.host.clone(),
-                                })
-                            });
-                        }
+                        shell.reconcile_project_lead_failure();
                         let selected_seat = shell
                             .selected_index
                             .and_then(|index| shell.snapshot.seats.get(index))
@@ -266,6 +251,28 @@ impl AppShell {
         }
     }
 
+    pub(super) fn reconcile_project_lead_failure(&mut self) {
+        let Some(failure) = self.lead_read_failure.take() else {
+            return;
+        };
+        drop(self.lead_read_retry_task.take());
+        if self.project_home.as_ref().is_some_and(|home| {
+            home.selection == failure.selection
+                && matches!(
+                    home.lead_designation,
+                    crate::project_home::ProjectHomeSection::Failed(_)
+                )
+        }) && self.runtime_data.as_ref().is_some_and(|data| {
+            data.project() == failure.selection.project()
+                && data.host_data().same_host(&failure.host)
+        }) {
+            self.lead_read_failure = Some(Rc::new(LeadReadFailure {
+                selection: failure.selection,
+                host: failure.host.clone(),
+            }));
+        }
+    }
+
     pub(super) fn retry_project_lead_read(
         &mut self,
         failure: Rc<LeadReadFailure>,
@@ -289,7 +296,7 @@ impl AppShell {
                     runtime.project_lead_designation(project).await
                 })
                 .await;
-            drop(shell.update_in(cx, |shell, window, cx| {
+            drop(shell.update_in(cx, |shell, _, cx| {
                 if !shell
                     .lead_read_retry_task
                     .as_ref()
@@ -309,10 +316,6 @@ impl AppShell {
                                 crate::project_home::ProjectHomeSection::Ready(designation);
                         }
                         shell.lead_read_failure = None;
-                        if shell.pending_lead_chat.is_none() && shell.pending_lead_command.is_none()
-                        {
-                            shell.open_lead_chat(window, cx);
-                        }
                     }
                     Err(_) => {
                         shell.lead_read_failure = Some(Rc::new(LeadReadFailure {
