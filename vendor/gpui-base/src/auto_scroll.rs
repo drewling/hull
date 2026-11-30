@@ -19,17 +19,15 @@ pub fn reveal_scroll_bounds(
     } else {
         px(0.)
     };
-    let delta_x = if !horizontal {
-        px(0.)
-    } else if bounds.left() < viewport.left() + inset {
-        viewport.left() + inset - bounds.left()
-    } else if bounds.right() > viewport.right() - inset {
-        viewport.right() - inset - bounds.right()
-    } else {
-        px(0.)
-    };
     let mut offset = scroll.offset();
     let next_x = if horizontal {
+        let delta_x = if bounds.left() < viewport.left() + inset {
+            viewport.left() + inset - bounds.left()
+        } else if bounds.right() > viewport.right() - inset {
+            viewport.right() - inset - bounds.right()
+        } else {
+            px(0.)
+        };
         (offset.x + delta_x).clamp(-scroll.max_offset().x, px(0.))
     } else {
         offset.x
