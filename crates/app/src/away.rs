@@ -134,7 +134,7 @@ impl AwayView {
             && !self.briefing_failed
             && (self.interval.is_none() || !self.briefing_loaded);
         if needs_load {
-            self.retry(cx);
+            self.load_briefing(cx);
         }
         cx.notify();
     }
