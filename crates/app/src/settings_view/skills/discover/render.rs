@@ -421,10 +421,13 @@ impl DiscoverSkillsView {
         let input = self.repository_input.clone();
         let host = self.data.clone();
         let project = self.project;
+        let context = self.install_context.clone();
         window.open_dialog(cx, move |dialog, _, cx| {
             let host = host.clone();
+            let context = context.clone();
             let current = move |view: &DiscoverSkillsView| {
-                view.project == project
+                !context.is_cancelled()
+                    && view.project == project
                     && host.as_ref().is_some_and(|host| {
                         view.data.as_ref().is_some_and(|data| data.same_host(host))
                     })
