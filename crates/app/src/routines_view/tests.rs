@@ -514,6 +514,36 @@ fn date_picker_keeps_time_and_presets_reachable_when_dates_scroll(cx: &mut gpui:
         );
         assert!(date_after.top() < last.1.top(), "wheel moves the date rows");
     });
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(159.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let header = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(180.), gpui::px(65.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let after = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds();
+        assert!(
+            after.top() < header.top() - gpui::px(4.),
+            "insufficient space for controls uses whole-surface fallback"
+        );
+    });
     window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(110.)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
