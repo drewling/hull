@@ -2,7 +2,7 @@ use gpui::{
     Anchor, AnyElement, Context, DismissEvent, Focusable as _, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Styled, WeakEntity, div, prelude::*, px, svg,
 };
-use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_component::{
     Disableable, FocusableExt as _, Icon, IconName, Selectable, Sizable, h_flex, popover::Popover,
@@ -241,37 +241,39 @@ fn switcher_button(
     };
     let project_name = props.project_name.clone();
     let selected = menu_open || (compact && props.switcher_active);
-    Button::new("hull-project-switcher")
-        .ghost()
-        .w(px(trigger_width))
-        .h(px(SIDEBAR_HEADER_HEIGHT))
-        .pl(px(spacing::XXS))
-        .pr(px(spacing::XS))
-        .when(compact, |this| this.justify_center())
-        .rounded(px(CONTROL_RADIUS))
-        .justify_start()
-        .focus_ring(false)
-        .when(selected, |this| this.bg(theme.selected))
-        .when(compact, |this| this.tooltip("Project switcher"))
-        .when(!menu_open, |this| {
-            let focus_ring = crate::theme::inset_focus_ring(cx);
-            let paint = move |style: gpui::StyleRefinement| {
-                focus_ring(style.bg(if selected {
-                    theme.selected
-                } else {
-                    theme.hover
-                }))
-            };
-            if wrapper_focused {
-                gpui_component::StyledExt::refine_style(this, &paint(Default::default()))
+    crate::components::apply_action_variant(
+        Button::new("hull-project-switcher"),
+        crate::components::ActionVariant::Ghost,
+    )
+    .w(px(trigger_width))
+    .h(px(SIDEBAR_HEADER_HEIGHT))
+    .pl(px(spacing::XXS))
+    .pr(px(spacing::XS))
+    .when(compact, |this| this.justify_center())
+    .rounded(px(CONTROL_RADIUS))
+    .justify_start()
+    .focus_ring(false)
+    .when(selected, |this| this.bg(theme.selected))
+    .when(compact, |this| this.tooltip("Project switcher"))
+    .when(!menu_open, |this| {
+        let focus_ring = crate::theme::inset_focus_ring(cx);
+        let paint = move |style: gpui::StyleRefinement| {
+            focus_ring(style.bg(if selected {
+                theme.selected
             } else {
-                this.focus_visible(paint)
-            }
-        })
-        .accessibility_label(format!(
-            "Project switcher, {project_name}. Press Command-Shift-O to open."
-        ))
-        .child(switcher_contents(props, compact, cx))
+                theme.hover
+            }))
+        };
+        if wrapper_focused {
+            gpui_component::StyledExt::refine_style(this, &paint(Default::default()))
+        } else {
+            this.focus_visible(paint)
+        }
+    })
+    .accessibility_label(format!(
+        "Project switcher, {project_name}. Press Command-Shift-O to open."
+    ))
+    .child(switcher_contents(props, compact, cx))
 }
 
 fn switcher_contents(props: &SidebarProps, compact: bool, cx: &gpui::App) -> impl IntoElement {
