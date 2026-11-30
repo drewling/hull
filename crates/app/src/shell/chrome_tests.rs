@@ -1060,6 +1060,99 @@ async fn enter_still_selects_roster_outside_settings(test_cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+async fn retained_project_files_click_does_not_open_for_replacement_seat(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::InputEvent as _;
+
+    let (_app_root, shell, mut window) = full_shell_window(cx).await;
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let replacement_id = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_seat(
+            seat.project,
+            replacement_id,
+            "Builder".into(),
+            "builder".into(),
+        ))
+        .unwrap();
+    let replacement = executor
+        .block_on(runtime.seat_view_snapshot(seat.project, 20))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|seat| seat.seat == replacement_id)
+        .unwrap();
+    let position = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.snapshot.seats.push(replacement);
+            shell.selected_index = Some(0);
+            shell.set_destination(AppDestination::Seats, cx);
+            shell.sync_seat_view(window, cx);
+        });
+        window.draw(cx).clear(cx);
+        let position = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Browse project files"))
+            .expect("mounted Browse project files")
+            .bounds()
+            .center();
+        window.dispatch_event(
+            MouseDownEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        shell.update(cx, |shell, cx| {
+            shell.selected_index = Some(1);
+            shell.sync_seat_view(window, cx);
+        });
+        let focus = window.focused(cx);
+        window.dispatch_event(
+            MouseUpEvent {
+                position,
+                modifiers: Modifiers::default(),
+                button: MouseButton::Left,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let view = shell.read(cx).active_seat_view(cx).unwrap().read(cx);
+        assert_eq!(view.target().seat, replacement_id);
+        assert!(
+            !view.file_browser_visible(),
+            "old click must not open files for the new seat"
+        );
+        assert_eq!(window.focused(cx), focus, "old click must not move focus");
+        window.draw(cx).clear(cx);
+        position
+    });
+    window.simulate_click(position, Modifiers::default());
+    window.update(|_, cx| {
+        assert!(
+            shell
+                .read(cx)
+                .active_seat_view(cx)
+                .unwrap()
+                .read(cx)
+                .file_browser_visible()
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn closing_project_file_browser_returns_keyboard_focus_to_folder(
     cx: &mut gpui::TestAppContext,
 ) {
