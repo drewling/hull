@@ -307,6 +307,8 @@ fn render_agent_install_check_button(
 }
 
 fn render_agent_install_switch(view: &SkillsView, cx: &mut Context<SkillsView>) -> AnyElement {
+    let host = view.data.clone();
+    let enabled = view.agent_install_enabled;
     let weak = cx.weak_entity();
     crate::components::toggle(
         "github-skill-agent-install-enabled",
@@ -317,7 +319,18 @@ fn render_agent_install_switch(view: &SkillsView, cx: &mut Context<SkillsView>) 
     .accessibility_label("Allow Hull and teammates to install skills")
     .on_change(move |_, _, _, cx| {
         weak.update(cx, |view, cx| {
-            if let Some(enabled) = view.agent_install_enabled {
+            if view.agent_install_busy
+                || view.agent_install_read_task.is_some()
+                || view.agent_install_enabled != enabled
+                || !view
+                    .data
+                    .as_ref()
+                    .zip(host.as_ref())
+                    .is_some_and(|(current, rendered)| current.same_host(rendered))
+            {
+                return;
+            }
+            if let Some(enabled) = enabled {
                 view.set_agent_install_enabled(!enabled, cx);
             }
         })
