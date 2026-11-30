@@ -1,5 +1,27 @@
 use super::*;
 
+pub(super) struct LeadReadFailure {
+    pub(super) selection: ProjectSelection,
+    pub(super) host: crate::runtime_data::RuntimeHostData,
+}
+
+impl LeadReadFailure {
+    pub(super) fn is_current(self: &Rc<Self>, shell: &AppShell) -> bool {
+        shell.destination == AppDestination::ProjectHome
+            && shell.runtime_data.as_ref().is_some_and(|data| {
+                data.project() == self.selection.project() && data.host_data().same_host(&self.host)
+            })
+            && shell
+                .project_home
+                .as_ref()
+                .is_some_and(|home| home.selection == self.selection)
+            && shell
+                .lead_read_failure
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, self))
+    }
+}
+
 pub(super) fn project_changed(
     changes: &mut tokio::sync::broadcast::Receiver<hull_runtime::RuntimeChange>,
     project: ProjectId,
@@ -201,6 +223,17 @@ impl AppShell {
             .scope()
             .filter(|scope| scope.project() == data.project());
         let selection = ProjectSelection::new_with_scope(data.project(), scope, CommandId::new());
+        drop(self.lead_read_retry_task.take());
+        self.lead_read_failure = self.lead_read_failure.take().and_then(|failure| {
+            (failure.selection.project() == selection.project()
+                && failure.host.same_host(&data.host_data()))
+            .then(|| {
+                Rc::new(LeadReadFailure {
+                    selection,
+                    host: failure.host.clone(),
+                })
+            })
+        });
         let mut home = ProjectHomeModel::new(selection, data.project_name().to_owned());
         if let Some(previous) = self
             .project_home
@@ -282,6 +315,7 @@ impl AppShell {
                     if let Some(model) = shell.project_home.as_mut()
                         && model.apply_sections(outcome)
                     {
+                        shell.reconcile_project_lead_failure();
                         let selected_seat = shell
                             .selected_index
                             .and_then(|index| shell.snapshot.seats.get(index))
@@ -340,15 +374,108 @@ impl AppShell {
                     | crate::project_home::ProjectHomeSection::Failed(_)
             )
         }) {
-            self.pending_lead_command = None;
-            Self::show_seat_notice(
-                "The project lead could not be loaded. Try again.",
-                window,
-                cx,
-            );
+            let had_command = self.pending_lead_command.take().is_some();
+            if self.destination == AppDestination::ProjectHome && !had_command {
+                if let (Some(home), Some(data)) = (&self.project_home, &self.runtime_data) {
+                    self.lead_read_failure = Some(Rc::new(LeadReadFailure {
+                        selection: home.selection,
+                        host: data.host_data(),
+                    }));
+                    cx.notify();
+                }
+            } else {
+                if had_command {
+                    self.lead_read_failure = None;
+                }
+                Self::show_seat_notice(
+                    "The project lead could not be loaded. Try again.",
+                    window,
+                    cx,
+                );
+            }
         } else {
             self.open_lead_chat(window, cx);
         }
+    }
+
+    pub(super) fn reconcile_project_lead_failure(&mut self) {
+        let Some(failure) = self.lead_read_failure.take() else {
+            return;
+        };
+        drop(self.lead_read_retry_task.take());
+        if self.project_home.as_ref().is_some_and(|home| {
+            home.selection == failure.selection
+                && matches!(
+                    home.lead_designation,
+                    crate::project_home::ProjectHomeSection::Failed(_)
+                )
+        }) && self.runtime_data.as_ref().is_some_and(|data| {
+            data.project() == failure.selection.project()
+                && data.host_data().same_host(&failure.host)
+        }) {
+            self.lead_read_failure = Some(Rc::new(LeadReadFailure {
+                selection: failure.selection,
+                host: failure.host.clone(),
+            }));
+        }
+    }
+
+    pub(super) fn retry_project_lead_read(
+        &mut self,
+        failure: Rc<LeadReadFailure>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = failure.selection;
+        if !failure.is_current(self)
+            || self.project_home_task.is_some()
+            || self.lead_read_retry_task.is_some()
+        {
+            return;
+        }
+        let (host, read_host) = (failure.host.clone(), failure.host.clone());
+        let task_id = Rc::new(());
+        let owner = task_id.clone();
+        let task = cx.spawn_in(window, async move |shell, cx| {
+            let project = selection.project();
+            let result = read_host
+                .submit_project_command(move |runtime| async move {
+                    runtime.project_lead_designation(project).await
+                })
+                .await;
+            drop(shell.update_in(cx, |shell, _, cx| {
+                if !shell
+                    .lead_read_retry_task
+                    .as_ref()
+                    .is_some_and(|(current, _)| Rc::ptr_eq(current, &owner))
+                {
+                    return;
+                }
+                drop(shell.lead_read_retry_task.take());
+                if !failure.is_current(shell) {
+                    cx.notify();
+                    return;
+                }
+                match result {
+                    Ok(designation) => {
+                        if let Some(home) = &mut shell.project_home {
+                            home.lead_designation =
+                                crate::project_home::ProjectHomeSection::Ready(designation);
+                        }
+                        shell.lead_read_failure = None;
+                    }
+                    Err(_) => {
+                        shell.lead_read_failure = Some(Rc::new(LeadReadFailure {
+                            selection,
+                            host: host.clone(),
+                        }))
+                    }
+                }
+                cx.notify();
+            }));
+        });
+        self.lead_read_retry_task = Some((task_id, task));
+        cx.notify();
     }
 
     pub(super) fn refresh_selected_mission_usage(&mut self, cx: &mut Context<Self>) {

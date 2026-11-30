@@ -606,6 +606,12 @@ impl AppShell {
                 model: self.project_home.as_ref(),
                 fallback_project_name: self.snapshot.project_name.as_deref(),
                 completed_results: self.completed_results.as_ref(),
+                lead_read_failure: self
+                    .lead_read_failure
+                    .as_ref()
+                    .filter(|failure| failure.is_current(self)),
+                lead_read_busy: self.lead_read_retry_task.is_some()
+                    || self.project_home_task.is_some(),
                 scroll: &self.project_home_scroll,
                 project_id: self
                     .runtime_data

@@ -125,6 +125,12 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         drop(self.project_home_task.take());
+        if self.lead_read_failure.as_ref().is_some_and(|failure| {
+            failure.selection.project() == data.project()
+                && failure.host.same_host(&data.host_data())
+        }) {
+            drop(self.lead_read_retry_task.take());
+        }
         #[cfg(feature = "offscreen-capture")]
         if crate::offscreen_capture::CaptureScenario::hold_project_home_loading(cx) {
             return;
@@ -262,8 +268,12 @@ impl AppShell {
             cx.notify();
             return;
         };
-        if let Some(home) = self.project_home.as_mut() {
-            home.apply_event_sections(outcome);
+        if self
+            .project_home
+            .as_mut()
+            .is_some_and(|home| home.apply_event_sections(outcome))
+        {
+            self.reconcile_project_lead_failure();
         }
         if let Some(results) = &self.completed_results {
             results.update(cx, |results, cx| {
