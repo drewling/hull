@@ -222,6 +222,9 @@ impl AwayView {
         if retrying && (self.interval.is_some() || self.briefing_failure.is_some()) {
             return None;
         }
+        if self.interval.is_some() {
+            self.briefing_failure = None;
+        }
         self.clear_loaded();
         #[cfg(feature = "offscreen-capture")]
         if crate::offscreen_capture::away::initialize(self, _cx) {
@@ -229,6 +232,7 @@ impl AwayView {
         }
         if present {
             self.returned = Returned::Loading;
+            self.briefing_failure = None;
             Some(Stage::Interval)
         } else {
             self.cancel_return();
