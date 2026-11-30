@@ -84,10 +84,11 @@ impl RuntimeHostData {
                 if !needs_rewrite {
                     return Ok(());
                 }
+                // Any requested change has already committed; this read prepares the rebuild.
                 let profile = runtime
                     .user_profile()
                     .await
-                    .map_err(ProfileChangeError::Runtime)?;
+                    .map_err(ProfileChangeError::Rebuild)?;
                 if profile.learning_enabled
                     && !profile.evidence.is_empty()
                     && (profile.forget_rebuild_required
