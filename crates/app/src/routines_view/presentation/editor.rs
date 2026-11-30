@@ -136,6 +136,7 @@ impl RoutinesView {
                     .aria_label("Delete routine?")
                     .w_full()
                     .max_w(px(crate::components::STANDARD_DIALOG_WIDTH))
+                    .max_h_full()
                     .mx(px(spacing::LG))
                     .flex()
                     .flex_col()
@@ -143,6 +144,9 @@ impl RoutinesView {
                     .shadow_lg()
                     .child(
                         div()
+                            .id("routine-delete-body")
+                            .min_h_0()
+                            .overflow_y_scroll()
                             .px(px(spacing::LG))
                             .pt(px(spacing::LG))
                             .pb(px(spacing::MD))
@@ -164,6 +168,7 @@ impl RoutinesView {
                     )
                     .child(
                         gpui_component::dialog::DialogFooter::new()
+                            .flex_shrink_0()
                             .child(
                                 action_button(
                                     "routine-delete-cancel",
