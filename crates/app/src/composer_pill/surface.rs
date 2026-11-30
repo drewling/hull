@@ -172,13 +172,7 @@ impl Composer {
             .text_size(px(crate::theme::BODY_SIZE))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(theme.text)
-            .managed_tooltip(move |window, cx| {
-                Tooltip::new(tooltip_name.clone())
-                    .min_h(px(CONTROL_HEIGHT_SM + spacing::XXXS))
-                    .rounded(px(spacing::XXS))
-                    .text_size(px(META_SIZE))
-                    .build(window, cx)
-            })
+            .managed_tooltip(move |window, cx| Tooltip::new(tooltip_name.clone()).build(window, cx))
             .child(name.to_owned())
             .test_support();
         let chip = crate::components::outlined_surface(
