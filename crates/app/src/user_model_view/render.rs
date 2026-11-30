@@ -455,14 +455,11 @@ impl UserModelView {
                     .child("Answers and overrides that inform this profile."),
             )
             .child(
-                div()
+                crate::components::outlined_surface(div(), theme)
                     .w_full()
                     .mt(px(spacing::XS))
                     .flex()
                     .flex_col()
-                    .rounded(px(SURFACE_RADIUS))
-                    .border_1()
-                    .border_color(theme.border)
                     .overflow_hidden()
                     .when(rows.is_empty(), |group| {
                         group.child(
