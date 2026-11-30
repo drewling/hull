@@ -166,10 +166,17 @@ impl DiscoverSkillsView {
         if self.install_in_flight() {
             return;
         }
+        let id = cx.entity_id();
         self.parent
             .update(cx, |view, cx| {
-                view.discover = None;
-                cx.notify();
+                if view
+                    .discover
+                    .as_ref()
+                    .is_some_and(|discover| discover.entity_id() == id)
+                {
+                    view.discover = None;
+                    cx.notify();
+                }
             })
             .ok();
     }
