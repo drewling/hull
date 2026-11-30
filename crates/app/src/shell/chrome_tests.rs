@@ -374,10 +374,14 @@ async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::T
         seat: seat.seat,
     };
     let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
+    let host = data.host_data();
     window.simulate_resize(size(px(1280.), px(800.)));
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
             mount_seat_project(shell, data, seat, window, cx);
+            shell
+                .sidebar
+                .update(cx, |sidebar, cx| sidebar.reload(host, cx));
             shell.project_home.as_mut().unwrap().lead_designation =
                 crate::project_home::ProjectHomeSection::Ready(hull_core::ProjectLeadDesignation {
                     state: hull_core::ProjectLeadState::Designated,
@@ -386,6 +390,15 @@ async fn lead_chat_shortcut_works_after_clicking_a_project(test_cx: &mut gpui::T
         });
         window.draw(cx).clear(cx);
     });
+    let sidebar = window.update(|_, cx| shell.read(cx).sidebar.clone());
+    let project_root = std::fs::canonicalize(root.path()).unwrap();
+    window
+        .condition(&sidebar, |sidebar, _| {
+            sidebar.projects().iter().any(|project| {
+                project.id == target.project.unwrap() && project.root == project_root
+            })
+        })
+        .await;
     let project = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
