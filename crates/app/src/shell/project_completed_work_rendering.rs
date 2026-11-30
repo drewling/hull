@@ -12,6 +12,7 @@ use gpui::{
 };
 use gpui_component::{Disableable, h_flex};
 use gpui_kit::TestSupportExt;
+use std::rc::Rc;
 
 use super::completed_results::{
     ContinuationError, OutcomeContentState, OutcomeContinuation, TitleContinuation,
@@ -269,7 +270,8 @@ fn render_title_action(
     let selection = model.selection;
     let action_context = model.action_context.clone();
     let cursor = detail.and_then(|detail| detail.next.clone());
-    let refresh = detail.is_some_and(|detail| detail.error == Some(ContinuationError::Changed));
+    let failure = detail.and_then(|detail| detail.error.clone());
+    let refresh = failure.as_deref() == Some(&ContinuationError::Changed);
     let weak = shell.clone();
     let loading = detail.is_some_and(|detail| detail.loading);
     continuation_button(
@@ -283,14 +285,7 @@ fn render_title_action(
         weak.update(cx, |results, cx| {
             if action_context.is_cancelled()
                 || loading
-                || results.task.is_some()
-                || results.accepting.is_some()
-                || !results.has_current_item(
-                    selection,
-                    task_item.task,
-                    task_item.task_revision,
-                    task_item.outcome_revision,
-                )
+                || !results.can_continue_item(selection, &task_item)
             {
                 return;
             }
@@ -300,6 +295,10 @@ fn render_title_action(
                 .and_then(|detail| detail.title.as_ref());
             if title_action_label(current) != Some(label)
                 || current.and_then(|detail| detail.next.as_ref()) != cursor.as_ref()
+                || !same_continuation_failure(
+                    current.and_then(|detail| detail.error.as_ref()),
+                    failure.as_ref(),
+                )
             {
                 return;
             }
@@ -315,14 +314,21 @@ fn render_title_action(
     .into_any_element()
 }
 
+fn same_continuation_failure(
+    current: Option<&Rc<ContinuationError>>,
+    displayed: Option<&Rc<ContinuationError>>,
+) -> bool {
+    current.map(Rc::as_ptr) == displayed.map(Rc::as_ptr)
+}
+
 fn title_action_label(detail: Option<&TitleContinuation>) -> Option<&'static str> {
     match detail {
         None => Some("Load full title"),
         Some(detail) if detail.loading => Some("Loading title…"),
-        Some(detail) if detail.error == Some(ContinuationError::Changed) => {
+        Some(detail) if detail.error.as_deref() == Some(&ContinuationError::Changed) => {
             Some("Refresh completed results")
         }
-        Some(detail) if detail.error == Some(ContinuationError::Request) => {
+        Some(detail) if detail.error.as_deref() == Some(&ContinuationError::Request) => {
             Some("Retry title page")
         }
         Some(detail) if detail.next.is_some() => Some("Load more title"),
@@ -403,6 +409,7 @@ fn render_outcome_action(
     let action_context = model.action_context.clone();
     let weak = shell.clone();
     let loading = action == OutcomeAction::Loading;
+    let failure = detail.and_then(|detail| detail.error.clone());
     continuation_button(
         "completed-result-outcome-more",
         item.task,
@@ -414,14 +421,7 @@ fn render_outcome_action(
         weak.update(cx, |results, cx| {
             if action_context.is_cancelled()
                 || loading
-                || results.task.is_some()
-                || results.accepting.is_some()
-                || !results.has_current_item(
-                    selection,
-                    task_item.task,
-                    task_item.task_revision,
-                    task_item.outcome_revision,
-                )
+                || !results.can_continue_item(selection, &task_item)
             {
                 return;
             }
@@ -429,7 +429,12 @@ fn render_outcome_action(
                 .details
                 .get(&task_item.task)
                 .and_then(|detail| detail.outcome.as_ref());
-            if outcome_action(current).as_ref() != Some(&action) {
+            if outcome_action(current).as_ref() != Some(&action)
+                || !same_continuation_failure(
+                    current.and_then(|detail| detail.error.as_ref()),
+                    failure.as_ref(),
+                )
+            {
                 return;
             }
             results.focus.focus(window, cx);
@@ -472,7 +477,7 @@ fn outcome_action(detail: Option<&OutcomeContinuation>) -> Option<OutcomeAction>
     if detail.loading {
         return Some(OutcomeAction::Loading);
     }
-    match detail.error {
+    match detail.error.as_deref() {
         Some(ContinuationError::Changed) => Some(OutcomeAction::Refresh),
         Some(ContinuationError::Request) => Some(OutcomeAction::Retry(detail.next.clone())),
         None => detail.next.clone().map(OutcomeAction::Next).or_else(|| {
@@ -629,9 +634,9 @@ mod tests {
     #[test]
     fn stale_title_and_outcome_pages_offer_explicit_refresh() {
         let mut title = TitleContinuation::default();
-        title.error = Some(ContinuationError::Changed);
+        title.error = Some(Rc::new(ContinuationError::Changed));
         let mut outcome = OutcomeContinuation::default();
-        outcome.error = Some(ContinuationError::Changed);
+        outcome.error = Some(Rc::new(ContinuationError::Changed));
         assert_eq!(
             title_action_label(Some(&title)),
             Some("Refresh completed results")
