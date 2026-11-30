@@ -472,6 +472,82 @@ async fn lead_chat_retries_a_failed_lead_read(test_cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
+async fn project_home_retries_failed_lead_read_without_resetting_other_sections(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let provision = executor
+        .block_on(runtime.ensure_default_project_lead(seat.project))
+        .unwrap();
+    executor
+        .block_on(runtime.transfer_project_lead(
+            seat.project,
+            provision.designation.seat.unwrap(),
+            seat.seat,
+        ))
+        .unwrap();
+    let target = SeatViewTarget {
+        project: Some(seat.project),
+        seat: seat.seat,
+    };
+    let (shell, window, _shell_root) = mount_roster_shell(test_cx).await;
+    let selection = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            drop(shell.project_home_task.take());
+            shell.set_destination(AppDestination::ProjectHome, cx);
+            let home = shell.project_home.as_mut().unwrap();
+            home.lead_designation = crate::project_home::ProjectHomeSection::Failed(
+                crate::runtime_data::ProjectLoadError::Busy,
+            );
+            let selection = home.selection;
+            shell.pending_lead_chat = Some((selection.project(), AppDestination::ProjectHome));
+            shell.finish_pending_lead_chat(selection.project(), window, cx);
+            selection
+        })
+    });
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| item.visible()
+            && item.role() == Some(gpui::Role::Status)
+            && item.label() == Some("Couldn’t load the project lead.")));
+        let retries: Vec<_> = snapshots
+            .iter()
+            .filter(|item| item.visible() && item.label() == Some("Retry loading project lead"))
+            .collect();
+        assert_eq!(retries.len(), 1);
+        retries[0].bounds().center()
+    });
+    window.simulate_click(retry, Modifiers::default());
+    window
+        .real_condition(&shell, "lead retry opened the current lead", |shell, cx| {
+            shell
+                .active_seat_view(cx)
+                .is_some_and(|view| view.read(cx).target() == target)
+        })
+        .await;
+    window.update(|_, cx| {
+        let shell = shell.read(cx);
+        let home = shell.project_home.as_ref().unwrap();
+        assert_eq!(home.selection, selection);
+        assert!(matches!(
+            home.seats,
+            crate::project_home::ProjectHomeSection::Ready(_)
+        ));
+        assert!(shell.project_home_task.is_none());
+        assert!(shell.pending_lead_command.is_none());
+    });
+}
+
+#[gpui::test]
 async fn lead_chat_shortcut_initializes_an_uninitialized_lead(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
