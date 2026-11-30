@@ -145,6 +145,11 @@ impl TranscriptView {
     fn refresh_find_matches(&mut self, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
         let query = find.input.read(cx).value();
+        let needle: Vec<_> = if query.trim().is_empty() {
+            Vec::new()
+        } else {
+            query.chars().flat_map(char::to_lowercase).collect()
+        };
         let mut matches = Vec::new();
         for (key, segment) in &find.results.segments {
             let text = segment
@@ -154,7 +159,7 @@ impl TranscriptView {
             for range in find_ranges(
                 text.as_ref()
                     .map_or(segment.text.as_str(), |text| text.as_str()),
-                &query,
+                &needle,
             ) {
                 matches.push(FindMatch {
                     row: segment.row,
@@ -351,9 +356,8 @@ impl FindResults {
     }
 }
 
-fn find_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
-    let needle: Vec<_> = query.chars().flat_map(char::to_lowercase).collect();
-    if needle.is_empty() || query.trim().is_empty() {
+fn find_ranges(text: &str, needle: &[char]) -> Vec<Range<usize>> {
+    if needle.is_empty() {
         return Vec::new();
     }
     let folded: Vec<_> = text
@@ -399,7 +403,7 @@ mod tests {
     #[test]
     fn case_insensitive_find_keeps_unicode_byte_boundaries() {
         let text = "Écho éCHO café İ";
-        let ranges = find_ranges(text, "écho");
+        let ranges = find_ranges(text, &['é', 'c', 'h', 'o']);
         assert_eq!(ranges.len(), 2);
         assert_eq!(
             ranges
@@ -409,32 +413,34 @@ mod tests {
             vec!["Écho", "éCHO"]
         );
         assert_eq!(
-            find_ranges(text, "i\u{307}"),
+            find_ranges(text, &['i', '\u{307}']),
             vec![text.len() - 2..text.len()]
         );
-        assert!(find_ranges(text, "").is_empty());
-        assert_eq!(find_ranges("aaaa", "aa"), vec![0..2, 2..4]);
+        assert!(find_ranges(text, &[]).is_empty());
+        assert_eq!(find_ranges("aaaa", &['a', 'a']), vec![0..2, 2..4]);
     }
 
     #[test]
     fn find_matches_a_prefix_of_unicode_lowercase_expansion() {
         let text = "before İ after";
         let start = text.find('İ').unwrap();
-        assert_eq!(find_ranges(text, "i"), vec![start..start + 'İ'.len_utf8()]);
         assert_eq!(
-            find_ranges(text, "i\u{307}"),
+            find_ranges(text, &['i']),
             vec![start..start + 'İ'.len_utf8()]
         );
-        assert!(find_ranges(text, "ix").is_empty());
         assert_eq!(
-            find_ranges(text, "\u{307}"),
+            find_ranges(text, &['i', '\u{307}']),
             vec![start..start + 'İ'.len_utf8()]
         );
-        assert_eq!(find_ranges("İ İ", "\u{307}"), vec![0..2, 3..5]);
-        assert_eq!(find_ranges("İİ", "i"), vec![0..2, 2..4]);
-        assert_eq!(find_ranges("İİ", "\u{307}i"), vec![0..4]);
-        assert!(find_ranges(text, "").is_empty());
-        assert!(find_ranges(text, " ").is_empty());
+        assert!(find_ranges(text, &['i', 'x']).is_empty());
+        assert_eq!(
+            find_ranges(text, &['\u{307}']),
+            vec![start..start + 'İ'.len_utf8()]
+        );
+        assert_eq!(find_ranges("İ İ", &['\u{307}']), vec![0..2, 3..5]);
+        assert_eq!(find_ranges("İİ", &['i']), vec![0..2, 2..4]);
+        assert_eq!(find_ranges("İİ", &['\u{307}', 'i']), vec![0..4]);
+        assert!(find_ranges(text, &[]).is_empty());
     }
 
     #[gpui::test]
@@ -506,6 +512,16 @@ mod tests {
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 assert_eq!(view.find.as_ref().unwrap().results.selected, 2);
+                let input = view.find.as_ref().unwrap().input.clone();
+                input.update(cx, |input, cx| {
+                    input.set_value(" ", window, cx);
+                    cx.emit(InputEvent::Change);
+                });
+            })
+        });
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.find.as_ref().unwrap().results.matches.is_empty());
                 let input = view.find.as_ref().unwrap().input.clone();
                 input.update(cx, |input, cx| {
                     input.set_value("https://example.com", window, cx);
