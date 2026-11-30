@@ -3,6 +3,7 @@ use super::project_home_rendering::{
     project_cost_label_for, project_seat_state_counts, seat_state_summary,
 };
 use super::*;
+use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 
