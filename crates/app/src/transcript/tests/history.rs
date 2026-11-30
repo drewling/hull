@@ -480,11 +480,17 @@ async fn failed_first_page_keeps_retry_visible_when_older_history_was_requested(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(view.read(cx).is_hull_history_unresolved());
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Retry")),
-            "failed initial page must retain a visible retry"
+        assert!(view.read(cx).rows.is_empty());
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let retries: Vec<_> = items
+            .iter()
+            .filter(|item| item.visible() && item.label() == Some("Retry"))
+            .map(|item| item.path())
+            .collect();
+        assert_eq!(
+            retries.len(),
+            1,
+            "failed initial page Retry controls: {retries:?}"
         );
         assert_eq!(
             view.read(cx).older_run_load_state,
