@@ -498,6 +498,36 @@ async fn failed_first_page_keeps_retry_visible_when_older_history_was_requested(
             "do not replace the initial-page error by starting an older page"
         );
     });
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.error.is_some(),
+            "automatic underfill must retain first-page Retry"
+        );
+        assert_eq!(
+            view.older_run_load_state,
+            OlderRunLoadState::Idle,
+            "automatic underfill must not replace failed first page"
+        );
+    });
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("first-page Retry remains available")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.error.is_none() && !view.rows.is_empty()
+        })
+        .await;
 }
 
 #[gpui::test]
@@ -551,6 +581,57 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
             );
         });
     });
+}
+
+#[gpui::test]
+async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let older = RunId::new();
+    let newer = RunId::new();
+    let (_executor, host) = send_host_history(
+        root.path(),
+        &[(older, "older message"), (newer, "newer message")],
+        "Acknowledged",
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.rows.iter().any(|row| row.run == newer)
+        })
+        .await;
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
+    window
+        .condition(&view, |view, _| {
+            view.older_run_load_state == OlderRunLoadState::Retry
+        })
+        .await;
+    drop(guards);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("older history Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.error.is_none() && view.rows.iter().any(|row| row.run == older)
+        })
+        .await;
 }
 
 #[gpui::test]
