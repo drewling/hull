@@ -396,6 +396,9 @@ impl SeatView {
                     view.command_dismissed = None;
                     view.command_selected_index = None;
                     view.command_scroll.scroll_to_item(0);
+                    if view.command_fallback.1.get() {
+                        view.command_reveal_pending.set(true);
+                    }
                 }
                 view.update_command_suggestions(cx);
                 if let Some(dictation) = view.dictation(cx) {
