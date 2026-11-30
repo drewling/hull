@@ -672,6 +672,69 @@ fn mount_seat_project(
 }
 
 #[gpui::test]
+async fn retained_home_title_double_click_does_not_open_rename_after_leaving_home(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::InputEvent as _;
+
+    let (_app_root, shell, mut window) = full_shell_window(cx).await;
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (runtime, data, seat) = seat_fixture(root.path(), &executor);
+    let project = seat.project;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx);
+            shell.set_destination(AppDestination::ProjectHome, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let position = window.debug_bounds("project-home-title").unwrap().center();
+    for leave_home in [true, false] {
+        window.update(|window, cx| {
+            window.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: MouseButton::Left,
+                    click_count: 2,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            if leave_home {
+                shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+                assert_eq!(shell.read(cx).destination, AppDestination::Settings);
+            }
+            window.dispatch_event(
+                MouseUpEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: MouseButton::Left,
+                    click_count: 2,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(
+                shell.read(cx).rename_project,
+                (!leave_home).then_some(project)
+            );
+            if leave_home {
+                shell.update(cx, |shell, cx| {
+                    shell.set_destination(AppDestination::ProjectHome, cx)
+                });
+                window.draw(cx).clear(cx);
+            }
+        });
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn project_mission_and_slice_rows_open_with_keyboard(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
