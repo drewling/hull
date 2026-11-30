@@ -217,9 +217,7 @@ impl SeatView {
                 crate::theme::toast_retry("attachment-error-retry").on_click(
                     move |_, window, cx| {
                         weak.update(cx, |view, cx| {
-                            if view.target == target && view.attachment_retry {
-                                view.select_attachment(window, cx);
-                            }
+                            view.retry_attachment(target, window, cx);
                         })
                         .ok();
                     },
@@ -269,12 +267,21 @@ impl SeatView {
             "Couldn’t open the file picker.",
             self.attachment_task.is_some() || self.composer_sending,
             cx.listener(move |view, _, window, cx| {
-                if view.target == target && view.attachment_retry {
-                    view.select_attachment(window, cx);
-                }
+                view.retry_attachment(target, window, cx);
             }),
             cx,
         ))
+    }
+
+    fn retry_attachment(
+        &mut self,
+        target: super::SeatViewTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target == target && self.attachment_retry {
+            self.select_attachment(window, cx);
+        }
     }
 
     pub(super) fn remove_attachment(
