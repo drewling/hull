@@ -351,6 +351,20 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         },
     )
     .await;
+    let plan_focus = window.update(|window, cx| window.focused(cx).unwrap());
+    for width in [240., 760.] {
+        window.simulate_resize(gpui::size(gpui::px(width), gpui::px(480.)));
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            assert_eq!(
+                window.focused(cx).as_ref(),
+                Some(&plan_focus),
+                "deferred seat autofocus must not take focus from the open Work Plan"
+            );
+        });
+    }
     for _ in 0..3 {
         dispatch_matched_platform_key(window, "tab");
     }
