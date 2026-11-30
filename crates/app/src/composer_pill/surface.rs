@@ -181,28 +181,28 @@ impl Composer {
             })
             .child(name.to_owned())
             .test_support();
-        let chip = div()
-            .id(format!("{}.attachment-chip", self.config.id_prefix))
-            .relative()
-            .w(px(COMPOSER_ATTACHMENT_CHIP_WIDTH))
-            .h(px(CONTROL_HEIGHT))
-            .flex()
-            .items_center()
-            .gap(px(spacing::ICON_GAP))
-            .pl(px(spacing::XS))
-            .pr(px(spacing::XXS))
-            .rounded(px(CONTROL_RADIUS))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.surface)
-            .aria_label(format!("Attached file: {name}"))
-            .child(
-                Icon::new(IconName::FileText)
-                    .with_size(px(INLINE_ICON_SIZE))
-                    .text_color(theme.text_muted),
-            )
-            .child(label)
-            .child(remove);
+        let chip = crate::components::outlined_surface(
+            div().id(format!("{}.attachment-chip", self.config.id_prefix)),
+            theme,
+        )
+        .relative()
+        .w(px(COMPOSER_ATTACHMENT_CHIP_WIDTH))
+        .h(px(CONTROL_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(spacing::ICON_GAP))
+        .pl(px(spacing::XS))
+        .pr(px(spacing::XXS))
+        .rounded(px(CONTROL_RADIUS))
+        .bg(theme.surface)
+        .aria_label(format!("Attached file: {name}"))
+        .child(
+            Icon::new(IconName::FileText)
+                .with_size(px(INLINE_ICON_SIZE))
+                .text_color(theme.text_muted),
+        )
+        .child(label)
+        .child(remove);
         #[cfg(target_os = "macos")]
         let chip = chip.when(
             self.status.glow == super::ComposerGlow::Hull && super::control_glass::enabled(window),
