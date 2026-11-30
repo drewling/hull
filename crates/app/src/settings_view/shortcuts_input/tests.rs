@@ -61,6 +61,13 @@ async fn conflicting_shortcut_keeps_its_old_chord_and_names_the_actual_action(
         window.draw(cx).clear(cx);
         let recording = settings.update(cx, |view, _| view.recording);
         assert_eq!(recording, Some(ActionId::OpenCommandPalette));
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.contains("Press Escape to cancel")))
+        );
     });
 
     window.simulate_keystrokes("cmd-\\");
@@ -88,6 +95,13 @@ async fn conflicting_shortcut_keeps_its_old_chord_and_names_the_actual_action(
         );
         assert_eq!(palette_chord.as_deref(), Some("secondary-k"));
         assert_eq!(sidebar_chord.as_deref(), Some("secondary-\\"));
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.contains("Already used by Toggle sidebar")))
+        );
     });
     assert!(
         window.debug_bounds("settings-notice").is_none(),
