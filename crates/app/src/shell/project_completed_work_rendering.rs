@@ -433,6 +433,7 @@ fn render_accept_action(
     let pending = model.accepting == Some(task);
     let rendered = item.clone();
     let selection = model.selection;
+    let action_context = model.action_context.clone();
     let weak = shell.clone();
     action_button(
         format!("project-home-accept-{task}"),
@@ -448,6 +449,9 @@ fn render_accept_action(
         format!("Accept completed result: {title}")
     })
     .on_click(move |_, window, cx| {
+        if action_context.is_cancelled() {
+            return;
+        }
         weak.update(cx, |results, cx| {
             results.accept(&rendered, selection, window, cx);
         })

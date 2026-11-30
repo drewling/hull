@@ -60,6 +60,16 @@ impl AppShell {
                 view.update(cx, |view, cx| view.leave(cx));
             }
         }
+        if self.destination == AppDestination::ProjectHome
+            && destination != AppDestination::ProjectHome
+            && let Some(results) = &self.completed_results
+        {
+            results.update(cx, |results, cx| {
+                results.action_context.cancel();
+                results.action_context = tokio_util::sync::CancellationToken::new();
+                cx.notify();
+            });
+        }
         if self.destination != destination {
             self.destination_restore_error = None;
             self.pending_inbox_seat = None;
