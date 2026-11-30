@@ -198,6 +198,7 @@ impl SeatView {
             attachment_name: attachment
                 .as_ref()
                 .map(|attachment| attachment.display_name.clone()),
+            attachment_identity: attachment.clone(),
             attachment_disclosure: attachment.as_ref().and_then(|attachment| {
                 matches!(
                     &attachment.contents,
@@ -256,7 +257,9 @@ impl SeatView {
         match event {
             ComposerEvent::Send => self.send_message(cx),
             ComposerEvent::AttachFile => self.select_attachment(window, cx),
-            ComposerEvent::RemoveAttachment => self.remove_attachment(window, cx),
+            ComposerEvent::RemoveAttachment(attachment) => {
+                self.remove_attachment(attachment, window, cx);
+            }
             ComposerEvent::RoutineIntent(selected)
                 if self.project_lead == Some(true)
                     || (!selected

@@ -103,8 +103,9 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let name = self.status.attachment_name.clone()?;
+        let attachment = self.status.attachment_identity.clone()?;
         let theme = cx.hull_theme();
-        let chip = self.attachment_chip(&name, window, cx);
+        let chip = self.attachment_chip(&name, attachment, window, cx);
         let disclosure = div()
             .id(format!("{}.attachment-disclosure", self.config.id_prefix))
             .text_size(px(LABEL_SIZE))
@@ -126,10 +127,16 @@ impl Composer {
         )
     }
 
-    fn attachment_chip(&self, name: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn attachment_chip(
+        &self,
+        name: &str,
+        attachment: std::sync::Arc<crate::runtime_data::PendingAttachment>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.hull_theme();
         let id = format!("{}.attachment-remove", self.config.id_prefix);
-        let listener = Self::emit(cx, ComposerEvent::RemoveAttachment);
+        let listener = Self::emit(cx, ComposerEvent::RemoveAttachment(attachment));
         let click_handler = listener.clone();
         let disabled = self.status.attachment_busy || self.status.sending;
         let button = crate::components::action_button(

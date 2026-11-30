@@ -277,13 +277,22 @@ impl SeatView {
         ))
     }
 
-    pub(super) fn remove_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn remove_attachment(
+        &mut self,
+        attachment: &std::sync::Arc<PendingAttachment>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.attachment_task.is_some() || self.composer_sending {
             return;
         }
-        self.data
-            .composer_attachments()
-            .remove(self.target.project, self.target.seat);
+        if !self.data.composer_attachments().remove_if_matches(
+            self.target.project,
+            self.target.seat,
+            attachment,
+        ) {
+            return;
+        }
         self.composer.update(cx, |composer, cx| {
             composer.focus_attachment_button(window, cx)
         });
