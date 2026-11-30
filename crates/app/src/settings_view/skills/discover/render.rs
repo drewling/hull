@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, WindowExt as _,
-    dialog::{DialogAction, DialogClose, DialogFooter},
+    dialog::{DialogAction, DialogFooter},
     h_flex,
     input::Input,
 };
@@ -427,14 +427,7 @@ impl DiscoverSkillsView {
                         .text_color(cx.hull_theme().text_muted)
                         .child("For example, anthropics/skills"),
                 );
-            let cancel = DialogClose::new().trigger(|button| {
-                crate::components::style_action_button(
-                    button.label("Cancel"),
-                    ActionVariant::Outline,
-                    ActionSize::Default,
-                )
-                .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
-            });
+            let cancel = crate::components::dialog_close_action("Cancel");
             let add = action_button(
                 "confirm-add-github-repository",
                 ActionVariant::Outline,
@@ -507,16 +500,7 @@ fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl
                         .text_color(theme.text_muted)
                         .child("Removing a repository stops future scans. Installed skills stay."),
                 )
-                .footer(
-                    DialogFooter::new().child(DialogClose::new().trigger(|button| {
-                        crate::components::style_action_button(
-                            button.label("Done"),
-                            crate::components::ActionVariant::Outline,
-                            crate::components::ActionSize::Default,
-                        )
-                        .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
-                    })),
-                )
+                .footer(DialogFooter::new().child(crate::components::dialog_close_action("Done")))
         });
     })
 }
