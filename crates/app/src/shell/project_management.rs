@@ -123,7 +123,7 @@ impl AppShell {
                                     }
                                 })
                             },
-                            Some(selection), cx,
+                            Some(selection), None, cx,
                         );
                     }
                     PortableProjectFolderOutcome::Imported(import) => {
@@ -295,6 +295,7 @@ impl AppShell {
                     .map(|()| ProjectCommandOutcome::Saved)
             },
             None,
+            None,
             cx,
         );
     }
@@ -303,6 +304,7 @@ impl AppShell {
         &mut self,
         operation: F,
         select_created: Option<(String, bool)>,
+        focus_after_save: Option<gpui::FocusHandle>,
         cx: &mut Context<Self>,
     ) where
         F: FnOnce(hull_runtime::Runtime) -> Fut + 'static,
@@ -323,8 +325,23 @@ impl AppShell {
             return;
         }
         self.project_notice = None;
+        let window_handle = self.window_handle;
         let task = cx.spawn(async move |this, cx| {
             let result = data.submit_project_command(operation).await;
+            // The window can close while the project command runs.
+            if matches!(result, Ok(ProjectCommandOutcome::Saved))
+                && let Some(focus) = focus_after_save
+            {
+                cx.update_window(window_handle, |_, window, app| {
+                    if focus.is_focused(window) {
+                        this.update(app, |shell, cx| {
+                            shell.sidebar_toggle_focus.focus(window, cx)
+                        })
+                        .ok();
+                    }
+                })
+                .ok();
+            }
             this.update(cx, |shell, cx| {
                 shell.project_command_task = None;
                 match result {
