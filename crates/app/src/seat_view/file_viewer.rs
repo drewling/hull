@@ -552,6 +552,7 @@ impl SeatView {
                     .into_any_element()
             }
             FileContent::Image(image) => {
+                let image = image.clone();
                 let weak = cx.entity().downgrade();
                 let target = self.target;
                 let path = viewer.path.clone();
@@ -568,9 +569,10 @@ impl SeatView {
                             .with_fallback(move || {
                                 let weak = weak.clone();
                                 let path = path.clone();
+                                let image = image.clone();
                                 file_viewer_error(
                                     crate::components::action_button(
-                                        "retry-file-image",
+                                        ("retry-file-image", Arc::as_ptr(&image) as usize),
                                         crate::components::ActionVariant::Outline,
                                         crate::components::ActionSize::Default,
                                     )
@@ -578,16 +580,12 @@ impl SeatView {
                                         move |_, window, cx| {
                                             // The seat may have closed before the click.
                                             weak.update(cx, |this, cx| {
-                                                if this.target == target
-                                                    && this.file_viewer.as_ref().is_some_and(
-                                                        |viewer| {
-                                                            viewer.path == path
-                                                                && matches!(
-                                                                    viewer.content,
-                                                                    FileContent::Image(_)
-                                                                )
-                                                        },
-                                                    )
+                                                if this.active
+                                                    && this.target == target
+                                                    && this.file_viewer.as_ref().is_some_and(|viewer| {
+                                                        viewer.path == path
+                                                            && matches!(&viewer.content, FileContent::Image(current) if Arc::ptr_eq(current, &image))
+                                                    })
                                                 {
                                                     this.open_confirmed_file(
                                                         path.clone(),
