@@ -41,6 +41,9 @@ impl SwitcherMenu {
         let selected = matches!(choice, Choice::Project(id) if self.data.selected == Some(id));
         let enabled = choice != Choice::Add || self.data.add == AddState::Ready;
         let is_project = matches!(choice, Choice::Project(_));
+        let host = matches!(choice, Choice::Retry(_) | Choice::LoadMore(_))
+            .then(|| self.data.host.clone())
+            .flatten();
         let row = gpui_kit::base::Button::new(format!("project-switcher-{choice:?}"))
             .role(if is_project {
                 gpui::Role::MenuItemRadio
@@ -49,8 +52,8 @@ impl SwitcherMenu {
             })
             .when(is_project, |row| row.aria_toggled(selected.into()))
             .accessibility_label(match choice {
-                Choice::Retry => "Retry loading projects".to_owned(),
-                Choice::LoadMore => "Load more projects".to_owned(),
+                Choice::Retry(_) => "Retry loading projects".to_owned(),
+                Choice::LoadMore(_) => "Load more projects".to_owned(),
                 _ => label.clone(),
             })
             .disabled(!enabled)
@@ -82,9 +85,14 @@ impl SwitcherMenu {
                     cx.notify();
                 }
             }))
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.activate(choice, false, window, cx)),
-            );
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if matches!(choice, Choice::Retry(_) | Choice::LoadMore(_))
+                    && !this.page_host_matches(host.as_ref(), cx)
+                {
+                    return;
+                }
+                this.activate(choice, false, window, cx);
+            }));
         let (scroll, active) = self.fallback_scroll.clone();
         let pending = self.fallback_reveal_pending.clone();
         div()
@@ -167,8 +175,12 @@ impl SwitcherMenu {
                         .child(label)
                         .test_support(),
                 )
-                .child(self.row(Choice::Retry, "Retry".into(), cx)),
-            ProjectStatus::Ready if self.data.has_more => status
+                .children(
+                    self.data
+                        .failed_offset
+                        .map(|offset| self.row(Choice::Retry(offset), "Retry".into(), cx)),
+                ),
+            ProjectStatus::Ready if self.data.next_offset.is_some() => status
                 .when(self.data.projects.is_empty(), |status| {
                     status.child(
                         div()
@@ -181,7 +193,11 @@ impl SwitcherMenu {
                             .child("No active projects on this page"),
                     )
                 })
-                .child(self.row(Choice::LoadMore, "Load more".into(), cx)),
+                .children(
+                    self.data
+                        .next_offset
+                        .map(|offset| self.row(Choice::LoadMore(offset), "Load more".into(), cx)),
+                ),
             ProjectStatus::Ready if self.data.projects.is_empty() => status.child(
                 div()
                     .px(px(spacing::XS))

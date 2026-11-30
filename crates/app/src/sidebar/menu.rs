@@ -63,7 +63,9 @@ impl Sidebar {
             } else {
                 ProjectStatus::Ready
             },
-            has_more: self.next_offset.is_some(),
+            next_offset: self.next_offset,
+            failed_offset: self.failed_offset,
+            host: self.data.clone(),
             add: if props.command_busy {
                 AddState::Busy
             } else {
