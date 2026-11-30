@@ -179,10 +179,11 @@ fn folder_dialog_content(
 fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyElement> {
     let mut status = Vec::new();
     if state.loading {
-        let loading = crate::components::loading_state("Loading skill folders…", cx)
-            .id("skill-folders-loading")
-            .role(gpui::Role::Status)
-            .aria_label("Loading skill folders…");
+        let loading = crate::components::loading_status(
+            "skill-folders-loading",
+            "Loading skill folders…",
+            cx,
+        );
         status.push(loading.into_any_element());
     }
     if state.host.is_some()
