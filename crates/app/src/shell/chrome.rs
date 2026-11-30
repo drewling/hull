@@ -120,22 +120,24 @@ pub(super) fn render_titlebar(
                     .child(switcher),
             )
         })
-        .when(
+        .when_some(
             shell
                 .active_seat_view(cx)
-                .is_some_and(|view| !view.read(cx).file_browser_visible()),
-            |row| row.child(project_files_button(shell, window, cx)),
+                .filter(|view| !view.read(cx).file_browser_visible())
+                .map(gpui::Entity::entity_id),
+            |row, seat| row.child(project_files_button(shell, seat, window, cx)),
         )
         .into_any_element()
 }
 
 fn project_files_button(
     shell: &AppShell,
+    seat: gpui::EntityId,
     window: &Window,
     cx: &mut Context<AppShell>,
 ) -> impl IntoElement {
     let button = crate::components::action_button(
-        "browse-project-files",
+        ("browse-project-files", seat),
         crate::components::ActionVariant::IconSquare,
         crate::components::ActionSize::Small,
     )
@@ -143,11 +145,15 @@ fn project_files_button(
     .tab_stop(false)
     .accessibility_label("Browse project files")
     .tooltip("Browse project files")
-    .on_click(cx.listener(|shell, _, window, cx| shell.open_project_files(window, cx)));
+    .on_click(cx.listener(move |shell, _, window, cx| {
+        shell.open_project_files(seat, window, cx);
+    }));
     crate::theme::focus_ring(button, &shell.project_files_focus, window, cx).on_key_down(
-        cx.listener(|shell, event: &gpui::KeyDownEvent, window, cx| {
-            if !event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                shell.open_project_files(window, cx);
+        cx.listener(move |shell, event: &gpui::KeyDownEvent, window, cx| {
+            if !event.is_held
+                && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                && shell.open_project_files(seat, window, cx)
+            {
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -156,11 +162,21 @@ fn project_files_button(
 }
 
 impl AppShell {
-    fn open_project_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.active_seat_view(cx) {
-            self.project_files_focus.focus(window, cx);
-            view.update(cx, |view, cx| view.open_project_files(window, cx));
-        }
+    fn open_project_files(
+        &mut self,
+        seat: gpui::EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(view) = self
+            .active_seat_view(cx)
+            .filter(|view| view.entity_id() == seat && !view.read(cx).file_browser_visible())
+        else {
+            return false;
+        };
+        self.project_files_focus.focus(window, cx);
+        view.update(cx, |view, cx| view.open_project_files(window, cx));
+        true
     }
 
     pub(super) fn resize_sidebar(
