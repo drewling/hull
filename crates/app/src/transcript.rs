@@ -139,7 +139,10 @@ enum OlderRunLoadState {
     Idle,
     Loading(RunId),
     Pending,
-    Retry(&'static str),
+    Retry {
+        run: RunId,
+        error: &'static str,
+    },
 }
 
 #[derive(Clone)]
