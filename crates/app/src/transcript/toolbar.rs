@@ -119,10 +119,12 @@ impl TranscriptView {
 
     fn append_toolbar_controls(&self, mut toolbar: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        if self.current_cursor().is_some()
+        if let Some(cursor) = self.current_cursor()
             && !self.current_page_state().is_loading()
             && self.error.is_none()
         {
+            let target = self.target;
+            let host = self.data.clone();
             let (id, label) = if self.fragment_progress().is_some() {
                 ("transcript-load-next-fragment", "Load next chunk")
             } else {
@@ -136,7 +138,15 @@ impl TranscriptView {
                 )
                 .debug_selector(move || id.to_owned())
                 .label(label)
-                .on_click(cx.listener(|this, event, window, cx| {
+                .on_click(cx.listener(move |this, event, window, cx| {
+                    if this.target != target
+                        || !this.data.same_host(&host)
+                        || this.current_cursor() != Some(cursor)
+                        || this.error.is_some()
+                        || this.current_page_state().is_loading()
+                    {
+                        return;
+                    }
                     let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
                         && this.toolbar_focus.contains_focused(window, cx);
                     this.load_next_page(cx);

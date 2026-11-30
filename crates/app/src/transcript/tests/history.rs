@@ -933,6 +933,197 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
 }
 
 #[gpui::test]
+async fn stale_load_next_cannot_page_replaced_cursor_or_host(test_cx: &mut gpui::TestAppContext) {
+    use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let prompt = format!("{}{}", "page prompt ".repeat(52_000), "end of prompt");
+    let reply = format!("{}{}", "page reply ".repeat(51_000), "end of reply");
+    let (_executor, host) = send_host_history(root.path(), &[(run, &prompt)], &reply);
+    let (_root_b, _runtime_b, _executor_b, data_b) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let host_b = data_b.host_data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.current_cursor().is_some() && !view.current_page_state().is_loading()
+        })
+        .await;
+    let (original, fragment, next) = window.update(|_, cx| {
+        let view = view.read(cx);
+        let original = view.current_cursor().unwrap();
+        let loaded = view
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.metadata.run == original.run())
+            .unwrap();
+        (original, loaded.fragment_cursor, loaded.next_cursor)
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let load = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.visible() && matches!(item.label(), Some("Load next page" | "Load next chunk"))
+            })
+            .expect("continuation action")
+            .bounds()
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: load.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        view.update(cx, |view, _| {
+            let loaded = view
+                .loaded_runs
+                .iter_mut()
+                .find(|loaded| loaded.metadata.run == original.run())
+                .unwrap();
+            loaded.fragment_cursor = None;
+            loaded.next_cursor = Some(hull_core::TranscriptCursor::new(
+                original.project(),
+                original.run(),
+                Some(999),
+                1000,
+            ));
+        });
+        window.dispatch_event(
+            MouseUpEvent {
+                position: load.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(
+            !view.read(cx).current_page_state().is_loading(),
+            "stale continuation must not page a replacement cursor"
+        );
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, _| {
+            let loaded = view
+                .loaded_runs
+                .iter_mut()
+                .find(|loaded| loaded.metadata.run == original.run())
+                .unwrap();
+            loaded.fragment_cursor = fragment;
+            loaded.next_cursor = next;
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: load.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        view.update(cx, |view, _| view.data = host_b.clone());
+        window.dispatch_event(
+            MouseUpEvent {
+                position: load.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(
+            !view.read(cx).current_page_state().is_loading(),
+            "stale continuation must not page a replacement host"
+        );
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, _| view.data = host.clone());
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: load.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        view.update(cx, |view, _| view.target.seat = SeatId::new());
+        window.dispatch_event(
+            MouseUpEvent {
+                position: load.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(
+            !view.read(cx).current_page_state().is_loading(),
+            "stale continuation must not page a replacement target"
+        );
+    });
+    window.update(|window, cx| {
+        view.update(cx, |view, _| view.target = target);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: load.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                position: load.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(
+            view.read(cx).current_page_state().is_loading(),
+            "fresh continuation starts the displayed page"
+        );
+    });
+}
+
+#[gpui::test]
 async fn stale_load_next_cannot_retry_a_failed_transcript_page(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
