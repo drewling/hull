@@ -25,10 +25,11 @@ impl AppShell {
                             let notification = cx.weak_entity();
                             crate::theme::toast_retry("retry-away-briefing").on_click(
                                 move |_, window, cx| {
-                                    notification
-                                        .update(cx, |notice, cx| notice.dismiss(window, cx))
-                                        .ok();
-                                    away.update(cx, |away, cx| away.retry(cx)).ok();
+                                    if away.update(cx, |away, cx| away.retry(cx)).unwrap_or(false) {
+                                        notification
+                                            .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                            .ok();
+                                    }
                                 },
                             )
                         }),

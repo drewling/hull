@@ -103,22 +103,26 @@ impl AwayView {
         }
     }
 
-    pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
-        if self.work != Work::Idle {
-            return;
+    pub(crate) fn retry(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.briefing_failed
+            || self.work != Work::Idle
+            || self.briefing_loading
+            || self.returned == Returned::Loading
+            || self.data.is_none()
+        {
+            return false;
         }
         self.focus_done_pending = true;
-        self.briefing_failed = self.data.is_none();
-        if self.data.is_some() {
-            if let Some(interval) = self.interval.as_ref().map(|interval| interval.id) {
-                self.start(Stage::Briefing(interval), cx);
-                self.briefing_loading = true;
-            } else {
-                self.returned = Returned::Loading;
-                self.start(Stage::Interval, cx);
-            }
+        self.briefing_failed = false;
+        if let Some(interval) = self.interval.as_ref().map(|interval| interval.id) {
+            self.start(Stage::Briefing(interval), cx);
+            self.briefing_loading = true;
+        } else {
+            self.returned = Returned::Loading;
+            self.start(Stage::Interval, cx);
         }
         cx.notify();
+        true
     }
 
     /// Runs one stage at a time on the view; a stale host, or a dropped view, ends the chain.
