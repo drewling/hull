@@ -3091,3 +3091,149 @@ async fn sidebar_drag_clamps_and_double_click_resets_width(cx: &mut gpui::TestAp
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(edge_x(window), default_edge);
 }
+
+#[gpui::test]
+fn matched_width_popover_closes_offscreen_without_stealing_external_focus(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{FocusHandle, Render};
+    struct ScrolledPopover {
+        scroll: gpui::ScrollHandle,
+        trigger: FocusHandle,
+        content_focus: FocusHandle,
+        external: FocusHandle,
+    }
+    impl Render for ScrolledPopover {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let trigger = self.trigger.clone();
+            let content_focus = self.content_focus.clone();
+            div()
+                .child(
+                    div()
+                        .id("anchor-scroll")
+                        .w(px(200.))
+                        .h(px(100.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(
+                            div().h(px(500.)).child(
+                                gpui_kit::base::Popover::new("matched-anchor")
+                                    .match_trigger_width(true)
+                                    .trigger_with(move |_, _, _| {
+                                        div()
+                                            .id("matched-trigger")
+                                            .track_focus(&trigger)
+                                            .size(px(40.))
+                                            .child("Open")
+                                            .into_any_element()
+                                    })
+                                    .content(move |_, _, _| {
+                                        div()
+                                            .id("matched-content-focus")
+                                            .track_focus(&content_focus)
+                                            .debug_selector(|| "matched-content".into())
+                                            .size(px(40.))
+                                    }),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("outside")
+                        .track_focus(&self.external)
+                        .size(px(40.)),
+                )
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let (view, cx) = cx.add_window_view(|_, cx| ScrolledPopover {
+        scroll: gpui::ScrollHandle::new(),
+        trigger: cx.focus_handle(),
+        content_focus: cx.focus_handle(),
+        external: cx.focus_handle(),
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let trigger = view.read(cx).trigger.clone();
+        trigger.focus(window, cx);
+    });
+    cx.simulate_click(point(px(20.), px(20.)), Default::default());
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("matched-content").is_some());
+    cx.update(|window, cx| {
+        let content_focus = view.read(cx).content_focus.clone();
+        content_focus.focus(window, cx);
+        view.read(cx).scroll.set_offset(point(px(0.), px(-20.)));
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.debug_bounds("matched-content").is_some(),
+        "partially visible anchor keeps popup open"
+    );
+    cx.update(|window, cx| {
+        view.read(cx).scroll.set_offset(point(px(0.), px(-100.)));
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    cx.update(|window, cx| {
+        let trigger = view.read(cx).trigger.clone();
+        assert_eq!(
+            window.focused(cx),
+            Some(trigger),
+            "menu-owned focus returns to trigger"
+        );
+        assert_eq!(
+            view.read(cx).scroll.offset().y,
+            px(-100.),
+            "focus restoration does not scroll back"
+        );
+        view.read(cx).scroll.set_offset(point(px(0.), px(0.)));
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("matched-content").is_none());
+    cx.simulate_click(point(px(20.), px(20.)), Default::default());
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.debug_bounds("matched-content").is_some(),
+        "visible trigger reopens popup"
+    );
+    cx.update(|window, cx| {
+        let external = view.read(cx).external.clone();
+        external.focus(window, cx);
+        view.read(cx).scroll.set_offset(point(px(0.), px(-100.)));
+        window.refresh();
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert_eq!(
+            window.focused(cx),
+            Some(external),
+            "external focus is established"
+        );
+    });
+    cx.update(|window, cx| {
+        assert_eq!(
+            window.focused(cx),
+            Some(view.read(cx).external.clone()),
+            "closing does not steal external focus"
+        );
+    });
+    assert!(
+        cx.debug_bounds("matched-content").is_none(),
+        "offscreen anchor closes popup"
+    );
+}

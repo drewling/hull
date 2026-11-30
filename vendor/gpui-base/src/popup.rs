@@ -12,6 +12,8 @@ use crate::{Align, Placement, Positioner, ResolvedPosition, StyledExt as _};
 /// Distance kept between a popup and the window edge.
 const WINDOW_MARGIN: Pixels = px(8.);
 
+type AnchorHiddenHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// Deferred paint priority for interactive surfaces that must appear above dialogs.
 pub const POPUP_PRIORITY: usize = 100;
 
@@ -21,6 +23,7 @@ struct PopupAnchorState {
     captured: bool,
     side: Rc<Cell<Option<Placement>>>,
     viewport: Option<gpui::Size<Pixels>>,
+    trigger_visible: bool,
 }
 
 struct MeasuredTrigger {
@@ -29,6 +32,7 @@ struct MeasuredTrigger {
     bounds: Rc<Cell<Bounds<Pixels>>>,
     open: bool,
     constrain_height: bool,
+    on_anchor_hidden: Option<AnchorHiddenHandler>,
 }
 
 impl IntoElement for MeasuredTrigger {
@@ -70,6 +74,7 @@ impl Element for MeasuredTrigger {
     ) {
         let bounds = window.layout_bounds(frame.0);
         self.bounds.set(bounds);
+        check_anchor_visibility(bounds, &self.state, &self.on_anchor_hidden, window, cx);
         let changed = self.state.update(cx, |state, _| {
             if state.captured && state.bounds != bounds {
                 state.side.set(None);
@@ -100,6 +105,30 @@ impl Element for MeasuredTrigger {
     }
 }
 
+fn check_anchor_visibility(
+    bounds: Bounds<Pixels>,
+    state: &Entity<PopupAnchorState>,
+    on_hidden: &Option<AnchorHiddenHandler>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(on_hidden) = on_hidden else { return };
+    let visible = bounds.intersects(&window.content_mask().bounds);
+    state.update(cx, |state, _| state.trigger_visible = visible);
+    if !visible {
+        let state = state.downgrade();
+        let on_hidden = on_hidden.clone();
+        window.defer(cx, move |window, cx| {
+            if state
+                .upgrade()
+                .is_some_and(|state| !state.read(cx).trigger_visible)
+            {
+                on_hidden(window, cx);
+            }
+        });
+    }
+}
+
 /// An unstyled trigger and anchored popup host.
 ///
 /// `Popup` owns trigger measurement, anchor-point calculation, first-frame
@@ -118,6 +147,7 @@ pub struct Popup {
     minimum_chrome_height: Pixels,
     fallback_active: Option<Rc<Cell<bool>>>,
     on_position: Option<Box<dyn Fn(ResolvedPosition, Bounds<Pixels>)>>,
+    on_anchor_hidden: Option<AnchorHiddenHandler>,
     trigger: AnyElement,
     content: Option<AnyElement>,
 }
@@ -137,6 +167,7 @@ impl Popup {
             minimum_chrome_height: px(0.),
             fallback_active: None,
             on_position: None,
+            on_anchor_hidden: None,
             trigger: trigger.into_any_element(),
             content: None,
         }
@@ -184,6 +215,14 @@ impl Popup {
         callback: impl Fn(ResolvedPosition, Bounds<Pixels>) + 'static,
     ) -> Self {
         self.on_position = Some(Box::new(callback));
+        self
+    }
+
+    pub(crate) fn on_anchor_hidden(
+        mut self,
+        callback: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_anchor_hidden = Some(Rc::new(callback));
         self
     }
 
@@ -294,8 +333,10 @@ impl RenderOnce for Popup {
             {
                 let state = state.clone();
                 let trigger_bounds = trigger_bounds.clone();
+                let on_anchor_hidden = self.on_anchor_hidden.clone();
                 move |bounds, window, cx| {
                     trigger_bounds.set(bounds);
+                    check_anchor_visibility(bounds, &state, &on_anchor_hidden, window, cx);
                     let first = state.update(cx, |state, _| {
                         if state.captured && state.bounds != bounds {
                             state.side.set(None);
@@ -326,6 +367,7 @@ impl RenderOnce for Popup {
                 bounds: trigger_bounds.clone(),
                 open: has_content,
                 constrain_height,
+                on_anchor_hidden: self.on_anchor_hidden,
             })
         } else {
             self.base.child(self.trigger).child(measurement)
