@@ -112,12 +112,17 @@ fn render_provider_card(
         .flex_col()
         .child(header)
         .when_some(page.filter(|_| expanded), |card, page| {
-            card.child(page.render(
-                profiles.model_drafts.values().any(|page| page.save_error),
-                glass,
-                &profiles.scroll,
-                cx,
-            ))
+            card.child(
+                page.render(
+                    profiles
+                        .model_drafts
+                        .values()
+                        .any(|page| page.failed_models.is_some()),
+                    glass,
+                    &profiles.scroll,
+                    cx,
+                ),
+            )
         })
         .into_any_element()
 }
@@ -127,7 +132,7 @@ pub(super) struct ModelPage {
     pub(super) name: String,
     pub(super) models: Vec<String>,
     pub(super) selected: HashSet<String>,
-    pub(super) save_error: bool,
+    pub(super) failed_models: Option<Vec<String>>,
     saving: bool,
     pub(super) default_model: Option<String>,
     search: Entity<InputState>,
@@ -172,7 +177,7 @@ impl ProviderProfiles {
             return;
         }
         if let Some(page) = self.model_drafts.get(&base) {
-            let refresh = !page.loading && !page.save_error;
+            let refresh = !page.loading && page.failed_models.is_none();
             self.model_page = Some(base);
             if !refresh {
                 self.refresh_model_toast(window, cx);
@@ -214,7 +219,7 @@ impl ProviderProfiles {
                     .filter(|item| item.enabled)
                     .map(|item| item.model.clone())
                     .collect(),
-                save_error: false,
+                failed_models: None,
                 saving: false,
                 default_model: routes
                     .iter()
@@ -292,11 +297,11 @@ impl ProviderProfiles {
             .model_page
             .as_ref()
             .and_then(|route| self.model_drafts.get_key_value(route))
-            .filter(|(_, page)| page.save_error)
+            .filter(|(_, page)| page.failed_models.is_some())
             .or_else(|| {
                 self.model_drafts
                     .iter()
-                    .filter(|(_, page)| page.save_error)
+                    .filter(|(_, page)| page.failed_models.is_some())
                     .min_by_key(|(route, _)| route.as_str())
             });
         let failed = failed.map(|(route, page)| (route, page, true)).or_else(|| {
@@ -308,7 +313,10 @@ impl ProviderProfiles {
         });
         let (route, page, save) = failed?;
         let message = if save {
-            format!("Couldn’t save {} models.", page.name)
+            format!(
+                "Couldn’t save {} models. Retry saves the previous selection.",
+                page.name
+            )
         } else {
             page.load_error.clone()?
         };
@@ -322,13 +330,14 @@ impl ProviderProfiles {
         window: &mut Window,
         cx: &mut Context<SettingsView>,
     ) {
-        if save
-            && self
+        if save {
+            if let Some(models) = self
                 .model_drafts
                 .get(route)
-                .is_some_and(|page| page.save_error)
-        {
-            self.submit_model_save(route.clone(), window, cx);
+                .and_then(|page| page.failed_models.clone())
+            {
+                self.submit_model_save(route.clone(), models, window, cx);
+            }
         } else if !save
             && self.model_page.as_ref() == Some(route)
             && self
@@ -403,12 +412,18 @@ impl ProviderProfiles {
         let Some(route) = self.model_page.clone() else {
             return;
         };
-        self.submit_model_save(route, window, cx);
+        let Some(page) = self.model_drafts.get(&route) else {
+            return;
+        };
+        let mut models: Vec<_> = page.selected.iter().cloned().collect();
+        models.sort();
+        self.submit_model_save(route, models, window, cx);
     }
 
     fn submit_model_save(
         &mut self,
         route: RouteId,
+        models: Vec<String>,
         window: &mut Window,
         cx: &mut Context<SettingsView>,
     ) {
@@ -419,15 +434,15 @@ impl ProviderProfiles {
         if page.saving {
             return;
         }
-        let mut models: Vec<_> = page.selected.iter().cloned().collect();
-        models.sort();
         page.saving = true;
-        page.save_error = false;
+        page.failed_models = None;
         let data_dir = data.data_dir().map(std::path::Path::to_path_buf);
         let window_handle = window.window_handle();
         self.refresh_model_toast(window, cx);
         cx.spawn(async move |this, cx| {
-            let result = data.save_provider_models(route.clone(), models).await;
+            let result = data
+                .save_provider_models(route.clone(), models.clone())
+                .await;
             cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |view, cx| {
                     let profiles = &mut view.provider_profiles;
@@ -438,7 +453,7 @@ impl ProviderProfiles {
                     }
                     if let Some(page) = profiles.model_drafts.get_mut(&route) {
                         page.saving = false;
-                        page.save_error = result.is_err();
+                        page.failed_models = result.is_err().then_some(models);
                     }
                     if result.is_ok() {
                         cx.emit(SettingsEvent::ProviderChanged);

@@ -815,7 +815,7 @@ async fn failed_model_discovery_keeps_retry_after_toast_expiry(test_cx: &mut Tes
 }
 
 #[gpui::test]
-async fn failed_model_save_remains_retryable_after_opening_another_provider(
+async fn failed_model_retry_keeps_original_selection_after_switch_and_draft_edit(
     test_cx: &mut TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -895,7 +895,7 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
                 .provider_profiles
                 .model_drafts
                 .values()
-                .all(|page| !page.save_error)
+                .all(|page| page.failed_models.is_none())
         )
     });
     let pipe = route_path.clone();
@@ -909,7 +909,7 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
             view.provider_profiles
                 .model_drafts
                 .values()
-                .any(|page| page.save_error)
+                .any(|page| page.failed_models.is_some())
         },
     )
     .await;
@@ -918,7 +918,7 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
     assert!(
         rendered_labels(&mut window)
             .iter()
-            .any(|label| label == "Couldn’t save OpenAI-compatible 1 models.")
+            .any(|label| label.starts_with("Couldn’t save OpenAI-compatible 1 models."))
     );
     std::fs::write(&route_path, &config).unwrap();
     click_label(&mut window, "Model B2");
@@ -928,7 +928,7 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
         view.provider_profiles
             .model_drafts
             .values()
-            .filter(|page| page.save_error)
+            .filter(|page| page.failed_models.is_some())
             .count()
             == 2
     })
@@ -937,24 +937,25 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
     assert!(
         labels
             .iter()
-            .any(|label| label == "Couldn’t save OpenAI-compatible 3 models.")
+            .any(|label| label.starts_with("Couldn’t save OpenAI-compatible 3 models."))
     );
     assert!(
         !labels
             .iter()
-            .any(|label| label == "Couldn’t save OpenAI-compatible 1 models.")
+            .any(|label| label.starts_with("Couldn’t save OpenAI-compatible 1 models."))
     );
     std::fs::write(&route_path, &config).unwrap();
     click_toast_retry(&mut window).await;
     window.update(|_, cx| {
         assert!(
-            !settings
+            settings
                 .read(cx)
                 .provider_profiles
                 .model_drafts
                 .get(&hull_runtime::RouteId::from("b"))
                 .unwrap()
-                .save_error,
+                .failed_models
+                .is_none(),
             "B Retry starts B save"
         )
     });
@@ -974,9 +975,10 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
     assert!(
         rendered_labels(&mut window)
             .iter()
-            .any(|label| label == "Couldn’t save OpenAI-compatible 1 models.")
+            .any(|label| label.starts_with("Couldn’t save OpenAI-compatible 1 models."))
     );
     click_label(&mut window, "Manage OpenAI-compatible 1 models");
+    click_label(&mut window, "Model A2");
     click_toast_retry(&mut window).await;
     wait_for_route_management_state(
         &mut window,
@@ -986,7 +988,7 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
             view.provider_profiles
                 .model_drafts
                 .values()
-                .all(|page| !page.save_error)
+                .all(|page| page.failed_models.is_none())
                 && view
                     .provider_profiles
                     .data
@@ -1001,6 +1003,19 @@ async fn failed_model_save_remains_retryable_after_opening_another_provider(
         },
     )
     .await;
+    window.update(|_, cx| {
+        assert!(
+            settings
+                .read(cx)
+                .provider_profiles
+                .model_drafts
+                .get(&hull_runtime::RouteId::from("a"))
+                .unwrap()
+                .selected
+                .contains("model-a2"),
+            "newer draft remains selected"
+        );
+    });
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&route_path).unwrap()).unwrap();
     let routes = saved["routes"].as_array().unwrap();
