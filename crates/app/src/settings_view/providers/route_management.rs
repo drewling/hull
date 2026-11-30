@@ -184,14 +184,6 @@ impl RouteManagement {
         cx.notify();
     }
 
-    fn retry_load(&mut self, cx: &mut Context<SettingsView>) {
-        let Some(data) = self.data.clone() else {
-            return;
-        };
-        self.load_snapshot(data, cx);
-        cx.notify();
-    }
-
     fn choose_provider(
         &mut self,
         provider: ProviderRouteSetupKind,
