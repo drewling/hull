@@ -199,10 +199,15 @@ impl SeatView {
                     .flex_col()
                     .child(open_content.clone())
             })
-            .on_open_change(move |open, _, cx| {
+            .on_open_change(move |open, window, cx| {
                 drop(weak.update(cx, |this, cx| {
                     if owns_plan(this, *open, cx) {
                         this.todo_open = *open;
+                        // The popup has already taken focus; keep its root as the dismissal owner.
+                        this.todo_popup_focus = open
+                            .then(|| window.focused(cx))
+                            .flatten()
+                            .map(|focus| focus.downgrade());
                         cx.notify();
                     }
                 }));
