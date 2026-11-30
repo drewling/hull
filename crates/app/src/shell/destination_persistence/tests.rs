@@ -188,8 +188,19 @@ async fn failed_last_screen_write_stays_recoverable_until_retry_succeeds(
         .executor()
         .advance_clock(std::time::Duration::from_secs(9));
     window.run_until_parked();
-    let first_failure =
-        window.update(|_, cx| shell.read(cx).destination_write_failed.clone().unwrap());
+    let first_failure = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.role() == Some(gpui::Role::Status)
+                        && item.label() == Some(WRITE_ERROR)
+                        && item.visible()
+                })
+        );
+        shell.read(cx).destination_write_failed.clone().unwrap()
+    });
     window.update(|_, cx| {
         shell.update(cx, |shell, _| shell.persist_current_destination());
     });
