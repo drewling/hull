@@ -354,7 +354,9 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
         }
         let position = request_layout.shared_state.borrow().position;
         let viewport = Bounds::new(Point::default(), window.viewport_size());
-        if !viewport.contains(&position) {
+        let owns_anchor = bounds.contains(&position);
+        let trigger_visible = bounds.intersects(&window.content_mask().bounds);
+        if !viewport.contains(&position) || (owns_anchor && !trigger_visible) {
             let menu = {
                 let mut state = request_layout.shared_state.borrow_mut();
                 if state.open {
@@ -403,7 +405,7 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
         }
         request_layout
             .draws_menu
-            .set(viewport.contains(&position) && bounds.contains(&position));
+            .set(viewport.contains(&position) && owns_anchor && trigger_visible);
         if let Some(element) = &mut request_layout.element {
             element.prepaint(window, cx);
         }
