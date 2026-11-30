@@ -154,28 +154,41 @@ fn stale_plan_continuation_cannot_load_a_new_target_or_cursor(test_cx: &mut gpui
             .expect("continuation is available")
             .bounds()
     });
-    window.update(|_, cx| {
+    window.update(|window, cx| {
+        let down = gpui::MouseDownEvent {
+            position: retry.center(),
+            button: gpui::MouseButton::Left,
+            modifiers: gpui::Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = gpui::MouseUpEvent {
+            position: retry.center(),
+            button: gpui::MouseButton::Left,
+            modifiers: gpui::Modifiers::default(),
+            click_count: 1,
+        };
+        window.dispatch_event(gpui::InputEvent::to_platform_input(down.clone()), cx);
         view.update(cx, |view, _| view.target.seat = hull_core::SeatId::new());
-    });
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        assert!(view.load_task.is_none());
-        assert!(matches!(&view.state, TodoPlanLoadState::Ready(plan) if !plan.loading_more));
-    });
-    window.update(|_, cx| {
+        window.dispatch_event(gpui::InputEvent::to_platform_input(up.clone()), cx);
+        assert!(view.read(cx).load_task.is_none());
+        assert!(
+            matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan) if !plan.loading_more)
+        );
+
+        view.update(cx, |view, _| view.target = target);
+        window.draw(cx).clear(cx);
+        window.dispatch_event(gpui::InputEvent::to_platform_input(down), cx);
         view.update(cx, |view, _| {
-            view.target = target;
             if let TodoPlanLoadState::Ready(plan) = &mut view.state {
                 plan.next_cursor.as_mut().unwrap().offset = 2;
             }
         });
-    });
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
-    window.update(|_, cx| {
-        let view = view.read(cx);
-        assert!(view.load_task.is_none());
-        assert!(matches!(&view.state, TodoPlanLoadState::Ready(plan) if !plan.loading_more));
+        window.dispatch_event(gpui::InputEvent::to_platform_input(up), cx);
+        assert!(view.read(cx).load_task.is_none());
+        assert!(
+            matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan) if !plan.loading_more)
+        );
     });
 }
 
