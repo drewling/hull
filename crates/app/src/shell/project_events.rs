@@ -71,8 +71,11 @@ impl AppShell {
                 drop(results.task.take());
                 results.refresh_pending = false;
                 // A last-painted Retry can still refer to the outgoing results entity.
-                if matches!(results.items, ProjectHomeSection::Failed(_)) {
-                    results.items = ProjectHomeSection::Loading;
+                if matches!(
+                    results.items,
+                    completed_results::CompletedResultsPage::Failed(_)
+                ) {
+                    results.items = completed_results::CompletedResultsPage::Loading;
                 }
             });
         }

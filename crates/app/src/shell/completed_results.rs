@@ -4,10 +4,16 @@ use std::collections::HashMap;
 mod continuations;
 pub(super) mod evidence;
 
+pub(super) enum CompletedResultsPage {
+    Loading,
+    Ready(hull_runtime::ProjectCompletedWorkPage),
+    Failed(Rc<()>),
+}
+
 pub(super) struct CompletedResults {
     pub(super) selection: ProjectSelection,
     pub(super) data: RuntimeProjectData,
-    pub(super) items: ProjectHomeSection<hull_runtime::ProjectCompletedWorkPage>,
+    pub(super) items: CompletedResultsPage,
     pub(super) offset: usize,
     pub(super) loading_offset: Option<usize>,
     pub(super) accepting: Option<hull_core::TaskId>,
@@ -84,7 +90,7 @@ impl CompletedResults {
         Self {
             selection,
             data,
-            items: ProjectHomeSection::Loading,
+            items: CompletedResultsPage::Loading,
             offset: 0,
             loading_offset: None,
             accepting: None,
@@ -130,11 +136,11 @@ impl CompletedResults {
         if self.task.is_none()
             && self.offset == 0
             && self.accepting.is_none()
-            && matches!(self.items, ProjectHomeSection::Loading)
+            && matches!(self.items, CompletedResultsPage::Loading)
         {
             self.items = match result {
-                Ok(items) => ProjectHomeSection::Ready(items.clone()),
-                Err(error) => ProjectHomeSection::Failed(error.clone()),
+                Ok(items) => CompletedResultsPage::Ready(items.clone()),
+                Err(_) => CompletedResultsPage::Failed(Rc::new(())),
             };
             self.loading_offset = None;
             cx.notify();
@@ -151,7 +157,7 @@ impl CompletedResults {
         if self.task.is_some() || self.accepting.is_some() || self.selection != selection {
             return;
         }
-        let ProjectHomeSection::Ready(items) = &self.items else {
+        let CompletedResultsPage::Ready(items) = &self.items else {
             return;
         };
         let Some(item) = items.items.iter().find(|item| {
@@ -219,9 +225,9 @@ impl CompletedResults {
         self.details.clear();
         self.error = None;
         self.loading_offset = Some(offset);
-        if !matches!(self.items, ProjectHomeSection::Ready(_)) {
+        if !matches!(self.items, CompletedResultsPage::Ready(_)) {
             self.offset = offset;
-            self.items = ProjectHomeSection::Loading;
+            self.items = CompletedResultsPage::Loading;
         }
         let selection = self.selection;
         let data = self.data.clone();
@@ -244,15 +250,15 @@ impl CompletedResults {
                 match result {
                     Ok(items) => {
                         view.offset = offset;
-                        view.items = ProjectHomeSection::Ready(items);
+                        view.items = CompletedResultsPage::Ready(items);
                         view.error = None;
                     }
-                    Err(_) if matches!(view.items, ProjectHomeSection::Ready(_)) => {
+                    Err(_) if matches!(view.items, CompletedResultsPage::Ready(_)) => {
                         view.error = Some(
                             "Couldn't load results. The last loaded page is still shown.".into(),
                         );
                     }
-                    Err(error) => view.items = ProjectHomeSection::Failed(error),
+                    Err(_) => view.items = CompletedResultsPage::Failed(Rc::new(())),
                 }
                 drop(view.task.take());
                 if std::mem::take(&mut view.refresh_pending) {

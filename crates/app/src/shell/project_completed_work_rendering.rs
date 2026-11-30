@@ -1,6 +1,8 @@
 use super::project_home_rendering::{project_home_raised_group, project_home_section};
 use super::{
-    BODY_SIZE, META_SIZE, ProjectHomeSection, completed_results::CompletedResults, spacing,
+    BODY_SIZE, META_SIZE,
+    completed_results::{CompletedResults, CompletedResultsPage},
+    spacing,
 };
 use crate::components::{ActionSize, ActionVariant, action_button, section_heading};
 use crate::theme::ActiveHullTheme as _;
@@ -32,9 +34,9 @@ fn project_home_completed_work(
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
     match &model.items {
-        ProjectHomeSection::Loading => render_loading(model, window, cx),
-        ProjectHomeSection::Failed(_) => render_failed(model, window, cx),
-        ProjectHomeSection::Ready(page) => render_ready(model, page, window, cx),
+        CompletedResultsPage::Loading => render_loading(model, window, cx),
+        CompletedResultsPage::Failed(failure) => render_failed(model, failure.clone(), window, cx),
+        CompletedResultsPage::Ready(page) => render_ready(model, page, window, cx),
     }
 }
 
@@ -59,6 +61,7 @@ fn render_loading(
 
 fn render_failed(
     model: &CompletedResults,
+    failure: std::rc::Rc<()>,
     window: &gpui::Window,
     cx: &mut gpui::Context<CompletedResults>,
 ) -> gpui::AnyElement {
@@ -88,7 +91,8 @@ fn render_failed(
                     weak.update(cx, |results, cx| {
                         if action_context.is_cancelled()
                             || results.offset != offset
-                            || !matches!(results.items, ProjectHomeSection::Failed(_))
+                            || !matches!(&results.items, CompletedResultsPage::Failed(current)
+                                if std::rc::Rc::ptr_eq(current, &failure))
                             || results.loading_offset.is_some()
                             || results.accepting.is_some()
                         {
@@ -561,7 +565,7 @@ fn render_paging_controls(
                     return;
                 }
                 weak.update(cx, |results, cx| {
-                    let ProjectHomeSection::Ready(page) = &results.items else {
+                    let CompletedResultsPage::Ready(page) = &results.items else {
                         return;
                     };
                     if results.offset != offset
