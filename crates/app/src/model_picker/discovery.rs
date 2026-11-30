@@ -315,32 +315,38 @@ fn update_discovered_models(
     this.status =
         incomplete.then(|| "This endpoint did not confirm the model list is complete.".to_owned());
     if let Some((window, message)) = error_window {
-        this.discovery_error = Some(message);
-        let weak = cx.weak_entity();
-        window.push_toast(
-            crate::toast_stack::Notice::error()
-                .id::<DiscoveryToast>()
-                .content(move || {
-                    div()
-                        .id("model-picker-discovery-error")
-                        .role(gpui::Role::Status)
-                        .aria_label(message)
-                        .text_size(px(crate::theme::BODY_SIZE))
-                        .child(message)
-                        .test_support()
-                        .into_any_element()
-                })
-                .action(move |_, cx| {
-                    let weak = weak.clone();
-                    crate::theme::toast_retry("model-picker-discovery-retry")
-                        .bg(cx.hull_theme().bg)
-                        .on_click(move |_, window, cx| {
-                            weak.update(cx, |picker, cx| picker.retry_discovery(window, cx))
+        let failure = request.discovery_cancellation.clone();
+        this.discovery_error = Some((message, failure.clone()));
+        if this.discovery_active {
+            let weak = cx.weak_entity();
+            window.push_toast(
+                crate::toast_stack::Notice::error()
+                    .id1::<DiscoveryToast>(("discovery", cx.entity_id()))
+                    .content(move || {
+                        div()
+                            .id("model-picker-discovery-error")
+                            .role(gpui::Role::Status)
+                            .aria_label(message)
+                            .text_size(px(crate::theme::BODY_SIZE))
+                            .child(message)
+                            .test_support()
+                            .into_any_element()
+                    })
+                    .action(move |_, cx| {
+                        let weak = weak.clone();
+                        let failure = failure.clone();
+                        crate::theme::toast_retry("model-picker-discovery-retry")
+                            .bg(cx.hull_theme().bg)
+                            .on_click(move |_, window, cx| {
+                                weak.update(cx, |picker, cx| {
+                                    picker.retry_discovery(&failure, window, cx)
+                                })
                                 .ok();
-                        })
-                }),
-            cx,
-        );
+                            })
+                    }),
+                cx,
+            );
+        }
     }
     this.sync_open_menu(cx);
     cx.notify();
