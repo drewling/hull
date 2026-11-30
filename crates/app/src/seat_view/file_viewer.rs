@@ -185,6 +185,9 @@ impl SeatView {
         let path = viewer.path.clone();
         let label = crate::transcript::without_control_and_bidi(&path.to_string_lossy());
         let tooltip = label.clone();
+        let close_path = path.clone();
+        let close_target = self.target;
+        let close_browse = matches!(viewer.content, FileContent::Browse);
         let title = path.file_name().map_or_else(
             || label.clone(),
             |name| crate::transcript::without_control_and_bidi(&name.to_string_lossy()),
@@ -316,9 +319,20 @@ impl SeatView {
                         .child(Icon::new(IconName::Close).size(px(INLINE_ICON_SIZE)))
                         .flex_shrink_0()
                         .tooltip("Close file")
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.close_file_viewer(window, cx)),
-                        ),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if this.active
+                                    && this.target == close_target
+                                    && this.file_viewer.as_ref().is_some_and(|viewer| {
+                                        viewer.path == close_path
+                                            && matches!(viewer.content, FileContent::Browse)
+                                                == close_browse
+                                    })
+                                {
+                                    this.close_file_viewer(window, cx);
+                                }
+                            },
+                        )),
                     ),
             )
             .child(
