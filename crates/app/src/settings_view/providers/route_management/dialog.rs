@@ -219,6 +219,11 @@ fn render_submit_action(
     } else {
         display.selected_model_id.is_some()
     };
+    let form = display.server_url.as_ref().map(|input| input.entity_id());
+    let selected = display.selected_model_id.clone();
+    let preview_focus = display.model_focus.first().map(|(focus, _)| focus.clone());
+    let checking = display.models.is_empty();
+    let rendered_enabled = enabled && !display.previewing && can_submit;
     crate::components::action_button(
         "provider-add-submit",
         crate::components::ActionVariant::Primary,
@@ -233,13 +238,30 @@ fn render_submit_action(
         "Add selected provider route"
     })
     .when(display.previewing, |button| button.role(gpui::Role::Status))
-    .disabled(!enabled || display.previewing || !can_submit)
+    .disabled(!rendered_enabled)
     .on_click(move |_, window, app| {
         let should_close = weak
             .update(app, |view, cx| {
-                view.provider_profiles
-                    .route_management
-                    .submit_add_step(window, cx)
+                let management = &mut view.provider_profiles.route_management;
+                let current = management.flow.as_ref().is_some_and(|flow| {
+                    if flow.previewing || Some(flow.server_url.entity_id()) != form {
+                        return false;
+                    }
+                    if checking {
+                        flow.model_focus.is_empty()
+                            && setup_fields_present(&management.dialog_display(), cx)
+                    } else {
+                        flow.selected_model_id == selected
+                            && preview_focus.is_some()
+                            && flow.model_focus.first().map(|(focus, _)| focus)
+                                == preview_focus.as_ref()
+                    }
+                });
+                if rendered_enabled && management.can_add_route() && current {
+                    management.submit_add_step(window, cx)
+                } else {
+                    false
+                }
             })
             .unwrap_or(false);
         if should_close {
