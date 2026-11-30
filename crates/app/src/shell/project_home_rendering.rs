@@ -556,6 +556,7 @@ fn project_home_sections(
         .filter(|count| *count > 0)
     {
         let project = model.project;
+        let selection = model.selection;
         let weak = shell.clone();
         let focus = window
             .use_keyed_state(ProjectHomeRow::Inbox.focus_key(), cx, |_, cx| {
@@ -580,7 +581,7 @@ fn project_home_sections(
                     was_focused,
                 ))
                 .child(
-                    HullRow::new("project-home-inbox")
+                    HullRow::new(format!("project-home-inbox-{project}"))
                         .track_focus(&focus)
                         .accessibility_label(label.clone())
                         .w_full()
@@ -598,7 +599,14 @@ fn project_home_sections(
                         .on_click(move |_, window, cx| {
                             // The view or window may already be closed.
                             weak.update(cx, |shell, cx| {
-                                shell.enter_project_inbox(project, window, cx)
+                                if shell.destination == AppDestination::ProjectHome
+                                    && shell
+                                        .project_home
+                                        .as_ref()
+                                        .is_some_and(|home| home.selection == selection)
+                                {
+                                    shell.enter_project_inbox(project, window, cx);
+                                }
                             })
                             .ok();
                         }),
