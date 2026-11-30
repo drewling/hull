@@ -265,12 +265,25 @@ impl DecisionsView {
                 cx.listener(move |this, _, _, cx| this.retry_list_load(request, cx)),
                 cx,
             ));
-        } else if self.state.next.is_some() && self.failed_load.is_none() {
+        } else if let Some(cursor) = self.state.next
+            && self.failed_load.is_none()
+        {
+            let filter = self.state.filter;
+            let scope = self.project_scope;
             list = list.child(
                 action_button("more-decisions", ActionVariant::Ghost, ActionSize::Small)
                     .label("Load more")
-                    .disabled(self.state.status == InboxStatus::Loading)
-                    .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx))),
+                    .disabled(self.state.status != InboxStatus::Ready)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.project_scope == scope
+                            && this.state.filter == filter
+                            && this.state.next == Some(cursor)
+                            && this.state.status == InboxStatus::Ready
+                            && this.failed_load.is_none()
+                        {
+                            this.reload(true, cx);
+                        }
+                    })),
             );
         }
         list
