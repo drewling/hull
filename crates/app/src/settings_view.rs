@@ -93,6 +93,7 @@ impl gpui::EventEmitter<SettingsEvent> for SettingsView {}
 
 pub(crate) struct SettingsView {
     filter: gpui::Entity<InputState>,
+    filter_focus_request: Option<tokio_util::sync::CancellationToken>,
     focus: FocusHandle,
     list_focus: FocusHandle,
     chip_focus: HashMap<ActionId, FocusHandle>,
@@ -154,6 +155,7 @@ impl SettingsView {
             .collect();
         Self {
             filter,
+            filter_focus_request: None,
             focus,
             list_focus: cx.focus_handle().tab_stop(true),
             chip_focus,
