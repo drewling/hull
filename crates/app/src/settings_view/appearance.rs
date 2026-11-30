@@ -1,6 +1,5 @@
 use gpui::{Context, IntoElement, ParentElement as _, Styled as _, WindowAppearance, div, px};
 use gpui_component::{
-    Sizable as _,
     button::Button,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
@@ -23,11 +22,7 @@ impl SettingsView {
         let weak = cx.weak_entity();
         crate::components::select_trigger(Button::new("settings-appearance-select"), false, cx)
             .label(label)
-            .dropdown_caret(true)
-            .small()
-            .outline()
             .w(px(SETTINGS_APPEARANCE_WIDTH))
-            .h(px(crate::theme::CONTROL_HEIGHT))
             .dropdown_menu(move |menu, _, _| {
                 [
                     ("System", None),
