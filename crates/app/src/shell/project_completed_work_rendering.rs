@@ -527,24 +527,19 @@ fn completed_work_status(
     window: &gpui::Window,
     cx: &gpui::App,
 ) -> impl IntoElement {
-    let theme = cx.hull_theme();
     h_flex().child(
-        div()
-            .id("completed-results-status")
-            .role(gpui::Role::Status)
-            .aria_label(status.clone())
-            .test_support()
-            .track_focus(&focus.clone().tab_stop(true))
-            .tab_stop(true)
-            .rounded(px(crate::theme::CONTROL_RADIUS))
-            .border_1()
-            .border_color(if focus.is_focused(window) {
-                theme.focus
-            } else {
-                theme.border.opacity(0.)
-            })
-            .text_size(px(META_SIZE))
-            .child(status),
+        crate::theme::focus_ring_on(
+            div()
+                .id("completed-results-status")
+                .role(gpui::Role::Status)
+                .aria_label(status.clone())
+                .test_support(),
+            focus,
+            window,
+            cx,
+        )
+        .text_size(px(META_SIZE))
+        .child(status),
     )
 }
 
