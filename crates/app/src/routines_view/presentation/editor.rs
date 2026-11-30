@@ -89,11 +89,13 @@ impl RoutinesView {
                                 .child(error),
                         )
                     })
-                    .when(
-                        !self.mutation_busy
-                            && self.editor_retry_matches(cx)
-                            && !window.has_toast::<Self>(cx),
-                        |panel| {
+                    .when_some(
+                        self.save_failure.clone().filter(|_| {
+                            !self.mutation_busy
+                                && self.editor_retry_matches(cx)
+                                && !window.has_toast::<Self>(cx)
+                        }),
+                        |panel, failure| {
                             let selection = self.selection;
                             let command = self.pending_command.clone();
                             let author = self.pending_author.as_ref().map(|author| author.request);
@@ -103,7 +105,11 @@ impl RoutinesView {
                                     "Couldn’t save routine.",
                                     false,
                                     cx.listener(move |view, _, _, cx| {
-                                        view.retry_save(selection, (&command, author), cx);
+                                        view.retry_save(
+                                            selection,
+                                            (&failure, &command, author),
+                                            cx,
+                                        );
                                     }),
                                     cx,
                                 ),

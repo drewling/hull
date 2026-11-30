@@ -75,6 +75,7 @@ pub(crate) struct RoutinesView {
     pending_author: Option<PendingAuthor>,
     mutation_busy: bool,
     mutation_error: Option<&'static str>,
+    save_failure: Option<Rc<()>>,
     revision_conflict: Option<RevisionConflictNotice>,
     conflict_draft: Option<ConflictDraft>,
     edit_base_state: EditBaseState,
@@ -478,6 +479,7 @@ impl RoutinesView {
             pending_author: None,
             mutation_busy: false,
             mutation_error: None,
+            save_failure: None,
             revision_conflict: None,
             conflict_draft: None,
             edit_base_state: EditBaseState::Current,
@@ -542,6 +544,7 @@ impl RoutinesView {
             self.confirm_delete = None;
             self.mutation_busy = false;
             self.mutation_error = None;
+            self.save_failure = None;
             self.revision_conflict = None;
             self.conflict_draft = None;
             self.edit_base_state = EditBaseState::Current;
