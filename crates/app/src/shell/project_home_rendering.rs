@@ -496,7 +496,11 @@ fn project_home_header(
                                 {
                                     if let Some(failure) = &lead_failure {
                                         shell.retry_project_lead_read(failure.clone(), window, cx);
-                                    } else if shell.lead_read_failure.is_none() {
+                                    } else if shell
+                                        .lead_read_failure
+                                        .as_ref()
+                                        .is_none_or(|failure| !failure.is_current(shell))
+                                    {
                                         shell.open_lead_chat(window, cx);
                                     }
                                 }
