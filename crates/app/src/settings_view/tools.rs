@@ -172,9 +172,13 @@ impl SettingsView {
                     .on_click(cx.listener({
                         let retry_focus = retry_focus.clone();
                         move |view, _, window, cx| {
-                            if view.page == super::SettingsPage::Tools
-                                && retry_focus.contains_focused(window, cx)
+                            if view.page != super::SettingsPage::Tools
+                                || !view.builtin_tools_failed
+                                || view.builtin_tools_task.is_some()
                             {
+                                return;
+                            }
+                            if retry_focus.contains_focused(window, cx) {
                                 view.focus_page_entry(window, cx);
                             }
                             view.load_builtin_tools(cx);
