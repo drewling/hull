@@ -47,6 +47,40 @@ async fn saving_provider_models_keeps_disabled_routes_for_saved_seats() {
 }
 
 #[tokio::test]
+async fn model_save_reports_refresh_failure_after_persisting_the_selection() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path();
+    let path = crate::host_provider_routes_path(data_dir);
+    let auth_path = data_dir.join("provider-auth.json");
+    let base = hull_providers::RouteId::from("base");
+    let original = br#"{"default_route":"base","routes":[{"id":"base","provider_id":"openai-primary","provider":"openai","endpoint":"https://api.openai.com/v1","model":"model-a","auth":"openai_siwc"}]}"#;
+    std::fs::write(&path, original).unwrap();
+    let runtime = new_runtime(data_dir);
+    std::fs::write(&auth_path, b"{").unwrap();
+
+    assert!(matches!(
+        runtime.save_provider_models(data_dir, &base, &["model-b".into()]),
+        Err(HostProviderConfigError::Invalid)
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert!(matches!(
+        runtime.save_provider_models(data_dir, &base, &["model-a".into(), "model-b".into()]),
+        Err(HostProviderConfigError::ModelsSavedRefreshFailed)
+    ));
+    let saved = std::fs::read(&path).unwrap();
+    std::fs::write(&auth_path, b"{}").unwrap();
+    let settings = runtime.refresh_host_provider_routes(data_dir).unwrap();
+    assert!(
+        settings
+            .route_summaries
+            .iter()
+            .any(|route| route.model == "model-b" && route.enabled)
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn provider_route_snapshot_keeps_ids_and_endpoints_opaque() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path();
