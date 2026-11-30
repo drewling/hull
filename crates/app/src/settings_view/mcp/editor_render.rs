@@ -441,6 +441,7 @@ fn render_field(
                 ActionSize::Small,
             )
             .label(text)
+            .accessibility_label(format!("{text} {label}"))
             .selected(value.mode == mode)
             .disabled(busy)
             .on_click(move |_, _, app| {
