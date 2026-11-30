@@ -43,6 +43,7 @@ pub(crate) struct ModelMenu {
     pub(crate) fallback_scroll: FallbackScroll,
     fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
     was_fallback: bool,
+    initial_reveal_pending: bool,
 }
 
 impl ModelMenu {
@@ -90,12 +91,15 @@ impl ModelMenu {
             fallback_scroll,
             fallback_reveal_pending: std::rc::Rc::new(std::cell::Cell::new(false)),
             was_fallback: false,
+            initial_reveal_pending: !show_settings,
         };
         menu.reveal_selected(cx);
         if !show_settings {
             cx.on_next_frame(window, |menu, _, cx| {
-                menu.reveal_selected(cx);
-                cx.notify();
+                if std::mem::take(&mut menu.initial_reveal_pending) {
+                    menu.reveal_selected(cx);
+                    cx.notify();
+                }
             });
         }
         menu
