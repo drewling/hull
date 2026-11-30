@@ -174,7 +174,14 @@ impl TranscriptView {
                         crate::components::ActionSize::Small,
                     )
                     .label("Retry")
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
+                    .on_click(cx.listener(|this, event, window, cx| {
+                        let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
+                            && this.toolbar_focus.contains_focused(window, cx);
+                        this.retry_load(cx);
+                        if keyboard_owned && this.error.is_none() {
+                            this.toolbar_focus.focus(window, cx);
+                        }
+                    })),
                 )
                 .min_w_0(),
             );
