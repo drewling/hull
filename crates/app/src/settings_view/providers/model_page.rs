@@ -652,11 +652,12 @@ impl ModelPage {
         if self.loading && count == 0 && !has_save_error {
             return page
                 .child(
-                    crate::components::loading_state("Loading models…", cx)
-                        .id("provider-models-loading")
-                        .role(gpui::Role::Status)
-                        .aria_label("Loading models…")
-                        .test_support(),
+                    crate::components::loading_status(
+                        "provider-models-loading",
+                        "Loading models…",
+                        cx,
+                    )
+                    .test_support(),
                 )
                 .into_any_element();
         }
