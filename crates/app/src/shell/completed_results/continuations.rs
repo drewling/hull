@@ -145,7 +145,7 @@ impl CompletedResults {
         outcome_revision: Option<u64>,
     ) -> bool {
         self.selection == selection
-            && matches!(&self.items, super::super::ProjectHomeSection::Ready(items)
+            && matches!(&self.items, super::CompletedResultsPage::Ready(items)
                 if items.items.iter().any(|item| item.task == task
                     && item.task_revision == task_revision
                     && item.outcome_revision == outcome_revision))
