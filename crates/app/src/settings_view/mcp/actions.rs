@@ -1,4 +1,4 @@
-use gpui::{AppContext as _, Context, Window};
+use gpui::{AppContext as _, Context, ParentElement as _, Window};
 use gpui_component::WindowExt as _;
 use hull_core::ProjectId;
 use hull_runtime::{HostMcpImportAction, HostMcpSummary};
