@@ -340,6 +340,7 @@ impl RoutinesView {
                     .when(self.instruction_load_task.is_some(), |field| {
                         field.child(
                             div()
+                                .id("routine-instruction-loading")
                                 .role(gpui::Role::Status)
                                 .aria_label("Loading instruction…")
                                 .child(crate::components::loading_state(
