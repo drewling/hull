@@ -3,7 +3,7 @@ use gpui_component::input::{InputEvent, InputState};
 use hull_runtime::{
     HostMcpEdit, HostMcpFieldPresence, HostMcpSummary, HostMcpTransport, McpFieldChange,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 use super::McpSettingsView;
 
@@ -30,6 +30,9 @@ impl SecretField {
         let input = cx.new(|cx| InputState::new(window, cx).masked(true));
         cx.subscribe(&input, move |view, _, event, cx| {
             if !context.is_cancelled() && matches!(event, InputEvent::Change) {
+                if let Some(editor) = &mut view.editor {
+                    editor.intent = Rc::new(());
+                }
                 view.error = None;
                 cx.notify();
             }
@@ -71,6 +74,7 @@ impl SecretField {
 pub(super) struct McpEditor {
     pub name: Entity<InputState>,
     pub original: Option<(String, String)>,
+    pub intent: Rc<()>,
     pub stale: bool,
     pub latest: Option<HostMcpSummary>,
     pub reviewed: bool,
@@ -99,6 +103,7 @@ impl McpEditor {
         cx.subscribe(&name, move |view, _, event, cx| {
             if !name_context.is_cancelled() && matches!(event, InputEvent::Change) {
                 if let Some(editor) = &mut view.editor {
+                    editor.intent = Rc::new(());
                     if editor.original.is_none() {
                         editor.stale = false;
                     }
@@ -112,6 +117,7 @@ impl McpEditor {
         Self {
             name,
             original: summary.map(|item| (item.name.clone(), item.revision.clone())),
+            intent: Rc::new(()),
             stale: false,
             latest: None,
             reviewed: false,
@@ -127,6 +133,7 @@ impl McpEditor {
     }
 
     pub fn use_current(&mut self, current: &HostMcpSummary) {
+        self.intent = Rc::new(());
         self.original = Some((current.name.clone(), current.revision.clone()));
         self.command.configured = current.fields.command;
         self.args.configured = current.fields.args;
@@ -140,6 +147,7 @@ impl McpEditor {
     }
 
     pub fn start_as_new(&mut self) {
+        self.intent = Rc::new(());
         self.original = None;
         self.command.configured = false;
         self.args.configured = false;

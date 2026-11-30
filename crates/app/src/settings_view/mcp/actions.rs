@@ -105,6 +105,7 @@ impl McpSettingsView {
         let Ok((name, edit)) = editor.payload(cx) else {
             return;
         };
+        let intent = editor.intent.clone();
         let (original, revision) = editor
             .original
             .clone()
@@ -133,12 +134,20 @@ impl McpSettingsView {
                     view.busy = false;
                     if result.is_ok() || saved_refresh_failed(&result) {
                         let refresh_failed = saved_refresh_failed(&result);
-                        view.close_draft(cx);
+                        let unchanged = view.editor.as_ref().is_some_and(|editor| std::rc::Rc::ptr_eq(&editor.intent, &intent));
+                        if unchanged {
+                            view.close_draft(cx);
+                            window.close_dialog(cx);
+                        } else if let Some(editor) = &mut view.editor {
+                            editor.stale = true;
+                            editor.latest = None;
+                            editor.reviewed = false;
+                            view.set_error("Previous settings were saved. Review current settings before saving your newer draft.");
+                        }
                         if refresh_failed {
                             view.restart_required = true;
                             view.notice = Some("MCP server was saved, but refresh failed. Restart Hull before changing MCP settings.".into());
                         }
-                        window.close_dialog(cx);
                         view.refresh(cx);
                     } else if refresh_unavailable(&result) {
                         view.restart_required = true;
