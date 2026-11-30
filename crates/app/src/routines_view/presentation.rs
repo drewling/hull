@@ -296,12 +296,19 @@ impl RoutinesView {
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD));
         if self.state.loading && self.state.rows.is_empty() {
             content = content.child(loading_status("routines-loading", "Loading routines…", cx));
-        } else if self.state.error && self.state.rows.is_empty() {
+        } else if let Some(request) = self.state.failed_initial_request(self.selection) {
+            let selection = self.selection;
             content = content.child(error_state(
                 "routines-retry",
                 "Couldn't load routines.",
-                self.state.loading,
-                cx.listener(|this, _, _, cx| this.reload(cx)),
+                false,
+                cx.listener(move |this, _, _, cx| {
+                    if this.selection == selection
+                        && this.state.failed_initial_request(selection) == Some(request)
+                    {
+                        this.reload(cx);
+                    }
+                }),
                 cx,
             ));
         } else if self.state.rows.is_empty() && self.state.next_offset.is_none() {
