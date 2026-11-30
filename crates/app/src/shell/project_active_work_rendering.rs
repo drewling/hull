@@ -1,7 +1,9 @@
 use super::project_home_rendering::{
-    project_home_error_section, project_home_raised_group, project_home_section,
+    project_home_active_work_error, project_home_raised_group, project_home_section,
 };
-use super::{AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, spacing};
+use super::{
+    AppDestination, AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, spacing,
+};
 use crate::components::empty_state_note;
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
@@ -21,7 +23,8 @@ pub(super) fn project_home_active_work(
     match &model.active_work {
         ProjectHomeSection::Loading => super::widgets::loading_active_work(cx).into_any_element(),
         ProjectHomeSection::Failed(_) => {
-            project_home_error_section("Active work", shell, cx).into_any_element()
+            project_home_active_work_error(model.selection, AppDestination::ProjectHome, shell, cx)
+                .into_any_element()
         }
         ProjectHomeSection::Ready(snapshot) => {
             let missions = mission_rows(model, shell, scroll, window, cx);
