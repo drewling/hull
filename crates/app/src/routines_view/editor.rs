@@ -166,6 +166,14 @@ impl RoutinesView {
                 || event.keystroke.modifiers.function,
         );
         if key == EditorKeyAction::Close {
+            if self
+                .date_picker
+                .update(cx, |picker, cx| picker.dismiss(window, cx))
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             self.close_editor(window, cx);
             window.prevent_default();
             cx.stop_propagation();
