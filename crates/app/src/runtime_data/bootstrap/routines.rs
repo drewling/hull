@@ -280,6 +280,12 @@ pub(crate) enum RoutinePagingState {
 }
 
 impl RoutinesViewState {
+    pub(crate) fn failed_initial_request(&self, selection: ProjectSelection) -> Option<CommandId> {
+        self.request.filter(|_| {
+            self.selection == Some(selection) && self.error && !self.loading && self.rows.is_empty()
+        })
+    }
+
     pub fn begin(&mut self, selection: ProjectSelection, request: CommandId) {
         self.selection = Some(selection);
         self.request = Some(request);
