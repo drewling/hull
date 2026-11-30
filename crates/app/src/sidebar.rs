@@ -66,6 +66,7 @@ pub(crate) enum SidebarEvent {
     ProjectListLoaded,
     ProjectListFailed,
     ProjectsChanged(Vec<ProjectId>),
+    ProjectLifecycleChanged(Vec<ProjectId>),
 }
 
 #[derive(Clone)]

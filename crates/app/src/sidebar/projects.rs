@@ -73,6 +73,10 @@ impl Sidebar {
                 self.failed_offset = None;
                 let first_page = offset == 0;
                 if first_page {
+                    let changed = lifecycle_changes(&self.projects, &page.projects);
+                    if !changed.is_empty() {
+                        cx.emit(SidebarEvent::ProjectLifecycleChanged(changed));
+                    }
                     self.projects = page.projects;
                 } else if offset == self.projects.len() {
                     self.projects.extend(page.projects);
@@ -176,6 +180,10 @@ async fn refresh_list(
         sidebar.loading = false;
         let applied = window.is_ok();
         if let Ok(window) = window {
+            let lifecycle_changed = lifecycle_changes(&sidebar.projects, &window.projects);
+            if !lifecycle_changed.is_empty() {
+                cx.emit(SidebarEvent::ProjectLifecycleChanged(lifecycle_changed));
+            }
             sidebar.projects = window.projects;
             sidebar.next_offset = window.next_offset;
             if first_page_in_flight {
@@ -194,6 +202,21 @@ async fn refresh_list(
         Ok(false) => Refresh::Retry,
         Err(_) => Refresh::Stale,
     }
+}
+
+fn lifecycle_changes(
+    previous: &[ProjectListItem],
+    current: &[ProjectListItem],
+) -> Vec<hull_core::ProjectId> {
+    previous
+        .iter()
+        .filter_map(|old| {
+            current
+                .iter()
+                .find(|new| new.id == old.id && new.archived_at != old.archived_at)
+                .map(|new| new.id)
+        })
+        .collect()
 }
 
 pub(crate) async fn load_consistent_project_window(

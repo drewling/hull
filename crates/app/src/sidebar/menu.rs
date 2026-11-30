@@ -172,6 +172,7 @@ impl Sidebar {
 pub(super) struct ProjectMenu {
     pub(super) id: ProjectId,
     pub(super) active: bool,
+    pub(super) expected: Option<hull_core::Timestamp>,
     pub(super) busy: bool,
     pub(super) open: bool,
     pub(super) selected: bool,
@@ -244,6 +245,7 @@ pub(super) fn project_actions_menu(
     let ProjectMenu {
         id,
         active,
+        expected,
         busy,
         host,
         ..
@@ -266,23 +268,18 @@ pub(super) fn project_actions_menu(
                 // The view or window may already be closed.
                 weak.update(cx, |sidebar, cx| {
                     let current_host = sidebar.matches_rendered_host(host.as_ref());
-                    let current_project = sidebar.projects.iter().find(|project| {
-                        project.id == id && project.archived_at.is_none() == active
-                    });
+                    let current_project = sidebar
+                        .projects
+                        .iter()
+                        .any(|project| project.id == id && project.archived_at == expected);
                     let ready = sidebar
                         .props
                         .as_ref()
                         .is_some_and(|props| !props.command_busy);
-                    let Some(project) = current_project.filter(|_| current_host && ready) else {
+                    if !current_host || !current_project || !ready {
                         return;
-                    };
-                    cx.emit(event(
-                        id,
-                        active,
-                        keyboard,
-                        owner.clone(),
-                        project.archived_at,
-                    ));
+                    }
+                    cx.emit(event(id, active, keyboard, owner.clone(), expected));
                 })
                 .ok();
             })
