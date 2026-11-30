@@ -1388,6 +1388,93 @@ async fn project_actions_trigger_is_a_compact_square(test_cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+async fn fixed_width_dropdown_fits_a_narrow_viewport(cx: &mut gpui::TestAppContext) {
+    use gpui_component::{
+        button::Button,
+        menu::{DropdownMenu as _, PopupMenuItem},
+    };
+    struct Root(std::rc::Rc<std::cell::Cell<bool>>);
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let activated = self.0.clone();
+            div()
+                .size_full()
+                .child(Button::new("narrow-trigger").label("Choose").dropdown_menu(
+                    move |menu, _, _| {
+                        let activated = activated.clone();
+                        menu.min_w(px(200.))
+                            .max_w(px(200.))
+                            .check_side(gpui_component::Side::Right)
+                            .item(
+                                PopupMenuItem::new("Selected")
+                                    .checked(true)
+                                    .on_click(move |_, _, _| activated.set(true)),
+                            )
+                    },
+                ))
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let activated = std::rc::Rc::new(std::cell::Cell::new(false));
+    let capture = activated.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        gpui_kit::base::Root::new(cx.new(|_| Root(capture)), window, cx)
+    });
+    window.simulate_resize(size(px(120.), px(240.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(point(px(20.), px(15.)), Modifiers::default());
+    let item = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let menu = snapshots
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .expect("menu")
+            .bounds();
+        assert!(
+            menu.left() >= px(0.) && menu.right() <= window.viewport_size().width,
+            "fixed menu must fit narrow viewport: {menu:?}"
+        );
+        let item = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Selected"))
+            .unwrap();
+        assert_eq!(item.checked(), Some(true));
+        assert!(
+            item.bounds().left() >= menu.left() && item.bounds().right() <= menu.right(),
+            "checked row must fit within its menu"
+        );
+        item.bounds().center()
+    });
+    window.simulate_click(item, Modifiers::default());
+    assert!(activated.get(), "visible checked row remains actionable");
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(point(px(20.), px(15.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Menu))
+            .unwrap()
+            .bounds();
+        assert_eq!(
+            menu.size.width,
+            px(200.),
+            "normal menu keeps its intended width"
+        );
+    });
+}
+
+#[gpui::test]
 async fn long_dropdown_stays_on_one_side_and_scrolls(test_cx: &mut gpui::TestAppContext) {
     use gpui_component::{
         button::Button,
