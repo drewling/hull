@@ -313,6 +313,9 @@ impl Render for SeatTodoView {
         panel = match &self.state {
             TodoPlanLoadState::Loading => panel.child(
                 h_flex()
+                    .id("work-plan-loading")
+                    .role(gpui::Role::Status)
+                    .aria_label("Loading work plan…")
                     .w_full()
                     .min_h(px(WORK_PLAN_LOADING_BODY_MIN_HEIGHT))
                     .items_start()
