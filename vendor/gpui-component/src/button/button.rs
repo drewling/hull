@@ -1116,6 +1116,7 @@ impl ButtonVariant {
 
     fn border_color(&self, outline: bool, cx: &mut App) -> Hsla {
         match self {
+            Self::Default if outline => cx.theme().border,
             Self::Default => cx.theme().input,
             Self::Secondary => cx.theme().border,
             Self::Primary => cx.theme().primary,
@@ -1413,7 +1414,11 @@ impl ButtonVariant {
             (
                 self.outline_background(ButtonStyleState::Normal, cx)
                     .opacity(0.5),
-                self.border_color(true, cx).opacity(0.5),
+                if matches!(self, Self::Default) {
+                    cx.theme().input.opacity(0.5)
+                } else {
+                    self.border_color(true, cx).opacity(0.5)
+                },
             )
         } else if let Self::Default = self {
             (
@@ -2020,6 +2025,28 @@ mod tests {
                     linear_color_stop(crate::try_parse_color("#FEE2E2").unwrap(), 1.)
                 )
             );
+        });
+    }
+
+    #[gpui::test]
+    fn outline_uses_shared_border_without_changing_input_or_disabled_border(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let window = cx.add_empty_window();
+        window.update(|_, cx| {
+            let border = gpui::rgb(0x2a2a2e).into();
+            let input = gpui::rgb(0x2f2f2f).into();
+            let theme = crate::Theme::global_mut(cx);
+            theme.colors.border = border;
+            theme.colors.input = input;
+
+            let variant = ButtonVariant::Default;
+            assert_eq!(variant.normal(true, cx).border, border);
+            assert_eq!(variant.hovered(true, cx).border, border);
+            assert_eq!(variant.active(true, cx).border, border);
+            assert_eq!(variant.disabled(true, cx).border, input.opacity(0.5));
+            assert_eq!(variant.normal(false, cx).border, input);
         });
     }
 
