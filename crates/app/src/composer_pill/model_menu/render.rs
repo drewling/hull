@@ -14,6 +14,15 @@ use super::{
     is_removed, model_warning,
 };
 
+impl ModelMenu {
+    fn dismiss_to_return_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = &self.return_focus {
+            focus.focus(window, cx);
+        }
+        cx.emit(DismissEvent);
+    }
+}
+
 impl Render for ModelMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings_index = self.choices.len();
@@ -90,10 +99,7 @@ impl Render for ModelMenu {
             )
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
-                    if let Some(focus) = &this.return_focus {
-                        focus.focus(window, cx);
-                    }
-                    cx.emit(DismissEvent);
+                    this.dismiss_to_return_focus(window, cx);
                     cx.stop_propagation();
                 }),
             )
@@ -116,12 +122,7 @@ impl Render for ModelMenu {
                     "down" => this.step(true, cx),
                     "enter" => this.activate(this.selected, window, cx),
                     "space" if this.no_search_state() => this.activate(this.selected, window, cx),
-                    "escape" => {
-                        if let Some(focus) = &this.return_focus {
-                            focus.focus(window, cx);
-                        }
-                        cx.emit(DismissEvent);
-                    }
+                    "escape" => this.dismiss_to_return_focus(window, cx),
                     _ => return,
                 }
                 window.prevent_default();
