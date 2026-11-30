@@ -163,10 +163,10 @@ impl TranscriptView {
             return Self::render_initial_loading_content(cx);
         }
         if self.run.is_none() {
-            if self.error.is_none() && self.target.project.is_none() {
-                return self.render_empty_content(cx);
-            }
-            if self.error.is_none() {
+            let Some(error) = self.error else {
+                if self.target.project.is_none() {
+                    return self.render_empty_content(cx);
+                }
                 return div()
                     .flex_1()
                     .flex()
@@ -184,7 +184,7 @@ impl TranscriptView {
                                 self.seat_name
                             )),
                     );
-            }
+            };
             return div()
                 .flex_1()
                 .flex()
@@ -194,8 +194,11 @@ impl TranscriptView {
                 .gap_2()
                 .text_color(theme.text_muted)
                 .child(
-                    self.error
-                        .unwrap_or("No completed run is available for this seat."),
+                    div()
+                        .id("transcript-no-run-error")
+                        .role(gpui::Role::Status)
+                        .aria_label(error)
+                        .child(error),
                 );
         }
         div()
