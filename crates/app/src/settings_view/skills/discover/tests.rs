@@ -489,6 +489,19 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
         );
         view.update(cx, |view, _| view.data = data);
     });
+    window.update(|window, cx| {
+        gpui_component::WindowExt::close_dialog(window, cx);
+        window.draw(cx).clear(cx);
+    });
+    let add = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Add"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(add, gpui::Modifiers::default());
     let second_path = root.path().join("alternate-skills");
     std::fs::create_dir(&second_path).unwrap();
     let second = executor
