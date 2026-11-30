@@ -64,6 +64,7 @@ fn render_failed(
 ) -> gpui::AnyElement {
     let theme = cx.hull_theme();
     let weak = cx.weak_entity();
+    let action_context = model.action_context.clone();
     let offset = model.offset;
     let status = model.notice.as_ref().map_or_else(
         || "Couldn't load completed results".to_owned(),
@@ -85,7 +86,8 @@ fn render_failed(
                 .label("Retry")
                 .on_click(move |_, window, cx| {
                     weak.update(cx, |results, cx| {
-                        if results.offset != offset
+                        if action_context.is_cancelled()
+                            || results.offset != offset
                             || !matches!(results.items, ProjectHomeSection::Failed(_))
                             || results.loading_offset.is_some()
                             || results.accepting.is_some()
