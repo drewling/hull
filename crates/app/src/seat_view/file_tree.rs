@@ -478,6 +478,7 @@ impl SeatView {
         if let Some(error) = &tree.error {
             let retry = error.clone();
             let target = self.target;
+            let identity = tree.identity.clone();
             list = list.child(
                 div()
                     .px(px(spacing::SM))
@@ -497,11 +498,14 @@ impl SeatView {
                         .label("Retry")
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
-                                if this.target != target {
+                                if !this.active || this.target != target {
                                     return;
                                 }
                                 let Some(tree) = this.file_tree.as_mut().filter(|tree| {
-                                    tree.visible && tree.error.as_ref() == Some(&retry)
+                                    Rc::ptr_eq(&tree.identity, &identity)
+                                        && tree.visible
+                                        && tree.loading.is_none()
+                                        && tree.error.as_ref() == Some(&retry)
                                 }) else {
                                     return;
                                 };
