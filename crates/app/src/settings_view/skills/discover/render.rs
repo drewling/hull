@@ -8,7 +8,6 @@ use gpui::{
 };
 use gpui_component::{
     Disableable, WindowExt as _,
-    button::Button,
     dialog::{DialogAction, DialogClose, DialogFooter},
     h_flex,
     input::Input,
@@ -17,6 +16,8 @@ use hull_runtime::skills::discovery::{
     GitHubSkillCandidate, GitHubSkillRepository, GitHubSkillRepositoryId, GitHubSkillScan,
     GitHubSkillScanIssue, GitHubSkillScanStatus,
 };
+
+const ADD_AND_SCAN_WIDTH: f32 = 132.0;
 
 impl Render for DiscoverSkillsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -443,9 +444,13 @@ impl DiscoverSkillsView {
                 )
                 .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
             });
-            let add = crate::components::pill_button(
-                Button::new("confirm-add-github-repository").label("Add and scan"),
+            let add = action_button(
+                "confirm-add-github-repository",
+                ActionVariant::Outline,
+                ActionSize::Default,
             )
+            .label("Add and scan")
+            .w(px(ADD_AND_SCAN_WIDTH))
             .disabled(!can_add);
             dialog
                 .title("Add repository")
