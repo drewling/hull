@@ -356,7 +356,7 @@ async fn deferred_shortcuts_find_preserves_newer_focus_and_page(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert!(settings.read(cx).focus.is_focused(window));
-        assert!(!settings.read(cx).filter_has_focus(window, cx));
+        assert!(!settings.update(cx, |view, cx| view.filter_has_focus(window, cx)));
     });
     window.update(|window, cx| {
         settings.update(cx, |view, cx| {
@@ -366,7 +366,7 @@ async fn deferred_shortcuts_find_preserves_newer_focus_and_page(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert!(settings.read(cx).focus.is_focused(window));
-        assert!(!settings.read(cx).filter_has_focus(window, cx));
+        assert!(!settings.update(cx, |view, cx| view.filter_has_focus(window, cx)));
     });
     window.update(|window, cx| {
         settings.update(cx, |view, cx| {
@@ -376,7 +376,7 @@ async fn deferred_shortcuts_find_preserves_newer_focus_and_page(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
         assert_eq!(settings.read(cx).page, SettingsPage::Voice);
-        assert!(!settings.read(cx).filter_has_focus(window, cx));
+        assert!(!settings.update(cx, |view, cx| view.filter_has_focus(window, cx)));
     });
 }
 
