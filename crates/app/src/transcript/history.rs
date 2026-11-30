@@ -379,6 +379,7 @@ impl TranscriptView {
     pub(super) fn request_older_run(&mut self, cx: &mut Context<Self>) {
         if !self.history_lookup_allowed
             || self.history_load_state != TranscriptHistoryLoadState::Loaded
+            || self.error.is_some()
             || matches!(
                 self.older_run_load_state,
                 OlderRunLoadState::Loading(_) | OlderRunLoadState::Retry
@@ -570,6 +571,7 @@ impl TranscriptView {
     pub(super) fn retry_load(&mut self, cx: &mut Context<Self>) {
         if self.older_run_load_state == OlderRunLoadState::Retry {
             self.older_run_load_state = OlderRunLoadState::Idle;
+            self.error = None;
             self.request_older_run(cx);
         } else if let Some(run) = self
             .loaded_runs
