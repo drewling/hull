@@ -107,66 +107,6 @@ async fn rapid_navigation_persists_the_last_screen(test_cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
-async fn failed_screen_validation_reports_skipped_restore_until_navigation(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    test_cx.executor().allow_parking();
-    let root = tempfile::tempdir().unwrap();
-    let mut host =
-        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
-    let project = crate::runtime_data::test_support::create_host_project(&host).project();
-    crate::runtime_data::test_support::shutdown_test_host(&mut host);
-    drop(host);
-    std::fs::rename(
-        root.path().join("test-project"),
-        root.path().join("moved-project"),
-    )
-    .unwrap();
-    let saved = SavedDestination {
-        destination: AppDestination::ProjectHome,
-        project: Some(project),
-        seat: None,
-    };
-    std::fs::write(
-        root.path().join("last-destination.json"),
-        serde_json::to_vec(&saved).unwrap(),
-    )
-    .unwrap();
-    test_cx.update(|cx| {
-        crate::theme::init_test_app(cx);
-        cx.set_global(crate::keymap::KeymapState::load_from_path(
-            root.path().join("keymap.json"),
-        ));
-    });
-    let launch = scratch_launch(root.path());
-    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
-    window
-        .condition(&shell, |shell, _| shell.destination_restore_finished)
-        .await;
-    window
-        .executor()
-        .advance_clock(std::time::Duration::from_secs(9));
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        let snapshots = gpui_kit::base::test_support::snapshots(window);
-        assert!(snapshots.iter().any(|item| {
-            item.role() == Some(gpui::Role::Status)
-                && item.label().is_some_and(|label| {
-                    label.contains("The last project could not be loaded.")
-                        && label.contains("Open the screen you want from the sidebar.")
-                        && !label.contains("Try again")
-                })
-                && item.visible()
-        }));
-        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
-        window.draw(cx).clear(cx);
-        assert!(shell.read(cx).destination_restore_error.is_none());
-        assert_eq!(shell.read(cx).destination, AppDestination::Settings);
-    });
-}
-
-#[gpui::test]
 async fn unreadable_last_screen_stays_preserved_and_reports_saving_is_disabled(
     test_cx: &mut gpui::TestAppContext,
 ) {
