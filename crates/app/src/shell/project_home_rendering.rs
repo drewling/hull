@@ -225,7 +225,13 @@ pub(super) fn project_scope_view(
         content
     } else {
         let content = if loading {
-            content.child(crate::components::loading_state(unresolved_message, cx))
+            content.child(
+                crate::components::loading_state(unresolved_message, cx)
+                    .id("mission-details-loading")
+                    .role(gpui::Role::Status)
+                    .aria_label(unresolved_message)
+                    .test_support(),
+            )
         } else {
             content.child(
                 div()
