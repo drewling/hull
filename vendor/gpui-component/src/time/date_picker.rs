@@ -723,7 +723,8 @@ impl RenderOnce for DatePicker {
         let (bg, fg) = input_style(self.disabled, cx);
 
         let picker_state = self.state.clone();
-        let calendar_height = gpui_base::Positioner::available_size(window, px(8.)).height;
+        let available = gpui_base::Positioner::available_size(window, px(8.));
+        let calendar_height = available.height;
         let rem = window.rem_size();
         let row_height = rem
             * match self.size {
@@ -852,7 +853,9 @@ impl RenderOnce for DatePicker {
                         div()
                             .id("date-picker-calendar-scroll")
                             .max_h(calendar_height)
+                            .max_w(available.width)
                             .track_scroll(&state.popup_scroll)
+                            .overflow_x_scroll()
                             .overflow_y_scroll()
                             .occlude()
                             .p_3()

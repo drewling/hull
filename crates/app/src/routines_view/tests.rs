@@ -929,17 +929,60 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
             })
         })
     });
+    window.simulate_resize(gpui::size(gpui::px(180.), gpui::px(442.)));
+    window.simulate_keystrokes("enter");
+    let (last_label, calendar_y) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items.iter().any(|item| item.label() == Some("‹")),
+            "calendar is open"
+        );
+        let last = items
+            .iter()
+            .filter(|item| {
+                item.label().is_some_and(|label| {
+                    label.len() == 10 && label.as_bytes().get(4) == Some(&b'-')
+                })
+            })
+            .max_by(|a, b| a.bounds().right().partial_cmp(&b.bounds().right()).unwrap())
+            .expect("calendar dates");
+        (last.label().unwrap().to_owned(), last.bounds().center().y)
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(80.), calendar_y),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(-1000.), gpui::px(0.))),
+        ..Default::default()
+    });
+    let last = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let date = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some(last_label.as_str()))
+            .unwrap()
+            .bounds();
+        assert!(
+            date.left() >= gpui::px(0.) && date.right() <= window.viewport_size().width,
+            "horizontal wheel reveals rightmost date: {date:?}"
+        );
+        date.center()
+    });
+    window.simulate_click(last, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).date_picker.read(cx).date().is_some(),
+            "revealed date remains clickable"
+        )
+    });
     window.simulate_keystrokes("enter");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
-        assert!(
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("‹")),
-            "calendar is open"
-        );
     });
     window.simulate_keystrokes("down enter");
     window.update(|window, cx| {
