@@ -86,17 +86,12 @@ impl Render for AppShell {
         if let Some(message) = self.pending_data_reset_notice.take() {
             use crate::toast_stack::{Notice, ToastWindowExt as _};
 
-            cx.defer_in(window, move |shell, window, cx| {
-                shell.data_reset_notice = Some(message.clone());
-                let shell = cx.weak_entity();
-                let notice_message = message.clone();
+            cx.defer_in(window, move |_, window, cx| {
                 window.push_toast(
                     Notice::default()
                         .id::<DataResetToast>()
                         .message(message)
                         .action(move |_, cx| {
-                            let shell = shell.clone();
-                            let message = notice_message.clone();
                             crate::components::action_button(
                                 "data-reset-dismiss",
                                 crate::components::ActionVariant::Outline,
@@ -105,16 +100,7 @@ impl Render for AppShell {
                             .label("Dismiss")
                             .flex_shrink_0()
                             .on_click(cx.listener(
-                                move |notice, _, window, cx| {
-                                    // The shell may have closed before dismissal.
-                                    drop(shell.update(cx, |shell, cx| {
-                                        if shell.data_reset_notice.as_deref()
-                                            == Some(message.as_str())
-                                        {
-                                            shell.data_reset_notice = None;
-                                            cx.notify();
-                                        }
-                                    }));
+                                |notice, _, window, cx| {
                                     notice.dismiss(window, cx);
                                 },
                             ))
@@ -336,38 +322,6 @@ impl AppShell {
             .tab_stop(false)
             .children(crate::toast_stack::ToastLayer::flow_top(window, cx));
         use crate::toast_stack::ToastWindowExt as _;
-        if let Some(message) = self
-            .data_reset_notice
-            .as_ref()
-            .filter(|_| !window.has_toast::<DataResetToast>(cx))
-        {
-            main_panel = main_panel.child(
-                crate::components::error_row(
-                    crate::components::empty_state_note(message.clone(), cx)
-                        .id("data-reset-notice")
-                        .role(gpui::Role::Status)
-                        .aria_label(message.clone())
-                        .test_support(),
-                    crate::components::action_button(
-                        "dismiss-data-reset-notice",
-                        crate::components::ActionVariant::Outline,
-                        crate::components::ActionSize::Small,
-                    )
-                    .label("Dismiss")
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.data_reset_notice = None;
-                        if shell.data_reset_notice_focus.contains_focused(window, cx) {
-                            shell.focus_handle.focus(window, cx);
-                        }
-                        cx.notify();
-                    })),
-                )
-                .id("data-reset-notice-region")
-                .track_focus(&self.data_reset_notice_focus)
-                .w_full()
-                .px(px(spacing::LG)),
-            );
-        }
         for (id, failure) in [
             ("last-screen-read-error", &self.destination_read_error),
             ("last-screen-restore-error", &self.destination_restore_error),
@@ -708,11 +662,6 @@ impl AppShell {
     ) -> gpui::AnyElement {
         self.prepare_no_project_open_folder_focus(window, cx);
         if self.destination == AppDestination::HullConversation {
-            if self.runtime_bootstrap_task.is_none()
-                && let Some(error) = self.runtime_startup_error.clone()
-            {
-                return self.render_runtime_startup_details(error, window, cx);
-            }
             if self.hull_conversation.is_none() && self.runtime_bootstrap_task.is_some() {
                 return div()
                     .id("hull-runtime-starting")
@@ -735,7 +684,7 @@ impl AppShell {
                     view.set_open_folder_prompt(no_projects, project_count, cx)
                 });
             }
-            return self.hull_conversation.as_ref().map_or_else(
+            let content = self.hull_conversation.as_ref().map_or_else(
                 || {
                     empty_state(
                         "Hull conversation unavailable",
@@ -744,15 +693,24 @@ impl AppShell {
                     )
                     .into_any_element()
                 },
-                |view| {
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .min_h_0()
-                        .child(view.clone())
-                        .into_any_element()
-                },
+                |view| view.clone().into_any_element(),
             );
+            return div()
+                .flex_1()
+                .h_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(content)
+                .when_some(
+                    self.runtime_startup_error
+                        .clone()
+                        .filter(|_| self.runtime_bootstrap_task.is_none()),
+                    |content, error| {
+                        content.child(self.render_runtime_startup_details(error, window, cx))
+                    },
+                )
+                .into_any_element();
         }
         if self.destination.is_inbox() {
             return self.render_inbox_main_content(window, cx);
@@ -822,17 +780,21 @@ impl AppShell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        if self.runtime_bootstrap_task.is_none()
-            && let Some(error) = self.runtime_startup_error.clone()
-        {
-            return self.render_runtime_startup_details(error, window, cx);
-        }
+        let failure = self
+            .runtime_startup_error
+            .clone()
+            .filter(|_| self.runtime_bootstrap_task.is_none());
         if let Some(inbox) = &self.inbox {
             return div()
                 .flex_1()
                 .h_full()
                 .min_h_0()
+                .flex()
+                .flex_col()
                 .child(inbox.clone())
+                .when_some(failure, |content, error| {
+                    content.child(self.render_runtime_startup_details(error, window, cx))
+                })
                 .into_any_element();
         }
         div()
@@ -840,11 +802,16 @@ impl AppShell {
             .px(px(spacing::XL))
             .pt(px(spacing::XL))
             .child(page_title("Inbox"))
-            .child(loading_status(
-                "inbox-runtime-connecting",
-                "Connecting to Hull…",
-                cx,
-            ))
+            .when(failure.is_none(), |content| {
+                content.child(loading_status(
+                    "inbox-runtime-connecting",
+                    "Connecting to Hull…",
+                    cx,
+                ))
+            })
+            .when(failure.is_some(), |content| {
+                content.child("Inbox is unavailable until Hull connects.")
+            })
             .child(
                 div().flex().child(
                     crate::components::action_button(
@@ -858,6 +825,9 @@ impl AppShell {
                     })),
                 ),
             )
+            .when_some(failure, |content, error| {
+                content.child(self.render_runtime_startup_details(error, window, cx))
+            })
             .into_any_element()
     }
 
@@ -946,10 +916,7 @@ impl AppShell {
         let destination = self.destination;
         let displayed_error = error.clone();
         div()
-            .flex_1()
-            .h_full()
             .px(px(spacing::LG))
-            .pt(px(crate::theme::CONTROL_HEIGHT))
             .flex()
             .flex_col()
             .items_start()

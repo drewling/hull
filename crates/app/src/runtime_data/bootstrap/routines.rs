@@ -316,6 +316,10 @@ impl RoutinesViewState {
         true
     }
 
+    pub(crate) fn request(&self) -> Option<CommandId> {
+        self.request
+    }
+
     pub fn begin_more(&mut self, selection: ProjectSelection) -> Option<(CommandId, usize)> {
         if self.selection != Some(selection)
             || self.loading
