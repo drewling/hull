@@ -312,7 +312,7 @@ impl Render for SeatView {
                     .child(self.transcript.clone())
                     .child(self.render_composer_area(initial_history_pending, window, cx))
             });
-        self.track_file_resize(div().size_full().flex(), cx)
+        self.track_file_resize(div().relative().size_full().flex(), cx)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if this.file_viewer.is_some()
                     && event.keystroke.key.eq_ignore_ascii_case("escape")
@@ -375,8 +375,7 @@ impl Render for SeatView {
                 )
                 .clamp(0., 1.);
                 let divider = super::file_resize::FileDivider::Viewer;
-                let width =
-                    self.file_panel_width(divider, window) + crate::theme::FILE_DIVIDER_HIT_WIDTH;
+                let width = self.file_panel_width(divider, window);
                 view.when(viewer_open || progress > 0., |view| {
                     view.child(
                         div()
@@ -388,10 +387,21 @@ impl Render for SeatView {
                             .justify_end()
                             .overflow_hidden()
                             .when(viewer_open, |clip| {
-                                clip.child(self.file_resize_handle(divider, window, cx))
-                                    .child(self.render_file_viewer(false, window, cx))
+                                clip.child(self.render_file_viewer(false, window, cx))
                             }),
                     )
+                    .when(viewer_open, |view| {
+                        view.child(
+                            div()
+                                .absolute()
+                                .right(px(
+                                    width * progress - crate::theme::FILE_DIVIDER_HIT_WIDTH / 2.
+                                ))
+                                .top_0()
+                                .h_full()
+                                .child(self.file_resize_handle(divider, window, cx)),
+                        )
+                    })
                 })
             })
     }
