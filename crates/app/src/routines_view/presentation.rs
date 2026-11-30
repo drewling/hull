@@ -374,7 +374,7 @@ impl RoutinesView {
         }
         if let Some(notice) = self.revision_conflict {
             content = content.child(self.render_revision_conflict_notice(notice, cx));
-        } else if let Some(error) = self.mutation_error
+        } else if let Some(error) = self.mutation_error.clone()
             && !window.has_toast::<Self>(cx)
         {
             let selection = self.selection;
@@ -382,11 +382,14 @@ impl RoutinesView {
             let author = self.pending_author.as_ref().map(|author| author.request);
             content = content.child(error_state(
                 "routine-mutation-retry",
-                error,
+                error.to_string(),
                 self.mutation_busy || (command.is_none() && author.is_none()),
                 cx.listener(move |this, _, _, cx| {
                     if this.selection == selection
-                        && this.mutation_error == Some(error)
+                        && this
+                            .mutation_error
+                            .as_ref()
+                            .is_some_and(|current| std::rc::Rc::ptr_eq(current, &error))
                         && this.revision_conflict.is_none()
                         && !this.mutation_busy
                         && this.pending_command == command
