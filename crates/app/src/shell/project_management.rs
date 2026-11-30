@@ -334,8 +334,10 @@ impl AppShell {
             {
                 cx.update_window(window_handle, |_, window, app| {
                     if focus.is_focused(window) {
-                        this.update(app, |shell, cx| shell.focus_handle.focus(window, cx))
-                            .ok();
+                        this.update(app, |shell, cx| {
+                            shell.sidebar_toggle_focus.focus(window, cx)
+                        })
+                        .ok();
                     }
                 })
                 .ok();
