@@ -150,7 +150,7 @@ pub(crate) fn reveal_keyboard_highlight(
 fn reveal_bounds(scroll: RevealScroll, bounds: gpui::Bounds<gpui::Pixels>, cx: &mut gpui::App) {
     let viewport = match &scroll {
         RevealScroll::Container(scroll) => {
-            if gpui_kit::base::reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET)) {
+            if gpui_kit::base::reveal_scroll_bounds(scroll, bounds, px(FOCUS_REVEAL_INSET), false) {
                 cx.refresh_windows();
             }
             return;
