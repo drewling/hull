@@ -290,7 +290,8 @@ impl RoutinesView {
                     } else {
                         let Ok(scope) = Scope::new(project, None, None) else {
                             view.mutation_busy = false;
-                            view.mutation_error = Some("Couldn't prepare the routine. Try again.");
+                            view.mutation_error =
+                                Some(Rc::from("Couldn't prepare the routine. Try again."));
                             cx.notify();
                             return None;
                         };
@@ -474,7 +475,7 @@ impl RoutinesView {
                             ));
                         }
                         view.mutation_error =
-                            Some("Routine change failed. Retry the same command.");
+                            Some(Rc::from("Routine change failed. Retry the same command."));
                         cx.notify();
                     }
                 }
