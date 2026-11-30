@@ -293,6 +293,15 @@ impl SwitcherMenu {
             }
             Choice::Project(id) => self.open_project(id, cx),
             Choice::Add => {
+                if !self.sidebar.upgrade().is_some_and(|sidebar| {
+                    sidebar
+                        .read(cx)
+                        .props
+                        .as_ref()
+                        .is_some_and(|props| !props.command_busy)
+                }) {
+                    return;
+                }
                 Sidebar::send(&self.sidebar, SidebarEvent::AddProject, cx);
                 cx.emit(DismissEvent);
             }
@@ -502,6 +511,159 @@ mod tests {
         window.update(|_, _| {
             assert_eq!(opens.get(), 2, "current project opens by pointer");
             assert_eq!(dismissals.get(), 2, "current pointer selection dismisses");
+        });
+    }
+
+    #[gpui::test]
+    fn switcher_add_rechecks_live_project_command_busy(cx: &mut TestAppContext) {
+        use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
+        use crate::decisions::InboxCountState;
+        use crate::sidebar::{Active, SeatList, SidebarProps, WideFocus};
+        use std::{
+            cell::{Cell, RefCell},
+            rc::Rc,
+        };
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.bind_keys(bindings());
+        });
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
+        let (menu, window) = cx.add_window_view(move |_, cx| {
+            let sidebar = cx.new(|cx| {
+                let mut sidebar = Sidebar::new(Vec::new());
+                sidebar.set_props(SidebarProps {
+                    project_name: String::new(),
+                    selected_project: None,
+                    active: Active::HullChat,
+                    selected_seat: None,
+                    rail_index: 0,
+                    keyboard_navigation: false,
+                    narrow_detail_focus: false,
+                    overlay: false,
+                    collapsed: false,
+                    wide_focus: WideFocus::Other,
+                    roster_focus: cx.focus_handle(),
+                    seats: SeatList::Ready(Vec::new()),
+                    no_seats: true,
+                    screen_loading: false,
+                    root_issue: None,
+                    needs_you: None,
+                    inbox: InboxCountState::Ready(0),
+                    chat_unread: false,
+                    away: AwayFooterState {
+                        status: AwayFooterStatus::Present,
+                        busy: false,
+                        briefing: AwayBriefingState::Hidden,
+                    },
+                    command_busy: false,
+                    notice: None,
+                    switcher_active: false,
+                });
+                sidebar
+            });
+            *capture.borrow_mut() = Some(sidebar.clone());
+            let data = SwitcherData {
+                projects: Vec::new(),
+                selected: None,
+                status: ProjectStatus::Ready,
+                next_offset: None,
+                failed_offset: None,
+                host: None,
+                add: AddState::Ready,
+            };
+            SwitcherMenu::new(
+                data,
+                sidebar.downgrade(),
+                cx.focus_handle(),
+                (gpui::ScrollHandle::new(), Rc::default()),
+                cx,
+            )
+        });
+        let sidebar = holder.borrow().clone().unwrap();
+        let adds = Rc::new(Cell::new(0));
+        let dismissals = Rc::new(Cell::new(0));
+        window.update(|window, cx| {
+            let count = adds.clone();
+            window
+                .subscribe(&sidebar, cx, move |_, event: &SidebarEvent, _, _| {
+                    if matches!(event, SidebarEvent::AddProject) {
+                        count.set(count.get() + 1);
+                    }
+                })
+                .detach();
+            let count = dismissals.clone();
+            window
+                .subscribe(&menu, cx, move |_, _: &DismissEvent, _, _| {
+                    count.set(count.get() + 1)
+                })
+                .detach();
+            menu.update(cx, |menu, cx| {
+                menu.highlighted = Some(Choice::Add);
+                menu.focus.focus(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        let row = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Add project…"))
+                .expect("Add project")
+                .bounds()
+        });
+        window.update(|window, cx| {
+            window.dispatch_event(
+                MouseDownEvent {
+                    position: row.center(),
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            sidebar.update(cx, |sidebar, _| {
+                sidebar.props.as_mut().unwrap().command_busy = true
+            });
+            window.dispatch_event(
+                MouseUpEvent {
+                    position: row.center(),
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        window.update(|_, _| {
+            assert_eq!(adds.get(), 0, "stale Add must not dispatch while busy");
+            assert_eq!(dismissals.get(), 0, "stale Add must not dismiss while busy");
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|_, _| {
+            assert_eq!(adds.get(), 0, "keyboard Add must not dispatch while busy");
+            assert_eq!(
+                dismissals.get(),
+                0,
+                "keyboard Add must not dismiss while busy"
+            );
+        });
+        window.update(|_, cx| {
+            sidebar.update(cx, |sidebar, _| {
+                sidebar.props.as_mut().unwrap().command_busy = false
+            })
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|_, _| {
+            assert_eq!(adds.get(), 1, "fresh keyboard Add dispatches");
+            assert_eq!(dismissals.get(), 1, "fresh keyboard Add dismisses");
+        });
+        window.simulate_click(row.center(), Modifiers::default());
+        window.update(|_, _| {
+            assert_eq!(adds.get(), 2, "fresh pointer Add dispatches");
+            assert_eq!(dismissals.get(), 2, "fresh pointer Add dismisses");
         });
     }
 
