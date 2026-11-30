@@ -356,7 +356,11 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
         let viewport = Bounds::new(Point::default(), window.viewport_size());
         let owns_anchor = bounds.contains(&position);
         let trigger_visible = bounds.intersects(&window.content_mask().bounds);
-        if !viewport.contains(&position) || (owns_anchor && !trigger_visible) {
+        // Unkeyed repeated triggers share state, so only keyed triggers can
+        // identify their owner after it moves away from the original press.
+        let keyed_anchor_moved = !matches!(self.id, ElementId::CodeLocation(_)) && !owns_anchor;
+        if !viewport.contains(&position) || (owns_anchor && !trigger_visible) || keyed_anchor_moved
+        {
             let menu = {
                 let mut state = request_layout.shared_state.borrow_mut();
                 if state.open {
