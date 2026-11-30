@@ -717,6 +717,7 @@ impl DecisionsView {
         let pending = self.state.selected_has_pending_answer();
         let busy = pending && self.state.answer_in_flight;
         let checked = self.choice_selection == Some((decision_id, index));
+        let can_answer = self.state.can_answer();
         let accessibility_label = if pending {
             format!("{label}, unavailable while the answer is pending")
         } else {
@@ -724,6 +725,7 @@ impl DecisionsView {
         };
         let mut row = HullRow::new(("answer-choice", index))
             .selected(checked)
+            .interaction_feedback(can_answer)
             .rounded(px(SURFACE_RADIUS))
             .radio(checked)
             .keyboard_focused(keyboard_focused)
@@ -741,7 +743,7 @@ impl DecisionsView {
             .gap(px(spacing::SM))
             .child(answer_choice_indicator(checked, cx))
             .child(div().flex_1().min_w_0().child(label));
-        if self.state.can_answer() {
+        if can_answer {
             row = row.on_click(cx.listener(move |this, _, window, cx| {
                 this.select_answer_choice(decision_id, index, window, cx);
             }));
@@ -749,7 +751,7 @@ impl DecisionsView {
         if busy {
             row = row.opacity(INBOX_PENDING_CHOICE_OPACITY);
         }
-        if index < 2 {
+        if can_answer && index < 2 {
             row.tooltip(format!("Choose · {}", index + 1))
                 .into_any_element()
         } else {
