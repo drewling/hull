@@ -41,7 +41,7 @@ Build with `crates/app/src/components/` and `theme.rs` tokens. Use the gpui-comp
 | Settings > Skills | Manage reusable instructions and discover public GitHub skills | [skills](screens/skills.md) | filter, inspect, enable, discover | Gorgias overview, Writer agent list |
 | Settings | Providers, learned profile, shortcuts, voice | [settings-shortcuts](screens/settings-shortcuts.md) | edit in place | Gorgias overview |
 | Settings > Providers | Subscription sign-in and status, and the target list for adding providers | [settings-providers-current](screens/settings-providers-current.md) | connect, disconnect, add provider (target) | Gorgias overview |
-| Settings > MCP | Project MCP servers: list, search, Add server, and Refresh status when a real health check exists; until then the list is the registration snapshot at the last project open | [settings-mcp](screens/settings-mcp.md) | search, add server, refresh status (conditional) | Gorgias overview |
+| Settings > MCP | Manage app-wide servers and explicitly import project configurations; status is last recorded, not live health | [settings-mcp](screens/settings-mcp.md) | add, edit, enable, remove, import | Gorgias overview |
 | Palette | Find a command from the keyboard | [palette](screens/palette.md) | Cmd-K, arrows, Esc | Perplexity home |
 | No project | Open a folder | [no-project](screens/no-project.md) | Cmd-O | Gemini home |
 
