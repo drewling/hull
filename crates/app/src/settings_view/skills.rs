@@ -494,54 +494,59 @@ impl SkillsView {
     }
 
     fn register_folder(&mut self, scope: SkillSourceScope, cx: &mut Context<Self>) {
-        if self.busy || matches!(scope, SkillSourceScope::Project(_) if self.project.is_none()) {
+        if self.busy
+            || matches!(scope, SkillSourceScope::Project(project) if self.project != Some(project))
+        {
             return;
         }
+        let Some(data) = self.data.clone() else {
+            return;
+        };
         let response = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
             prompt: Some("Add skills folder".into()),
         });
-        let Some(data) = self.data.clone() else {
-            return;
-        };
         let weak = cx.entity().downgrade();
+        let host = data.clone();
         self.busy = true;
         cx.spawn(async move |_, cx| {
-            let selected = match folder_picker_path(response.await) {
-                Ok(path) => path,
-                Err(error) => {
-                    weak.update(cx, |view, cx| {
-                        view.busy = false;
-                        view.error = Some(error);
-                        cx.notify();
-                    })
-                    .ok();
-                    return;
-                }
+            let current = |view: &SkillsView| {
+                view.data.as_ref().is_some_and(|data| data.same_host(&host))
+                    && !matches!(scope, SkillSourceScope::Project(project) if view.project != Some(project))
             };
-            if let Some(path) = selected {
-                let result = data
-                    .submit_project_command(move |runtime| async move {
-                        runtime.register_skill_source(scope, &path).await
-                    })
-                    .await;
-                weak.update(cx, |view, cx| {
-                    view.busy = false;
+            let selected = folder_picker_path(response.await);
+            let path = weak.update(cx, |view, cx| {
+                if current(view) {
+                    match selected {
+                        Ok(Some(path)) => return Some(path),
+                        Ok(None) => {}
+                        Err(error) => view.error = Some(error),
+                    }
+                }
+                view.busy = false;
+                cx.notify();
+                None
+            }).ok().flatten();
+            let Some(path) = path else {
+                return;
+            };
+            let result = data
+                .submit_project_command(move |runtime| async move {
+                    runtime.register_skill_source(scope, &path).await
+                })
+                .await;
+            weak.update(cx, |view, cx| {
+                view.busy = false;
+                if current(view) {
                     view.error = result.err().map(|error| error.to_string());
                     view.refresh(cx);
-                })
-                .ok();
-            } else {
-                weak.update(cx, |view, cx| {
-                    view.busy = false;
+                } else {
                     cx.notify();
-                })
-                .ok();
-            }
-        })
-        .detach();
+                }
+            }).ok();
+        }).detach();
         cx.notify();
     }
 
