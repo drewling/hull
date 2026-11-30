@@ -342,6 +342,74 @@ async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
 }
 
 #[gpui::test]
+fn retained_follow_latest_does_not_override_newer_turn_navigation(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(super::navigator_bindings());
+        cx.set_reduce_motion(true);
+    });
+    let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    focus_turn_navigator_by_traversal(window, &view);
+    window.simulate_keystrokes("home enter");
+    let button = follow_latest_bounds(window).expect("paused transcript exposes Follow latest");
+    window.update(|window, cx| {
+        let before = view.read(cx).list.logical_scroll_top();
+        let selected = view.read(cx).navigator.selection;
+        window.dispatch_event(
+            MouseDownEvent {
+                position: button.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let navigator = view.read(cx).navigator.focus.clone();
+        navigator.focus(window, cx);
+        navigator.dispatch_action(&super::navigator::LastTurn, window, cx);
+        navigator.dispatch_action(&super::navigator::RevealTurn, window, cx);
+        let after = view.read(cx).list.logical_scroll_top();
+        assert_ne!(
+            view.read(cx).navigator.selection,
+            selected,
+            "newer action selects a different turn"
+        );
+        assert_ne!(
+            (after.item_ix, after.offset_in_item),
+            (before.item_ix, before.offset_in_item),
+            "newer navigation moves the transcript"
+        );
+        assert!(
+            !view.read(cx).list.is_following_tail(),
+            "newer turn navigation pauses following"
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                position: button.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(
+            !view.read(cx).list.is_following_tail(),
+            "retained Follow latest must not override newer navigation"
+        );
+    });
+}
+
+#[gpui::test]
 async fn follow_latest_button_resumes_tail_after_navigator_and_wheel(
     test_cx: &mut gpui::TestAppContext,
 ) {

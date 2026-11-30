@@ -56,6 +56,9 @@ impl TranscriptView {
             return None;
         }
         let theme = cx.hull_theme();
+        let target = self.target;
+        let run = self.run;
+        let selection = self.navigator.selection;
         #[cfg(target_os = "macos")]
         let glass = crate::composer_pill::control_glass::enabled(_window).then(|| {
             crate::composer_pill::control_glass::backplate(
@@ -86,7 +89,16 @@ impl TranscriptView {
                 shadows.extend(crate::theme::outer_focus_shadow(theme.focus, theme.bg));
                 style.shadow(shadows)
             })
-            .on_click(cx.listener(|this, _, _, cx| this.follow_latest(cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.target == target
+                    && this.run == run
+                    && this.navigator.selection == selection
+                    && !this.rows.is_empty()
+                    && !this.list.is_following_tail()
+                {
+                    this.follow_latest(cx);
+                }
+            }))
             .child(
                 div()
                     .flex()
