@@ -24,6 +24,7 @@ struct FolderDialogState {
     error: Option<String>,
     host: Option<RuntimeHostData>,
     project: Option<hull_core::ProjectId>,
+    context: Option<tokio_util::sync::CancellationToken>,
     busy: bool,
     weak: WeakEntity<SkillsView>,
     scroll: gpui::ScrollHandle,
@@ -108,6 +109,7 @@ fn open_folder_dialog(
             error: view.error.clone(),
             host: view.data.clone(),
             project: view.project,
+            context: context.borrow().clone(),
             busy: view.busy,
             weak: weak.clone(),
             scroll: view.folder_scroll.clone(),
@@ -253,8 +255,10 @@ fn folder_context_current(
     view: &SkillsView,
     project: Option<hull_core::ProjectId>,
     host: Option<&RuntimeHostData>,
+    context: Option<&tokio_util::sync::CancellationToken>,
 ) -> bool {
-    view.project == project
+    context.is_some_and(|context| !context.is_cancelled())
+        && view.project == project
         && host.is_some_and(|host| view.data.as_ref().is_some_and(|data| data.same_host(host)))
 }
 
@@ -262,9 +266,11 @@ fn add_folder_button(state: &FolderDialogState) -> impl IntoElement {
     let weak = state.weak.clone();
     let host = state.host.clone();
     let project = state.project;
+    let context = state.context.clone();
     let busy = state.busy;
-    let current =
-        move |view: &SkillsView| folder_context_current(view, project, host.as_ref()) && !view.busy;
+    let current = move |view: &SkillsView| {
+        folder_context_current(view, project, host.as_ref(), context.as_ref()) && !view.busy
+    };
     action_button(
         "add-skill-folder",
         ActionVariant::Outline,
@@ -314,6 +320,7 @@ fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &A
     let remove_weak = state.weak.clone();
     let host = state.host.clone();
     let project = state.project;
+    let context = state.context.clone();
     let scope = match source.scope {
         Some(SkillSourceScope::User) => "User",
         Some(SkillSourceScope::Project(_)) => "Project",
@@ -358,7 +365,12 @@ fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &A
                     let source = remove_source.clone();
                     remove_weak
                         .update(app, |view, cx| {
-                            if folder_context_current(view, project, host.as_ref()) {
+                            if folder_context_current(
+                                view,
+                                project,
+                                host.as_ref(),
+                                context.as_ref(),
+                            ) {
                                 view.unregister_folder(source, cx);
                             }
                         })
