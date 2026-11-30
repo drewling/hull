@@ -13,19 +13,24 @@ impl AppShell {
         match event {
             AwayEvent::ShowBriefing => self.open_away_briefing(window, cx),
             AwayEvent::Dismissed => self.dismiss_away_briefing(window, cx),
-            AwayEvent::BriefingFailed => {
+            AwayEvent::BriefingFailed(failure) => {
                 use crate::toast_stack::ToastWindowExt as _;
                 let away = self.away.downgrade();
+                let failure = failure.clone();
                 window.push_toast(
                     crate::toast_stack::Notice::error()
                         .id::<crate::away::AwayView>()
                         .message("Couldn’t load the briefing.")
                         .action(move |_, cx| {
                             let away = away.clone();
+                            let failure = failure.clone();
                             let notification = cx.weak_entity();
                             crate::theme::toast_retry("retry-away-briefing").on_click(
                                 move |_, window, cx| {
-                                    if away.update(cx, |away, cx| away.retry(cx)).unwrap_or(false) {
+                                    if away
+                                        .update(cx, |away, cx| away.retry(&failure, cx))
+                                        .unwrap_or(false)
+                                    {
                                         notification
                                             .update(cx, |notice, cx| notice.dismiss(window, cx))
                                             .ok();
