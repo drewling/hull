@@ -295,12 +295,7 @@ impl RoutinesView {
 
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::MD));
         if self.state.loading && self.state.rows.is_empty() {
-            content = content.child(
-                loading_state("Loading routines…", cx)
-                    .id("routines-loading")
-                    .role(gpui::Role::Status)
-                    .aria_label("Loading routines…"),
-            );
+            content = content.child(loading_status("routines-loading", "Loading routines…", cx));
         } else if self.state.error && self.state.rows.is_empty() {
             content = content.child(error_state(
                 "routines-retry",
@@ -328,10 +323,7 @@ impl RoutinesView {
         }
         if self.state.next_offset.is_some() {
             let control = if self.state.paging_state == super::RoutinePagingState::Loading {
-                loading_state("Loading more routines…", cx)
-                    .id("routines-loading-more")
-                    .role(gpui::Role::Status)
-                    .aria_label("Loading more routines…")
+                loading_status("routines-loading-more", "Loading more routines…", cx)
                     .into_any_element()
             } else if self.state.paging_state == super::RoutinePagingState::Error {
                 error_state(
@@ -369,12 +361,7 @@ impl RoutinesView {
                 cx,
             ));
         } else if self.mutation_busy {
-            content = content.child(
-                loading_state("Saving routine…", cx)
-                    .id("routine-saving")
-                    .role(gpui::Role::Status)
-                    .aria_label("Saving routine…"),
-            );
+            content = content.child(loading_status("routine-saving", "Saving routine…", cx));
         }
         content.into_any_element()
     }
