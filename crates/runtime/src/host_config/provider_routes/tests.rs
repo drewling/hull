@@ -1,13 +1,13 @@
 #![deny(clippy::disallowed_methods)]
 
 use super::{
-    HostMcpConfigError, HostProviderConfigError, OpenHostRuntimeError, configured_oauth_profiles,
+    HostProviderConfigError, OpenHostRuntimeError, configured_oauth_profiles,
     host_provider_routes_path, initialize_host_provider_routes, load_host_provider_routes,
     set_default_route,
 };
 use hull_core::ProjectId;
 use hull_providers::ProviderEffort;
-use std::{fs, future::Future, time::Duration};
+use std::{fs, time::Duration};
 use tokio::io::AsyncWriteExt;
 
 mod openrouter_tool_dispatch;
@@ -23,20 +23,18 @@ async fn environment(root: &std::path::Path) -> crate::ShellEnvironment {
 }
 
 #[tokio::test]
-async fn project_context_registration_and_startup_preserve_file_errors() {
+async fn project_context_ignores_broken_mcp_until_explicit_import() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     let project_root = directory.path().join("project");
     fs::create_dir_all(&data_dir).unwrap();
     fs::create_dir_all(&project_root).unwrap();
     let project = ProjectId::new();
-    let runtime = crate::Runtime::new(
-        hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
-        data_dir.join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-    )
-    .unwrap();
+    let opened =
+        super::open_project_free_host_runtime(&data_dir, environment(directory.path()).await)
+            .await
+            .unwrap();
+    let runtime = opened.runtime.clone();
     runtime
         .create_project(
             project,
@@ -47,36 +45,38 @@ async fn project_context_registration_and_startup_preserve_file_errors() {
         .unwrap();
 
     fs::write(project_root.join(".mcp.json"), b"{").unwrap();
-    assert!(matches!(
-        runtime
-            .register_host_project_context(&data_dir, project)
-            .await,
-        Err(OpenHostRuntimeError::McpConfig(
-            HostMcpConfigError::InvalidJson(_)
-        ))
-    ));
+    runtime
+        .register_host_project_context(&data_dir, project)
+        .await
+        .unwrap();
     assert!(
-        !runtime
+        runtime
             .inner
             .project_host_contexts
             .read()
             .unwrap()
             .contains_key(&project)
     );
+    assert!(runtime.preview_project_mcp_import(project).await.is_err());
+    assert_eq!(fs::read(project_root.join(".mcp.json")).unwrap(), b"{");
 
     runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-    assert!(matches!(
-        super::open_host_runtime(
-            &data_dir,
-            project,
-            &project_root,
-            environment(directory.path()).await
-        )
-        .await,
-        Err(OpenHostRuntimeError::McpConfig(
-            HostMcpConfigError::InvalidJson(_)
-        ))
-    ));
+    drop(runtime);
+    drop(opened);
+    let reopened = super::open_host_runtime(
+        &data_dir,
+        project,
+        &project_root,
+        environment(directory.path()).await,
+    )
+    .await
+    .unwrap();
+    reopened
+        .runtime
+        .shutdown(crate::ShutdownMode::Drain)
+        .await
+        .unwrap();
+    drop(reopened);
 
     fs::remove_dir_all(&project_root).unwrap();
     fs::write(&project_root, "not a directory").unwrap();
@@ -97,139 +97,84 @@ async fn project_context_registration_and_startup_preserve_file_errors() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The concurrency regression checks registrations and the resulting child process together."
-)]
-async fn concurrent_project_context_registration_starts_one_mcp_child() {
+async fn concurrent_project_registration_reuses_one_host_mcp_child() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     let project_root = directory.path().join("project");
     fs::create_dir_all(&data_dir).unwrap();
     fs::create_dir_all(&project_root).unwrap();
-
-    let project = ProjectId::new();
     let start_marker = directory.path().join("mcp-started");
+    let exit_marker = directory.path().join("mcp-exited");
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let gate_address = listener.local_addr().unwrap().to_string();
-    let exit_marker = directory.path().join("mcp-exited");
-    let call_log = directory.path().join("mcp-calls");
     let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../mcp/tests/fixtures/server.py");
     let config = serde_json::json!({
         "mcpServers": {
             "fixture": {
-                "type": "stdio",
-                "command": "python3",
+                "command": "python3", "cwd": project_root,
                 "args": [fixture.to_string_lossy(), "stdio"],
                 "env": {
-                    "MCP_CALL_LOG": call_log,
                     "MCP_START_MARKER": start_marker,
                     "MCP_EXIT_MARKER": exit_marker,
-                    "MCP_REQUEST_GATE": gate_address,
+                    "MCP_REQUEST_GATE": gate_address
                 }
             }
         }
     });
     fs::write(
-        project_root.join(".mcp.json"),
+        data_dir.join("mcp.json"),
         serde_json::to_vec(&config).unwrap(),
     )
     .unwrap();
-
-    let runtime = crate::Runtime::new_with_tools(
-        hull_store::Store::open(data_dir.join("hull.sqlite")).unwrap(),
-        data_dir.join("artifacts"),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Some(environment(directory.path()).await),
-    )
-    .unwrap();
+    let startup_dir = data_dir.clone();
+    let env = environment(directory.path()).await;
+    let startup =
+        tokio::spawn(async move { super::open_project_free_host_runtime(&startup_dir, env).await });
+    let mut gate = tokio::time::timeout(Duration::from_secs(60), listener.accept())
+        .await
+        .expect("host MCP must reach the request gate")
+        .unwrap()
+        .0;
+    assert_eq!(
+        fs::read_to_string(&start_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        1
+    );
+    gate.write_all(b"1").await.unwrap();
+    drop(gate);
+    let opened = startup.await.unwrap().unwrap();
+    let runtime = opened.runtime;
+    let project = ProjectId::new();
     runtime
         .create_project(project, "Concurrent MCP registration".into(), project_root)
         .await
         .unwrap();
-
-    let first_runtime = runtime.clone();
-    let first_data_dir = data_dir.clone();
-    let mut first = tokio::spawn(async move {
-        first_runtime
-            .register_host_project_context(&first_data_dir, project)
-            .await
-    });
-    let mut gate = tokio::select! {
-        result = &mut first => {
-            let starts = fs::read_to_string(&start_marker).unwrap_or_default();
-            let first_result = result.ok().and_then(Result::ok);
-            runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-            panic!(
-                "first registration returned before reaching an MCP request; child starts: {}; result: {:?}",
-                starts.lines().count(),
-                first_result
-            );
-        },
-        accepted = tokio::time::timeout(Duration::from_secs(60), listener.accept()) => {
-            accepted.expect("the MCP fixture must reach the request gate").unwrap().0
-        }
-    };
-
-    let second_runtime = runtime.clone();
-    let second_data_dir = data_dir.clone();
-    let (second_poll_tx, second_poll_rx) = tokio::sync::oneshot::channel();
-    let second = tokio::spawn(async move {
-        let registration = second_runtime.register_host_project_context(&second_data_dir, project);
-        tokio::pin!(registration);
-        let mut second_poll_tx = Some(second_poll_tx);
-        std::future::poll_fn(|context| {
-            let result = registration.as_mut().poll(context);
-            if let Some(sender) = second_poll_tx.take() {
-                assert!(sender.send(result.is_pending()).is_ok());
-            }
-            result
-        })
-        .await
-    });
-    let second_was_pending = tokio::time::timeout(Duration::from_secs(60), second_poll_rx)
-        .await
-        .expect("the second registration must be polled")
-        .unwrap_or(false);
-    let starts_while_first_request_is_held = fs::read_to_string(&start_marker)
-        .unwrap_or_default()
-        .lines()
-        .count();
-
-    gate.write_all(b"1").await.unwrap();
-    drop(gate);
-    let first_result = first.await.ok().and_then(Result::ok);
-    let second_result = second.await.ok().and_then(Result::ok);
-    let installed_context = runtime
-        .inner
-        .project_host_contexts
-        .read()
-        .unwrap()
-        .contains_key(&project);
-    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
-    let child_exited = exit_marker.exists();
-    let starts = fs::read_to_string(&start_marker).unwrap_or_default();
-
+    let (first, second) = tokio::join!(
+        runtime.register_host_project_context(&data_dir, project),
+        runtime.register_host_project_context(&data_dir, project),
+    );
+    first.unwrap();
+    second.unwrap();
     assert!(
-        second_was_pending,
-        "second registration must wait while the first MCP request is held"
+        runtime
+            .inner
+            .project_host_contexts
+            .read()
+            .unwrap()
+            .contains_key(&project)
     );
     assert_eq!(
-        starts_while_first_request_is_held, 1,
-        "only the first MCP child should start while its request is held"
+        fs::read_to_string(&start_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        1
     );
-    assert!(first_result.is_some(), "first registration should succeed");
-    assert!(second_result.is_some(), "same-root retry should succeed");
-    assert!(installed_context, "one project context should be installed");
-    assert!(child_exited, "Runtime shutdown should close the MCP child");
-    assert_eq!(
-        starts.lines().count(),
-        1,
-        "concurrent registration should not launch a duplicate MCP child"
-    );
+    runtime.shutdown(crate::ShutdownMode::Drain).await.unwrap();
+    assert!(exit_marker.exists(), "shutdown closes the host child");
 }
 
 #[tokio::test]
