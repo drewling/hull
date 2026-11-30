@@ -151,7 +151,12 @@ impl AwayView {
             );
         }
         if let Some(error) = &self.status_error {
-            let status = div().px(px(spacing::SM));
+            let status = div()
+                .id("away-policy-status")
+                .when(self.policy.is_some() || self.data.is_none(), |status| {
+                    status.role(gpui::Role::Status).aria_label(error.clone())
+                })
+                .px(px(spacing::SM));
             content = content.child(if self.policy.is_none() && self.data.is_some() {
                 status.child(crate::components::error_state(
                     "away-policy-content-retry",
