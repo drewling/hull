@@ -147,8 +147,7 @@ impl SettingsView {
                         "Tools available to Hull and seats. Manage MCP servers in MCP settings.",
                     ),
             )
-            .when(self.builtin_tools_failed.is_some(), |content| {
-                let failure = self.builtin_tools_failed.clone();
+            .when_some(self.builtin_tools_failed.clone(), |content, failure| {
                 let loading = self.builtin_tools_task.is_some();
                 let retry_focus = cx.focus_handle();
                 let retry = crate::components::error_row(
@@ -179,10 +178,7 @@ impl SettingsView {
                                 || !view
                                     .builtin_tools_failed
                                     .as_ref()
-                                    .zip(failure.as_ref())
-                                    .is_some_and(|(current, rendered)| {
-                                        std::rc::Rc::ptr_eq(current, rendered)
-                                    })
+                                    .is_some_and(|current| std::rc::Rc::ptr_eq(current, &failure))
                                 || view.builtin_tools_task.is_some()
                             {
                                 return;
