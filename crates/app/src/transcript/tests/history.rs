@@ -20,6 +20,62 @@ fn open_seeded_host_history(
 }
 
 #[gpui::test]
+async fn empty_transcript_loading_states_have_one_named_status(test_cx: &mut gpui::TestAppContext) {
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let (_executor, host) = open_seeded_host_history(root.path());
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    });
+    let run = RunId::new();
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task = None;
+            view.history_load_state = TranscriptHistoryLoadState::Loading;
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let statuses: Vec<_> = items
+            .iter()
+            .filter(|item| item.role() == Some(gpui::Role::Status))
+            .filter_map(|item| item.label())
+            .collect();
+        assert_eq!(statuses, ["Loading this seat…"]);
+        view.update(cx, |view, cx| {
+            view.history_load_state = TranscriptHistoryLoadState::Loaded;
+            view.run = Some(run);
+            view.loaded_runs.push(super::super::LoadedTranscriptRun {
+                metadata: hull_runtime::SeatTranscriptRun {
+                    run,
+                    state: None,
+                    task: None,
+                    user_messages: vec![],
+                },
+                descriptor_index: 0,
+                next_cursor: None,
+                fragment_cursor: None,
+                fragment_assembly: None,
+                page_load_state: TranscriptPageLoadState::LoadingNextPage,
+            });
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let statuses: Vec<_> = items
+            .iter()
+            .filter(|item| item.role() == Some(gpui::Role::Status))
+            .filter_map(|item| item.label())
+            .collect();
+        assert_eq!(statuses, ["Loading transcript entries…"]);
+    });
+}
+
+#[gpui::test]
 async fn internal_system_messages_in_history_are_not_displayed(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
