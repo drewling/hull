@@ -21,7 +21,7 @@ pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponse
 }
 
 impl DecisionsView {
-    pub(crate) fn render_header() -> gpui::Div {
+    fn render_header() -> gpui::Div {
         div()
             .w_full()
             .h(px(PAGE_TITLE_LINE + spacing::MD))
@@ -50,7 +50,7 @@ impl DecisionsView {
         self.reload(false, cx);
     }
 
-    fn render_tabs(&self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_tabs(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let (tabs, track) = inbox_tab_shell(cx);
         let mut segments = track.track_focus(&self.segment_group_focus);
@@ -237,7 +237,7 @@ impl Render for DecisionsView {
             .border_r_1()
             .border_color(theme.border)
             .child(Self::render_header())
-            .child(self.render_tabs(window, cx))
+            .child(self.render_tabs(cx))
             .child(self.render_list(window, cx).w_full().flex_1().min_h_0());
         let detail = self.render_detail(window, cx);
         let narrow = window.bounds().size.width < px(INBOX_DETAIL_BREAKPOINT);
