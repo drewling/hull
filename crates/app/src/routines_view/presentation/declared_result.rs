@@ -2,8 +2,8 @@ use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::components::{empty_state_note, error_state_with_button, loading_state};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, px,
+    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::Disableable;
 
@@ -15,12 +15,15 @@ use super::super::{
 pub(super) fn render_declared_result_detail(
     routine: hull_core::RoutineId,
     detail: &DeclaredResultDetail,
+    focus: &FocusHandle,
     cx: &mut Context<RoutinesView>,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
     let body = render_declared_result_body(routine, detail, cx);
     div()
         .id(format!("routine-result-detail-{routine}"))
+        .track_focus(focus)
+        .tab_stop(false)
         .w_full()
         .flex()
         .flex_col()
@@ -54,8 +57,19 @@ fn render_declared_result_body(
                 action_button(retry_id, ActionVariant::Ghost, ActionSize::Small)
                     .label("Retry")
                     .accessibility_label("Retry declared result")
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, event, window, cx| {
+                        let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
+                            && this.declared_result_focus.contains_focused(window, cx);
                         this.retry_declared_result(routine, last_run, cx);
+                        if keyboard_owned
+                            && this.declared_result.as_ref().is_some_and(|detail| {
+                                detail.routine == routine
+                                    && detail.last_run == last_run
+                                    && matches!(detail.load, DeclaredResultLoad::Loading)
+                            })
+                        {
+                            this.declared_result_focus.focus(window, cx);
+                        }
                     })),
                 cx,
             )

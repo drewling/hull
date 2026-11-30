@@ -135,7 +135,10 @@ impl RoutinesView {
             .child(row.child(content));
         if let Some(detail) = detail {
             item = item.child(declared_result::render_declared_result_detail(
-                routine.id, detail, cx,
+                routine.id,
+                detail,
+                &self.declared_result_focus,
+                cx,
             ));
         }
         item
