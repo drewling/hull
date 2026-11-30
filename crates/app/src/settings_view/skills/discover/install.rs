@@ -1,4 +1,7 @@
-use super::{CandidateInstallState, DiscoverSkillsView, safe_path_text, safe_text};
+use super::{
+    CandidateInstallState, DiscoverSkillsView, safe_path_text, safe_text,
+    source::{candidate_source_url, valid_commit},
+};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
@@ -10,11 +13,14 @@ use gpui_component::{
     button::Button,
     dialog::{DialogAction, DialogClose, DialogContent, DialogFooter},
     menu::{DropdownMenu, PopupMenuItem},
+    scroll::ScrollableElement as _,
 };
 use hull_runtime::skills::discovery::{GitHubSkillCandidate, GitHubSkillInstallIssue};
 use hull_runtime::{SkillSourceScope, SkillSourceView};
+use std::{cell::Cell, rc::Rc};
 
 const READY_INSTALL_ACTION_WIDTH: f32 = 114.0;
+type PreviewFocusRegions = [(gpui::FocusHandle, Rc<Cell<bool>>); 2];
 
 #[derive(Clone)]
 struct InstallDialogDisplay {
@@ -91,7 +97,14 @@ fn open_install_dialog(
     candidate: GitHubSkillCandidate,
     candidate_key: String,
 ) {
+    let scroll = gpui::ScrollHandle::new();
+    let focus = [
+        (app.focus_handle(), Rc::new(Cell::new(false))),
+        (app.focus_handle(), Rc::new(Cell::new(false))),
+    ];
     window.open_dialog(app, move |dialog, _, app| {
+        let scroll = scroll.clone();
+        let focus = focus.clone();
         let Some(view) = weak.upgrade() else {
             return dialog;
         };
@@ -111,7 +124,7 @@ fn open_install_dialog(
                     content,
                     &display,
                     &content_candidate,
-                    content_weak.clone(),
+                    (content_weak.clone(), &scroll, &focus),
                     app,
                 )
             })
@@ -221,12 +234,19 @@ fn render_install_content(
     content: DialogContent,
     display: &InstallDialogDisplay,
     candidate: &GitHubSkillCandidate,
-    weak: WeakEntity<DiscoverSkillsView>,
+    (weak, scroll, focus): (
+        WeakEntity<DiscoverSkillsView>,
+        &gpui::ScrollHandle,
+        &PreviewFocusRegions,
+    ),
     cx: &mut gpui::App,
 ) -> DialogContent {
+    let [
+        (source_focus, source_seen),
+        (destination_focus, destination_seen),
+    ] = focus;
     let theme = cx.hull_theme();
-    content.child(
-        div()
+    let body = div()
             .w_full()
             .flex()
             .flex_col()
@@ -237,16 +257,24 @@ fn render_install_content(
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(safe_text(&candidate.name)),
             )
-            .child(render_candidate_metadata(candidate, theme, true))
+            .child(
+                crate::components::focus_reveal_region(scroll.clone(), source_focus, source_seen)
+                    .w_full()
+                    .child(render_candidate_metadata(candidate, theme, true)),
+            )
             .child(div().h(px(1.)).bg(theme.border))
             .child(div().child("Add to"))
-            .child(render_destination_picker(
-                display.sources.clone(),
-                display.selected.as_ref().map(|source| &source.id),
-                candidate.clone(),
-                weak,
-                display.busy,
-            ))
+            .child(
+                crate::components::focus_reveal_region(scroll.clone(), destination_focus, destination_seen)
+                    .w_full()
+                    .child(render_destination_picker(
+                        display.sources.clone(),
+                        display.selected.as_ref().map(|source| &source.id),
+                        candidate.clone(),
+                        weak,
+                        display.busy,
+                    )),
+            )
             .when_some(display.target.clone(), |content, path| {
                 content.child(
                     div()
@@ -280,7 +308,15 @@ fn render_install_content(
                         .child("No User or current project Skills folders are registered. Add a folder in Skills settings first."),
                 )
             })
-            .child(div().text_color(theme.text_muted).child(display.message.clone())),
+            .child(div().text_color(theme.text_muted).child(display.message.clone()));
+    content.min_h_0().overflow_hidden().child(
+        div()
+            .id("skill-install-preview-scroll")
+            .w_full()
+            .flex_1()
+            .overflow_y_scrollbar()
+            .scroll_handle(scroll)
+            .child(body),
     )
 }
 
@@ -353,49 +389,6 @@ pub(super) fn render_candidate_metadata(
             })
         })
         .into_any_element()
-}
-
-fn valid_commit(commit: &str) -> bool {
-    commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-pub(super) fn candidate_source_url(candidate: &GitHubSkillCandidate) -> Option<url::Url> {
-    let path_parts = candidate.skill_path.split('/').collect::<Vec<_>>();
-    if !safe_source_segment(&candidate.repository.owner)
-        || !safe_source_segment(&candidate.repository.repo)
-        || !valid_commit(&candidate.commit_sha)
-        || candidate.skill_path.len() > 1024
-        || path_parts.len() > 32
-        || path_parts.iter().any(|part| !safe_source_segment(part))
-    {
-        return None;
-    }
-    let mut url = url::Url::parse("https://github.com/").ok()?;
-    let mut segments = url.path_segments_mut().ok()?;
-    segments
-        .pop_if_empty()
-        .push(&candidate.repository.owner)
-        .push(&candidate.repository.repo)
-        .push("tree")
-        .push(&candidate.commit_sha);
-    for part in path_parts {
-        segments.push(part);
-    }
-    drop(segments);
-    Some(url)
-}
-
-fn safe_source_segment(segment: &str) -> bool {
-    !segment.is_empty()
-        && segment.len() <= 1024
-        && segment != "."
-        && segment != ".."
-        && !segment.contains('/')
-        && !segment.contains('\\')
-        && !segment.contains(':')
-        && !segment
-            .chars()
-            .any(|character| !super::is_safe_display_character(character))
 }
 
 fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) -> DialogFooter {
@@ -584,5 +577,130 @@ fn install_issue_message(issue: GitHubSkillInstallIssue) -> &'static str {
         GitHubSkillInstallIssue::FilesystemFailure => {
             "Hull could not safely write the skill to this destination."
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext as _, ScrollDelta, ScrollWheelEvent, point, size};
+    use hull_runtime::skills::discovery::GitHubSkillRepositoryId;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[gpui::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "One wheel and keyboard journey through a bounded dialog."
+    )]
+    fn long_preview_body_reveals_destination_without_moving_footer(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::theme::init_test_app);
+        let slot = Rc::new(RefCell::new(None));
+        let capture = slot.clone();
+        let (_, window) = cx.add_window_view(move |window, cx| {
+            let parent = cx.new(|cx| super::super::super::SkillsView::new(None, None, window, cx));
+            let view =
+                cx.new(|cx| DiscoverSkillsView::new(None, None, parent.downgrade(), window, cx));
+            *capture.borrow_mut() = Some(view.clone());
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let view = slot.borrow().clone().unwrap();
+        window.simulate_resize(size(px(760.), px(480.)));
+        let candidate = GitHubSkillCandidate {
+            repository: GitHubSkillRepositoryId {
+                owner: "example".into(),
+                repo: "skills".into(),
+            },
+            commit_sha: "a".repeat(40),
+            tree_sha: "b".repeat(40),
+            directory_tree_sha: "c".repeat(40),
+            skill_path: "example".into(),
+            skill_blob_sha: "d".repeat(40),
+            name: "long candidate name ".repeat(50),
+            description: "fixture".into(),
+            file_count: 1,
+            total_bytes: 1,
+        };
+        window.update(|window, cx| {
+            open_install_dialog(window, cx, view.downgrade(), candidate, "fixture".into());
+            window.draw(cx).clear(cx);
+        });
+        let (position, footer_top) = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let items = gpui_kit::base::test_support::snapshots(window);
+            let footer = items
+                .iter()
+                .find(|item| item.label() == Some("Cancel"))
+                .unwrap()
+                .bounds();
+            (
+                point(footer.center().x, footer.top() - px(100.)),
+                footer.top(),
+            )
+        });
+        window.simulate_mouse_move(position, None, gpui::Modifiers::default());
+        for _ in 0..8 {
+            window.simulate_event(ScrollWheelEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-180.))),
+                ..Default::default()
+            });
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let items = gpui_kit::base::test_support::snapshots(window);
+            let destination = items
+                .iter()
+                .find(|item| item.label() == Some("No destination"))
+                .expect("destination exists");
+            assert!(
+                destination.visible() && destination.bounds().bottom() <= footer_top,
+                "destination is reachable above pinned footer: {:?}",
+                destination.bounds()
+            );
+            let footer = items
+                .iter()
+                .find(|item| item.label() == Some("Cancel"))
+                .unwrap()
+                .bounds();
+            assert_eq!(footer.top(), footer_top, "footer stays pinned");
+            assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
+        });
+        window.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.destinations.push(SkillSourceView {
+                    id: hull_runtime::skills::SkillSourceId("fixture-source".to_owned()),
+                    scope: Some(SkillSourceScope::User),
+                    path: Some(std::path::PathBuf::from("/tmp/skills")),
+                    kind: hull_runtime::SkillSourceKind::Custom,
+                    availability: hull_runtime::SkillSourceAvailability::Available,
+                    can_unregister: true,
+                });
+                cx.notify();
+            });
+        });
+        let mut reached_destination = false;
+        for _ in 0..20 {
+            window.simulate_keystrokes("tab");
+            reached_destination = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .iter()
+                    .any(|item| {
+                        item.label()
+                            .is_some_and(|label| label.starts_with("User ·"))
+                            && item.focused() == Some(true)
+                            && item.visible()
+                            && item.bounds().bottom() <= footer_top
+                    })
+            });
+            if reached_destination {
+                break;
+            }
+        }
+        assert!(
+            reached_destination,
+            "Tab reveals the destination inside the scroll viewport"
+        );
     }
 }
