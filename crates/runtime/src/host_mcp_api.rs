@@ -36,7 +36,7 @@ pub enum HostMcpRecordedStatus {
 }
 
 /// Write-only field update. Values may contain credentials and must not be logged.
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub enum McpFieldChange<T> {
     Preserve,
     Clear,
@@ -44,7 +44,7 @@ pub enum McpFieldChange<T> {
 }
 
 /// Explicit updates to a host server. Sensitive values are never returned by reads.
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct HostMcpEdit {
     pub transport: HostMcpTransport,
     pub command: McpFieldChange<String>,
