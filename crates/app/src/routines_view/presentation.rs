@@ -21,13 +21,10 @@ const ROUTINE_CARD_MIN_HEIGHT: f32 = 126.0;
 impl RoutinesView {
     fn render_rows(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let mut rows = div()
+        let mut rows = crate::components::outlined_surface(div(), theme)
             .flex()
             .flex_col()
-            .w_full()
-            .border_1()
-            .border_color(theme.border)
-            .rounded(px(SURFACE_RADIUS));
+            .w_full();
         let row_count = self.state.rows.len();
         for (index, routine) in self.state.rows.iter().enumerate() {
             let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
