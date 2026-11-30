@@ -406,20 +406,17 @@ pub(super) fn render_candidate_metadata(
         .when(preview, |row| {
             row.when_some(candidate_source_url(candidate), |row, url| {
                 row.child(
-                    Button::new("github-skill-source")
-                        .label("View source")
-                        .map(|button| {
-                            crate::components::apply_action_variant(
-                                button,
-                                crate::components::ActionVariant::Ghost,
-                            )
-                        })
-                        .small()
-                        .flex_shrink_0()
-                        .icon(Icon::new(IconName::ExternalLink))
-                        .accessibility_label("View source on GitHub")
-                        .tooltip("Open the skill source on GitHub")
-                        .on_click(move |_, _, cx| cx.open_url(url.as_str())),
+                    crate::components::action_button(
+                        "github-skill-source",
+                        crate::components::ActionVariant::Ghost,
+                        crate::components::ActionSize::Small,
+                    )
+                    .label("View source")
+                    .flex_shrink_0()
+                    .icon(Icon::new(IconName::ExternalLink))
+                    .accessibility_label("View source on GitHub")
+                    .tooltip("Open the skill source on GitHub")
+                    .on_click(move |_, _, cx| cx.open_url(url.as_str())),
                 )
             })
         })
