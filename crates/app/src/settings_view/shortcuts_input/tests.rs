@@ -2,6 +2,82 @@ use crate::keymap::{ActionId, KeymapState};
 use crate::settings_view::{SettingsPage, SettingsView};
 
 #[gpui::test]
+fn stale_clear_filter_preserves_newer_query_and_page(test_cx: &mut gpui::TestAppContext) {
+    use gpui::InputEvent as _;
+
+    let root = tempfile::tempdir().unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(KeymapState::with_path(root.path().join("keymap.json")));
+    });
+    let (settings, window) = test_cx.add_window_view(SettingsView::new);
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(1000.)));
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.select_page(SettingsPage::Shortcuts, cx);
+            view.filter.update(cx, |input, cx| {
+                input.set_value("no-shortcut-one", window, cx);
+            });
+        });
+        window.draw(cx).clear(cx);
+    });
+    for change_page in [false, true] {
+        window.update(|window, cx| {
+            let position = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Clear filter"))
+                .expect("Clear filter is visible")
+                .bounds()
+                .center();
+            window.dispatch_event(
+                gpui::MouseDownEvent {
+                    position,
+                    button: gpui::MouseButton::Left,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            settings.update(cx, |view, cx| {
+                if change_page {
+                    view.select_page(SettingsPage::Appearance, cx);
+                } else {
+                    view.filter.update(cx, |input, cx| {
+                        input.set_value("no-shortcut-two", window, cx);
+                    });
+                }
+            });
+            window.dispatch_event(
+                gpui::MouseUpEvent {
+                    position,
+                    button: gpui::MouseButton::Left,
+                    modifiers: gpui::Modifiers::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert_eq!(settings.read(cx).filter.read(cx).value(), "no-shortcut-two");
+            if change_page {
+                settings.update(cx, |view, cx| view.select_page(SettingsPage::Shortcuts, cx));
+            }
+            window.draw(cx).clear(cx);
+        });
+    }
+    let clear = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Clear filter"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_click(clear.center(), gpui::Modifiers::default());
+    window.update(|_, cx| assert!(settings.read(cx).filter.read(cx).value().is_empty()));
+}
+
+#[gpui::test]
 async fn revealing_a_missing_keymap_explains_how_to_create_it_without_writing_it(
     test_cx: &mut gpui::TestAppContext,
 ) {
