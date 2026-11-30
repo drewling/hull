@@ -340,19 +340,16 @@ impl RenderOnce for Popup {
             return root;
         }
 
-        let content = if match_trigger_width || self.constrain_height {
-            div()
-                .id("popup-content-constraint")
-                .flex()
-                .flex_col()
-                .min_h_0()
-                .when(match_trigger_width, |this| this.w(width).max_w(width))
-                .when(self.constrain_height, |this| this.max_h(available_height))
-                .child(content)
-                .into_any_element()
-        } else {
-            content
-        };
+        let content = div()
+            .id("popup-content-constraint")
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .min_w_0()
+            .max_w(available.width)
+            .when(match_trigger_width, |this| this.w(width).max_w(width))
+            .when(self.constrain_height, |this| this.max_h(available_height))
+            .child(content);
         let (placement, align) = anchor_placement(anchor);
         let positioner = Positioner::side(trigger_bounds.get())
             .placement(placement)
