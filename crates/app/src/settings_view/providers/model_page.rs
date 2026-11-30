@@ -22,7 +22,7 @@ const PROVIDER_MODEL_FIND_WIDTH: f32 = 126.0;
 
 #[derive(Clone)]
 enum FailedModelOperation {
-    Save(Vec<String>),
+    Save(Rc<[String]>),
     Discover(Rc<str>),
 }
 
@@ -138,7 +138,7 @@ pub(super) struct ModelPage {
     pub(super) name: String,
     pub(super) models: Vec<String>,
     pub(super) selected: HashSet<String>,
-    pub(super) failed_models: Option<Vec<String>>,
+    pub(super) failed_models: Option<Rc<[String]>>,
     saving: bool,
     pub(super) default_model: Option<String>,
     search: Entity<InputState>,
@@ -343,8 +343,13 @@ impl ProviderProfiles {
             return;
         };
         match failure {
-            FailedModelOperation::Save(models) if page.failed_models.as_ref() == Some(models) => {
-                self.submit_model_save(route.clone(), models.clone(), window, cx);
+            FailedModelOperation::Save(models)
+                if page
+                    .failed_models
+                    .as_ref()
+                    .is_some_and(|live| Rc::ptr_eq(live, models)) =>
+            {
+                self.submit_model_save(route.clone(), models.to_vec(), window, cx);
             }
             FailedModelOperation::Discover(error)
                 if self.model_page.as_ref() == Some(route)
@@ -469,7 +474,7 @@ impl ProviderProfiles {
                     }
                     if let Some(page) = profiles.model_drafts.get_mut(&route) {
                         page.saving = false;
-                        page.failed_models = result.is_err().then_some(models);
+                        page.failed_models = result.is_err().then(|| models.into());
                     }
                     if result.is_ok() {
                         cx.emit(SettingsEvent::ProviderChanged);
