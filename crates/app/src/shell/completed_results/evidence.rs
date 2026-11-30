@@ -18,6 +18,7 @@ use gpui_component::button::Button;
 use gpui_component::{Disableable, Icon, IconName};
 use gpui_kit::TestSupportExt;
 use hull_core::{ProjectCompletedWorkItem, WorkEvidenceArtifactSelection};
+use std::rc::Rc;
 
 const RESULT_EVIDENCE_WIDTH: f32 = 320.0;
 const RESULT_EVIDENCE_HEIGHT: f32 = 36.0;
@@ -113,9 +114,9 @@ impl CompletedResults {
                                 .take(40)
                                 .collect();
                                 state.text = Some(if sender.trim().is_empty() {
-                                    text
+                                    text.into()
                                 } else {
-                                    format!("{}: {text}", sender.trim())
+                                    format!("{}: {text}", sender.trim()).into()
                                 });
                             }
                             Err(error) => {
@@ -339,7 +340,7 @@ impl CompletedResults {
                     } else if unsupported {
                         results.evidence_artifact = Some(EvidenceArtifactContinuation {
                             selection: Some(selection),
-                            text: Some("This file type can’t be previewed.".to_owned()),
+                            text: Some("This file type can’t be previewed.".into()),
                             visible_chars: EVIDENCE_PAGE_CHARS,
                             ..EvidenceArtifactContinuation::default()
                         });
@@ -400,11 +401,14 @@ impl CompletedResults {
                     .child(visible)
                     .test_support(),
             );
-            if text.chars().count() > state.visible_chars {
+            let total_chars = text.chars().count();
+            if total_chars > state.visible_chars {
                 let weak = cx.weak_entity();
+                let action_context = self.action_context.clone();
+                let preview = text.clone();
                 content = content.pb(px(crate::theme::spacing::XS)).child(
                     crate::components::action_button(
-                        format!("evidence-more-{}-{index}", item.task),
+                        format!("evidence-more-{}-{index}-{:p}", item.task, preview.as_ptr()),
                         crate::components::ActionVariant::Outline,
                         crate::components::ActionSize::Default,
                     )
@@ -418,10 +422,18 @@ impl CompletedResults {
                     .w(px(RESULT_EVIDENCE_MORE_WIDTH))
                     .on_click(move |_, _, cx| {
                         weak.update(cx, |results, cx| {
-                            if let Some(state) = results
-                                .evidence_artifact
-                                .as_mut()
-                                .filter(|state| state.selection == Some(selection))
+                            if !action_context.is_cancelled()
+                                && let Some(state) =
+                                    results.evidence_artifact.as_mut().filter(|state| {
+                                        state.selection == Some(selection)
+                                            && !state.loading
+                                            && state.error.is_none()
+                                            && state.visible_chars < total_chars
+                                            && state
+                                                .text
+                                                .as_ref()
+                                                .is_some_and(|text| Rc::ptr_eq(text, &preview))
+                                    })
                             {
                                 state.visible_chars =
                                     state.visible_chars.saturating_add(EVIDENCE_PAGE_CHARS);
