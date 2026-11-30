@@ -257,7 +257,7 @@ impl VoiceInstall {
 impl Render for VoiceInstall {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let theme = cx.hull_theme();
-        let action = self.copy().2;
+        let (status, detail, action) = self.copy();
         let rendered_state = self.state.clone();
         let cancellation = self.cancellation.clone();
         if action.is_none()
@@ -305,7 +305,7 @@ impl Render for VoiceInstall {
                                 Icon::new(gpui_kit::assets::IconName::Bird).size(px(ICON_GLYPH)),
                             ),
                     )
-                    .child(self.render_text(cx))
+                    .child(self.render_text(status, detail, cx))
                     .when_some(action, |row, label| {
                         row.child(
                             crate::components::action_button(
@@ -344,9 +344,13 @@ impl Render for VoiceInstall {
 impl VoiceInstall {
     /// Title, status and detail lines. The status line is announced; the spinner only marks the
     /// phases that have no amount to show.
-    fn render_text(&self, cx: &gpui::App) -> impl gpui::IntoElement {
+    fn render_text(
+        &self,
+        status: &'static str,
+        detail: String,
+        cx: &gpui::App,
+    ) -> impl gpui::IntoElement {
         let theme = cx.hull_theme();
-        let (status, detail, _) = self.copy();
         let in_flight = matches!(
             self.state,
             InstallState::Installing(InstallPhase::Verifying) | InstallState::Cancelling
