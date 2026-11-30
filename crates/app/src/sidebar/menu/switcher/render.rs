@@ -18,6 +18,7 @@ const CHECK_WIDTH: f32 = 22.0;
 fn navigation(
     panel: gpui::Stateful<gpui::Div>,
     menu: gpui::Entity<SwitcherMenu>,
+    host: Option<crate::runtime_data::RuntimeHostData>,
 ) -> gpui::Stateful<gpui::Div> {
     let previous = menu.clone();
     let next = menu.clone();
@@ -28,6 +29,10 @@ fn navigation(
         .on_action(move |_: &Activate, window, cx| {
             menu.update(cx, |menu, cx| {
                 if let Some(choice) = menu.highlighted {
+                    if matches!(choice, Choice::Project(_)) && !menu.host_matches(host.as_ref(), cx)
+                    {
+                        return;
+                    }
                     menu.activate(choice, true, window, cx);
                 }
             })
@@ -41,9 +46,12 @@ impl SwitcherMenu {
         let selected = matches!(choice, Choice::Project(id) if self.data.selected == Some(id));
         let enabled = choice != Choice::Add || self.data.add == AddState::Ready;
         let is_project = matches!(choice, Choice::Project(_));
-        let host = matches!(choice, Choice::Retry(_) | Choice::LoadMore(_))
-            .then(|| self.data.host.clone())
-            .flatten();
+        let host = matches!(
+            choice,
+            Choice::Project(_) | Choice::Retry(_) | Choice::LoadMore(_)
+        )
+        .then(|| self.data.host.clone())
+        .flatten();
         let row = gpui_kit::base::Button::new(format!("project-switcher-{choice:?}"))
             .role(if is_project {
                 gpui::Role::MenuItemRadio
@@ -86,8 +94,10 @@ impl SwitcherMenu {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if matches!(choice, Choice::Retry(_) | Choice::LoadMore(_))
-                    && !this.page_host_matches(host.as_ref(), cx)
+                if matches!(
+                    choice,
+                    Choice::Project(_) | Choice::Retry(_) | Choice::LoadMore(_)
+                ) && !this.host_matches(host.as_ref(), cx)
                 {
                     return;
                 }
@@ -252,7 +262,7 @@ impl SwitcherMenu {
                     .overflow_y_scroll()
                     .track_scroll(&self.fallback_scroll.0)
             })
-            .map(|panel| navigation(panel, cx.entity()))
+            .map(|panel| navigation(panel, cx.entity(), self.data.host.clone()))
             .on_scroll_wheel(
                 cx.listener(|this, event: &gpui::ScrollWheelEvent, window, _| {
                     let delta = event.delta.pixel_delta(window.line_height());
