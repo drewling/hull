@@ -3,8 +3,8 @@ use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{META_SIZE, spacing};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, WeakEntity,
+    div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable, h_flex,
@@ -179,10 +179,11 @@ fn folder_dialog_content(
 fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyElement> {
     let mut status = Vec::new();
     if state.loading {
-        let loading = crate::components::loading_state("Loading skill folders…", cx)
-            .id("skill-folders-loading")
-            .role(gpui::Role::Status)
-            .aria_label("Loading skill folders…");
+        let loading = crate::components::loading_status(
+            "skill-folders-loading",
+            "Loading skill folders…",
+            cx,
+        );
         status.push(loading.into_any_element());
     }
     if state.host.is_some()
