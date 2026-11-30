@@ -25,6 +25,7 @@ use std::rc::Rc;
 const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 19.0;
 const WORK_PLAN_HEADER_HEIGHT: f32 = 48.0;
 const WORK_PLAN_HEADER_TOP: f32 = 10.0;
+const WORK_PLAN_LOADING_TITLE_TOP: f32 = 16.0;
 const WORK_PLAN_TITLE_LINE_HEIGHT: f32 = 16.0;
 const WORK_PLAN_COUNT_LINE_HEIGHT: f32 = 15.0;
 const WORK_PLAN_STATUS_LINE_HEIGHT: f32 = 13.0;
@@ -168,6 +169,9 @@ impl SeatTodoView {
                 div()
                     .flex()
                     .flex_col()
+                    .when(matches!(self.state, TodoPlanLoadState::Loading), |title| {
+                        title.pt(px(WORK_PLAN_LOADING_TITLE_TOP - WORK_PLAN_HEADER_TOP))
+                    })
                     .child(
                         div()
                             .id("seat-work-plan-heading")
