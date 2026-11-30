@@ -193,13 +193,7 @@ impl TranscriptView {
                 .justify_center()
                 .gap_2()
                 .text_color(theme.text_muted)
-                .child(
-                    div()
-                        .id("transcript-no-run-error")
-                        .role(gpui::Role::Status)
-                        .aria_label(error)
-                        .child(error),
-                );
+                .child(div().id("transcript-no-run-error").child(error));
         }
         div()
     }
@@ -304,8 +298,9 @@ impl TranscriptView {
             .child(
                 div()
                     .id("transcript-empty-status")
-                    .role(gpui::Role::Status)
-                    .aria_label(message)
+                    .when(self.error.is_none(), |status| {
+                        status.role(gpui::Role::Status).aria_label(message)
+                    })
                     .child(message)
                     .test_support(),
             )
