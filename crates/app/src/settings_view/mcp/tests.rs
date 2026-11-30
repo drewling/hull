@@ -52,10 +52,8 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
     click(window, "Add server");
     click(window, "Server name");
     window.simulate_input("scratch-example");
-    click(window, "Replace Command");
     click(window, "Command");
     window.simulate_input("/bin/echo");
-    click(window, "Replace Working directory (absolute path)");
     click(window, "Working directory (absolute path)");
     window.simulate_input(root.path().to_str().unwrap());
     click(window, "Save");
