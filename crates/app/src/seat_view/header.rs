@@ -15,8 +15,8 @@ const SEAT_ACTIONS_TRIGGER_SIZE: f32 = 32.0;
 
 const HEADER_HEIGHT: f32 = 49.0;
 const WORK_PLAN_TRIGGER_SIZE: f32 = 32.0;
-const WORK_PLAN_HORIZONTAL_OFFSET: f32 = 47.0;
-const WORK_PLAN_VERTICAL_GAP: f32 = 24.0;
+const WORK_PLAN_HORIZONTAL_OFFSET: f32 = 42.0;
+const WORK_PLAN_VERTICAL_GAP: f32 = 25.0;
 
 #[derive(Default, Eq, PartialEq)]
 pub(super) struct HeaderDetails {
