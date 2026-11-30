@@ -189,6 +189,7 @@ impl SeatView {
         let close_path = path.clone();
         let close_target = self.target;
         let close_browse = matches!(viewer.content, FileContent::Browse);
+        let tree_visible = self.file_browser_visible();
         let title = path.file_name().map_or_else(
             || label.clone(),
             |name| crate::transcript::without_control_and_bidi(&name.to_string_lossy()),
@@ -357,10 +358,9 @@ impl SeatView {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when(
-                        self.file_tree.as_ref().is_some_and(|tree| tree.visible),
-                        |body| body.child(self.render_file_tree(window, cx)),
-                    )
+                    .when(tree_visible, |body| {
+                        body.child(self.render_file_tree(window, cx))
+                    })
                     .child(
                         div()
                             .id("file-viewer-content")
@@ -371,7 +371,7 @@ impl SeatView {
                             .when(!matches!(viewer.content, FileContent::Source(_)), |body| {
                                 body.overflow_y_scroll().p(px(spacing::LG)).when(
                                     !narrow
-                                        && self.file_browser_visible()
+                                        && tree_visible
                                         && matches!(viewer.content, FileContent::Markdown(_)),
                                     |body| body.px(px(spacing::MD)),
                                 )
@@ -390,10 +390,9 @@ impl SeatView {
                             )
                             .child(self.render_file_content(viewer, cx)),
                     )
-                    .when(
-                        self.file_tree.as_ref().is_some_and(|tree| tree.visible),
-                        |body| body.child(self.file_resize_handle(FileDivider::Tree, window, cx)),
-                    ),
+                    .when(tree_visible, |body| {
+                        body.child(self.file_resize_handle(FileDivider::Tree, window, cx))
+                    }),
             )
             .into_any_element()
     }
