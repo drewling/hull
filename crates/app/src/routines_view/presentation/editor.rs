@@ -97,15 +97,16 @@ impl RoutinesView {
                             && self.editor_retry_matches(cx)
                             && !window.has_toast::<Self>(cx),
                         |panel| {
+                            let selection = self.selection;
+                            let command = self.pending_command.clone();
+                            let author = self.pending_author.as_ref().map(|author| author.request);
                             panel.child(div().px(px(spacing::LG)).child(
                                 crate::components::error_state(
                                     "routine-editor-content-retry",
                                     "Couldn’t save routine.",
                                     false,
-                                    cx.listener(|view, _, _, cx| {
-                                        if view.editor_retry_matches(cx) {
-                                            view.retry_command(cx);
-                                        }
+                                    cx.listener(move |view, _, _, cx| {
+                                        view.retry_save(selection, (&command, author), cx);
                                     }),
                                     cx,
                                 ),
