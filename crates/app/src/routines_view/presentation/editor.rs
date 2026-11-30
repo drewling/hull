@@ -128,6 +128,17 @@ impl RoutinesView {
         let Some(routine) = self.confirm_delete.as_ref() else {
             return div().into_any_element();
         };
+        let selection = self.selection;
+        let id = routine.id;
+        let revision = routine.revision;
+        let current = move |view: &RoutinesView| {
+            view.selection == selection
+                && view
+                    .confirm_delete
+                    .as_ref()
+                    .is_some_and(|routine| routine.id == id && routine.revision == revision)
+        };
+        let cancel_current = current;
         crate::components::view_dialog_scrim(theme)
             .child(
                 crate::components::raised_surface(theme)
@@ -178,9 +189,11 @@ impl RoutinesView {
                                 .label("Cancel")
                                 .w(px(CANCEL_WIDTH))
                                 .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.confirm_delete = None;
-                                        cx.notify();
+                                    move |this, _, _, cx| {
+                                        if cancel_current(this) {
+                                            this.confirm_delete = None;
+                                            cx.notify();
+                                        }
                                     },
                                 )),
                             )
@@ -193,8 +206,10 @@ impl RoutinesView {
                                 .label("Delete routine")
                                 .w(px(DELETE_WIDTH))
                                 .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.confirm_delete(cx);
+                                    move |this, _, _, cx| {
+                                        if current(this) {
+                                            this.confirm_delete(cx);
+                                        }
                                     },
                                 )),
                             ),

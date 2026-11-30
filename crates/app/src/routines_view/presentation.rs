@@ -191,6 +191,7 @@ impl RoutinesView {
     ) -> gpui::Div {
         let routine_for_pause = routine.clone();
         let routine_for_delete = routine.clone();
+        let delete_selection = self.selection;
         let routine_for_edit = routine.clone();
         let routine_for_run = routine.clone();
         let routine_id = routine.id;
@@ -204,8 +205,16 @@ impl RoutinesView {
             this.open_editor(Some(&routine_for_edit), window, cx);
         }));
         let delete_handler = Rc::new(cx.listener(move |this, _, _, cx| {
-            this.confirm_delete = Some(routine_for_delete.clone());
-            cx.notify();
+            if this.selection == delete_selection
+                && this.confirm_delete.is_none()
+                && this.state.rows.iter().any(|routine| {
+                    routine.id == routine_for_delete.id
+                        && routine.revision == routine_for_delete.revision
+                })
+            {
+                this.confirm_delete = Some(routine_for_delete.clone());
+                cx.notify();
+            }
         }));
         let enabled = routine.enabled;
         h_flex()
