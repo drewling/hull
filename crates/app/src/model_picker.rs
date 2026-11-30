@@ -9,6 +9,7 @@ use hull_core::SeatId;
 use hull_runtime::{
     HostProviderRouteSettings, SeatModelRouteStatus, SeatModelSelection, SeatModelSelectionView,
 };
+use std::rc::Rc;
 
 #[cfg(test)]
 pub(crate) const LOADING_MODEL_STATUS: &str = "Checking providers…";
@@ -58,7 +59,7 @@ pub(crate) struct ModelPicker {
     saved_notice_pending: bool,
     pub status: Option<String>,
     menu_notice: Option<ModelMenuNotice>,
-    retry_choice: Option<ModelChoiceTarget>,
+    retry_choice: Option<Rc<ModelChoiceTarget>>,
 }
 
 impl ModelPicker {
@@ -143,7 +144,7 @@ impl ModelPicker {
         &self,
         window: &Window,
         cx: &gpui::App,
-    ) -> Option<ModelChoiceTarget> {
+    ) -> Option<Rc<ModelChoiceTarget>> {
         if self.saving || window.has_toast::<Self>(cx) {
             return None;
         }
@@ -152,12 +153,17 @@ impl ModelPicker {
 
     pub(crate) fn retry_saved_choice(
         &mut self,
-        choice: ModelChoiceTarget,
+        choice: Rc<ModelChoiceTarget>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.saving && self.retry_choice.as_ref() == Some(&choice) {
-            self.select(choice, window, cx);
+        if !self.saving
+            && self
+                .retry_choice
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, &choice))
+        {
+            self.select(choice.as_ref().clone(), window, cx);
         }
     }
 
@@ -250,7 +256,7 @@ impl ModelPicker {
             }
             target => target,
         };
-        if (self.loading && self.retry_choice.as_ref() != Some(&target))
+        if (self.loading && self.retry_choice.as_deref() != Some(&target))
             || self.saving
             || matches!(target, ModelChoiceTarget::OpenSettings)
         {
@@ -308,6 +314,7 @@ impl ModelPicker {
                 self.reload(cx);
             }
             Err(()) => {
+                let retry_choice = Rc::new(retry_choice);
                 self.retry_choice = Some(retry_choice.clone());
                 let weak = cx.weak_entity();
                 window.push_toast(
