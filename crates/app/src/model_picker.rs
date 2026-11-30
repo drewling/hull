@@ -47,7 +47,8 @@ pub(crate) struct ModelPicker {
     settings: Option<HostProviderRouteSettings>,
     discovered_models: Vec<(hull_runtime::RouteId, String)>,
     discovery_cancellation: Option<CancellationToken>,
-    discovery_error: Option<&'static str>,
+    discovery_error: Option<(&'static str, CancellationToken)>,
+    discovery_active: bool,
     reload_task: Option<Task<()>>,
     pub open: bool,
     pub menu: ModelMenuState,
@@ -71,6 +72,7 @@ impl ModelPicker {
             discovered_models: Vec::new(),
             discovery_cancellation: None,
             discovery_error: None,
+            discovery_active: true,
             reload_task: None,
             open: false,
             menu: std::rc::Rc::default(),
@@ -101,7 +103,7 @@ impl ModelPicker {
             window.remove_toast::<Self>(cx);
         }
         if self.discovery_error.take().is_some() {
-            window.remove_toast::<discovery::DiscoveryToast>(cx);
+            window.remove_toast1::<discovery::DiscoveryToast>(("discovery", cx.entity_id()), cx);
         }
         self.save_cancellation.cancel();
         self.save_cancellation = CancellationToken::new();
@@ -129,7 +131,8 @@ impl ModelPicker {
         }
         if open && !self.saving {
             if self.discovery_error.take().is_some() {
-                window.remove_toast::<discovery::DiscoveryToast>(cx);
+                window
+                    .remove_toast1::<discovery::DiscoveryToast>(("discovery", cx.entity_id()), cx);
             }
             self.reload_selection(true, Some(window.window_handle()), cx);
         }
@@ -158,24 +161,64 @@ impl ModelPicker {
         }
     }
 
+    pub(crate) fn set_discovery_active(
+        &mut self,
+        active: bool,
+        window: gpui::AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        self.discovery_active = active;
+        if active || self.discovery_error.is_none() {
+            return;
+        }
+        let picker = cx.weak_entity();
+        let key = ("discovery", cx.entity_id());
+        cx.defer(move |cx| {
+            if picker
+                .read_with(cx, |picker, _| picker.discovery_active)
+                .is_ok_and(|active| active)
+            {
+                return;
+            }
+            drop(window.update(cx, |_, window, cx| {
+                window.remove_toast1::<discovery::DiscoveryToast>(key, cx);
+            }));
+        });
+    }
+
     pub(crate) fn expired_discovery_error(
         &self,
         window: &Window,
         cx: &gpui::App,
-    ) -> Option<&'static str> {
-        self.discovery_error
-            .filter(|_| !window.has_toast::<discovery::DiscoveryToast>(cx))
+        id: gpui::EntityId,
+    ) -> Option<(&'static str, CancellationToken)> {
+        self.discovery_error.clone().filter(|_| {
+            self.discovery_active
+                && !window.has_toast1::<discovery::DiscoveryToast>(("discovery", id), cx)
+        })
     }
 
-    pub(crate) fn retry_discovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || self.loading || self.discovery_cancellation.is_some() {
+    pub(crate) fn retry_discovery(
+        &mut self,
+        failure: &CancellationToken,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.discovery_active
+            || self.saving
+            || self.loading
+            || self.discovery_cancellation.is_some()
+            || !self
+                .discovery_error
+                .as_ref()
+                .is_some_and(|(_, token)| token == failure)
+        {
             return;
         }
-        if self.discovery_error.take().is_some() {
-            window.remove_toast::<discovery::DiscoveryToast>(cx);
-            self.set_open(false, window, cx);
-            self.reload_selection(true, Some(window.window_handle()), cx);
-        }
+        self.discovery_error = None;
+        window.remove_toast1::<discovery::DiscoveryToast>(("discovery", cx.entity_id()), cx);
+        self.set_open(false, window, cx);
+        self.reload_selection(true, Some(window.window_handle()), cx);
     }
 
     pub fn set_include_catalog(&mut self, include: bool) {
