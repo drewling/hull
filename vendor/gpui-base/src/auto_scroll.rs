@@ -13,12 +13,21 @@ pub fn reveal_scroll_bounds(scroll: &ScrollHandle, bounds: Bounds<Pixels>, inset
     } else {
         px(0.)
     };
+    let horizontal = if bounds.left() < viewport.left() + inset {
+        viewport.left() + inset - bounds.left()
+    } else if bounds.right() > viewport.right() - inset {
+        viewport.right() - inset - bounds.right()
+    } else {
+        px(0.)
+    };
     let mut offset = scroll.offset();
-    let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-    if next == offset.y {
+    let next_x = (offset.x + horizontal).clamp(-scroll.max_offset().x, px(0.));
+    let next_y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+    if next_x == offset.x && next_y == offset.y {
         return false;
     }
-    offset.y = next;
+    offset.x = next_x;
+    offset.y = next_y;
     scroll.set_offset(offset);
     true
 }
