@@ -257,20 +257,16 @@ impl SwitcherMenu {
             .track_focus(&self.focus)
             .w(px(MENU_WIDTH))
             .max_w_full()
-            .when(self.fallback_scroll.1.get(), |panel| {
-                panel
-                    .overflow_y_scroll()
-                    .track_scroll(&self.fallback_scroll.0)
-            })
+            .map(|panel| crate::components::popup_fallback_scroll(panel, &self.fallback_scroll))
             .map(|panel| navigation(panel, cx.entity()))
             .on_scroll_wheel(
                 cx.listener(|this, event: &gpui::ScrollWheelEvent, window, _| {
-                    let scroll = if this.fallback_scroll.1.get() {
-                        &this.fallback_scroll.0
-                    } else {
-                        &this.scroll
-                    };
-                    if crate::components::wheel_moved_scroll(scroll, event, window) {
+                    if crate::components::wheel_moved_scroll(
+                        &this.scroll,
+                        &this.fallback_scroll,
+                        event,
+                        window,
+                    ) {
                         this.pending_page = None;
                     }
                 }),
