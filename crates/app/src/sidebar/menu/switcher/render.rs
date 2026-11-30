@@ -227,6 +227,7 @@ impl SwitcherMenu {
             .aria_label("Switch project")
             .track_focus(&self.focus)
             .w(px(MENU_WIDTH))
+            .max_w_full()
             .when(self.fallback_scroll.1.get(), |panel| {
                 panel
                     .overflow_y_scroll()
