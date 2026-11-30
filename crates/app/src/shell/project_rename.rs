@@ -54,6 +54,9 @@ pub(super) fn project_rename_overlay(
                     .when_some(error, |content, message| {
                         content.child(
                             div()
+                                .id("project-rename-error")
+                                .role(gpui::Role::Status)
+                                .aria_label(message.to_owned())
                                 .mt(px(spacing::XS))
                                 .text_size(px(META_SIZE))
                                 .line_height(px(16.0))
