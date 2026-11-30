@@ -14,6 +14,9 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.page != SettingsPage::Shortcuts {
+            return;
+        }
         self.recording = Some(id);
         self.selected = Some(id);
         self.notice = None;
@@ -276,6 +279,9 @@ impl SettingsView {
     }
 
     pub(super) fn reset(&mut self, id: ActionId, cx: &mut Context<Self>) {
+        if self.page != SettingsPage::Shortcuts {
+            return;
+        }
         let result = cx.global_mut::<KeymapState>().reset(id);
         self.set_save_error(Some(id), result);
         cx.notify();
