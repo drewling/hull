@@ -183,6 +183,16 @@ pub enum RuntimeError {
     ProviderUsageUnavailable,
     #[error("MCP session shutdown failed")]
     McpShutdown,
+    #[error(
+        "MCP settings were saved, but the server state could not be refreshed. Restart Hull before making further MCP changes."
+    )]
+    McpSavedRefreshFailed,
+    #[error(
+        "MCP server state could not be safely refreshed. Restart Hull before making MCP changes."
+    )]
+    McpRefreshUnavailable,
+    #[error("MCP settings changed. Refresh the list and review your changes.")]
+    McpRegistryChanged,
     #[error("MCP invocation was rejected before dispatch")]
     McpCallRejected,
     #[error("provider requested a tool that is not registered")]

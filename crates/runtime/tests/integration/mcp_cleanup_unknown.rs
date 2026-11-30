@@ -69,10 +69,7 @@ async fn runtime_reports_discovery_failure_and_closes_candidate() {
     let failures = failures.unwrap();
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].server, "fixture");
-    assert_eq!(
-        failures[0].reason,
-        "MCP discovery failed: MCP tool discovery failed"
-    );
+    assert_eq!(failures[0].reason, "MCP server could not list valid tools.");
 }
 
 async fn start_runtime_with_blocked_candidate(

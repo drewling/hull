@@ -85,6 +85,12 @@ pub(super) async fn prepare_tool_schemas(
         {
             schemas.push(tool.schema().clone());
         }
+        let host_mcp = runtime
+            .inner
+            .host_mcp
+            .read()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        schemas.extend(host_mcp.tools.values().map(|tool| tool.schema().clone()));
         for name in ["web_search", "web_fetch"] {
             if let Some(tool) = runtime.inner.tools.get(&(None, name.to_owned()))
                 && matches!(tool.backend, crate::ToolBackend::BuiltinWeb(_))
@@ -118,6 +124,14 @@ pub(super) async fn prepare_tool_schemas(
         .map(|(_, registration)| registration)
         .map(|registration| registration.schema().clone())
         .collect::<Vec<_>>();
+    {
+        let host_mcp = runtime
+            .inner
+            .host_mcp
+            .read()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        tool_schemas.extend(host_mcp.tools.values().map(|tool| tool.schema().clone()));
+    }
     if let Ok(contexts) = runtime.inner.project_host_contexts.read()
         && let Some(context) = contexts.get(&project)
     {

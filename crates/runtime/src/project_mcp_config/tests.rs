@@ -1,211 +1,109 @@
-use super::load_project_mcp_startup_data;
-use hull_core::ProjectId;
-use std::{fs, process::Command};
+use super::{load_host_mcp_servers, validate_host_mcp_import};
+use crate::{
+    McpTransportConfig, host_mcp_import, host_mcp_registry, project_root::BoundProjectRoot,
+};
+use serde_json::json;
+use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path, process::Command};
 
 #[test]
-fn updates_refuse_invalid_json_without_changing_it() {
+fn import_refuses_invalid_or_oversized_json_without_changing_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join(".mcp.json");
-    fs::write(&path, b"{").unwrap();
-    let bound =
-        crate::project_root::BoundProjectRoot::open(fs::canonicalize(directory.path()).unwrap())
-            .unwrap();
-    let result = super::update_project_mcp_file(
-        &bound,
-        ProjectId::new(),
-        "new",
-        Some(serde_json::json!({"command":"server"})),
-    );
-    assert!(result.is_err());
-    assert_eq!(fs::read(path).unwrap(), b"{");
+    let bound = BoundProjectRoot::open(directory.path().canonicalize().unwrap()).unwrap();
+    let mut oversized = vec![b' '; crate::MAX_PROJECT_FILE_BYTES];
+    oversized.extend_from_slice(b"{}");
+    for bytes in [b"{".as_slice(), oversized.as_slice()] {
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(
+            host_mcp_import::read_project_mcp_import(&bound)
+                .unwrap_err()
+                .kind(),
+            ErrorKind::InvalidData
+        );
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
 }
 
 #[cfg(unix)]
 #[test]
-fn updates_do_not_follow_config_symlinks() {
+fn import_does_not_follow_config_symlinks() {
     let directory = tempfile::tempdir().unwrap();
     let outside = directory.path().join("outside");
     let project = directory.path().join("project");
     fs::create_dir(&project).unwrap();
     fs::write(&outside, b"{}").unwrap();
     std::os::unix::fs::symlink(&outside, project.join(".mcp.json")).unwrap();
-    let bound =
-        crate::project_root::BoundProjectRoot::open(fs::canonicalize(project).unwrap()).unwrap();
-    let result = super::update_project_mcp_file(
-        &bound,
-        ProjectId::new(),
-        "new",
-        Some(serde_json::json!({"command":"server"})),
-    );
-    assert!(result.is_err());
+    let bound = BoundProjectRoot::open(project.canonicalize().unwrap()).unwrap();
+    assert!(host_mcp_import::read_project_mcp_import(&bound).is_err());
     assert_eq!(fs::read(outside).unwrap(), b"{}");
 }
 
 #[test]
-fn missing_project_mcp_config_is_an_empty_registration_set() {
+fn imported_stdio_keeps_the_project_root_but_registers_at_host_scope() {
     let directory = tempfile::tempdir().unwrap();
-    let servers = load_project_mcp_startup_data(ProjectId::new(), directory.path())
-        .unwrap()
-        .registrations;
-    assert!(servers.is_empty());
-}
-
-#[test]
-fn loads_project_stdio_mcp_servers_with_project_scope_and_root() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        directory.path().join(".mcp.json"),
-        r#"{"mcpServers":{"fixture":{"type":"stdio","command":"${HULL_MCP_TEST_UNSET_6F71:-fixture-server}","args":["--stdio"],"env":{"FIXTURE_MODE":"test"}}}}"#,
-    )
-    .unwrap();
-    let project = ProjectId::new();
-
-    let servers = load_project_mcp_startup_data(project, directory.path())
-        .unwrap()
-        .registrations;
-
-    assert_eq!(servers.len(), 1);
-    assert_eq!(servers[0].key.project(), project);
-    match &servers[0].transport {
-        crate::McpTransportConfig::Stdio(server) => {
-            assert_eq!(
-                fs::canonicalize(&server.working_directory).unwrap(),
-                fs::canonicalize(directory.path()).unwrap()
-            );
-            assert_eq!(server.program, std::path::Path::new("fixture-server"));
-            assert_eq!(server.arguments, ["--stdio"]);
-            assert_eq!(server.environment, [("FIXTURE_MODE".into(), "test".into())]);
-        }
-        crate::McpTransportConfig::StreamableHttp { .. } => {
-            panic!("stdio config should register a stdio transport");
-        }
-    }
-}
-
-#[test]
-fn loads_project_streamable_http_mcp_server_with_bearer_auth() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        directory.path().join(".mcp.json"),
-        r#"{"mcpServers":{"fixture":{"type":"http","url":"https://mcp.example/tools","headers":{"authorization":"Bearer ${HULL_MCP_TEST_TOKEN_6F71:-fixture-token}"}}}}"#,
-    )
-    .unwrap();
-    let project = ProjectId::new();
-
-    let servers = load_project_mcp_startup_data(project, directory.path())
-        .unwrap()
-        .registrations;
-
-    assert_eq!(servers.len(), 1);
-    assert_eq!(servers[0].key.project(), project);
-    match &servers[0].transport {
-        crate::McpTransportConfig::StreamableHttp { endpoint, .. } => {
-            assert_eq!(endpoint, "https://mcp.example/tools");
-        }
-        crate::McpTransportConfig::Stdio(_) => {
-            panic!("HTTP config should register a Streamable HTTP transport");
-        }
-    }
-}
-
-#[test]
-fn startup_snapshot_keeps_http_transport_without_endpoint_or_headers() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        directory.path().join(".mcp.json"),
-        r#"{"mcpServers":{"remote":{"type":"http","url":"https://mcp.example/private","headers":{"Authorization":"Bearer snapshot-secret"}}}}"#,
-    )
-    .unwrap();
-
-    let loaded = load_project_mcp_startup_data(ProjectId::new(), directory.path()).unwrap();
-    let entry = &loaded.snapshot.servers[0];
-
-    assert_eq!(entry.name.as_deref(), Some("remote"));
-    assert_eq!(
-        entry.transport,
-        Some(super::super::ProjectMcpTransportKind::StreamableHttp)
-    );
-    assert_eq!(
-        entry.outcome,
-        super::super::ProjectMcpStartupOutcome::Unknown
-    );
-    let debug = format!("{:?}", loaded.snapshot);
-    assert!(!debug.contains("mcp.example"));
-    assert!(!debug.contains("snapshot-secret"));
-}
-
-#[test]
-fn invalid_json_preserves_parse_cause_and_public_message() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(directory.path().join(".mcp.json"), b"{").unwrap();
-
-    let Err(error) = load_project_mcp_startup_data(ProjectId::new(), directory.path()) else {
-        panic!("invalid JSON should be rejected");
+    let bound = BoundProjectRoot::open(directory.path().canonicalize().unwrap()).unwrap();
+    let source = json!({
+        "command": "${HULL_MCP_FIXTURE:-fixture-server}", "args": ["--stdio"],
+        "env": {"FIXTURE_MODE": "test"}, "cwd": "/ignored",
+    });
+    let prepared = host_mcp_import::prepare_project_mcp_server(&bound, &source).unwrap();
+    let (registrations, failures) =
+        load_host_mcp_servers(BTreeMap::from([("fixture".into(), prepared)]));
+    assert!(failures.is_empty());
+    let [registration] = registrations.as_slice() else {
+        panic!("expected one imported registration")
     };
-
-    assert_eq!(error.to_string(), "project MCP configuration is invalid");
-    assert!(
-        std::error::Error::source(&error)
-            .and_then(|source| source.downcast_ref::<serde_json::Error>())
-            .is_some()
-    );
+    assert_eq!(registration.key.project(), None);
+    let McpTransportConfig::Stdio(server) = &registration.transport else {
+        panic!("expected stdio transport")
+    };
+    assert_eq!(server.working_directory, bound.path());
+    assert_eq!(server.program, Path::new("fixture-server"));
+    assert_eq!(server.arguments, ["--stdio"]);
+    assert_eq!(server.environment, [("FIXTURE_MODE".into(), "test".into())]);
 }
 
 #[test]
-fn a_bad_server_entry_fails_alone_and_the_rest_load() {
+fn host_registry_loads_valid_siblings_without_echoing_invalid_settings() {
     let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        directory.path().join(".mcp.json"),
-        r#"{"mcpServers":{
-            "empty-command":{"command":"","env":{"TOKEN":"secret"}},
-            "not-an-object":42,
-            "events":{"type":"sse","url":"https://mcp.example/sse"},
-            "good":{"command":"fixture-server"}
-        }}"#,
-    )
-    .unwrap();
-
-    let servers = load_project_mcp_startup_data(ProjectId::new(), directory.path())
-        .unwrap()
-        .registrations;
-
-    assert_eq!(servers.len(), 1);
+    fs::write(directory.path().join("mcp.json"), serde_json::to_vec(&json!({
+        "$schema": "fixture",
+        "mcpServers": {
+            "remote": {"type":"http", "url":"https://mcp.example.test/tools", "headers":{"X-Fixture":"synthetic", "Authorization":"Bearer synthetic"}, "unknown":42},
+            "invalid": {"type":"http", "url":"unsupported://synthetic-endpoint", "headers":{"Authorization":"Bearer synthetic-value"}},
+            "disabled": {"type":"http", "url":"https://disabled.example.test/tools", "enabled":false},
+        }
+    })).unwrap()).unwrap();
+    let registry = host_mcp_registry::read_host_mcp_registry(directory.path()).unwrap();
+    let (registrations, failures) = load_host_mcp_servers(registry);
+    let [registration] = registrations.as_slice() else {
+        panic!("expected just the enabled valid server")
+    };
+    assert_eq!(registration.key.project(), None);
+    assert_eq!(registration.key.server(), "remote");
+    let McpTransportConfig::StreamableHttp { endpoint, .. } = &registration.transport else {
+        panic!("expected HTTP transport")
+    };
+    assert_eq!(endpoint, "https://mcp.example.test/tools");
+    let [failure] = failures.as_slice() else {
+        panic!("only the invalid entry should fail")
+    };
+    assert_eq!(failure.server, "invalid");
+    assert_eq!(failure.reason, "MCP server configuration is invalid.");
 }
 
 #[test]
-fn unknown_keys_and_arbitrary_headers_are_accepted() {
-    let directory = tempfile::tempdir().unwrap();
-    fs::write(
-        directory.path().join(".mcp.json"),
-        r#"{"$schema":"x","mcpServers":{
-            "local":{"command":"fixture-server","timeout":30},
-            "remote":{"type":"http","url":"https://mcp.example/tools","headers":{"X-Api-Key":"k","Authorization":"Bearer t"}}
-        }}"#,
-    )
-    .unwrap();
-
-    let servers = load_project_mcp_startup_data(ProjectId::new(), directory.path())
-        .unwrap()
-        .registrations;
-
-    assert_eq!(servers.len(), 2);
-}
-
-#[test]
-fn rejects_host_secret_expansion_in_mcp_url_bearer_and_stdio_environment() {
-    let test_binary = std::env::current_exe().unwrap();
-    let output = Command::new(test_binary)
+fn host_mcp_never_expands_a_process_environment_value() {
+    // Set a synthetic value in the child without mutating the concurrent test process.
+    let output = Command::new(std::env::current_exe().unwrap())
         .arg("--exact")
         .arg("project_mcp_config::tests::host_secret_expansion_child")
-        .env("OPENAI_API_KEY", "fixture-host-secret")
+        .env("HULL_MCP_TEST_SECRET", "fixture-host-secret")
         .env("HULL_MCP_SECRET_TEST_CHILD", "1")
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "child test failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "secret expansion child failed");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[test]
@@ -214,36 +112,16 @@ fn host_secret_expansion_child() {
         return;
     }
     assert_eq!(
-        std::env::var("OPENAI_API_KEY").as_deref(),
+        std::env::var("HULL_MCP_TEST_SECRET").as_deref(),
         Ok("fixture-host-secret")
     );
-
-    let http_directory = tempfile::tempdir().unwrap();
-    fs::write(
-        http_directory.path().join(".mcp.json"),
-        r#"{"mcpServers":{"fixture":{"type":"http","url":"https://mcp.example/${OPENAI_API_KEY}"}}}"#,
-    )
-    .unwrap();
-    let bearer_directory = tempfile::tempdir().unwrap();
-    fs::write(
-        bearer_directory.path().join(".mcp.json"),
-        r#"{"mcpServers":{"fixture":{"type":"http","url":"https://mcp.example/tools","headers":{"authorization":"Bearer ${OPENAI_API_KEY}"}}}}"#,
-    )
-    .unwrap();
-    let stdio_directory = tempfile::tempdir().unwrap();
-    fs::write(
-        stdio_directory.path().join(".mcp.json"),
-        r#"{"mcpServers":{"fixture":{"type":"stdio","command":"fixture-server","env":{"TOKEN":"${OPENAI_API_KEY}"}}}}"#,
-    )
-    .unwrap();
-
-    for directory in [http_directory, bearer_directory, stdio_directory] {
-        let servers = load_project_mcp_startup_data(ProjectId::new(), directory.path())
-            .unwrap()
-            .registrations;
-        assert!(
-            servers.is_empty(),
-            "host environment variables must not be expanded from project config"
-        );
+    let directory = tempfile::tempdir().unwrap();
+    let fixtures = [
+        json!({"type":"http", "url":"https://mcp.example.test/${HULL_MCP_TEST_SECRET}"}),
+        json!({"type":"http", "url":"https://mcp.example.test/tools", "headers":{"Authorization":"Bearer ${HULL_MCP_TEST_SECRET}"}}),
+        json!({"command":"fixture-server", "cwd":directory.path(), "env":{"TOKEN":"${HULL_MCP_TEST_SECRET}"}}),
+    ];
+    for fixture in fixtures {
+        assert!(!validate_host_mcp_import("fixture", &fixture));
     }
 }
