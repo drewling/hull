@@ -5,6 +5,189 @@ use hull_core::ProjectId;
 use hull_runtime::{ShutdownMode, open_project_free_host_runtime};
 
 #[gpui::test]
+async fn project_context_menu_closes_when_runtime_reorders_its_row(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
+    use crate::decisions::InboxCountState;
+    use crate::sidebar::{Active, SeatList, SidebarProps, WideFocus};
+    use gpui::{Modifiers, MouseButton, point, px, size};
+    test_cx.executor().allow_parking();
+    crate::theme::prepare_test_app_context(test_cx);
+    let (root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let first = data.project();
+    let target = ProjectId::new();
+    let target_root = root.path().join("target");
+    std::fs::create_dir(&target_root).unwrap();
+    executor
+        .block_on(runtime.create_project(target, "Context target".to_owned(), target_root))
+        .unwrap();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let mut sidebar = Sidebar::new(Vec::new());
+        sidebar.set_props(SidebarProps {
+            project_name: String::new(),
+            selected_project: None,
+            active: Active::HullChat,
+            selected_seat: None,
+            rail_index: 0,
+            keyboard_navigation: false,
+            narrow_detail_focus: false,
+            overlay: false,
+            collapsed: false,
+            wide_focus: WideFocus::Other,
+            roster_focus: cx.focus_handle(),
+            seats: SeatList::Ready(Vec::new()),
+            no_seats: true,
+            screen_loading: false,
+            root_issue: None,
+            needs_you: None,
+            inbox: InboxCountState::Ready(0),
+            chat_unread: false,
+            away: AwayFooterState {
+                status: AwayFooterStatus::Present,
+                busy: false,
+                briefing: AwayBriefingState::Hidden,
+            },
+            command_busy: false,
+            notice: None,
+            switcher_active: false,
+        });
+        let sidebar = cx.new(|_| sidebar);
+        sidebar.update(cx, |sidebar, cx| sidebar.reload(data.host_data(), cx));
+        *capture.borrow_mut() = Some(sidebar.clone());
+        gpui_kit::base::Root::new(sidebar, window, cx)
+    });
+    let sidebar = slot.borrow().clone().unwrap();
+    window.simulate_resize(size(px(1200.), px(600.)));
+    window
+        .real_condition(&sidebar, "initial scratch projects", |sidebar, _| {
+            sidebar.projects().len() == 2 && !sidebar.loading
+        })
+        .await;
+    let previous_focus = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.focus_next(cx);
+        window.focused(cx).expect("a prior sidebar focus")
+    });
+    let before = window
+        .debug_bounds("project-context-Context target")
+        .expect("target project row");
+    let press = point(before.center().x, before.center().y);
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    let focused = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "target context menu opens"
+        );
+        window.focused(cx).expect("menu focused")
+    });
+    executor
+        .block_on(runtime.archive_project(first, true))
+        .unwrap();
+    window
+        .real_condition(&sidebar, "first scratch project archived", |sidebar, _| {
+            sidebar
+                .projects()
+                .first()
+                .is_some_and(|project| project.id == target)
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let after = window
+        .debug_bounds("project-context-Context target")
+        .expect("target project remains visible");
+    assert!(
+        after.top() < before.top() && !after.contains(&press),
+        "RuntimeChange moved target away from click: {before:?} to {after:?}"
+    );
+    window.update(|window, cx| {
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "moved menu is invisible"
+        );
+        assert_ne!(
+            window.focused(cx),
+            Some(focused),
+            "invisible menu must not keep stale focus"
+        );
+        assert!(
+            window.focused(cx).is_some(),
+            "dismissal retains a focus owner"
+        );
+    });
+    let moved_press = point(after.center().x, after.center().y);
+    window.simulate_mouse_down(moved_press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(moved_press, MouseButton::Right, Modifiers::default());
+    let newer_focus = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "moved target can reopen its own menu"
+        );
+        previous_focus.focus(window, cx);
+        window.focused(cx).expect("newer focus")
+    });
+    executor
+        .block_on(runtime.archive_project(target, true))
+        .unwrap();
+    window
+        .real_condition(&sidebar, "target scratch project archived", |sidebar, _| {
+            sidebar
+                .projects()
+                .iter()
+                .any(|project| project.id == target && project.archived_at.is_some())
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let archived = window
+        .debug_bounds("project-context-Context target")
+        .expect("archived target row");
+    assert!(
+        !archived.contains(&moved_press),
+        "second RuntimeChange moved the owner: {after:?} to {archived:?}"
+    );
+    window.update(|window, cx| {
+        assert_eq!(
+            window.focused(cx),
+            Some(newer_focus),
+            "dismissal preserves newer focus"
+        );
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "moved owner closes its menu"
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 fn project_context_menu_does_not_return_after_its_row_is_clipped_by_resize(
     test_cx: &mut gpui::TestAppContext,
 ) {

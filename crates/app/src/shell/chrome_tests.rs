@@ -1686,6 +1686,44 @@ async fn long_dropdown_rebounds_when_trigger_moves(test_cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+fn repeated_unkeyed_context_rows_do_not_dismiss_the_owner(cx: &mut gpui::TestAppContext) {
+    use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
+    struct Root;
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div().flex().flex_col().children((0..3).map(|_| {
+                div()
+                    .w(px(200.))
+                    .h(px(40.))
+                    .context_menu(|menu, _, _| menu.item(PopupMenuItem::new("Inspect")))
+            }))
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let (_, window) =
+        cx.add_window_view(|window, cx| gpui_kit::base::Root::new(cx.new(|_| Root), window, cx));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let press = point(px(20.), px(60.));
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Inspect")),
+            "other unkeyed rows must not close the owner"
+        );
+    });
+}
+
+#[gpui::test]
 async fn context_menu_near_edge_stays_reachable_and_activates_once(cx: &mut gpui::TestAppContext) {
     use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
     let hits = std::rc::Rc::new(std::cell::Cell::new(0));
