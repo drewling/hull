@@ -77,16 +77,10 @@ fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<Skill
             .title("Skill folders")
             .width(px(crate::components::DIALOG_WIDTH))
             .content(move |content, _, cx| folder_dialog_content(content, state.clone(), cx))
-            .footer(gpui_component::dialog::DialogFooter::new().child(
-                gpui_component::dialog::DialogClose::new().trigger(|button| {
-                    crate::components::style_action_button(
-                        button.label("Done"),
-                        ActionVariant::Outline,
-                        ActionSize::Default,
-                    )
-                    .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
-                }),
-            ))
+            .footer(
+                gpui_component::dialog::DialogFooter::new()
+                    .child(crate::components::dialog_close_action("Done")),
+            )
             .on_close(move |_, _, _| {
                 scroll.set_offset(gpui::point(px(0.), px(0.)));
                 retry_was_focused.set(false);
