@@ -589,8 +589,10 @@ fn render_repository_row(
     let remove_id = id.clone();
     let host = view.data.clone();
     let project = view.project;
+    let context = view.install_context.clone();
     let current = move |view: &DiscoverSkillsView, id: &GitHubSkillRepositoryId| {
-        !view.busy
+        !context.is_cancelled()
+            && !view.busy
             && view.project == project
             && host
                 .as_ref()
