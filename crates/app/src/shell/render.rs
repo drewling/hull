@@ -432,10 +432,19 @@ impl AppShell {
                     .test_support(),
             );
         }
-        let picker_retry = (self.project_picker_failed
-            && !window.has_toast::<super::project_management::ProjectPickerToast>(cx))
-        .then(|| ("Couldn’t open folder.".to_owned(), true, None));
-        for (message, can_choose_folder, notice) in self
+        let picker_retry = self
+            .project_picker_failure
+            .as_ref()
+            .filter(|_| !window.has_toast::<super::project_management::ProjectPickerToast>(cx))
+            .map(|failure| {
+                (
+                    "Couldn’t open folder.".to_owned(),
+                    true,
+                    None,
+                    Some(failure.clone()),
+                )
+            });
+        for (message, can_choose_folder, notice, picker) in self
             .portable_import_notice
             .iter()
             .map(|notice| {
@@ -443,27 +452,28 @@ impl AppShell {
                     notice.message.clone(),
                     notice.choose_folder,
                     Some(notice.clone()),
+                    None,
                 )
             })
             .chain(picker_retry)
         {
             let dismiss = cx.entity().downgrade();
             let choose_folder = cx.entity().downgrade();
-            let picker_failure = notice.is_none();
+            let picker_key = picker.as_ref().map(|failure| Rc::as_ptr(failure) as usize);
+            let choose_picker = picker.clone();
             let choose_notice = notice.clone();
             let mut actions = div().flex().flex_wrap().items_center().gap(px(spacing::SM));
             if can_choose_folder {
                 actions = actions.child(
                     crate::components::action_button(
-                        if picker_failure {
-                            "retry-folder-picker-content"
-                        } else {
-                            "portable-import-choose-folder"
-                        },
+                        picker_key.map_or_else(
+                            || gpui::ElementId::from("portable-import-choose-folder"),
+                            |key| gpui::ElementId::from(("retry-folder-picker-content", key)),
+                        ),
                         crate::components::ActionVariant::Primary,
                         crate::components::ActionSize::Default,
                     )
-                    .label(if picker_failure {
+                    .label(if picker.is_some() {
                         "Retry"
                     } else {
                         "Choose another folder"
@@ -472,8 +482,8 @@ impl AppShell {
                         // The view or window may already be closed.
                         choose_folder
                             .update(cx, |shell, cx| {
-                                if picker_failure {
-                                    shell.retry_project_picker(cx);
+                                if let Some(failure) = &choose_picker {
+                                    shell.retry_project_picker(failure, cx);
                                 } else if shell
                                     .portable_import_notice
                                     .as_ref()
@@ -493,11 +503,10 @@ impl AppShell {
             actions = actions.child(
                 div().flex_1().flex().justify_end().child(
                     crate::components::action_button(
-                        if picker_failure {
-                            "folder-picker-error-dismiss"
-                        } else {
-                            "portable-import-dismiss"
-                        },
+                        picker_key.map_or_else(
+                            || gpui::ElementId::from("portable-import-dismiss"),
+                            |key| gpui::ElementId::from(("folder-picker-error-dismiss", key)),
+                        ),
                         crate::components::ActionVariant::Outline,
                         crate::components::ActionSize::Default,
                     )
@@ -506,8 +515,11 @@ impl AppShell {
                         // The view or window may already be closed.
                         dismiss
                             .update(cx, |shell, cx| {
-                                if picker_failure {
-                                    shell.project_picker_failed = false;
+                                if let Some(failure) = &picker {
+                                    if !shell.owns_project_picker_failure(failure) {
+                                        return;
+                                    }
+                                    shell.project_picker_failure = None;
                                 } else if shell
                                     .portable_import_notice
                                     .as_ref()
