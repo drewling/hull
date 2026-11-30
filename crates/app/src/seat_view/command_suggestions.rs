@@ -3,7 +3,7 @@ use gpui::{
     Context, Focusable, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled,
     Window, div, px, svg,
 };
-use gpui_component::{FocusableExt as _, Icon, ThemeStyled as _, button::Button};
+use gpui_component::{ElementExt as _, FocusableExt as _, Icon, ThemeStyled as _, button::Button};
 use gpui_kit::TestSupportExt;
 use hull_runtime::commands::{CommandEntry, CommandKind, CommandRegistry, CommandScope};
 
@@ -115,18 +115,26 @@ impl SeatView {
             return None;
         }
         let registry = self.command_registry.as_ref()?;
-        // Leave room for the composer in short windows; only the rows scroll.
-        let half_height = window.viewport_size().height / 2.0;
+        let fallback = self.command_fallback.1.get();
+        if fallback && !self.command_fallback_was_active.replace(fallback) {
+            self.command_reveal_pending.set(true);
+            self.command_footer_was_focused.set(false);
+        } else {
+            self.command_fallback_was_active.set(fallback);
+        }
         let height_limit = px(COMMAND_MENU_MAX_HEIGHT);
-        let menu_height = height_limit.min(half_height);
-        let shell_height = height_limit.min((half_height - px(spacing::XXS)).max(px(0.)));
         let mut panel = div()
             .id("seat-command-list")
             .w_full()
             .min_h_0()
-            .max_h((menu_height - px(crate::theme::CONTROL_HEIGHT + spacing::XS)).max(px(0.)))
-            .overflow_y_scroll()
-            .track_scroll(&self.command_scroll)
+            .when(!fallback, |list| {
+                list.max_h(
+                    (height_limit - px(crate::theme::CONTROL_HEIGHT + spacing::XS)).max(px(0.)),
+                )
+                .overflow_y_scroll()
+                .track_scroll(&self.command_scroll)
+            })
+            .when(fallback, |list| list.flex_none())
             .flex()
             .flex_col()
             .gap(px(spacing::XXXS));
@@ -200,13 +208,21 @@ impl SeatView {
                             heading = true;
                         }
                         found = true;
-                        panel = panel.child(Self::render_command_entry(
-                            index,
-                            entry,
-                            selected == Some(index)
-                                && self.editor.read(cx).focus_handle(cx).is_focused(window),
-                            cx,
-                        ));
+                        let highlighted = selected == Some(index)
+                            && self.editor.read(cx).focus_handle(cx).is_focused(window);
+                        let (scroll, active) = self.command_fallback.clone();
+                        let pending = self.command_reveal_pending.clone();
+                        panel = panel.child(
+                            div()
+                                .id(("command-reveal", index))
+                                .on_prepaint(crate::components::reveal_keyboard_highlight(
+                                    scroll,
+                                    active,
+                                    highlighted,
+                                    pending,
+                                ))
+                                .child(Self::render_command_entry(index, entry, highlighted, cx)),
+                        );
                     }
                 }
                 if !found {
@@ -241,13 +257,28 @@ impl SeatView {
             apply_action_variant(Button::new("manage-skills"), ActionVariant::Ghost);
         Some(
             crate::components::composer_menu_shell("seat-command-suggestions", cx)
-                .max_h(shell_height)
+                .max_h(height_limit)
+                .when(fallback, |shell| {
+                    shell
+                        .overflow_y_scroll()
+                        .track_scroll(&self.command_fallback.0)
+                })
                 .w(px(COMMAND_MENU_WIDTH))
                 .max_w_full()
                 .min_h_0()
                 .child(panel)
                 .child(
                     div()
+                        .id("command-footer-reveal")
+                        .track_focus(&self.command_footer_focus)
+                        .tab_stop(false)
+                        .when(fallback, |footer| {
+                            footer.on_prepaint(crate::components::reveal_focused(
+                                self.command_fallback.0.clone(),
+                                self.command_footer_focus.clone(),
+                                self.command_footer_was_focused.clone(),
+                            ))
+                        })
                         .flex_shrink_0()
                         .border_t_1()
                         .border_color(cx.hull_theme().border)
@@ -456,6 +487,9 @@ impl SeatView {
             return;
         };
         self.command_selected_index = indices.get(position).copied();
+        if self.command_fallback.1.get() {
+            self.command_reveal_pending.set(true);
+        }
         if let Some(selected) = self.command_selected_index
             && let Some(scroll_index) = command_suggestion_scroll_index(registry, query, selected)
         {
