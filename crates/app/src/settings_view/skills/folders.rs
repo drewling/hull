@@ -3,8 +3,8 @@ use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{META_SIZE, spacing};
 use gpui::{
-    AnyElement, App, Context, IntoElement, ParentElement, Styled, WeakEntity, div,
-    prelude::FluentBuilder, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, WeakEntity,
+    div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable, h_flex,
@@ -19,7 +19,10 @@ const ADD_SKILL_FOLDER_WIDTH: f32 = 120.0;
 
 #[derive(Clone)]
 struct FolderDialogState {
-    sources: Vec<SkillSourceView>,
+    sources: Option<Vec<SkillSourceView>>,
+    loading: bool,
+    error: Option<String>,
+    connected: bool,
     project: Option<hull_core::ProjectId>,
     busy: bool,
     weak: WeakEntity<SkillsView>,
@@ -48,7 +51,7 @@ fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<Skill
         };
         let view = entity.read(app);
         let state = FolderDialogState {
-            sources: view.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
+            sources: view.snapshot.as_ref().map(|snapshot| {
                 snapshot
                     .sources
                     .iter()
@@ -56,6 +59,9 @@ fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<Skill
                     .cloned()
                     .collect()
             }),
+            loading: view.loading,
+            error: view.error.clone(),
+            connected: view.data.is_some(),
             project: view.project,
             busy: view.busy,
             weak: weak.clone(),
@@ -87,12 +93,45 @@ fn folder_dialog_content(
     state: FolderDialogState,
     cx: &mut App,
 ) -> gpui_component::dialog::DialogContent {
-    let add = add_folder_button(state.weak.clone(), state.project, state.busy);
-    let rows = state
-        .sources
-        .iter()
-        .map(|source| render_folder_row(source, &state, cx));
     let theme = cx.hull_theme();
+    let mut body = div()
+        .w_full()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::MD))
+        .child(
+            div()
+                .text_color(theme.text_muted)
+                .child("Hull discovers skills in these folders."),
+        )
+        .children(render_folder_status(&state, cx));
+    if let Some(sources) = &state.sources {
+        let add = add_folder_button(state.weak.clone(), state.project, state.busy);
+        let rows = sources
+            .iter()
+            .map(|source| render_folder_row(source, &state, cx));
+        body = body
+            .child(
+                crate::components::focus_reveal_region(
+                    state.scroll.clone(),
+                    &state.add_focus.0,
+                    &state.add_focus.1,
+                )
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .child(add),
+            )
+            .children(rows)
+            .child(
+                div()
+                    .text_size(px(META_SIZE))
+                    .text_color(theme.text_muted)
+                    .child("Removing a folder stops discovery; its files stay in place."),
+            );
+    }
     content.min_h_0().overflow_hidden().child(
         div()
             .w_full()
@@ -100,39 +139,69 @@ fn folder_dialog_content(
             .overflow_y_scrollbar()
             .scrollbar_trailing_clearance(px(spacing::XXS))
             .scroll_handle(&state.scroll)
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(spacing::MD))
-                    .child(
-                        div()
-                            .text_color(theme.text_muted)
-                            .child("Hull discovers skills in these folders."),
-                    )
-                    .child(
-                        crate::components::focus_reveal_region(
-                            state.scroll.clone(),
-                            &state.add_focus.0,
-                            &state.add_focus.1,
-                        )
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .child(add),
-                    )
-                    .children(rows)
-                    .child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child("Removing a folder stops discovery; its files stay in place."),
-                    ),
-            ),
+            .child(body),
     )
+}
+
+fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyElement> {
+    let mut status = Vec::new();
+    if state.loading {
+        status.push(
+            crate::components::loading_state("Loading skill folders…", cx).into_any_element(),
+        );
+    }
+    if state.connected
+        && (!state.loading || state.sources.is_some())
+        && let Some(error) = state.error.clone()
+    {
+        let focus = cx.focus_handle();
+        let retry_focus = focus.clone();
+        let action_focus = focus.clone();
+        let retry = state.weak.clone();
+        let project = state.project;
+        let activate = Rc::new(move |window: &mut gpui::Window, app: &mut App| {
+            retry
+                .update(app, |view, cx| {
+                    if view.project == project && view.data.is_some() && !view.loading {
+                        if retry_focus.contains_focused(window, cx) {
+                            window.focus_next(cx);
+                        }
+                        view.refresh(cx);
+                        cx.notify();
+                    }
+                })
+                .ok();
+        });
+        let click = activate.clone();
+        status.push(
+            div()
+                .track_focus(&focus)
+                .on_action(move |_: &gpui_component::dialog::Confirm, window, app| {
+                    if action_focus.contains_focused(window, app) {
+                        activate(window, app);
+                        app.stop_propagation();
+                    } else {
+                        app.propagate();
+                    }
+                })
+                .child(crate::components::error_state(
+                    "retry-skill-folders",
+                    error,
+                    state.loading,
+                    move |_, window, app| click(window, app),
+                    cx,
+                ))
+                .into_any_element(),
+        );
+    }
+    if !state.connected && state.sources.is_none() {
+        status.push(
+            div()
+                .child("Connect Hull to manage skill folders.")
+                .into_any_element(),
+        );
+    }
+    status
 }
 
 fn add_folder_button(

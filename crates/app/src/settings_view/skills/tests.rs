@@ -406,6 +406,13 @@ async fn open_skill_folders_shows_sources_loaded_after_opening(cx: &mut gpui::Te
     window.simulate_click(trigger, gpui::Modifiers::default());
     window.update(|window, cx| {
         assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(items.iter().any(|item| item.label() == Some("Done")));
+        assert!(
+            !items.iter().any(|item| item.label() == Some("Add folder")),
+            "an unavailable snapshot must not offer folder registration"
+        );
         settings.update(cx, |settings, cx| {
             settings.set_project_context(Some(fixture.project_a), cx);
             settings.set_runtime_state(Some(fixture.data.clone()), false, cx);
@@ -430,6 +437,89 @@ async fn open_skill_folders_shows_sources_loaded_after_opening(cx: &mut gpui::Te
     )
     .await;
     assert!(snapshots.iter().any(|item| item.label() == Some("Done")));
+}
+
+#[gpui::test]
+async fn skill_folder_retry_keeps_keyboard_focus_inside_the_dialog(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::default());
+    });
+    let fixture = skills_test_fixture();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let settings = cx.new(|cx| super::super::SettingsView::new(window, cx));
+        *capture.borrow_mut() = Some(settings.clone());
+        gpui_kit::base::Root::new(settings, window, cx)
+    });
+    let settings = slot.borrow().clone().unwrap();
+    window.update(|_, cx| {
+        settings.update(cx, |settings, cx| {
+            settings.set_project_context(Some(ProjectId::new()), cx);
+            settings.set_runtime_state(Some(fixture.data.clone()), false, cx);
+            settings.select_page(super::super::SettingsPage::Skills, cx);
+        });
+    });
+    let skills = window.update(|_, cx| settings.read(cx).skills.clone().unwrap());
+    window
+        .real_condition(&skills, "skill folders read fails", |view, _| {
+            !view.loading && view.snapshot.is_none() && view.error.is_some()
+        })
+        .await;
+    let trigger = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Manage skill folders…"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    let mut retry_focused = false;
+    for _ in 0..10 {
+        window.simulate_keystrokes("tab");
+        retry_focused = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+        });
+        if retry_focused {
+            break;
+        }
+    }
+    assert!(retry_focused, "Retry is reachable by keyboard");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| { item.label() == Some("Retry") && item.focused() == Some(true) }),
+            "Retry keeps focus across a redraw"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(gpui_component::WindowExt::has_active_dialog(window, cx));
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| { item.label() == Some("Done") && item.focused() == Some(true) }),
+            "Retry hands keyboard focus to Done"
+        );
+    });
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        assert!(!gpui_component::WindowExt::has_active_dialog(window, cx));
+    });
+    fixture
+        .executor
+        .block_on(fixture.runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
 }
 
 #[gpui::test]
