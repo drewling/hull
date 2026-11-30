@@ -3100,11 +3100,13 @@ fn matched_width_popover_closes_offscreen_without_stealing_external_focus(
     struct ScrolledPopover {
         scroll: gpui::ScrollHandle,
         trigger: FocusHandle,
+        content_focus: FocusHandle,
         external: FocusHandle,
     }
     impl Render for ScrolledPopover {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let trigger = self.trigger.clone();
+            let content_focus = self.content_focus.clone();
             div()
                 .child(
                     div()
@@ -3125,8 +3127,10 @@ fn matched_width_popover_closes_offscreen_without_stealing_external_focus(
                                             .child("Open")
                                             .into_any_element()
                                     })
-                                    .content(|_, _, _| {
+                                    .content(move |_, _, _| {
                                         div()
+                                            .id("matched-content-focus")
+                                            .track_focus(&content_focus)
                                             .debug_selector(|| "matched-content".into())
                                             .size(px(40.))
                                     }),
@@ -3145,6 +3149,7 @@ fn matched_width_popover_closes_offscreen_without_stealing_external_focus(
     let (view, cx) = cx.add_window_view(|_, cx| ScrolledPopover {
         scroll: gpui::ScrollHandle::new(),
         trigger: cx.focus_handle(),
+        content_focus: cx.focus_handle(),
         external: cx.focus_handle(),
     });
     cx.update(|window, cx| {
@@ -3160,6 +3165,8 @@ fn matched_width_popover_closes_offscreen_without_stealing_external_focus(
     });
     assert!(cx.debug_bounds("matched-content").is_some());
     cx.update(|window, cx| {
+        let content_focus = view.read(cx).content_focus.clone();
+        content_focus.focus(window, cx);
         view.read(cx).scroll.set_offset(point(px(0.), px(-20.)));
         window.refresh();
         window.draw(cx).clear(cx);
