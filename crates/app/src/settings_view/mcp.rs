@@ -7,7 +7,10 @@ mod import_render;
 mod tests;
 
 use gpui::{Context, Render, Task, Window, div, prelude::*, px};
-use gpui_component::Disableable as _;
+use gpui_component::{
+    Disableable as _,
+    tooltip::{ManagedTooltipExt as _, Tooltip},
+};
 use hull_runtime::{HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport};
 use std::rc::Rc;
 use tokio_util::sync::CancellationToken;
@@ -183,6 +186,9 @@ impl McpSettingsView {
             HostMcpRecordedStatus::Skipped => "Skipped",
         };
         let name = safe_server_name(Some(&server.name));
+        let name_tooltip = name.clone();
+        let status_label = format!("Last recorded: {status} · {transport}");
+        let status_tooltip = status_label.clone();
         let edit = server.clone();
         let remove = server.clone();
         let toggle = server.clone();
@@ -209,8 +215,14 @@ impl McpSettingsView {
                     .gap(px(SETTINGS_ROW_TEXT_GAP))
                     .child(
                         div()
+                            .id(("mcp-server-name", index))
                             .min_w_0()
                             .truncate()
+                            .role(gpui::Role::Label)
+                            .aria_label(name.clone())
+                            .managed_tooltip(move |window, cx| {
+                                Tooltip::new(name_tooltip.clone()).build(window, cx)
+                            })
                             .text_size(px(BODY_SIZE))
                             .line_height(px(BODY_LINE_HEIGHT))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -219,12 +231,18 @@ impl McpSettingsView {
                     )
                     .child(
                         div()
+                            .id(("mcp-server-status", index))
                             .min_w_0()
                             .truncate()
+                            .role(gpui::Role::Label)
+                            .aria_label(status_label.clone())
+                            .managed_tooltip(move |window, cx| {
+                                Tooltip::new(status_tooltip.clone()).build(window, cx)
+                            })
                             .text_size(px(META_SIZE))
                             .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
-                            .child(format!("{transport} · Last recorded: {status}")),
+                            .child(status_label),
                     ),
             )
             .child(
