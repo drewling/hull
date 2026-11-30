@@ -864,6 +864,152 @@ fn model_picker_uses_preferred_width_and_fits_narrow_viewport(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn retained_model_row_activates_its_displayed_target_after_reorder(cx: &mut TestAppContext) {
+    use gpui::InputEvent as _;
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    open_model_menu(&view, window);
+    let row = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("GPT-4.1"))
+            .expect("saved model row")
+            .bounds()
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position: row.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        menu.update(cx, |menu, cx| {
+            let mut choices = menu.choices.clone();
+            choices.swap(1, 2);
+            menu.update_contents(choices, menu.status.clone(), cx);
+        });
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: row.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).selected,
+            Some(saved_target()),
+            "click must activate the model the user saw"
+        )
+    });
+}
+
+#[gpui::test]
+fn retained_model_row_rejects_disabled_or_filtered_target(cx: &mut TestAppContext) {
+    use gpui::InputEvent as _;
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    open_model_menu(&view, window);
+    let row = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("GPT-4.1"))
+            .expect("saved model row")
+            .bounds()
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position: row.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        menu.update(cx, |menu, cx| {
+            let mut choices = menu.choices.clone();
+            choices[1].disabled = true;
+            menu.update_contents(choices, menu.status.clone(), cx);
+        });
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: row.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).selected.is_none(),
+            "disabled target must not dispatch"
+        );
+        assert!(view.read(cx).props.model_menu_open);
+    });
+    window.update(|window, cx| {
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        menu.update(cx, |menu, cx| {
+            let mut choices = menu.choices.clone();
+            choices[1].disabled = false;
+            menu.update_contents(choices, menu.status.clone(), cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position: row.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let search = menu.read(cx).search.clone();
+        search.update(cx, |search, cx| search.set_value("Claude", window, cx));
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: row.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).selected.is_none(),
+            "filtered target must not dispatch"
+        );
+        assert!(view.read(cx).props.model_menu_open);
+    });
+}
+
+#[gpui::test]
 fn reordered_model_refresh_reveals_preserved_keyboard_target(cx: &mut TestAppContext) {
     let (view, window) = long_model_menu(cx);
     for _ in 0..16 {
