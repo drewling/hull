@@ -1,5 +1,85 @@
 use super::*;
 
+#[gpui::test]
+fn retained_attachment_remove_keeps_replacement(test_cx: &mut gpui::TestAppContext) {
+    use gpui::InputEvent as _;
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (runtime, data, target, seat) = send_test_fixture(root.path(), &executor);
+    let drafts = data.host_data().composer_attachments().clone();
+    let first = Arc::new(crate::runtime_data::PendingAttachment {
+        display_name: "note.txt".into(),
+        contents: crate::runtime_data::AttachmentContent::File(vec![1]),
+    });
+    let replacement = Arc::new(first.as_ref().clone());
+    drafts.set(target.project, target.seat, first.clone());
+    let (_harness, window) = test_cx.add_window_view(|window, cx| {
+        let view = SeatView::new(data.host_data(), target, Some((data, seat)), window, cx).unwrap();
+        SeatViewFocusHarness { view }
+    });
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(800.)));
+    window.run_until_parked();
+    for replace in [false, true] {
+        drafts.set(target.project, target.seat, first.clone());
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let position = window
+            .debug_bounds("seat-chat.attachment-remove")
+            .expect("mounted remove button")
+            .center();
+        window.update(|window, cx| {
+            window.dispatch_event(
+                gpui::MouseDownEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            if replace {
+                drafts.set(target.project, target.seat, replacement.clone());
+                assert!(
+                    drafts
+                        .get(target.project, target.seat)
+                        .is_some_and(|attachment| Arc::ptr_eq(&attachment, &replacement))
+                );
+            }
+            window.dispatch_event(
+                gpui::MouseUpEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        let current = drafts.get(target.project, target.seat);
+        if replace {
+            assert!(
+                current.is_some_and(|attachment| Arc::ptr_eq(&attachment, &replacement)),
+                "retained Remove deleted the replacement"
+            );
+        } else {
+            assert!(
+                current.is_none(),
+                "fresh Remove did not remove the displayed attachment"
+            );
+        }
+    }
+    executor
+        .block_on(runtime.shutdown(ShutdownMode::Drain))
+        .unwrap();
+}
+
 fn send_test_fixture(
     root: &std::path::Path,
     executor: &tokio::runtime::Runtime,

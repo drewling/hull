@@ -67,21 +67,12 @@ impl ComposerAttachments {
             .insert((project, seat), attachment);
     }
 
-    pub(crate) fn remove(&self, project: Option<ProjectId>, seat: SeatId) {
-        let removed = self
-            .drafts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&(project, seat));
-        drop(removed);
-    }
-
     pub(crate) fn remove_if_matches(
         &self,
         project: Option<ProjectId>,
         seat: SeatId,
         expected: &Arc<PendingAttachment>,
-    ) {
+    ) -> bool {
         let mut drafts = self.drafts.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (project, seat);
         if drafts
@@ -89,6 +80,9 @@ impl ComposerAttachments {
             .is_some_and(|current| Arc::ptr_eq(current, expected))
         {
             drop(drafts.remove(&key));
+            true
+        } else {
+            false
         }
     }
 }
