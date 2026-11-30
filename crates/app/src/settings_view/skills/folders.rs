@@ -28,6 +28,7 @@ struct FolderDialogState {
     weak: WeakEntity<SkillsView>,
     scroll: gpui::ScrollHandle,
     add_focus: (gpui::FocusHandle, Rc<Cell<bool>>),
+    retry_focus: (gpui::FocusHandle, Rc<Cell<bool>>),
     source_focus: HashMap<SkillSourceId, (gpui::FocusHandle, Rc<Cell<bool>>)>,
 }
 
@@ -67,9 +68,11 @@ fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<Skill
             weak: weak.clone(),
             scroll: view.folder_scroll.clone(),
             add_focus: view.folder_add_focus.clone(),
+            retry_focus: view.folder_retry_focus.clone(),
             source_focus: view.folder_source_focus.clone(),
         };
         let scroll = state.scroll.clone();
+        let retry_was_focused = state.retry_focus.1.clone();
         dialog
             .title("Skill folders")
             .width(px(crate::components::DIALOG_WIDTH))
@@ -78,7 +81,10 @@ fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<Skill
                 gpui_component::dialog::DialogFooter::new()
                     .child(crate::components::dialog_close_action("Done")),
             )
-            .on_close(move |_, _, _| scroll.set_offset(gpui::point(px(0.), px(0.))))
+            .on_close(move |_, _, _| {
+                scroll.set_offset(gpui::point(px(0.), px(0.)));
+                retry_was_focused.set(false);
+            })
     });
 }
 
@@ -150,7 +156,8 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
         && (!state.loading || state.sources.is_some())
         && let Some(error) = state.error.clone()
     {
-        let focus = cx.focus_handle();
+        let focus = state.retry_focus.0.clone();
+        let was_focused = state.retry_focus.1.clone();
         let retry_focus = focus.clone();
         let action_focus = focus.clone();
         let retry = state.weak.clone();
@@ -162,6 +169,7 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
                         if retry_focus.contains_focused(window, cx) {
                             window.focus_next(cx);
                         }
+                        was_focused.set(false);
                         view.refresh(cx);
                         cx.notify();
                     }
@@ -170,25 +178,30 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
         });
         let click = activate.clone();
         status.push(
-            div()
-                .track_focus(&focus)
-                .on_action(move |_: &gpui_component::dialog::Confirm, window, app| {
-                    if action_focus.contains_focused(window, app) {
-                        activate(window, app);
-                        app.stop_propagation();
-                    } else {
-                        app.propagate();
-                    }
-                })
-                .child(crate::components::error_state(
-                    "retry-skill-folders",
-                    error,
-                    state.loading,
-                    move |_, window, app| click(window, app),
-                    cx,
-                ))
-                .into_any_element(),
+            crate::components::focus_reveal_region(
+                state.scroll.clone(),
+                &focus,
+                &state.retry_focus.1,
+            )
+            .on_action(move |_: &gpui_component::dialog::Confirm, window, app| {
+                if action_focus.contains_focused(window, app) {
+                    activate(window, app);
+                    app.stop_propagation();
+                } else {
+                    app.propagate();
+                }
+            })
+            .child(crate::components::error_state(
+                "retry-skill-folders",
+                error,
+                state.loading,
+                move |_, window, app| click(window, app),
+                cx,
+            ))
+            .into_any_element(),
         );
+    } else {
+        state.retry_focus.1.set(false);
     }
     if !state.connected && state.sources.is_none() {
         let unavailable = div().child("Connect Hull to manage skill folders.");
