@@ -129,7 +129,14 @@ impl super::SeatView {
         }
         let window = self.window_handle;
         let key = ("provider-recovery", cx.entity_id());
+        let seat = cx.weak_entity();
         cx.defer(move |cx| {
+            if seat
+                .read_with(cx, |view, _| view.provider_toast.is_some())
+                .is_ok_and(|current| current)
+            {
+                return;
+            }
             // The window may close before the seat is deactivated.
             drop(window.update(cx, |_, window, cx| {
                 window.remove_toast1::<ProviderRecoveryToast>(key, cx);
