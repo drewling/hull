@@ -448,13 +448,10 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
         .try_global::<crate::voice_preferences::VoicePreferences>()
         .is_none_or(|preferences| preferences.hold_to_talk);
     let weak = cx.entity().downgrade();
-    div()
-        .id("hold-to-talk-setting")
+    crate::components::outlined_surface(div().id("hold-to-talk-setting"), theme)
         .w_full()
         .p(px(spacing::MD + spacing::XXS))
         .min_h(px(102.))
-        .border_1()
-        .border_color(theme.border)
         .flex()
         .items_start()
         .gap(px(spacing::MD))
