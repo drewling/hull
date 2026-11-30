@@ -20,6 +20,18 @@ impl SkillsView {
         };
         let theme = cx.hull_theme();
         let reveal_enabled = matches!(detail.identity, SkillDefinitionIdentity::File { .. });
+        let context = self.library_context.clone();
+        let identity = detail.identity.clone();
+        let revision = detail.revision.clone();
+        let mode = detail.mode;
+        let still_displayed = move |view: &SkillsView| {
+            !context.is_cancelled()
+                && view.detail.as_ref().is_some_and(|detail| {
+                    detail.identity == identity
+                        && detail.revision == revision
+                        && detail.mode == mode
+                })
+        };
         div()
             .w_full()
             .flex()
@@ -50,6 +62,7 @@ impl SkillsView {
             .when(
                 detail.can_delete && detail.mode != SkillDetailMode::ConfirmDelete,
                 |page| {
+                    let still_displayed = still_displayed.clone();
                     page.child(
                         action_button(
                             "delete-skill-definition",
@@ -57,12 +70,21 @@ impl SkillsView {
                             ActionSize::Default,
                         )
                         .label("Delete definition…")
-                        .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if still_displayed(this) {
+                                this.delete_definition(cx);
+                            }
+                        })),
                     )
                 },
             )
             .when(detail.mode == SkillDetailMode::ConfirmDelete, |page| {
-                page.child(render_delete_confirmation(&detail.identity, self.busy, cx))
+                page.child(render_delete_confirmation(
+                    &detail.identity,
+                    self.busy,
+                    still_displayed,
+                    cx,
+                ))
             })
             .child(
                 action_button(
@@ -238,8 +260,10 @@ fn detail_source_label(identity: &SkillDefinitionIdentity) -> (String, String) {
 fn render_delete_confirmation(
     identity: &SkillDefinitionIdentity,
     busy: bool,
+    still_displayed: impl Fn(&SkillsView) -> bool + Clone + 'static,
     cx: &mut Context<SkillsView>,
 ) -> impl IntoElement {
+    let confirm_current = still_displayed.clone();
     div()
         .flex()
         .flex_col()
@@ -267,7 +291,11 @@ fn render_delete_confirmation(
                     )
                     .label("Delete definition")
                     .disabled(busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.delete_definition(cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if confirm_current(this) {
+                            this.delete_definition(cx);
+                        }
+                    })),
                 )
                 .child(
                     action_button(
@@ -276,11 +304,13 @@ fn render_delete_confirmation(
                         ActionSize::Default,
                     )
                     .label("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(detail) = &mut this.detail {
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if still_displayed(this)
+                            && let Some(detail) = &mut this.detail
+                        {
                             detail.mode = SkillDetailMode::Summary;
+                            cx.notify();
                         }
-                        cx.notify();
                     })),
                 ),
         )

@@ -48,7 +48,8 @@ pub(super) struct SkillsView {
     loading: bool,
     refresh_task: Option<gpui::Task<()>>,
     definition_task: Option<gpui::Task<()>>,
-    reveal_context: tokio_util::sync::CancellationToken,
+    delete_task: Option<gpui::Task<()>>,
+    library_context: tokio_util::sync::CancellationToken,
     toggle_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
     toggle_retry: Option<(
@@ -98,7 +99,8 @@ impl SkillsView {
             loading: false,
             refresh_task: None,
             definition_task: None,
-            reveal_context: tokio_util::sync::CancellationToken::new(),
+            delete_task: None,
+            library_context: tokio_util::sync::CancellationToken::new(),
             toggle_task: None,
             detail: None,
             toggle_retry: None,
@@ -188,9 +190,11 @@ impl SkillsView {
     }
 
     fn clear_library_reads(&mut self) {
-        self.reveal_context.cancel();
-        self.reveal_context = tokio_util::sync::CancellationToken::new();
-        if self.definition_task.take().is_some() {
+        self.library_context.cancel();
+        self.library_context = tokio_util::sync::CancellationToken::new();
+        let reading = self.definition_task.take().is_some();
+        let deleting = self.delete_task.take().is_some();
+        if reading || deleting {
             self.busy = false;
         }
         self.snapshot = None;
@@ -482,7 +486,7 @@ impl SkillsView {
             return;
         };
         let project = self.project;
-        let reveal_context = self.reveal_context.clone();
+        let reveal_context = self.library_context.clone();
         cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
@@ -527,7 +531,7 @@ impl SkillsView {
             return;
         };
         self.busy = true;
-        cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
                     runtime
@@ -536,6 +540,7 @@ impl SkillsView {
                 })
                 .await;
             this.update(cx, |view, cx| {
+                view.delete_task = None;
                 view.busy = false;
                 match result {
                     Ok(()) => {
@@ -551,8 +556,8 @@ impl SkillsView {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        });
+        self.delete_task = Some(task);
     }
 
     fn register_folder(&mut self, scope: SkillSourceScope, cx: &mut Context<Self>) {
