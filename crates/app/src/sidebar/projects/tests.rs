@@ -439,6 +439,161 @@ fn empty_project_sidebar_has_one_empty_state_and_a_named_add_control(
 }
 
 #[gpui::test]
+fn old_switcher_dismissal_does_not_close_reopened_menu(test_cx: &mut gpui::TestAppContext) {
+    use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
+    use crate::decisions::InboxCountState;
+    use crate::sidebar::{Active, SeatList, SidebarProps, WideFocus};
+    use gpui::{Modifiers, ParentElement as _, Styled as _, px, size};
+    struct Root {
+        sidebar: gpui::Entity<Sidebar>,
+        focus: gpui::FocusHandle,
+    }
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let switcher = self.sidebar.update(cx, |sidebar, cx| {
+                sidebar.titlebar_switcher(259., &self.focus, window, cx)
+            });
+            gpui::div().size_full().child(switcher)
+        }
+    }
+    crate::theme::prepare_test_app_context(test_cx);
+    let holder = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = holder.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let sidebar = cx.new(|cx| {
+            let mut sidebar = Sidebar::new(Vec::new());
+            sidebar.set_props(SidebarProps {
+                project_name: String::new(),
+                selected_project: None,
+                active: Active::HullChat,
+                selected_seat: None,
+                rail_index: 0,
+                keyboard_navigation: false,
+                narrow_detail_focus: false,
+                overlay: false,
+                collapsed: false,
+                wide_focus: WideFocus::Other,
+                roster_focus: cx.focus_handle(),
+                seats: SeatList::Ready(Vec::new()),
+                no_seats: true,
+                screen_loading: false,
+                root_issue: None,
+                needs_you: None,
+                inbox: InboxCountState::Ready(0),
+                chat_unread: false,
+                away: AwayFooterState {
+                    status: AwayFooterStatus::Present,
+                    busy: false,
+                    briefing: AwayBriefingState::Hidden,
+                },
+                command_busy: false,
+                notice: None,
+                switcher_active: false,
+            });
+            sidebar
+        });
+        *capture.borrow_mut() = Some(sidebar.clone());
+        let root = cx.new(|cx| Root {
+            sidebar,
+            focus: cx.focus_handle(),
+        });
+        gpui_kit::base::Root::new(root, window, cx)
+    });
+    let sidebar = holder.borrow().clone().unwrap();
+    window.simulate_resize(size(px(1200.), px(800.)));
+    let trigger = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Project switcher"))
+            })
+            .expect("switcher trigger")
+            .bounds()
+    });
+    window.simulate_click(trigger.center(), Modifiers::default());
+    let old = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        sidebar
+            .read(cx)
+            .switcher_menu
+            .borrow()
+            .clone()
+            .expect("first switcher")
+    });
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(trigger.center(), Modifiers::default());
+    let (new, focus) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        (
+            sidebar
+                .read(cx)
+                .switcher_menu
+                .borrow()
+                .clone()
+                .expect("reopened switcher"),
+            window.focused(cx),
+        )
+    });
+    assert_ne!(old.entity_id(), new.entity_id());
+    window.update(|_, cx| old.update(cx, |_, cx| cx.emit(gpui::DismissEvent)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            sidebar.read(cx).switcher_open,
+            "old dismissal must not close reopened switcher"
+        );
+        assert_eq!(
+            sidebar
+                .read(cx)
+                .switcher_menu
+                .borrow()
+                .as_ref()
+                .map(|menu| menu.entity_id()),
+            Some(new.entity_id())
+        );
+        assert_eq!(
+            window.focused(cx),
+            focus,
+            "old dismissal must not steal current focus"
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !sidebar.read(cx).switcher_open,
+            "fresh Escape closes the switcher"
+        );
+    });
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(sidebar.read(cx).switcher_open);
+    });
+    window.simulate_click(gpui::point(px(1000.), px(700.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !sidebar.read(cx).switcher_open,
+            "outside click closes the switcher"
+        );
+    });
+}
+
+#[gpui::test]
 async fn reloading_projects_replaces_an_in_flight_page_from_the_previous_host(
     test_cx: &mut gpui::TestAppContext,
 ) {
