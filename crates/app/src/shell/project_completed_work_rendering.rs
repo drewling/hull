@@ -571,7 +571,6 @@ fn render_paging_controls(
                     }
                     results.focus.focus(window, cx);
                     results.notice = None;
-                    results.error = None;
                     results.load_page(target, cx);
                 })
                 .ok();
