@@ -322,6 +322,8 @@ impl RoutinesView {
             content = content.child(self.render_rows(cx));
         }
         if self.state.next_offset.is_some() {
+            let selection = self.selection;
+            let offset = self.state.next_offset;
             let control = if self.state.paging_state == super::RoutinePagingState::Loading {
                 loading_status("routines-loading-more", "Loading more routines…", cx)
                     .into_any_element()
@@ -330,7 +332,14 @@ impl RoutinesView {
                     "routines-page-retry",
                     "Couldn't load more routines.",
                     false,
-                    cx.listener(|this, _, _, cx| this.load_more_routines(cx)),
+                    cx.listener(move |this, _, _, cx| {
+                        if this.selection == selection
+                            && this.state.next_offset == offset
+                            && this.state.paging_state == super::RoutinePagingState::Error
+                        {
+                            this.load_more_routines(cx);
+                        }
+                    }),
                     cx,
                 )
                 .into_any_element()
@@ -342,7 +351,14 @@ impl RoutinesView {
                 )
                 .label("Load more")
                 .disabled(self.state.loading)
-                .on_click(cx.listener(|this, _, _, cx| this.load_more_routines(cx)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.selection == selection
+                        && this.state.next_offset == offset
+                        && this.state.paging_state == super::RoutinePagingState::Idle
+                    {
+                        this.load_more_routines(cx);
+                    }
+                }))
                 .into_any_element()
             };
             content = content.child(h_flex().w_full().mt(px(spacing::XS)).child(control));
