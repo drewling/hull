@@ -117,6 +117,9 @@ impl McpSettingsView {
             }
             McpViewState::Unavailable => {
                 empty_state_note("MCP servers couldn't be read for this project.", cx)
+                    .id("mcp-servers-unavailable")
+                    .role(gpui::Role::Status)
+                    .aria_label("MCP servers couldn't be read for this project.")
                     .into_any_element()
             }
             McpViewState::Snapshot {
