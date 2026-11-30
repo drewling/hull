@@ -2,9 +2,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{Anchor, AnyElement, Context, Focusable, Window, div, prelude::*, px};
 use gpui_component::{
-    FocusableExt as _, Icon, IconName, Sizable,
-    button::{Button, ButtonVariants},
-    popover::Popover,
+    FocusableExt as _, Icon, IconName, Sizable, button::Button, popover::Popover,
 };
 use std::rc::Rc;
 
@@ -42,7 +40,7 @@ fn model_trigger(
     let provider = composer.status.model_provider.filter(|_| !no_model);
     let configured = !no_model
         && (composer.status.model_chip_state == ModelChipState::Ready || provider.is_some());
-    Button::new(id.clone())
+    let button = Button::new(id.clone())
         .accessibility_id(id)
         .debug_selector(|| "model-menu-trigger-button".to_owned())
         .accessibility_label(format!("Model: {label}"))
@@ -57,8 +55,8 @@ fn model_trigger(
             Icon::new(IconName::Cpu)
         })
         .label(crate::format::ellipsize(label, CHIP_LABEL_MAX_CHARS))
-        .small()
-        .ghost()
+        .small();
+    crate::components::apply_action_variant(button, crate::components::ActionVariant::Ghost)
         .rounded(px(model_trigger_radius(composer, label)))
         .h(px(CONTROL_HEIGHT_SM))
         .max_w(px(CHIP_MAX_WIDTH))
