@@ -86,6 +86,7 @@ impl TranscriptView {
                             this.initial_history = InitialHistory::Failed;
                         }
                         this.error = Some(transcript_error_copy(&error));
+                        this.error_owner = std::sync::Arc::new(());
                         this.history_load_state = TranscriptHistoryLoadState::NotLoaded;
                     }
                 }
@@ -125,6 +126,7 @@ impl TranscriptView {
                     .any(|run| run.page_load_state.is_loading())
             {
                 self.error = Some(error);
+                self.error_owner = std::sync::Arc::new(());
             }
         }
     }
@@ -454,6 +456,7 @@ impl TranscriptView {
             };
         }
         self.error = Some(error);
+        self.error_owner = std::sync::Arc::new(());
     }
 
     fn load_run_page(
