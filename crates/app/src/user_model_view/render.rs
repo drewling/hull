@@ -7,6 +7,7 @@ use super::{ProfileChange, UserModelView};
 use crate::theme::{
     ActiveHullTheme as _, BODY_SIZE, LARGE_BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing,
 };
+use std::rc::Rc;
 
 mod empty;
 mod evidence_text;
@@ -44,29 +45,46 @@ impl Render for UserModelView {
             let error = match (&self.notice, &self.reload_error) {
                 (Some(notice), Some(reload)) => Some(format!("{notice} {reload}")),
                 (Some(notice), None) => Some(notice.clone()),
-                (None, Some(reload)) => Some(reload.clone()),
+                (None, Some(reload)) => Some(reload.to_string()),
                 (None, None) => None,
             };
+            let reload_error = self.reload_error.clone();
             let retry_change = self
                 .retry_change
-                .filter(|change| self.matches_profile_revision(change));
-            if let Some(error) =
-                error.filter(|_| self.reload_error.is_some() || retry_change.is_some())
+                .as_ref()
+                .filter(|change| self.matches_profile_revision(change))
+                .cloned();
+            if let Some(error) = error.filter(|_| reload_error.is_some() || retry_change.is_some())
             {
                 content = content.child(crate::components::error_state(
                     "profile-retry",
                     error,
                     self.busy,
-                    cx.listener(|this, _, window, cx| {
-                        let retry = this.retry_change.take().filter(|change| {
-                            this.reload_error.is_none() && this.matches_profile_revision(change)
-                        });
-                        if matches!(retry, Some(ProfileChange::Reset { .. })) {
-                            this.begin_confirmation(window, cx);
-                        } else if let Some(change) = retry {
-                            this.change(change, cx);
-                        } else {
-                            this.reload(None, cx);
+                    cx.listener(move |this, _, window, cx| {
+                        if this.loading || this.busy || this.confirmation {
+                            return;
+                        }
+                        if let Some(rendered) = &reload_error {
+                            if this
+                                .reload_error
+                                .as_ref()
+                                .is_some_and(|live| Rc::ptr_eq(live, rendered))
+                            {
+                                this.reload(None, cx);
+                            }
+                        } else if let Some(rendered) = &retry_change
+                            && this.reload_error.is_none()
+                            && this
+                                .retry_change
+                                .as_ref()
+                                .is_some_and(|live| Rc::ptr_eq(live, rendered))
+                            && this.matches_profile_revision(rendered)
+                        {
+                            this.retry_change = None;
+                            match **rendered {
+                                ProfileChange::Reset { .. } => this.begin_confirmation(window, cx),
+                                change => this.change(change, cx),
+                            }
                         }
                     }),
                     cx,
