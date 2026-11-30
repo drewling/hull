@@ -76,6 +76,7 @@ impl CompletedResults {
             window.remove_toast::<EvidenceErrorToast>(cx);
         }
         let retry_item = item.clone();
+        let action_context = self.action_context.clone();
         self.evidence_artifact = Some(EvidenceArtifactContinuation {
             selection: Some(selection),
             loading: true,
@@ -124,7 +125,15 @@ impl CompletedResults {
                                     ContinuationError::Request
                                 };
                                 state.error = Some(error);
-                                Self::show_evidence_error(retry_item, selection, error, window, cx);
+                                if !action_context.is_cancelled() {
+                                    Self::show_evidence_error(
+                                        retry_item,
+                                        (selection, error),
+                                        action_context,
+                                        window,
+                                        cx,
+                                    );
+                                }
                             }
                         }
                         cx.notify();
@@ -139,8 +148,8 @@ impl CompletedResults {
 
     fn show_evidence_error(
         item: ProjectCompletedWorkItem,
-        selection: WorkEvidenceArtifactSelection,
-        error: ContinuationError,
+        (selection, error): (WorkEvidenceArtifactSelection, ContinuationError),
+        action_context: tokio_util::sync::CancellationToken,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -157,7 +166,11 @@ impl CompletedResults {
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let item = item.clone();
+                    let action_context = action_context.clone();
                     crate::theme::toast_retry("evidence-retry").on_click(move |_, window, cx| {
+                        if action_context.is_cancelled() {
+                            return;
+                        }
                         weak.update(cx, |view, cx| {
                             view.retry_evidence(&item, selection, error, window, cx);
                         })
@@ -359,12 +372,15 @@ impl CompletedResults {
             && !window.has_toast::<EvidenceErrorToast>(cx)
         {
             let item = item.clone();
+            let action_context = self.action_context.clone();
             content = content.child(crate::components::error_state(
                 "completed-result-evidence-content-retry",
                 "Couldn’t load evidence.",
                 false,
                 cx.listener(move |view, _, window, cx| {
-                    view.retry_evidence(&item, selection, error, window, cx);
+                    if !action_context.is_cancelled() {
+                        view.retry_evidence(&item, selection, error, window, cx);
+                    }
                 }),
                 cx,
             ));
