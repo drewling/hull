@@ -66,6 +66,7 @@ fn render_failed(
     let theme = cx.hull_theme();
     let weak = cx.weak_entity();
     let offset = model.offset;
+    let retry_focus = model.retry_focus.clone();
     let status = model.notice.as_ref().map_or_else(
         || "Couldn't load completed results".to_owned(),
         |notice| format!("{notice}. Couldn't load completed results"),
@@ -73,36 +74,42 @@ fn render_failed(
     project_home_section(
         "Completed results",
         project_home_raised_group(
-            crate::components::error_row(
-                div()
-                    .text_color(theme.status_error)
-                    .child(completed_work_status(status, &model.focus, window, cx)),
-                action_button(
-                    "retry-completed-results",
-                    ActionVariant::Ghost,
-                    ActionSize::Small,
+            div().track_focus(&retry_focus).tab_stop(false).child(
+                crate::components::error_row(
+                    div()
+                        .text_color(theme.status_error)
+                        .child(completed_work_status(status, &model.focus, window, cx)),
+                    action_button(
+                        "retry-completed-results",
+                        ActionVariant::Ghost,
+                        ActionSize::Small,
+                    )
+                    .debug_selector(|| "retry-completed-results".to_owned())
+                    .label("Retry")
+                    .on_click(move |event, window, cx| {
+                        weak.update(cx, |results, cx| {
+                            if results.offset != offset
+                                || !matches!(results.items, ProjectHomeSection::Failed(_))
+                                || results.loading_offset.is_some()
+                                || results.accepting.is_some()
+                            {
+                                return;
+                            }
+                            if matches!(event, gpui::ClickEvent::Keyboard(_))
+                                && retry_focus.contains_focused(window, cx)
+                            {
+                                results.focus.focus(window, cx);
+                            }
+                            results.notice = None;
+                            results.error = None;
+                            results.load_page(offset, cx);
+                        })
+                        .ok();
+                    }),
                 )
-                .debug_selector(|| "retry-completed-results".to_owned())
-                .label("Retry")
-                .on_click(move |_, window, cx| {
-                    weak.update(cx, |results, cx| {
-                        if results.offset != offset
-                            || !matches!(results.items, ProjectHomeSection::Failed(_))
-                            || results.loading_offset.is_some()
-                            || results.accepting.is_some()
-                        {
-                            return;
-                        }
-                        results.focus.focus(window, cx);
-                        results.notice = None;
-                        results.error = None;
-                        results.load_page(offset, cx);
-                    })
-                    .ok();
-                }),
-            )
-            .px(px(spacing::MD))
-            .py(px(spacing::SM)),
+                .px(px(spacing::MD))
+                .py(px(spacing::SM)),
+            ),
             cx,
         ),
         cx,
