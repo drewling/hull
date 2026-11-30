@@ -557,6 +557,13 @@ fn error_message(error: &SpeechError) -> String {
         SpeechError::Input(_) => {
             "Could not start the microphone. Check your input device and try again.".to_owned()
         }
+        #[cfg(feature = "voice")]
+        SpeechError::Recognizer(error)
+            if matches!(error.downcast_ref::<hull_voice::VoiceError>(), Some(hull_voice::VoiceError::ModelInvalid)) =>
+        {
+            "Hull couldn’t load the local voice model. Your text is unchanged. Check Settings > Voice, then try again."
+                .to_owned()
+        }
         SpeechError::Recognizer(_) | SpeechError::Unsupported => {
             "Voice capture or local transcription failed. Your text is unchanged. Try again."
                 .to_owned()
