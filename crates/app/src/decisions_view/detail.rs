@@ -577,16 +577,13 @@ impl DecisionsView {
 
     fn render_custom_answer_field(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        div()
+        crate::components::outlined_surface(div(), theme)
             .w_full()
             .on_prepaint(crate::components::reveal_focused(
                 self.detail_scroll.clone(),
                 self.editor.read(cx).focus_handle(cx),
                 self.answer_was_focused.clone(),
             ))
-            .rounded(px(SURFACE_RADIUS))
-            .border_1()
-            .border_color(theme.border)
             .bg(
                 if self.state.selected_has_pending_answer() && self.state.answer_in_flight {
                     theme.surface
