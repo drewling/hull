@@ -53,10 +53,11 @@ impl DecisionsView {
         } else {
             "decision"
         };
-        let mut row = HullRow::new((row_kind, index))
-            .selected(selected)
-            .rounded(px(SURFACE_RADIUS))
-            .border_1()
+        let row = crate::components::outlined_surface(
+            HullRow::new((row_kind, index)).selected(selected),
+            theme,
+        );
+        let mut row = row
             .border_color(if selected {
                 theme.focus.opacity(INBOX_SELECTED_BORDER_OPACITY)
             } else {

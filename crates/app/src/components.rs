@@ -52,7 +52,7 @@ pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
         })
 }
 
-pub(crate) fn outlined_surface(surface: gpui::Div, theme: crate::theme::Theme) -> gpui::Div {
+pub(crate) fn outlined_surface<T: gpui::Styled>(surface: T, theme: crate::theme::Theme) -> T {
     surface
         .rounded(px(crate::theme::SURFACE_RADIUS))
         .border_1()
