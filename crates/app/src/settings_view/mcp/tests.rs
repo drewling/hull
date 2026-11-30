@@ -35,7 +35,7 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
     );
     let slot = Rc::new(RefCell::new(None));
     let capture = slot.clone();
-    let (_, mut window) = cx.add_window_view(move |window, cx| {
+    let (_, window) = cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| McpSettingsView::new(Some(data), false, window, cx));
         *capture.borrow_mut() = Some(view.clone());
         gpui_kit::base::Root::new(view, window, cx)
@@ -49,16 +49,16 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
             |view, _| view.servers.is_some(),
         )
         .await;
-    click(&mut window, "Add server");
-    click(&mut window, "Server name");
+    click(window, "Add server");
+    click(window, "Server name");
     window.simulate_input("scratch-example");
-    click(&mut window, "Replace Command");
-    click(&mut window, "Command");
+    click(window, "Replace Command");
+    click(window, "Command");
     window.simulate_input("/bin/echo");
-    click(&mut window, "Replace Working directory (absolute path)");
-    click(&mut window, "Working directory (absolute path)");
+    click(window, "Replace Working directory (absolute path)");
+    click(window, "Working directory (absolute path)");
     window.simulate_input(root.path().to_str().unwrap());
-    click(&mut window, "Save");
+    click(window, "Save");
     window
         .real_condition(&view, "new disabled host server", |view, _| {
             view.servers.as_ref().is_some_and(|servers| {
