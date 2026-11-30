@@ -42,6 +42,13 @@ impl ScanSource {
 pub(super) struct PartialSkillScan;
 
 impl DiscoverSkillsView {
+    pub(super) fn has_incomplete_scan(&self, repository: &GitHubSkillRepositoryId) -> bool {
+        self.scans.iter().any(|scan| {
+            &scan.repository.id == repository
+                && matches!(scan.status, GitHubSkillScanStatus::Incomplete(_))
+        })
+    }
+
     pub(super) fn apply_scan(
         &mut self,
         scan: GitHubSkillScan,
@@ -76,13 +83,7 @@ impl DiscoverSkillsView {
                                 if view.busy {
                                     return false;
                                 }
-                                if view.scans.iter().any(|scan| {
-                                    scan.repository.id == repository
-                                        && matches!(
-                                            scan.status,
-                                            GitHubSkillScanStatus::Incomplete(_)
-                                        )
-                                }) {
+                                if view.has_incomplete_scan(&repository) {
                                     view.scan_repository(repository.clone(), window, cx);
                                 }
                                 true
