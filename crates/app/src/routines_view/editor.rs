@@ -8,12 +8,12 @@ impl RoutinesView {
         cx: &mut Context<Self>,
     ) {
         self.instruction_load_task = None;
-        self.save_failure = None;
         self.instruction_loaded = routine.is_none();
         self.instruction_editable = routine.is_none();
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
+        self.save_failure = None;
         self.time_edited = false;
         self.time_error_visible = false;
         self.frequency = routine
