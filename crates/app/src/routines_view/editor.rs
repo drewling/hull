@@ -8,6 +8,7 @@ impl RoutinesView {
         cx: &mut Context<Self>,
     ) {
         self.instruction_load_task = None;
+        self.save_failure = None;
         self.instruction_loaded = routine.is_none();
         self.instruction_editable = routine.is_none();
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
@@ -105,6 +106,7 @@ impl RoutinesView {
         if self.mutation_busy {
             return;
         }
+        self.save_failure = None;
         let pending_save = self.pending_command.as_ref().is_some_and(|command| {
             matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
         });
