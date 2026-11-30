@@ -1238,6 +1238,94 @@ fn project_switcher_bounds(
 }
 
 #[gpui::test]
+async fn retained_old_dismiss_does_not_close_reopened_dropdown(test_cx: &mut gpui::TestAppContext) {
+    use gpui_component::{
+        button::Button,
+        menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+    };
+    struct Root {
+        menu: std::rc::Rc<std::cell::RefCell<Option<gpui::WeakEntity<PopupMenu>>>>,
+    }
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let slot = self.menu.clone();
+            div().size_full().child(
+                Button::new("dropdown-probe")
+                    .label("Choose")
+                    .w(px(100.))
+                    .h(px(30.))
+                    .dropdown_menu(move |menu, _, cx| {
+                        *slot.borrow_mut() = Some(cx.weak_entity());
+                        menu.item(PopupMenuItem::new("First"))
+                    }),
+            )
+        }
+    }
+    test_cx.update(crate::theme::init_test_app);
+    let menu = std::rc::Rc::new(std::cell::RefCell::new(None::<gpui::WeakEntity<PopupMenu>>));
+    let capture = menu.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        gpui_kit::base::Root::new(cx.new(|_| Root { menu: capture }), window, cx)
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let old = menu
+        .borrow()
+        .as_ref()
+        .and_then(gpui::WeakEntity::upgrade)
+        .expect("first menu");
+    window.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(point(px(10.), px(10.)), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let new = menu
+        .borrow()
+        .as_ref()
+        .and_then(gpui::WeakEntity::upgrade)
+        .expect("reopened menu");
+    assert_ne!(old.entity_id(), new.entity_id());
+    let new_focus = window.update(|window, cx| window.focused(cx));
+    window.update(|_, cx| old.update(cx, |_, cx| cx.emit(gpui::DismissEvent)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.role() == Some(gpui::Role::Menu)),
+            "old dismissal must not close reopened dropdown"
+        );
+        assert_eq!(
+            window.focused(cx),
+            new_focus,
+            "old dismissal must preserve current focus"
+        );
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.role() == Some(gpui::Role::Menu)),
+            "fresh Escape closes the current dropdown"
+        );
+    });
+}
+
+#[gpui::test]
 async fn dropdown_matches_measured_trigger_width(test_cx: &mut gpui::TestAppContext) {
     use gpui_component::{
         button::Button,
