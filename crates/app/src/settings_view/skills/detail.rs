@@ -49,7 +49,7 @@ impl SkillsView {
                     .child(detail.description.clone()),
             )
             .child(self.render_detail_metadata(detail, cx))
-            .child(self.render_detail_actions(reveal_enabled, cx))
+            .child(self.render_detail_actions(reveal_enabled, still_displayed.clone(), cx))
             .when(detail.mode == SkillDetailMode::Expanded, |page| {
                 page.child(
                     crate::components::outlined_surface(div(), theme)
@@ -82,7 +82,7 @@ impl SkillsView {
                 page.child(render_delete_confirmation(
                     &detail.identity,
                     self.busy,
-                    still_displayed,
+                    still_displayed.clone(),
                     cx,
                 ))
             })
@@ -93,9 +93,11 @@ impl SkillsView {
                     ActionSize::Default,
                 )
                 .label("Done")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.detail = None;
-                    cx.notify();
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if still_displayed(this) {
+                        this.detail = None;
+                        cx.notify();
+                    }
                 })),
             )
             .into_any_element()
@@ -185,8 +187,10 @@ impl SkillsView {
     fn render_detail_actions(
         &self,
         reveal_enabled: bool,
+        still_displayed: impl Fn(&SkillsView) -> bool + Clone + 'static,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let view_current = still_displayed.clone();
         h_flex()
             .gap(px(spacing::XS))
             .child(
@@ -196,11 +200,13 @@ impl SkillsView {
                     ActionSize::Default,
                 )
                 .label("View definition")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(detail) = &mut this.detail {
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if view_current(this)
+                        && let Some(detail) = &mut this.detail
+                    {
                         detail.mode = SkillDetailMode::Expanded;
+                        cx.notify();
                     }
-                    cx.notify();
                 })),
             )
             .child(
@@ -211,8 +217,10 @@ impl SkillsView {
                 )
                 .label("Reveal in Finder")
                 .disabled(!reveal_enabled || self.busy)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(detail) = &this.detail {
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if still_displayed(this)
+                        && let Some(detail) = &this.detail
+                    {
                         this.reveal_definition(
                             detail.identity.clone(),
                             detail.revision.clone(),
