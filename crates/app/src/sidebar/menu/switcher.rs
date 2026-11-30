@@ -121,26 +121,19 @@ impl SwitcherMenu {
                 }
                 ProjectStatus::Ready => {
                     self.pending_page = None;
-                    self.highlighted = self
-                        .data
-                        .projects
-                        .get(previous_count)
-                        .or_else(|| {
-                            (!self.data.has_more)
-                                .then(|| self.data.projects.last())
-                                .flatten()
-                        })
+                    let index = if previous_count < self.data.projects.len() {
+                        Some(previous_count)
+                    } else if self.data.has_more {
+                        None
+                    } else {
+                        self.data.projects.len().checked_sub(1)
+                    };
+                    self.highlighted = index
+                        .and_then(|index| self.data.projects.get(index))
                         .map(|(id, _)| Choice::Project(*id))
                         .or(Some(Choice::LoadMore));
-                    if let Some(Choice::Project(id)) = self.highlighted {
-                        if let Some(index) = self
-                            .data
-                            .projects
-                            .iter()
-                            .position(|(project, _)| *project == id)
-                        {
-                            self.scroll.scroll_to_item(index + 3);
-                        }
+                    if let Some(index) = index {
+                        self.scroll.scroll_to_item(index + 3);
                     }
                     self.fallback_reveal_pending.set(true);
                 }
