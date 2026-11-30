@@ -101,6 +101,85 @@ impl AppShell {
         cx.notify();
     }
 
+    pub(super) fn retry_project_seats(
+        &mut self,
+        selection: ProjectSelection,
+        failed_read: ProjectSelection,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data) = self
+            .runtime_data
+            .as_ref()
+            .filter(|data| data.project() == selection.project())
+            .cloned()
+        else {
+            return;
+        };
+        let Some(home) = self.project_home.as_mut().filter(|home| {
+            self.destination == AppDestination::ProjectHome
+                && home.selection == selection
+                && home.seats_read == failed_read
+                && matches!(home.seats, ProjectHomeSection::Failed(_))
+                && matches!(
+                    home.root_recovery_issue,
+                    None | Some(crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable)
+                )
+        }) else {
+            return;
+        };
+        let ProjectHomeSection::Failed(failure) = &home.seats else {
+            return;
+        };
+        let failure = failure.clone();
+        let read = ProjectSelection::new(selection.project(), CommandId::new());
+        home.seats_read = read;
+        home.seats = ProjectHomeSection::Loading;
+        drop(self.project_seats_task.take());
+        let task = cx.spawn(async move |this, cx| {
+            let result = data.load_project_home_seats().await;
+            this.update(cx, |shell, cx| {
+                shell.finish_project_seats(selection, read, failure, result, cx);
+            })
+            .ok();
+        });
+        self.project_seats_task = Some((read, task));
+        cx.notify();
+    }
+
+    fn finish_project_seats(
+        &mut self,
+        selection: ProjectSelection,
+        read: ProjectSelection,
+        failure: ProjectLoadError,
+        result: Result<(hull_core::SeatViewSnapshot, hull_core::ProjectRoster), ProjectLoadError>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .project_seats_task
+            .as_ref()
+            .is_none_or(|(current, _)| *current != read)
+        {
+            return;
+        }
+        drop(self.project_seats_task.take());
+        let Some(home) = self.project_home.as_mut().filter(|home| {
+            home.selection == selection
+                && home.seats_read == read
+                && matches!(home.seats, ProjectHomeSection::Loading)
+        }) else {
+            return;
+        };
+        if self.destination != AppDestination::ProjectHome {
+            home.seats = ProjectHomeSection::Failed(failure);
+        } else {
+            match result {
+                Ok((snapshot, roster)) => home.apply_retried_seats(snapshot, roster),
+                Err(error) => home.seats = ProjectHomeSection::Failed(error),
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
         self.request_project_home_load_inner(false, cx);
     }

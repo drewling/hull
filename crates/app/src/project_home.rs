@@ -153,6 +153,7 @@ pub(crate) struct ProjectHomeModel {
     pub root_recovery_feedback: ProjectRootRecoveryFeedback,
     pub lead_designation: ProjectHomeSection<ProjectLeadDesignation>,
     pub seats: ProjectHomeSection<Vec<ProjectHomeSeat>>,
+    pub seats_read: ProjectSelection,
     pub needs_you: ProjectHomeSection<usize>,
     pub active_work_expanded: bool,
     pub selected_row: Option<ProjectHomeRow>,
@@ -210,6 +211,7 @@ impl ProjectHomeModel {
             root_recovery_feedback: ProjectRootRecoveryFeedback::Idle,
             lead_designation: ProjectHomeSection::Loading,
             seats: ProjectHomeSection::Loading,
+            seats_read: selection,
             needs_you: ProjectHomeSection::Loading,
             active_work_expanded: false,
             selected_row: None,
@@ -376,6 +378,7 @@ impl ProjectHomeModel {
         root_recovery::apply(self, &outcome);
         self.active_work_read = outcome.selection;
         self.metadata_read = outcome.selection;
+        self.seats_read = outcome.selection;
         let ProjectHomeLoadOutcome {
             roster,
             seat_view,
@@ -493,6 +496,26 @@ impl ProjectHomeModel {
             }
         };
         context
+    }
+
+    pub(crate) fn apply_retried_seats(
+        &mut self,
+        snapshot: SeatViewSnapshot,
+        roster: hull_core::ProjectRoster,
+    ) {
+        let mut context = SeatRosterContext {
+            roles: roster
+                .seats
+                .iter()
+                .map(|seat| (seat.id, seat.role.clone()))
+                .collect(),
+            pods: roster
+                .seats
+                .iter()
+                .map(|seat| (seat.id, seat.pod))
+                .collect(),
+        };
+        self.apply_seat_view_projection(Ok(snapshot), &mut context);
     }
 
     fn apply_seat_view_projection(
