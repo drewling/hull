@@ -118,6 +118,7 @@ impl RoutinesView {
         };
         let content = routine_row_content(row_content, cx);
         let row = crate::hull_row::HullRow::new(format!("routine-row-{}", routine.id))
+            .interaction_feedback(false)
             .w_full()
             .min_w_0()
             .min_h(px(ROUTINE_CARD_MIN_HEIGHT))
