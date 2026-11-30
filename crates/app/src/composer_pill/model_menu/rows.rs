@@ -193,11 +193,7 @@ impl ModelMenu {
             .menu_row_style(cx)
             .text_size(px(META_SIZE))
             .text_color(theme.text)
-            .when(highlighted && !keyboard, |row| row.bg(theme.hover))
-            .when(highlighted && keyboard, |row| {
-                crate::components::composer_menu_row_focus(row, cx)
-            })
-            .hover(|row| row.bg(theme.hover));
+            .map(|row| retry_row_paint(row, highlighted, keyboard, cx));
         match choice.style {
             ModelPickerChoiceStyle::StandaloneAction => row
                 .child(
@@ -250,11 +246,7 @@ impl ModelMenu {
             .text_size(px(META_SIZE))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.status_error)
-            .when(highlighted && !keyboard, |row| row.bg(theme.hover))
-            .when(highlighted && keyboard, |row| {
-                crate::components::composer_menu_row_focus(row, cx)
-            })
-            .hover(|row| row.bg(theme.hover))
+            .map(|row| retry_row_paint(row, highlighted, keyboard, cx))
             .child(
                 Icon::new(IconName::TriangleAlert)
                     .size(px(MODEL_ICON_SIZE))
@@ -277,6 +269,20 @@ impl ModelMenu {
             )
             .into_any_element()
     }
+}
+
+fn retry_row_paint<T: gpui::Styled + gpui::InteractiveElement + IntoElement>(
+    row: T,
+    highlighted: bool,
+    keyboard: bool,
+    cx: &App,
+) -> T {
+    let hover = cx.hull_theme().hover;
+    row.when(highlighted && !keyboard, |row| row.bg(hover))
+        .when(highlighted && keyboard, |row| {
+            crate::components::composer_menu_row_focus(row, cx)
+        })
+        .hover(|row| row.bg(hover))
 }
 
 fn model_choice_label(
