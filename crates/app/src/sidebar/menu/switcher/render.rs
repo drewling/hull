@@ -227,6 +227,7 @@ impl SwitcherMenu {
             "Loading projects…"
         };
         div()
+            .id("project-switcher-loading")
             .role(gpui::Role::Status)
             .aria_label(label)
             .test_support()
