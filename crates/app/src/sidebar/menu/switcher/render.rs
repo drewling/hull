@@ -18,7 +18,6 @@ const CHECK_WIDTH: f32 = 22.0;
 fn navigation(
     panel: gpui::Stateful<gpui::Div>,
     menu: gpui::Entity<SwitcherMenu>,
-    host: Option<crate::runtime_data::RuntimeHostData>,
 ) -> gpui::Stateful<gpui::Div> {
     let previous = menu.clone();
     let next = menu.clone();
@@ -29,10 +28,6 @@ fn navigation(
         .on_action(move |_: &Activate, window, cx| {
             menu.update(cx, |menu, cx| {
                 if let Some(choice) = menu.highlighted {
-                    if matches!(choice, Choice::Project(_)) && !menu.host_matches(host.as_ref(), cx)
-                    {
-                        return;
-                    }
                     menu.activate(choice, true, window, cx);
                 }
             })
@@ -262,7 +257,7 @@ impl SwitcherMenu {
                     .overflow_y_scroll()
                     .track_scroll(&self.fallback_scroll.0)
             })
-            .map(|panel| navigation(panel, cx.entity(), self.data.host.clone()))
+            .map(|panel| navigation(panel, cx.entity()))
             .on_scroll_wheel(
                 cx.listener(|this, event: &gpui::ScrollWheelEvent, window, _| {
                     let delta = event.delta.pixel_delta(window.line_height());

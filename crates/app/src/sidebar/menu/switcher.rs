@@ -414,6 +414,7 @@ mod tests {
                     count.set(count.get() + 1)
                 })
                 .detach();
+            menu.focus_handle(cx).focus(window, cx);
             window.draw(cx).clear(cx);
         });
         let row = window.update(|window, _| {
@@ -460,24 +461,16 @@ mod tests {
             );
             assert_eq!(dismissals.get(), 0, "retained row must not dismiss");
         });
-        window.update(|window, cx| menu.focus_handle(cx).focus(window, cx));
         window.simulate_keystrokes("enter");
         window.update(|_, _| {
-            assert_eq!(
-                opens.get(),
-                0,
-                "retained keyboard navigation must not open a replacement host"
-            );
-            assert_eq!(
-                dismissals.get(),
-                0,
-                "retained keyboard navigation must not dismiss"
-            );
+            assert_eq!(opens.get(), 1, "redrawn current host opens by keyboard");
+            assert_eq!(dismissals.get(), 1, "fresh selection dismisses");
         });
+        opens.set(0);
+        dismissals.set(0);
         window.update(|window, cx| {
             sidebar.update(cx, |sidebar, _| {
                 sidebar.data = Some(host_a.clone());
-                sidebar.projects.clear();
             });
             menu.update(cx, |menu, cx| {
                 let mut data = menu.data.clone();
@@ -487,7 +480,11 @@ mod tests {
             });
             window.draw(cx).clear(cx);
         });
-        window.simulate_keystrokes("enter");
+        window.update(|window, cx| {
+            sidebar.update(cx, |sidebar, _| sidebar.projects.clear());
+            assert!(sidebar.read(cx).projects.is_empty());
+            window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+        });
         window.update(|_, _| {
             assert_eq!(opens.get(), 0, "removed project must not open by keyboard");
             assert_eq!(dismissals.get(), 0, "removed project must not dismiss");
