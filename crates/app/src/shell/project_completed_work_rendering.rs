@@ -232,6 +232,24 @@ fn render_title(
     content.into_any_element()
 }
 
+fn continuation_button(
+    selector: &'static str,
+    task: hull_core::TaskId,
+    label: &'static str,
+    model: &CompletedResults,
+    loading: bool,
+) -> gpui_component::button::Button {
+    action_button(
+        format!("{selector}-{task}"),
+        ActionVariant::Ghost,
+        ActionSize::Small,
+    )
+    .debug_selector(move || selector.to_owned())
+    .label(label)
+    .when(loading, |action| action.role(gpui::Role::Status))
+    .disabled(model.task.is_some() || model.accepting.is_some() || loading)
+}
+
 fn render_title_action(
     item: &hull_core::ProjectCompletedWorkItem,
     detail: Option<&TitleContinuation>,
@@ -248,15 +266,13 @@ fn render_title_action(
     let refresh = detail.is_some_and(|detail| detail.error == Some(ContinuationError::Changed));
     let weak = shell.clone();
     let loading = detail.is_some_and(|detail| detail.loading);
-    action_button(
-        format!("completed-result-title-more-{}", item.task),
-        ActionVariant::Ghost,
-        ActionSize::Small,
+    continuation_button(
+        "completed-result-title-more",
+        item.task,
+        label,
+        model,
+        loading,
     )
-    .debug_selector(|| "completed-result-title-more".to_owned())
-    .label(label)
-    .when(loading, |action| action.role(gpui::Role::Status))
-    .disabled(model.task.is_some() || model.accepting.is_some() || loading)
     .on_click(move |_, window, cx| {
         weak.update(cx, |results, cx| {
             if action_context.is_cancelled()
@@ -381,15 +397,13 @@ fn render_outcome_action(
     let action_context = model.action_context.clone();
     let weak = shell.clone();
     let loading = action == OutcomeAction::Loading;
-    action_button(
-        format!("completed-result-outcome-more-{}", item.task),
-        ActionVariant::Ghost,
-        ActionSize::Small,
+    continuation_button(
+        "completed-result-outcome-more",
+        item.task,
+        action.label(),
+        model,
+        loading,
     )
-    .debug_selector(|| "completed-result-outcome-more".to_owned())
-    .label(action.label())
-    .when(loading, |action| action.role(gpui::Role::Status))
-    .disabled(model.task.is_some() || model.accepting.is_some() || loading)
     .on_click(move |_, window, cx| {
         weak.update(cx, |results, cx| {
             if action_context.is_cancelled()
