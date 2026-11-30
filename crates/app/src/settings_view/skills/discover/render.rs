@@ -286,6 +286,7 @@ fn render_scan_statuses(
                 .text_color(theme.status_waiting)
                 .child(
                     div()
+                        .id(format!("incomplete-scan-status-{key}"))
                         .role(gpui::Role::Status)
                         .aria_label(message.clone())
                         .child(message),
