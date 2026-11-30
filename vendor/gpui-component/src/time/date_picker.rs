@@ -645,6 +645,7 @@ impl DatePicker {
 
     fn render_time_field(size: Size, state: &DatePickerState, cx: &App) -> impl IntoElement {
         h_flex()
+            .flex_shrink_0()
             .map(|this| match size {
                 Size::Small => this.mt_2().pt_2(),
                 _ => this.mt_3().pt_3(),
@@ -694,16 +695,31 @@ impl RenderOnce for DatePicker {
 
         let picker_state = self.state.clone();
         let calendar_height = gpui_base::Positioner::available_size(window, px(8.)).height;
-        let row_height = window.rem_size()
+        let rem = window.rem_size();
+        let row_height = rem
             * match self.size {
                 Size::Small => 1.75,
                 Size::Large => 2.5,
                 _ => 2.,
             };
-        let padding = window.rem_size() * 1.5;
-        let pin_calendar_header = calendar_height >= padding + row_height * 3.
-            && self.presets.is_none()
-            && state.edited_time_precision().is_none();
+        let padding = rem * 1.5;
+        let time_height = if state.edited_time_precision().is_some() {
+            rem * match self.size {
+                Size::Small => 2.5,
+                Size::Large => 4.25,
+                Size::Medium => 3.5,
+                Size::XSmall => 2.75,
+                Size::Size(_) => 3.,
+            }
+        } else {
+            px(0.)
+        };
+        let preset_height = self
+            .presets
+            .as_ref()
+            .map_or(px(0.), |presets| rem * (2. * presets.len() as f32));
+        let pin_calendar_header = calendar_height >= padding + row_height * 3. + time_height
+            && calendar_height >= padding + preset_height;
 
         BaseDatePicker::new(self.id, &state.focus_handle)
             .aria_label("Date")
@@ -838,13 +854,16 @@ impl RenderOnce for DatePicker {
                                     })
                                     .child(
                                         v_flex()
+                                            .when(pin_calendar_header, |column| {
+                                                column.max_h(calendar_height - padding).min_h_0()
+                                            })
                                             .child(
                                                 Calendar::new(&state.calendar)
                                                     .number_of_months(self.number_of_months)
                                                     .first_day_of_week(state.first_day_of_week)
                                                     .border_0()
                                                     .when(pin_calendar_header, |calendar| {
-                                                        calendar.max_h(calendar_height - padding)
+                                                        calendar.min_h_0().flex_1()
                                                     })
                                                     .rounded_none()
                                                     .p_0()
