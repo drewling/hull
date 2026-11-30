@@ -61,7 +61,7 @@ impl Render for DiscoverSkillsView {
                 |page| page.child(render_no_scans(cx)),
             )
             .when(has_scans, |page| {
-                page.child(render_scan_statuses(&self.scans, self.busy, window, cx))
+                page.child(render_scan_statuses(self, window, cx))
                     .child(render_candidates(self, candidates, &self.scans, cx))
             })
             .into_any_element()
@@ -250,13 +250,13 @@ fn render_no_scans(cx: &mut Context<DiscoverSkillsView>) -> impl IntoElement {
 }
 
 fn render_scan_statuses(
-    scans: &[GitHubSkillScan],
-    busy: bool,
+    view: &DiscoverSkillsView,
     window: &Window,
     cx: &Context<DiscoverSkillsView>,
 ) -> impl IntoElement {
     let theme = cx.hull_theme();
-    let incomplete = scans
+    let incomplete = view
+        .scans
         .iter()
         .filter_map(|scan| match scan.status {
             GitHubSkillScanStatus::Complete => None,
@@ -274,6 +274,8 @@ fn render_scan_statuses(
         .children(incomplete.into_iter().map(|(scan, issue)| {
             use crate::toast_stack::ToastWindowExt as _;
             let repository = scan.repository.id.clone();
+            let host = view.data.clone();
+            let project = view.project;
             let key = format!("{}/{}", repository.owner, repository.repo);
             let show_retry =
                 !window.has_toast1::<super::scan_feedback::PartialSkillScan>(key.clone(), cx);
@@ -299,10 +301,14 @@ fn render_scan_statuses(
                             crate::components::ActionSize::Small,
                         )
                         .label("Retry")
-                        .disabled(busy)
+                        .disabled(view.busy)
                         .on_click(cx.listener(
                             move |view, _, window, cx| {
                                 if !view.busy
+                                    && view.project == project
+                                    && host.as_ref().is_some_and(|host| {
+                                        view.data.as_ref().is_some_and(|data| data.same_host(host))
+                                    })
                                     && view.scans.iter().any(|scan| {
                                         scan.repository.id == repository
                                             && matches!(
