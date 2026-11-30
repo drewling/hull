@@ -351,25 +351,6 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
         },
     )
     .await;
-    let panel = window.debug_bounds("seat-work-plan-panel").unwrap();
-    assert_eq!(panel.size.width, gpui::px(272.));
-    window.simulate_resize(gpui::size(gpui::px(240.), gpui::px(480.)));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
-    let panel = window.debug_bounds("seat-work-plan-panel").unwrap();
-    assert!(
-        panel.left() >= gpui::px(0.) && panel.right() <= gpui::px(240.),
-        "Work Plan must fit the narrow viewport: {panel:?}"
-    );
-    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx);
-        window.draw(cx).clear(cx);
-    });
     for _ in 0..3 {
         dispatch_matched_platform_key(window, "tab");
     }
@@ -526,5 +507,36 @@ async fn seat_work_plan_popover_opens_with_enter_and_space_without_sending_the_d
             .iter()
             .any(|item| item.value() == Some("Keep this draft")),
         "the composer draft should remain after matched Enter and Space"
+    );
+
+    let trigger = final_snapshots
+        .iter()
+        .find(|item| item.label() == Some("Show work plan"))
+        .unwrap()
+        .bounds()
+        .center();
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Close work plan"))
+        },
+    )
+    .await;
+    let panel = window.debug_bounds("seat-work-plan-panel").unwrap();
+    assert_eq!(panel.size.width, gpui::px(272.));
+    window.simulate_resize(gpui::size(gpui::px(240.), gpui::px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let panel = window.debug_bounds("seat-work-plan-panel").unwrap();
+    assert!(
+        panel.left() >= gpui::px(0.) && panel.right() <= gpui::px(240.),
+        "Work Plan must fit the narrow viewport: {panel:?}"
     );
 }
