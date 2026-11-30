@@ -139,6 +139,14 @@ impl SeatView {
         let target = self.target;
         let open_content = todo.clone();
         let weak = cx.weak_entity();
+        let trigger_owner = weak.clone();
+        let owns_plan = move |view: &Self, opening: bool, cx: &gpui::App| {
+            view.active
+                && view.target == target
+                && view.todo_view.as_ref().is_some_and(|todo| {
+                    todo.entity_id() == todo_id && (!opening || todo.read(cx).has_plan_trigger())
+                })
+        };
         let button = crate::components::action_button(
             "seat-work-plan",
             crate::components::ActionVariant::IconSquare,
@@ -162,56 +170,58 @@ impl SeatView {
                 .size(px(INLINE_ICON_SIZE))
                 .text_color(cx.hull_theme().text_muted),
         );
+        let popover = Popover::new(("seat-work-plan-popover", todo_id))
+            .constrain_height(true)
+            .minimum_chrome_height(px(open_content.read(cx).minimum_chrome_height()))
+            .fallback_active(open_content.read(cx).fallback_scroll.1.clone())
+            .appearance(false)
+            .trigger(button)
+            .anchor(Anchor::TopRight)
+            .offset(px(WORK_PLAN_VERTICAL_GAP))
+            .horizontal_offset(px(WORK_PLAN_HORIZONTAL_OFFSET))
+            .open(open)
+            .content(move |_, window, cx| {
+                let popover = cx.entity().downgrade();
+                let todo = open_content.clone();
+                // Dropping the popup or replacing its todo removes the subscription.
+                window.use_keyed_state(
+                    format!("seat-work-plan-dismiss-{:?}", todo.entity_id()),
+                    cx,
+                    move |window, cx| {
+                        window.subscribe(&todo, cx, move |_, _: &gpui::DismissEvent, window, cx| {
+                            if let Some(popover) = popover.upgrade() {
+                                popover.update(cx, |state, cx| state.dismiss(window, cx));
+                            }
+                        })
+                    },
+                );
+                div()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(open_content.clone())
+            })
+            .on_open_change(move |open, _, cx| {
+                drop(weak.update(cx, |this, cx| {
+                    if owns_plan(this, *open, cx) {
+                        this.todo_open = *open;
+                        cx.notify();
+                    }
+                }));
+            });
         Some(
-            Popover::new(("seat-work-plan-popover", todo_id))
-                .constrain_height(true)
-                .minimum_chrome_height(px(open_content.read(cx).minimum_chrome_height()))
-                .fallback_active(open_content.read(cx).fallback_scroll.1.clone())
-                .appearance(false)
-                .trigger(button)
-                .anchor(Anchor::TopRight)
-                .offset(px(WORK_PLAN_VERTICAL_GAP))
-                .horizontal_offset(px(WORK_PLAN_HORIZONTAL_OFFSET))
-                .open(open)
-                .content(move |_, window, cx| {
-                    let popover = cx.entity().downgrade();
-                    let todo = open_content.clone();
-                    // Dropping the popup or replacing its todo removes the subscription.
-                    window.use_keyed_state(
-                        format!("seat-work-plan-dismiss-{:?}", todo.entity_id()),
-                        cx,
-                        move |window, cx| {
-                            window.subscribe(
-                                &todo,
-                                cx,
-                                move |_, _: &gpui::DismissEvent, window, cx| {
-                                    if let Some(popover) = popover.upgrade() {
-                                        popover.update(cx, |state, cx| state.dismiss(window, cx));
-                                    }
-                                },
-                            )
-                        },
-                    );
-                    div()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .child(open_content.clone())
+            div()
+                .capture_any_mouse_down(move |event, _, cx| {
+                    if event.button == gpui::MouseButton::Left
+                        && !trigger_owner
+                            .upgrade()
+                            .is_some_and(|view| owns_plan(view.read(cx), !open, cx))
+                    {
+                        // Popover takes focus on mouse-down, before announcing the change.
+                        cx.stop_propagation();
+                    }
                 })
-                .on_open_change(move |open, _, cx| {
-                    drop(weak.update(cx, |this, cx| {
-                        if this.active
-                            && this.target == target
-                            && this.todo_view.as_ref().is_some_and(|todo| {
-                                todo.entity_id() == todo_id
-                                    && (!*open || todo.read(cx).has_plan_trigger())
-                            })
-                        {
-                            this.todo_open = *open;
-                            cx.notify();
-                        }
-                    }));
-                })
+                .child(popover)
                 .into_any_element(),
         )
     }
@@ -408,7 +418,14 @@ mod tests {
                 .unwrap()
             });
             assert_ne!(view.read(cx).todo_view.as_ref(), Some(&todo));
+            view.update(cx, |view, cx| view.focus_composer(window, cx));
+            let focus_before_press = window.focused(cx).expect("replacement has live focus");
             press(window, cx);
+            assert_eq!(
+                window.focused(cx),
+                Some(focus_before_press),
+                "retained trigger must not steal replacement focus"
+            );
             assert!(
                 !view.read(cx).todo_open,
                 "old trigger must not open the replacement plan"
