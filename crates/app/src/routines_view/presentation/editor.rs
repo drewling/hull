@@ -34,6 +34,11 @@ impl RoutinesView {
         if !self.editor_open {
             return div().into_any_element();
         }
+        let title = if self.editing.is_some() {
+            "Edit routine"
+        } else {
+            "New routine"
+        };
         let target_name = self
             .selected_target
             .and_then(|id| self.seat_names.get(&id))
@@ -44,6 +49,9 @@ impl RoutinesView {
             }))
             .child(
                 crate::components::outlined_surface(div(), theme)
+                    .id("routine-editor-dialog")
+                    .role(gpui::Role::Dialog)
+                    .aria_label(title)
                     .key_context("RoutineEditor")
                     .track_focus(&self.editor_focus)
                     .tab_group()
@@ -64,11 +72,7 @@ impl RoutinesView {
                             .pt(px(spacing::LG))
                             .text_size(px(TITLE_SIZE))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(if self.editing.is_some() {
-                                "Edit routine"
-                            } else {
-                                "New routine"
-                            }),
+                            .child(title),
                     )
                     .child(
                         div()
@@ -127,6 +131,9 @@ impl RoutinesView {
         crate::components::view_dialog_scrim(theme)
             .child(
                 crate::components::raised_surface(theme)
+                    .id("routine-delete-dialog")
+                    .role(gpui::Role::AlertDialog)
+                    .aria_label("Delete routine?")
                     .w_full()
                     .max_w(px(crate::components::STANDARD_DIALOG_WIDTH))
                     .mx(px(spacing::LG))
