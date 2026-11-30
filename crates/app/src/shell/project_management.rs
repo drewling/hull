@@ -4,8 +4,18 @@ use gpui::Focusable as _;
 pub(super) struct ProjectPickerToast;
 
 impl AppShell {
-    pub(super) fn retry_project_picker(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.project_picker_failed || self.project_picker_task.is_some() {
+    pub(super) fn owns_project_picker_failure(&self, failure: &Rc<()>) -> bool {
+        self.project_picker_failure
+            .as_ref()
+            .is_some_and(|current| Rc::ptr_eq(current, failure))
+    }
+
+    pub(super) fn retry_project_picker(
+        &mut self,
+        failure: &Rc<()>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.owns_project_picker_failure(failure) || self.project_picker_task.is_some() {
             return false;
         }
         self.create_project_from_picker(cx);
@@ -17,7 +27,7 @@ impl AppShell {
             return;
         }
         self.project_notice = None;
-        self.project_picker_failed = false;
+        self.project_picker_failure = None;
         let response = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -29,7 +39,8 @@ impl AppShell {
             let response = response.await;
             // The picker can outlive the window or a navigation away from Hull.
             cx.update_window(window_handle, |_, window, cx| {
-                if !matches!(&response, Ok(Ok(_))) {
+                let failure = (!matches!(&response, Ok(Ok(_)))).then(|| Rc::new(()));
+                if let Some(displayed) = failure.clone() {
                     use crate::toast_stack::ToastWindowExt as _;
                     let retry = this.clone();
                     window.push_toast(
@@ -39,25 +50,30 @@ impl AppShell {
                             .action(move |_, cx| {
                                 let retry = retry.clone();
                                 let notification = cx.weak_entity();
-                                crate::theme::toast_retry("retry-folder-picker").on_click(
-                                    move |_, window, cx| {
-                                        if retry
-                                            .update(cx, |shell, cx| shell.retry_project_picker(cx))
-                                            .unwrap_or(false)
-                                        {
-                                            notification
-                                                .update(cx, |notice, cx| notice.dismiss(window, cx))
-                                                .ok();
-                                        }
-                                    },
-                                )
+                                let failure = displayed.clone();
+                                crate::theme::toast_retry((
+                                    "retry-folder-picker",
+                                    Rc::as_ptr(&failure) as usize,
+                                ))
+                                .on_click(move |_, window, cx| {
+                                    if retry
+                                        .update(cx, |shell, cx| {
+                                            shell.retry_project_picker(&failure, cx)
+                                        })
+                                        .unwrap_or(false)
+                                    {
+                                        notification
+                                            .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                            .ok();
+                                    }
+                                })
                             }),
                         cx,
                     );
                 }
                 this.update(cx, |shell, cx| {
                     shell.project_picker_task = None;
-                    shell.project_picker_failed = !matches!(&response, Ok(Ok(_)));
+                    shell.project_picker_failure = failure;
                     if let Ok(Ok(Some(paths))) = response
                         && let Some(root) = paths.into_iter().next()
                     {
