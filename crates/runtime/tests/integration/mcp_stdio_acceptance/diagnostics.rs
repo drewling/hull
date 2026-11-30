@@ -2,6 +2,39 @@ use super::*;
 use hull_runtime::{HostMcpRecordedStatus, open_project_free_host_runtime};
 
 #[tokio::test]
+async fn project_home_reports_host_failures_for_each_project() {
+    let root = tempfile::tempdir().unwrap();
+    let registry = serde_json::json!({"mcpServers": {"missing": {
+        "command": root.path().join("missing-server"), "cwd": root.path()
+    }}});
+    fs::write(
+        root.path().join("mcp.json"),
+        serde_json::to_vec(&registry).unwrap(),
+    )
+    .unwrap();
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    for name in ["one", "two"] {
+        let project = ProjectId::new();
+        let folder = root.path().join(name);
+        fs::create_dir(&folder).unwrap();
+        runtime
+            .create_project(project, name.into(), folder)
+            .await
+            .unwrap();
+        assert!(runtime.project_mcp_failures(project).unwrap().is_empty());
+        let snapshot = runtime.project_home_snapshot(project, 20, false).await;
+        let failures = snapshot.host_mcp_failures.unwrap();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].server, "missing");
+        assert_eq!(failures[0].reason, "MCP server could not connect.");
+    }
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
 async fn host_registry_records_a_collision_with_an_existing_host_tool() {
     let root = tempfile::tempdir().unwrap();
     let start = root.path().join("started");

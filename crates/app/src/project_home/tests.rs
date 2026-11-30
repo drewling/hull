@@ -237,7 +237,7 @@ fn home_outcome(
         folder_health_confirmed: false,
         recovery_issue: None,
         team_file_rejected: None,
-        mcp_failures: None,
+        host_mcp_failures: None,
     }
 }
 

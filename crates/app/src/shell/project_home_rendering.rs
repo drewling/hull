@@ -51,10 +51,13 @@ pub(super) fn project_home_view(
                         .child(".hull/team.toml is invalid. Hull is using the saved team. Fix the file to update it."),
                 )
             })
-            .when(!model.mcp_failures.is_empty(), |content| {
+            .when(!model.host_mcp_failures.is_empty(), |content| {
                 content.child(div().flex().flex_col().gap(px(spacing::XXS)).children(
-                    model.mcp_failures.iter().enumerate().map(|(index, failure)| {
-                        let message = format!("MCP server {}: {}", failure.server, failure.reason);
+                    model.host_mcp_failures.iter().enumerate().map(|(index, failure)| {
+                        let message = format!(
+                            "App-wide MCP server {}: {} (last recorded)",
+                            failure.server, failure.reason
+                        );
                         div()
                             .id(("project-home-mcp-warning", index))
                             .role(gpui::Role::Status)

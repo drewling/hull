@@ -29,7 +29,7 @@ pub(crate) struct ProjectHomeLoadOutcome {
     pub folder_health_confirmed: bool,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub team_file_rejected: Option<bool>,
-    pub mcp_failures: Option<Vec<hull_runtime::McpServerFailure>>,
+    pub host_mcp_failures: Option<Vec<hull_runtime::McpServerFailure>>,
 }
 
 impl RuntimeProjectData {
@@ -186,7 +186,7 @@ async fn load_project_home_sources(
         folder_health,
         suppress_folder_issues,
         team_file_rejected,
-        mcp_failures,
+        host_mcp_failures,
     } = runtime
         .project_home_snapshot(project, super::PROJECT_SEAT_LIMIT, cached_issue.is_some())
         .await;
@@ -218,7 +218,7 @@ async fn load_project_home_sources(
         folder_health_confirmed,
         recovery_issue,
         team_file_rejected,
-        mcp_failures: mcp_failures
+        host_mcp_failures: host_mcp_failures
             .inspect_err(|error| tracing::warn!(%error, "project MCP status unavailable"))
             .ok(),
     }
@@ -240,7 +240,7 @@ impl ProjectHomeLoadOutcome {
             folder_health_confirmed: false,
             recovery_issue: None,
             team_file_rejected: None,
-            mcp_failures: None,
+            host_mcp_failures: None,
         }
     }
 
@@ -259,7 +259,7 @@ impl ProjectHomeLoadOutcome {
             folder_health_confirmed: false,
             recovery_issue: None,
             team_file_rejected: None,
-            mcp_failures: None,
+            host_mcp_failures: None,
         }
     }
 }

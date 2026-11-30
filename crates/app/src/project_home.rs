@@ -145,7 +145,7 @@ pub(crate) struct ProjectHomeModel {
     pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub team_file_rejected: bool,
-    pub mcp_failures: Vec<hull_runtime::McpServerFailure>,
+    pub host_mcp_failures: Vec<hull_runtime::McpServerFailure>,
     pub root_recovery_issue: Option<ProjectRecoveryIssue>,
     pub root_recovery_path: Option<PathBuf>,
     pub root_recovery_feedback: ProjectRootRecoveryFeedback,
@@ -200,7 +200,7 @@ impl ProjectHomeModel {
             folder_issue: None,
             recovery_issue: None,
             team_file_rejected: false,
-            mcp_failures: Vec::new(),
+            host_mcp_failures: Vec::new(),
             root_recovery_issue: None,
             root_recovery_path: None,
             root_recovery_feedback: ProjectRootRecoveryFeedback::Idle,
@@ -383,7 +383,7 @@ impl ProjectHomeModel {
             folder_health_confirmed: _,
             recovery_issue,
             team_file_rejected,
-            mcp_failures,
+            host_mcp_failures,
             ..
         } = outcome;
         if let Some(archived) = archived {
@@ -392,8 +392,8 @@ impl ProjectHomeModel {
         if let Some(rejected) = team_file_rejected {
             self.team_file_rejected = rejected;
         }
-        if let Some(failures) = mcp_failures {
-            self.mcp_failures = failures;
+        if let Some(failures) = host_mcp_failures {
+            self.host_mcp_failures = failures;
         }
         let apply_active_work_seats = match &active_work {
             Ok(snapshot) if snapshot.project == self.project => {

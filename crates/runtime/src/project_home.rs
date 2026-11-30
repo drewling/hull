@@ -21,7 +21,7 @@ pub struct ProjectHomeSnapshot {
     pub folder_health: Result<(), RootHealth>,
     pub suppress_folder_issues: bool,
     pub team_file_rejected: Option<bool>,
-    pub mcp_failures: Result<Vec<crate::McpServerFailure>, RuntimeError>,
+    pub host_mcp_failures: Result<Vec<crate::McpServerFailure>, RuntimeError>,
 }
 
 impl Runtime {
@@ -75,7 +75,12 @@ impl Runtime {
             .ok()
             .map(|(_, issue)| *issue == Some(crate::ProjectTeamDefinitionIssueKind::InvalidFile));
         let roster = roster.map(|(roster, _)| roster);
-        let mcp_failures = self.project_mcp_failures(project);
+        let host_mcp_failures = self
+            .inner
+            .mcp_failures
+            .read()
+            .map(|failures| failures.get(&None).cloned().unwrap_or_default())
+            .map_err(|_| RuntimeError::StoreWorkerFailed);
         let folder_health = match &roster {
             Ok(roster) if roster.project.id == project => {
                 canonical_project_root(roster.project.root.clone())
@@ -101,7 +106,7 @@ impl Runtime {
             folder_health,
             suppress_folder_issues,
             team_file_rejected,
-            mcp_failures,
+            host_mcp_failures,
         }
     }
 
