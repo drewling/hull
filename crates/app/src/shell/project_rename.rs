@@ -23,14 +23,12 @@ pub(super) fn project_rename_overlay(
         !saving && shell.rename_project == Some(project) && shell.project_command_task.is_none()
     };
     crate::components::view_dialog_scrim(theme).child(
-        crate::components::raised_surface(theme)
+        crate::components::view_dialog_panel(theme)
+            .bg(theme.raised)
             .id("project-rename-dialog")
             .role(gpui::Role::Dialog)
             .aria_label(title)
             .w(px(crate::components::STANDARD_DIALOG_WIDTH))
-            .flex()
-            .flex_col()
-            .text_color(theme.text)
             .child(
                 div()
                     .px(px(spacing::LG))
