@@ -362,12 +362,11 @@ impl CompletedResults {
             .child(row);
         if loading {
             let label = "Loading evidence…";
-            content = content.child(
-                crate::components::loading_state(label, cx)
-                    .id("completed-result-evidence-loading")
-                    .role(gpui::Role::Status)
-                    .aria_label(label),
-            );
+            content = content.child(crate::components::loading_status(
+                "completed-result-evidence-loading",
+                label,
+                cx,
+            ));
         }
         if let Some(error) = state.and_then(|state| state.error)
             && !window.has_toast::<EvidenceErrorToast>(cx)
