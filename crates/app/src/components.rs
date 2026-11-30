@@ -144,6 +144,20 @@ pub(crate) fn reveal_focused(
     }
 }
 
+pub(crate) fn wheel_moved_scroll(
+    scroll: &gpui::ScrollHandle,
+    event: &gpui::ScrollWheelEvent,
+    window: &gpui::Window,
+) -> bool {
+    let offset = scroll.offset().y;
+    let max = scroll.max_offset().y;
+    let delta = event.delta.pixel_delta(window.line_height());
+    let delta = if delta.y == px(0.) { delta.x } else { delta.y };
+    // GPUI applies the wheel delta before clamping on the next layout.
+    scroll.bounds().contains(&event.position)
+        && offset.clamp(-max, px(0.)) != (offset - delta).clamp(-max, px(0.))
+}
+
 pub(crate) fn reveal_keyboard_highlight(
     scroll: gpui::ScrollHandle,
     active: std::rc::Rc<std::cell::Cell<bool>>,
