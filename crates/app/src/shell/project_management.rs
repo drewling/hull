@@ -82,18 +82,18 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.project_command_task.is_some() {
-            self.portable_import_notice = Some(PortableImportNotice {
+            self.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
                 message: "A project change is still in progress. Try opening this folder again when it finishes.".to_owned(),
                 choose_folder: false,
-            });
+            }));
             cx.notify();
             return;
         }
         let Some(data) = self.host_runtime_data() else {
-            self.portable_import_notice = Some(PortableImportNotice {
+            self.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
                 message: "Hull is not connected".to_owned(),
                 choose_folder: false,
-            });
+            }));
             cx.notify();
             return;
         };
@@ -137,38 +137,38 @@ impl AppShell {
                     PortableProjectFolderOutcome::Imported(import) => {
                         shell.switch_project(import.project, import.name.clone(), preserve_hull, cx);
                         shell.request_project_list(cx);
-                        shell.portable_import_notice = Some(PortableImportNotice {
+                        shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
                             message: if import.created {
                                 format!("{} and its team were imported.", import.name)
                             } else {
                                 format!("{} is already up to date.", import.name)
                             },
                             choose_folder: false,
-                        });
+                        }));
                     }
                     PortableProjectFolderOutcome::InvalidDefinition => {
-                        shell.portable_import_notice = Some(PortableImportNotice {
+                        shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
                             message: format!(
                                 "Could not import {folder_name}: its project definition or referenced files are invalid."
                             ),
                             choose_folder: true,
-                        });
+                        }));
                     }
                     PortableProjectFolderOutcome::Conflict => {
-                        shell.portable_import_notice = Some(PortableImportNotice {
+                        shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
                             message: format!(
                                 "Your local projects and seats are unchanged. {folder_name} conflicts with an existing project definition."
                             ),
                             choose_folder: true,
-                        });
+                        }));
                     }
                     PortableProjectFolderOutcome::Unavailable => {
-                        shell.portable_import_notice = Some(PortableImportNotice {
+                        shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
                             message: format!(
                                 "Could not open {folder_name} right now. Your local projects and seats are unchanged."
                             ),
                             choose_folder: true,
-                        });
+                        }));
                     }
                 }
                 cx.notify();
@@ -379,10 +379,11 @@ impl AppShell {
                             };
                             shell.switch_project(existing_project, name, preserve_hull, cx);
                             shell.request_project_list(cx);
-                            shell.portable_import_notice = Some(PortableImportNotice {
-                                message: "This folder is already open.".to_owned(),
-                                choose_folder: false,
-                            });
+                            shell.portable_import_notice =
+                                Some(std::rc::Rc::new(PortableImportNotice {
+                                    message: "This folder is already open.".to_owned(),
+                                    choose_folder: false,
+                                }));
                         } else {
                             shell.project_notice =
                                 Some("Could not save project changes. Try again.".to_owned());
