@@ -3,8 +3,8 @@ use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable, WindowExt as _,
@@ -43,10 +43,12 @@ impl Render for DiscoverSkillsView {
                 ))
             })
             .when(self.loading && self.repositories.is_none(), |page| {
-                page.child(crate::components::loading_state(
-                    "Loading repositories…",
-                    cx,
-                ))
+                page.child(
+                    crate::components::loading_state("Loading repositories…", cx)
+                        .id("discover-repositories-loading")
+                        .role(gpui::Role::Status)
+                        .aria_label("Loading repositories…"),
+                )
             })
             .when(!self.loading && self.repositories.is_none(), |page| {
                 page.child("Connect Hull to discover skills.")
