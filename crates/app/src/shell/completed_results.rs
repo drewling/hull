@@ -141,31 +141,40 @@ impl CompletedResults {
         }
     }
 
-    pub(super) fn accept(&mut self, task: hull_core::TaskId, cx: &mut Context<Self>) {
-        if self.accepting.is_some() {
+    pub(super) fn accept(
+        &mut self,
+        rendered: &hull_core::ProjectCompletedWorkItem,
+        selection: ProjectSelection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.task.is_some() || self.accepting.is_some() || self.selection != selection {
             return;
         }
-        drop(self.task.take());
+        let ProjectHomeSection::Ready(items) = &self.items else {
+            return;
+        };
+        let Some(item) = items.items.iter().find(|item| {
+            item.task == rendered.task
+                && item.task_revision == rendered.task_revision
+                && item.outcome_revision == rendered.outcome_revision
+                && item.accepted_at.is_none()
+        }) else {
+            return;
+        };
+        let task = item.task;
+        let notice = if item.title_truncated {
+            "Accepted result.".to_owned()
+        } else {
+            format!("Accepted: {}", item.title)
+        };
+        self.focus.focus(window, cx);
         self.evidence_artifact = None;
         self.loading_offset = None;
         self.refresh_pending = false;
         self.accepting = Some(task);
         self.error = None;
         self.notice = None;
-        let notice = match &self.items {
-            ProjectHomeSection::Ready(items) => items
-                .items
-                .iter()
-                .find(|item| item.task == task)
-                .map(|item| {
-                    if item.title_truncated {
-                        "Accepted result.".to_owned()
-                    } else {
-                        format!("Accepted: {}", item.title)
-                    }
-                }),
-            _ => None,
-        };
         let data = self.data.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -178,7 +187,7 @@ impl CompletedResults {
                         view.refresh(cx);
                     }
                 } else {
-                    view.notice = notice;
+                    view.notice = Some(notice);
                     view.load_page(view.offset, cx);
                 }
                 cx.notify();
