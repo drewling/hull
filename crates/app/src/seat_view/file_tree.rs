@@ -443,7 +443,13 @@ impl SeatView {
             list = list.child(
                 div()
                     .px(px(spacing::SM))
-                    .child("Couldn’t load project files.")
+                    .child(
+                        div()
+                            .id("project-file-tree-error")
+                            .role(gpui::Role::Status)
+                            .aria_label("Couldn’t load project files.")
+                            .child("Couldn’t load project files."),
+                    )
                     .child(
                         crate::components::action_button(
                             "retry-project-files",
