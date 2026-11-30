@@ -1,4 +1,4 @@
-use super::render::render_skill_toggle;
+use super::render::{render_skill_toggle, skill_enabled_unavailable};
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
@@ -93,22 +93,18 @@ impl SkillsView {
             })
         });
         let status = definition.map_or(SkillDefinitionStatus::Indeterminate, |item| item.status);
-        let enabled = definition.map(|item| {
-            render_skill_toggle(item, self.busy, cx.weak_entity(), cx).into_any_element()
-        });
+        let enabled =
+            definition.map(|item| render_skill_toggle(item, self.busy, cx.weak_entity(), cx));
         div()
             .flex()
             .flex_col()
             .gap(px(spacing::SM))
             .child(
-                h_flex()
-                    .justify_between()
-                    .child("Enabled")
-                    .child(enabled.unwrap_or_else(|| {
-                        crate::components::toggle("skill-detail-unavailable", false, true, cx)
-                            .accessibility_label("Enabled status unavailable")
-                            .into_any_element()
-                    })),
+                h_flex().justify_between().child("Enabled").child(
+                    enabled.unwrap_or_else(|| {
+                        skill_enabled_unavailable("skill-detail-unavailable", cx)
+                    }),
+                ),
             )
             .child(
                 h_flex()
