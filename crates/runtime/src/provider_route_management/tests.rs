@@ -68,7 +68,7 @@ async fn model_save_reports_refresh_failure_after_persisting_the_selection() {
         Err(HostProviderConfigError::ModelsSavedRefreshFailed)
     ));
     let saved = std::fs::read(&path).unwrap();
-    std::fs::write(&auth_path, b"{}").unwrap();
+    std::fs::remove_file(&auth_path).unwrap();
     let settings = runtime.refresh_host_provider_routes(data_dir).unwrap();
     assert!(
         settings
