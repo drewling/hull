@@ -223,16 +223,19 @@ mod tests {
         let (view, window) = cx.add_window_view(move |_, _| fixture);
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
-            let headings: Vec<_> = gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .filter(|item| item.role() == Some(gpui::Role::Heading))
-                .filter_map(|item| item.label().map(str::to_owned))
-                .collect();
-            assert!(
+            let headings = gpui_kit::base::test_support::snapshots(window);
+            let heading = |label| {
                 headings
-                    .windows(2)
-                    .any(|pair| pair == ["Waiting", "Updates"]),
-                "headings remain in section order: {headings:?}"
+                    .iter()
+                    .find(|item| {
+                        item.role() == Some(gpui::Role::Heading) && item.label() == Some(label)
+                    })
+                    .expect("section heading")
+                    .bounds()
+            };
+            assert!(
+                heading("Waiting").top() < heading("Updates").top(),
+                "headings remain in section order"
             );
             view.update(cx, |view, cx| {
                 view.items.retain(|item| item.kind == BriefingKind::Waiting);
