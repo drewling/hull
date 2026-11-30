@@ -219,7 +219,13 @@ impl SeatView {
                                     highlighted,
                                     pending,
                                 ))
-                                .child(Self::render_command_entry(index, entry, highlighted, cx)),
+                                .child(Self::render_command_entry(
+                                    index,
+                                    entry,
+                                    highlighted,
+                                    &text,
+                                    cx,
+                                )),
                         );
                     }
                 }
@@ -331,8 +337,11 @@ impl SeatView {
         index: usize,
         entry: &CommandEntry,
         selected: bool,
+        rendered_draft: &str,
         cx: &mut Context<Self>,
     ) -> Button {
+        let rendered_draft = rendered_draft.to_owned();
+        let rendered_entry = entry.clone();
         let source = command_source(entry);
         let value = format!("/{} ", entry.name);
         let label = format!("/{} · {} · {}", entry.name, source, entry.description);
@@ -388,7 +397,26 @@ impl SeatView {
             .accessibility_label(accessibility_label)
             .tooltip(format!("/{} · {source_path}", entry.name))
             .on_click(cx.listener(move |view, _, window, cx| {
-                view.select_command_suggestion(&value, window, cx)
+                let current = view.editor.read(cx).value();
+                let eligible = current.as_str() == rendered_draft
+                    && !view.transcript.read(cx).is_initial_hull_history_pending()
+                    && view.command_task.is_none()
+                    && view.command_dismissed.as_deref() != Some(current.as_str())
+                    && command_query(&current).is_some_and(|query| {
+                        view.command_registry
+                            .as_ref()
+                            .and_then(|result| result.as_ref().ok())
+                            .is_some_and(|registry| {
+                                command_suggestion_indices(registry, &query)
+                                    .into_iter()
+                                    .any(|index| {
+                                        registry.entries().get(index) == Some(&rendered_entry)
+                                    })
+                            })
+                    });
+                if eligible {
+                    view.select_command_suggestion(&value, window, cx);
+                }
             }))
     }
 

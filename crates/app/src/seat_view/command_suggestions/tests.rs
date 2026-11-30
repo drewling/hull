@@ -540,6 +540,38 @@ async fn builtin_hull_skill_shortcut_appears_in_suggestions(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+async fn stale_command_row_does_not_replace_a_newer_draft(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host = start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let (view, window) = mount_chat(cx, &data);
+    window.simulate_input("/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    let row = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("/hull-team"))
+            })
+            .unwrap()
+            .bounds()
+    });
+    replace_draft(window, &view, "newer draft");
+    window.simulate_click(row.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "newer draft");
+        assert!(!view.read(cx).composer_sending);
+    });
+    drop(view);
+    drop(data);
+    shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn entering_arguments_does_not_reopen_a_completed_suggestion(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);
