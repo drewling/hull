@@ -245,9 +245,6 @@ impl SwitcherMenu {
                     }
                 }),
             )
-            .on_mouse_down_out(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
-                cx.emit(DismissEvent);
-            }))
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
                     this.return_focus.focus(window, cx);

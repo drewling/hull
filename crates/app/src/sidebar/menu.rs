@@ -86,7 +86,6 @@ impl Sidebar {
             .constrain_height(true)
             .minimum_chrome_height(px(switcher::ROW_HEIGHT * 3. + spacing::XXS * 2. + 3.))
             .appearance(false)
-            .overlay_closable(false)
             .trigger(button)
             .anchor(Anchor::TopLeft)
             .open(menu_open)
