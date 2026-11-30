@@ -67,7 +67,12 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
         );
         let footer = render_footer(
             editor,
-            (busy, view.restart_required, view.error.is_some()),
+            (
+                busy,
+                view.restart_required,
+                view.error.is_some(),
+                view.error_id.clone(),
+            ),
             (weak.clone(), context.clone()),
             app,
         );
@@ -92,7 +97,7 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
 
 fn render_footer(
     editor: &McpEditor,
-    (busy, restart_required, failed): (bool, bool, bool),
+    (busy, restart_required, failed, error_id): (bool, bool, bool, std::rc::Rc<()>),
     (weak, context): (
         WeakEntity<McpSettingsView>,
         tokio_util::sync::CancellationToken,
@@ -129,9 +134,10 @@ fn render_footer(
             .on_click(move |_, window, app| {
                 if !context.is_cancelled() {
                     drop(weak.update(app, |view, cx| {
-                        let same = view.editor.as_ref().is_some_and(|editor| {
-                            editor.original == original && editor.payload(cx).ok() == rendered
-                        });
+                        let same = std::rc::Rc::ptr_eq(&view.error_id, &error_id)
+                            && view.editor.as_ref().is_some_and(|editor| {
+                                editor.original == original && editor.payload(cx).ok() == rendered
+                            });
                         if same && !view.restart_required {
                             view.save_editor(window, cx);
                         }

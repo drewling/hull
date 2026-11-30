@@ -142,7 +142,7 @@ impl McpSettingsView {
                         view.refresh(cx);
                     } else if refresh_unavailable(&result) {
                         view.restart_required = true;
-                        view.error = Some("MCP server was not saved. Restart Hull before changing MCP settings; your draft is retained here.".into());
+                        view.set_error("MCP server was not saved. Restart Hull before changing MCP settings; your draft is retained here.");
                     } else if registry_changed(&result) {
                         if let Some(editor) = &mut view.editor {
                             editor.stale = true;
@@ -151,7 +151,7 @@ impl McpSettingsView {
                         }
                         view.error = None;
                     } else {
-                        view.error = Some("Couldn’t save MCP server.".into());
+                        view.set_error("Couldn’t save MCP server.");
                     }
                     cx.notify();
                 }));
@@ -198,7 +198,7 @@ impl McpSettingsView {
                         }
                         view.servers = Some(servers);
                     }
-                    Err(_) => view.error = Some("Couldn’t read current MCP settings.".into()),
+                    Err(_) => view.set_error("Couldn’t read current MCP settings."),
                 }
                 cx.notify();
             }));
@@ -327,7 +327,7 @@ impl McpSettingsView {
                     view.refresh(cx);
                 } else {
                     view.pending_action = Some(retry);
-                    view.error = Some("Couldn’t update MCP server.".into());
+                    view.set_error("Couldn’t update MCP server.");
                 }
                 cx.notify();
             }));
@@ -390,7 +390,7 @@ impl McpSettingsView {
                         }
                         Err(_) => {
                             draft.retry = Some(ImportRetry::Projects);
-                            view.error = Some("Couldn’t load projects.".into());
+                            view.set_error("Couldn’t load projects.");
                         }
                     }
                 }
@@ -447,7 +447,7 @@ impl McpSettingsView {
                             }
                             Err(_) => {
                                 draft.retry = Some(ImportRetry::Preview(project));
-                                view.error = Some("Couldn’t preview MCP servers.".into());
+                                view.set_error("Couldn’t preview MCP servers.");
                             }
                         }
                         view.import_draft = Some(draft);
@@ -544,13 +544,13 @@ impl McpSettingsView {
                     } else if refresh_unavailable(&result) {
                         view.restart_required = true;
                         if let Some(draft) = &mut view.import_draft { draft.preview_expired = true; draft.retry = None; }
-                        view.error = Some("MCP servers were not imported. Restart Hull before changing MCP settings; choices will need a new preview.".into());
+                        view.set_error("MCP servers were not imported. Restart Hull before changing MCP settings; choices will need a new preview.");
                     } else {
                         if let Some(draft) = &mut view.import_draft {
                             draft.preview_expired = true;
                             draft.retry = draft.source_project.map(ImportRetry::Preview);
                         }
-                        view.error = Some("Couldn’t import MCP servers. Retry for a fresh preview; choices will reset.".into());
+                        view.set_error("Couldn’t import MCP servers. Retry for a fresh preview; choices will reset.");
                     }
                     cx.notify();
                 }));

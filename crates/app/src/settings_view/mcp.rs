@@ -9,6 +9,7 @@ mod tests;
 use gpui::{Context, Render, Task, Window, div, prelude::*, px};
 use gpui_component::Disableable as _;
 use hull_runtime::{HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport};
+use std::rc::Rc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -38,6 +39,7 @@ pub(super) struct McpSettingsView {
     restart_required: bool,
     busy: bool,
     error: Option<String>,
+    error_id: Rc<()>,
     editor: Option<editor::McpEditor>,
     import_draft: Option<import::ImportDraft>,
 }
@@ -62,6 +64,7 @@ impl McpSettingsView {
             restart_required: false,
             busy: false,
             error: None,
+            error_id: Rc::new(()),
             editor: None,
             import_draft: None,
         };
@@ -104,6 +107,11 @@ impl McpSettingsView {
         cx.notify();
     }
 
+    fn set_error(&mut self, message: &'static str) {
+        self.error = Some(message.into());
+        self.error_id = Rc::new(());
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(data) = self.data.clone() else {
             return;
@@ -123,7 +131,7 @@ impl McpSettingsView {
                         view.servers = Some(servers);
                         view.error = None;
                     }
-                    Err(_) => view.error = Some("Couldn’t load MCP servers.".into()),
+                    Err(_) => view.set_error("Couldn’t load MCP servers."),
                 }
                 cx.notify();
             }));
@@ -308,6 +316,7 @@ impl Render for McpSettingsView {
                     .filter(|_| self.editor.is_none() && self.import_draft.is_none()),
                 |body, error| {
                     let failure = error.clone();
+                    let error_id = self.error_id.clone();
                     let pending = self.pending_action.clone();
                     let context = self.context.clone();
                     body.child(crate::components::error_row(
@@ -324,6 +333,7 @@ impl Render for McpSettingsView {
                         .disabled(self.busy)
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if !context.is_cancelled()
+                                && Rc::ptr_eq(&view.error_id, &error_id)
                                 && view.error.as_ref() == Some(&failure)
                                 && view.pending_action == pending
                             {

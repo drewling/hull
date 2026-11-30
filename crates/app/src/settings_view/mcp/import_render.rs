@@ -31,7 +31,11 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
         let body = render(
             draft,
             busy,
-            (view.error.as_deref(), view.restart_required),
+            (
+                view.error.as_deref(),
+                view.restart_required,
+                view.error_id.clone(),
+            ),
             owner.clone(),
             app,
         );
@@ -120,7 +124,7 @@ fn render_footer(
 fn render(
     draft: &ImportDraft,
     busy: bool,
-    (error, restart_required): (Option<&str>, bool),
+    (error, restart_required, error_id): (Option<&str>, bool, std::rc::Rc<()>),
     owner: Owner,
     app: &App,
 ) -> AnyElement {
@@ -173,7 +177,8 @@ fn render(
                 .on_click(move |_, window, app| {
                     if !context.is_cancelled() {
                         drop(weak.update(app, |view, cx| {
-                            let current = view.error.as_ref() == Some(&failure)
+                            let current = std::rc::Rc::ptr_eq(&view.error_id, &error_id)
+                                && view.error.as_ref() == Some(&failure)
                                 && view.import_draft.as_ref().is_some_and(|draft| {
                                     draft.retry == retry
                                         && draft
