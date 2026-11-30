@@ -368,27 +368,21 @@ impl AppShell {
                 .px(px(spacing::LG)),
             );
         }
-        if let Some(message) = &self.destination_read_error {
-            main_panel = main_panel.child(
-                crate::components::empty_state_note(message.clone(), cx)
-                    .id("last-screen-read-error")
-                    .role(gpui::Role::Status)
-                    .aria_label(message.clone())
-                    .text_color(theme.status_error)
-                    .px(px(spacing::LG))
-                    .test_support(),
-            );
-        }
-        if let Some(message) = &self.destination_restore_error {
-            main_panel = main_panel.child(
-                crate::components::empty_state_note(message.clone(), cx)
-                    .id("last-screen-restore-error")
-                    .role(gpui::Role::Status)
-                    .aria_label(message.clone())
-                    .text_color(theme.status_error)
-                    .px(px(spacing::LG))
-                    .test_support(),
-            );
+        for (id, failure) in [
+            ("last-screen-read-error", &self.destination_read_error),
+            ("last-screen-restore-error", &self.destination_restore_error),
+        ] {
+            if let Some(message) = failure {
+                main_panel = main_panel.child(
+                    crate::components::empty_state_note(message.clone(), cx)
+                        .id(id)
+                        .role(gpui::Role::Status)
+                        .aria_label(message.clone())
+                        .text_color(theme.status_error)
+                        .px(px(spacing::LG))
+                        .test_support(),
+                );
+            }
         }
         if self.destination_write_failed {
             let retry_disabled = self
