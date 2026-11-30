@@ -364,24 +364,63 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
             .find(|item| item.label() == Some("Check destination"))
             .expect("dialog offers Check destination")
             .bounds()
-            .center()
     });
-    window.simulate_click(check, gpui::Modifiers::default());
-    window.update(|window, cx| {
-        assert!(
-            gpui_component::WindowExt::has_active_dialog(window, cx),
-            "checking the destination keeps the dialog open"
-        );
-    });
-    window
-        .real_condition(&view, "Discover initial install preview", |view, _| {
-            !view.busy
-                && matches!(
-                    view.install.as_ref().map(|install| &install.state),
-                    Some(CandidateInstallState::Ready { .. })
-                )
-        })
-        .await;
+    {
+        struct PreviewTrace {
+            clicked_bounds: gpui::Bounds<gpui::Pixels>,
+            check_after_click: Option<(gpui::Bounds<gpui::Pixels>, bool, Option<bool>)>,
+            saw_previewing: bool,
+            last: (bool, &'static str),
+        }
+        impl Drop for PreviewTrace {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    eprintln!(
+                        "Discover preview trace: click center of {:?}; Check after click (bounds, visible, disabled)={:?}; saw Previewing={}; last (busy, state)={:?}",
+                        self.clicked_bounds, self.check_after_click, self.saw_previewing, self.last,
+                    );
+                }
+            }
+        }
+        let mut trace = PreviewTrace {
+            clicked_bounds: check,
+            check_after_click: None,
+            saw_previewing: false,
+            last: (false, "not sampled"),
+        };
+        window.simulate_click(check.center(), gpui::Modifiers::default());
+        window.update(|window, cx| {
+            trace.check_after_click = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Check destination"))
+                .map(|item| (item.bounds(), item.visible(), item.disabled()));
+            assert!(
+                gpui_component::WindowExt::has_active_dialog(window, cx),
+                "checking the destination keeps the dialog open"
+            );
+        });
+        window
+            .real_condition(&view, "Discover initial install preview", |view, _| {
+                let state = view.install.as_ref().map(|install| &install.state);
+                trace.saw_previewing |= matches!(state, Some(CandidateInstallState::Previewing));
+                trace.last = (
+                    view.busy,
+                    match state {
+                        None => "none",
+                        Some(CandidateInstallState::Previewing) => "previewing",
+                        Some(CandidateInstallState::Ready { .. }) => "ready",
+                        Some(CandidateInstallState::Conflict(_)) => "conflict",
+                        Some(CandidateInstallState::PreviewRejected(_)) => "preview rejected",
+                        Some(CandidateInstallState::InstallRejected(_)) => "install rejected",
+                        Some(CandidateInstallState::Installing(_)) => "installing",
+                        Some(CandidateInstallState::Installed(_)) => "installed",
+                        Some(CandidateInstallState::Failed(_)) => "failed",
+                    },
+                );
+                !view.busy && matches!(state, Some(CandidateInstallState::Ready { .. }))
+            })
+            .await;
+    }
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(gpui_component::WindowExt::has_active_dialog(window, cx));

@@ -214,6 +214,46 @@ async fn enter_cancels_an_install_and_escape_does_not(test_cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+async fn download_progress_is_a_named_determinate_control(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state = InstallState::Installing(InstallPhase::Downloading {
+                bytes: MODEL_DOWNLOAD_BYTES / 2,
+            });
+            cx.notify();
+        });
+        assert!((view.read(cx).download_fraction().unwrap() - 0.5).abs() < 0.001);
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.role() == Some(gpui::Role::ProgressIndicator)
+                        && item.label() == Some("Voice model download")
+                })
+        );
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state = InstallState::Installing(InstallPhase::Verifying);
+            cx.notify();
+        });
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.role() == Some(gpui::Role::ProgressIndicator))
+        );
+    });
+}
+
+#[gpui::test]
 async fn install_failure_offers_retry(test_cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());

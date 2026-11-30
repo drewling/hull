@@ -328,6 +328,9 @@ async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppCont
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(snapshots.iter().any(|item| item.visible()
+            && item.role() == Some(gpui::Role::Status)
+            && item.label() == Some("Couldn’t open this file.")));
+        assert!(snapshots.iter().any(|item| item.visible()
             && item.path().last() == Some(&gpui::ElementId::from("retry-file-image"))));
     });
     let body = window
@@ -401,7 +404,11 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
     let retry = window.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| item.visible()
+            && item.role() == Some(gpui::Role::Status)
+            && item.label() == Some("Couldn’t open this file.")));
+        snapshots
             .iter()
             .find(|item| item.visible() && item.label() == Some("Retry"))
             .expect("file error offers a visible Retry")

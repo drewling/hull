@@ -323,12 +323,10 @@ impl Render for CommandPalette {
                     .flex_shrink_0()
                     .pt(px(crate::theme::spacing::XS - crate::theme::spacing::XXXS))
                     .child(
-                        div()
+                        crate::components::outlined_surface(div(), theme)
                             .relative()
                             .h(px(crate::theme::CONTROL_HEIGHT))
                             .rounded(px(crate::theme::CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(theme.border)
                             .child(
                                 crate::components::search_input(Input::new(&self.search), cx)
                                     .aria_label("Search seats and actions")

@@ -8,7 +8,7 @@ use crate::{
     theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, spacing},
     toast_stack::ToastWindowExt as _,
 };
-use gpui::{Entity, FontWeight, IntoElement, Render, Window, div, px};
+use gpui::{Entity, FontWeight, IntoElement, Render, StatefulInteractiveElement, Window, div, px};
 use gpui_component::{Icon, IconName, Sizable, button::Button};
 use hull_core::BriefingKind;
 
@@ -245,11 +245,15 @@ impl AwayView {
     }
 }
 
-fn briefing_loading(cx: &gpui::App) -> gpui::Div {
+fn briefing_loading(cx: &gpui::App) -> impl IntoElement {
+    let label = "Loading your briefing…";
     div()
+        .id("away-briefing-loading")
+        .role(gpui::Role::Status)
+        .aria_label(label)
         .px(px(spacing::SM))
         .pt(px(spacing::LG))
-        .child(loading_state("Loading your briefing…", cx))
+        .child(loading_state(label, cx))
 }
 
 fn briefing_item(

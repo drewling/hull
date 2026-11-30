@@ -16,15 +16,9 @@ const CANCEL_WIDTH: f32 = 68.0;
 const SAVE_WIDTH: f32 = 144.0;
 const DELETE_WIDTH: f32 = 136.0;
 
-fn routine_choice_menu(
-    menu: gpui_component::menu::PopupMenu,
-    window: &Window,
-) -> gpui_component::menu::PopupMenu {
-    let width = (window.viewport_size().width - px(spacing::LG * 2.0))
-        .max(px(0.))
-        .min(px(200.));
-    menu.min_w(width)
-        .max_w(width)
+fn routine_choice_menu(menu: gpui_component::menu::PopupMenu) -> gpui_component::menu::PopupMenu {
+    menu.min_w(px(200.))
+        .max_w(px(200.))
         .check_side(gpui_component::Side::Right)
 }
 
@@ -214,7 +208,7 @@ impl RoutinesView {
                     .text_color(theme.text_muted)
                     .child("Name"),
             )
-            .child(Input::new(&self.outcome_input).w_full())
+            .child(Input::new(&self.outcome_input).aria_label("Name").w_full())
             .child(self.render_instruction(cx))
             .child(self.render_target_picker(target_name, cx))
             .child(self.render_editor_schedule(cx))
@@ -267,11 +261,11 @@ impl RoutinesView {
                     .text_color(theme.text_muted)
                     .child("Seat"),
             )
-            .child(button.dropdown_menu(move |menu, window, cx| {
+            .child(button.dropdown_menu(move |menu, _, cx| {
                 targets
                     .iter()
                     .fold(
-                        routine_choice_menu(menu, window).scrollable(true),
+                        routine_choice_menu(menu).scrollable(true),
                         |menu, (id, name, icon)| {
                             let id = *id;
                             let weak = weak.clone();
@@ -344,6 +338,7 @@ impl RoutinesView {
         } else {
             field.child(
                 Textarea::new(&self.instruction_input)
+                    .aria_label("Work instruction")
                     .w_full()
                     .h(px(ROUTINE_INSTRUCTION_HEIGHT)),
             )
@@ -441,9 +436,9 @@ impl RoutinesView {
                         .label(self.frequency.label())
                         .w(px(SCHEDULE_SELECT_WIDTH))
                         .max_w_full()
-                        .dropdown_menu(move |menu, window, _| {
+                        .dropdown_menu(move |menu, _, _| {
                             choices.into_iter().fold(
-                                routine_choice_menu(menu, window),
+                                routine_choice_menu(menu),
                                 |menu, frequency| {
                                     let weak = weak.clone();
                                     menu.item(
@@ -547,11 +542,11 @@ impl RoutinesView {
         crate::components::select_trigger(Button::new("routine-recurrence-day"), false, cx)
             .label(label)
             .accessibility_label(field)
-            .dropdown_menu(move |menu, window, _| {
+            .dropdown_menu(move |menu, _, _| {
                 choices
                     .iter()
                     .fold(
-                        routine_choice_menu(menu, window).scrollable(true),
+                        routine_choice_menu(menu).scrollable(true),
                         |menu, (label, frequency)| {
                             let weak = weak.clone();
                             let frequency = *frequency;

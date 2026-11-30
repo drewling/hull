@@ -27,7 +27,6 @@ impl Render for ModelMenu {
         } else {
             "Search models. No model highlighted".to_owned()
         };
-        let viewport = window.viewport_size();
         let keyboard = window.last_input_was_keyboard();
         let no_provider = self.no_provider_state();
         let no_search = self.no_search_state();
@@ -64,7 +63,8 @@ impl Render for ModelMenu {
             })
             .role(gpui::Role::Menu)
             .aria_label("Choose model")
-            .w((viewport.width - px(spacing::MD * 2.0)).min(px(MODEL_MENU_MAX_WIDTH)))
+            .w(px(MODEL_MENU_MAX_WIDTH))
+            .max_w_full()
             .min_w_0()
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
