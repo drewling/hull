@@ -340,15 +340,58 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
         );
     });
     drop(guards);
+    let mut focused = false;
+    for _ in 0..30 {
+        window.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+            focused = gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Retry") && item.focused() == Some(true));
+        });
+        if focused {
+            break;
+        }
+    }
+    assert!(focused, "Retry is keyboard reachable");
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).toolbar_focus.is_focused(window),
+            "retry hands focus to mounted toolbar"
+        );
+    });
+    window
+        .condition(&view, |view, _| {
+            view.error.is_none()
+                && view.loaded_runs.iter().any(|loaded| {
+                    loaded.metadata.run == run
+                        && loaded.page_load_state == TranscriptPageLoadState::Loaded
+                })
+        })
+        .await;
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_run_content(run, cx)));
+    window
+        .condition(&view, |view, _| view.error.is_some())
+        .await;
+    drop(guards);
     let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
             .find(|item| item.visible() && item.label() == Some("Retry"))
-            .expect("failed refresh offers Retry")
+            .expect("failed refresh offers pointer Retry")
             .bounds()
     });
     window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        assert!(
+            !view.read(cx).toolbar_focus.is_focused(window),
+            "pointer Retry does not take toolbar focus"
+        )
+    });
     window
         .condition(&view, |view, _| {
             view.error.is_none()
