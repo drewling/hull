@@ -1,184 +1,179 @@
 use super::*;
+use hull_runtime::{
+    HostMcpEdit, HostMcpRecordedStatus, HostMcpTransport, McpFieldChange,
+    open_project_free_host_runtime,
+};
 
-#[tokio::test]
-async fn chat_adds_calls_and_removes_server_without_reopening_project() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    let config_path = project_root.join(".mcp.json");
-    fs::write(&config_path, r#"{"other":{"preserved":true},"mcpServers":{"existing":{"type":"invalid","credential":"keep"}}}"#).unwrap();
-    let calls = root.path().join("calls");
-    let exit = root.path().join("exit");
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "add",
-            "add_mcp_server",
-            serde_json::json!({
-                "name": "fixture", "server": {"command":"python3", "args":[fixture(), "stdio"],
-                    "env":{"MCP_CALL_LOG": calls, "MCP_EXIT_MARKER": exit}}
-            }),
-        ),
-        tool_turn("echo", "echo", serde_json::json!({"text": TOOL_TEXT})),
-        tool_turn(
-            "remove",
-            "remove_mcp_server",
-            serde_json::json!({"name":"fixture"}),
-        ),
-        text_turn("Done"),
-    ]));
-    let (route, registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![route],
-        vec![registration],
-        vec![],
-        Some(shell_environment(root.path()).await),
-    )
-    .await
-    .unwrap();
-    let project = ProjectId::new();
-    let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
-    runtime
-        .register_host_project_context(root.path(), project)
-        .await
-        .unwrap();
-    generate_command(&runtime, project, task, owner)
-        .await
-        .unwrap();
-    provider.requests(|requests| {
-        assert!(
-            tool_names(&requests[1]).contains(&"echo"),
-            "new server must be visible on the next model call"
-        );
-        assert!(
-            !tool_names(&requests[3]).contains(&"echo"),
-            "removed server must leave the catalog"
-        );
-    });
-    assert_eq!(call_log_lines(&calls), 1);
-    assert!(exit.exists(), "removed MCP child must be closed");
-    let config: serde_json::Value =
-        serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
-    assert_eq!(config["other"]["preserved"], true);
-    assert_eq!(config["mcpServers"]["existing"]["credential"], "keep");
-    assert!(config["mcpServers"].get("fixture").is_none());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+fn stdio_edit(cwd: &Path, program: &str) -> HostMcpEdit {
+    HostMcpEdit {
+        transport: HostMcpTransport::Stdio,
+        command: McpFieldChange::Replace(program.into()),
+        args: McpFieldChange::Preserve,
+        cwd: McpFieldChange::Replace(cwd.to_string_lossy().into_owned()),
+        endpoint: McpFieldChange::Preserve,
+        env: McpFieldChange::Preserve,
+        headers: McpFieldChange::Preserve,
+        enabled: true,
+    }
 }
 
 #[tokio::test]
-async fn code_mode_refreshes_the_catalog_after_adding_and_removing_a_server() {
+async fn saved_unreachable_server_can_be_repaired_without_reopening() {
     let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    let calls = root.path().join("calls");
-    let exit = root.path().join("exit");
-    let add = serde_json::json!({
-        "name": "fixture", "server": {"command":"python3", "args":[fixture(), "stdio"],
-            "env":{"MCP_CALL_LOG": calls, "MCP_EXIT_MARKER": exit}}
-    });
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "add",
-            "code_mode",
-            serde_json::json!({"code": format!("text(await tools.add_mcp_server({add}));")}),
-        ),
-        tool_turn("echo", "echo", serde_json::json!({"text": TOOL_TEXT})),
-        tool_turn(
-            "remove",
-            "code_mode",
-            serde_json::json!({"code": "text(await tools.remove_mcp_server({name:'fixture'}));"}),
-        ),
-        text_turn("Done"),
-    ]));
-    let (route, registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![route],
-        vec![registration],
-        vec![],
-        Some(shell_environment(root.path()).await),
-    )
-    .await
-    .unwrap();
-    let project = ProjectId::new();
-    let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    let missing = root.path().join("missing-program");
     runtime
-        .register_host_project_context(root.path(), project)
+        .save_host_mcp_server(
+            None,
+            "fixture".into(),
+            stdio_edit(root.path(), missing.to_str().unwrap()),
+            None,
+        )
         .await
         .unwrap();
-    generate_command(&runtime, project, task, owner)
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    let [broken] = rows.as_slice() else {
+        panic!("expected saved server")
+    };
+    assert_eq!(broken.status, HostMcpRecordedStatus::Skipped);
+    let start = root.path().join("started");
+    let exit = root.path().join("exited");
+    let mut edit = stdio_edit(root.path(), "python3");
+    edit.args = McpFieldChange::Replace(vec![
+        fixture().to_string_lossy().into_owned(),
+        "stdio".into(),
+    ]);
+    edit.env = McpFieldChange::Replace(
+        [
+            (
+                "MCP_START_MARKER".into(),
+                start.to_string_lossy().into_owned(),
+            ),
+            (
+                "MCP_EXIT_MARKER".into(),
+                exit.to_string_lossy().into_owned(),
+            ),
+        ]
+        .into(),
+    );
+    runtime
+        .save_host_mcp_server(
+            Some("fixture".into()),
+            "fixture".into(),
+            edit,
+            Some(broken.revision.clone()),
+        )
         .await
         .unwrap();
-    provider.requests(|requests| {
-        assert!(tool_names(&requests[1]).contains(&"echo"));
-        assert!(!tool_names(&requests[3]).contains(&"echo"));
-    });
-    assert_eq!(call_log_lines(&calls), 1);
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    let [current] = rows.as_slice() else {
+        panic!("expected repaired server")
+    };
+    assert_eq!(current.status, HostMcpRecordedStatus::Registered);
+    assert_eq!(call_log_lines(&start), 1);
+    assert!(matches!(
+        runtime
+            .remove_host_mcp_server("fixture".into(), broken.revision.clone())
+            .await,
+        Err(RuntimeError::McpRegistryChanged)
+    ));
+    assert!(!exit.exists());
+    runtime
+        .remove_host_mcp_server("fixture".into(), current.revision.clone())
+        .await
+        .unwrap();
     assert!(exit.exists());
+    assert!(runtime.host_mcp_servers().await.unwrap().is_empty());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn cancelling_chat_while_server_connects_releases_the_run() {
+async fn rename_conflict_keeps_both_host_entries_unchanged() {
     let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let provider = Arc::new(ScriptedProvider::new(vec![tool_turn(
-        "add",
-        "add_mcp_server",
-        serde_json::json!({
-            "name":"stalled", "server":{"command":"python3", "args":[fixture(), "stdio"],
-                "env":{"MCP_REQUEST_GATE":gate.local_addr().unwrap().to_string()}}
-        }),
-    )]));
-    let (route, registration, _) = route_and_provider(provider);
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![route],
-        vec![registration],
-        vec![],
-        Some(shell_environment(root.path()).await),
-    )
-    .await
-    .unwrap();
-    let project = ProjectId::new();
-    let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
-    runtime
-        .register_host_project_context(root.path(), project)
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
         .await
-        .unwrap();
-    let run = RunId::new();
-    let running = runtime.clone();
-    let generation = tokio::spawn(async move {
-        running
-            .generate(
-                owner,
-                hull_runtime::SeatMessageExecution {
-                    run,
-                    work: Some((Scope::new(project, None, None).unwrap(), task)),
-                    route: RouteId::from(ROUTE),
-                    max_output_tokens: Some(64),
-                },
-                vec![Message::new(
-                    MessageId::new(),
-                    Role::User,
-                    vec![ContentBlock::Text {
-                        text: "Add server".into(),
-                    }],
-                )],
-                None,
+        .unwrap()
+        .runtime;
+    for name in ["one", "two"] {
+        let mut edit = stdio_edit(root.path(), "unused");
+        edit.enabled = false;
+        runtime
+            .save_host_mcp_server(None, name.into(), edit, None)
+            .await
+            .unwrap();
+    }
+    let before = fs::read(root.path().join("mcp.json")).unwrap();
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    let first = rows.iter().find(|row| row.name == "one").unwrap();
+    let mut edit = stdio_edit(root.path(), "unused");
+    edit.enabled = false;
+    assert!(matches!(
+        runtime
+            .save_host_mcp_server(
+                Some("one".into()),
+                "two".into(),
+                edit,
+                Some(first.revision.clone())
             )
+            .await,
+        Err(RuntimeError::McpRegistryChanged)
+    ));
+    assert_eq!(fs::read(root.path().join("mcp.json")).unwrap(), before);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn dropping_save_observer_does_not_abandon_registered_child() {
+    use tokio::io::AsyncWriteExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    let gate = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let exit = root.path().join("exited");
+    let mut edit = stdio_edit(root.path(), "python3");
+    edit.args = McpFieldChange::Replace(vec![
+        fixture().to_string_lossy().into_owned(),
+        "stdio".into(),
+    ]);
+    edit.env = McpFieldChange::Replace(
+        [
+            (
+                "MCP_REQUEST_GATE".into(),
+                gate.local_addr().unwrap().to_string(),
+            ),
+            (
+                "MCP_EXIT_MARKER".into(),
+                exit.to_string_lossy().into_owned(),
+            ),
+        ]
+        .into(),
+    );
+    let saving = runtime.clone();
+    let observer = tokio::spawn(async move {
+        saving
+            .save_host_mcp_server(None, "fixture".into(), edit, None)
             .await
     });
     let (mut connection, _) = tokio::time::timeout(Duration::from_secs(10), gate.accept())
         .await
         .unwrap()
         .unwrap();
-    runtime.cancel(run).await.unwrap();
-    let _result = tokio::time::timeout(Duration::from_secs(10), generation)
+    observer.abort();
+    assert!(observer.await.unwrap_err().is_cancelled());
+    connection.write_all(b"1").await.unwrap();
+    let rows = tokio::time::timeout(Duration::from_secs(10), runtime.host_mcp_servers())
         .await
-        .expect("cancelled connection must not strand the run")
+        .unwrap()
         .unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("expected committed save to survive observer")
+    };
+    assert_eq!(row.status, HostMcpRecordedStatus::Registered);
     tokio::time::timeout(
         Duration::from_secs(10),
         runtime.shutdown(ShutdownMode::Drain),
@@ -186,169 +181,5 @@ async fn cancelling_chat_while_server_connects_releases_the_run() {
     .await
     .unwrap()
     .unwrap();
-    use tokio::io::AsyncReadExt;
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(10), connection.read_u8())
-            .await
-            .unwrap()
-            .unwrap_err()
-            .kind(),
-        std::io::ErrorKind::UnexpectedEof,
-        "cancelled MCP child must close its gate"
-    );
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn chat_cannot_add_server_after_project_root_is_replaced() {
-    use std::os::unix::fs::symlink;
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let outside = root.path().join("outside");
-    fs::create_dir(&outside).unwrap();
-    let started = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    let provider = Arc::new(
-        ScriptedProvider::new(vec![
-            tool_turn(
-                "add",
-                "add_mcp_server",
-                serde_json::json!({"name":"fixture", "server":{"command":"missing"}}),
-            ),
-            text_turn("Could not add"),
-        ])
-        .with_gate(started.clone(), release.clone()),
-    );
-    let (route, registration, _) = route_and_provider(provider);
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![route],
-        vec![registration],
-        vec![],
-        Some(shell_environment(root.path()).await),
-    )
-    .await
-    .unwrap();
-    let project = ProjectId::new();
-    let (task, owner) =
-        create_project_and_task_at_root(&runtime, project, project_root.clone()).await;
-    runtime
-        .register_host_project_context(root.path(), project)
-        .await
-        .unwrap();
-    let action = async {
-        started.notified().await;
-        fs::rename(&project_root, root.path().join("original")).unwrap();
-        symlink(&outside, &project_root).unwrap();
-        release.notify_one();
-        started.notified().await;
-        release.notify_one();
-    };
-    let (result, ()) = tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::join!(generate_command(&runtime, project, task, owner), action)
-    })
-    .await
-    .unwrap();
-    assert!(matches!(result, Err(RuntimeError::ProjectRootChanged)));
-    assert!(!outside.join(".mcp.json").exists());
-    assert!(!root.path().join("original/.mcp.json").exists());
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn chat_rejects_server_that_shadows_management_tool() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "add",
-            "add_mcp_server",
-            serde_json::json!({
-                "name":"conflicting", "server":{"command":"python3", "args":[fixture(), "stdio"],
-                    "env":{"MCP_TOOL_NAME":"remove_mcp_server"}}
-            }),
-        ),
-        text_turn("Could not connect"),
-    ]));
-    let (route, registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![route],
-        vec![registration],
-        vec![],
-        Some(shell_environment(root.path()).await),
-    )
-    .await
-    .unwrap();
-    let project = ProjectId::new();
-    let (task, owner) = create_project_and_task_at_root(&runtime, project, project_root).await;
-    runtime
-        .register_host_project_context(root.path(), project)
-        .await
-        .unwrap();
-    generate_command(&runtime, project, task, owner)
-        .await
-        .unwrap();
-    assert!(
-        runtime
-            .project_mcp_failures(project)
-            .unwrap()
-            .iter()
-            .any(|failure| failure.server == "conflicting" && failure.reason.contains("conflicts"))
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn chat_reports_a_saved_server_that_cannot_connect() {
-    let root = tempfile::tempdir().unwrap();
-    let project_root = root.path().join("project");
-    let provider = Arc::new(ScriptedProvider::new(vec![
-        tool_turn(
-            "add",
-            "add_mcp_server",
-            serde_json::json!({
-                "name":"broken", "server":{"command":root.path().join("missing")}
-            }),
-        ),
-        text_turn("Could not connect"),
-    ]));
-    let (route, registration, _) = route_and_provider(provider.clone());
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![route],
-        vec![registration],
-        vec![],
-        Some(shell_environment(root.path()).await),
-    )
-    .await
-    .unwrap();
-    let project = ProjectId::new();
-    let (task, owner) =
-        create_project_and_task_at_root(&runtime, project, project_root.clone()).await;
-    runtime
-        .register_host_project_context(root.path(), project)
-        .await
-        .unwrap();
-    generate_command(&runtime, project, task, owner)
-        .await
-        .unwrap();
-    provider.requests(|requests| {
-        assert!(requests[1].messages.iter().flat_map(Message::content).any(|block|
-            matches!(block, ContentBlock::ToolResult(result) if matches!(result.outcome(),
-                ToolOutcome::Error { message, .. } if message.contains("saved") && message.contains("could not connect")))));
-    });
-    assert!(
-        fs::read_to_string(project_root.join(".mcp.json"))
-            .unwrap()
-            .contains("broken")
-    );
-    assert!(
-        runtime
-            .project_mcp_failures(project)
-            .unwrap()
-            .iter()
-            .any(|failure| failure.server == "broken")
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert!(exit.exists());
 }
