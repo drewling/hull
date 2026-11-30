@@ -7,7 +7,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use gpui_component::button::Button;
-use gpui_component::{Disableable, Sizable, h_flex, popover::Popover};
+use gpui_component::{Disableable, h_flex, popover::Popover};
 
 mod completion;
 mod model_page;
@@ -307,11 +307,7 @@ impl ProviderProfiles {
         let select =
             crate::components::select_trigger(Button::new("settings-default-model"), disabled, cx)
                 .label(label)
-                .dropdown_caret(true)
-                .small()
-                .outline()
                 .w(px(SETTINGS_DEFAULT_MODEL_WIDTH))
-                .h(px(crate::theme::CONTROL_HEIGHT))
                 .disabled(disabled);
         let select = if disabled {
             select.into_any_element()
