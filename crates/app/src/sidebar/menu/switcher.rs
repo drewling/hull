@@ -33,6 +33,8 @@ pub(super) enum AddState {
 }
 
 pub(super) const ROW_HEIGHT: f32 = 30.0;
+// Local, its divider and the Projects heading precede the rows.
+const LIST_PREFIX_CHILDREN: usize = 3;
 
 #[derive(Clone)]
 pub(super) struct SwitcherData {
@@ -102,7 +104,7 @@ impl SwitcherMenu {
                 .iter()
                 .position(|(project, _)| *project == selected)
         }) {
-            scroll.scroll_to_item(index + 3);
+            scroll.scroll_to_item(index + LIST_PREFIX_CHILDREN);
         }
         Self {
             data,
@@ -151,14 +153,15 @@ impl SwitcherMenu {
                         .map(|(id, _)| Choice::Project(*id))
                         .or_else(|| self.data.next_offset.map(Choice::LoadMore));
                     if let Some(index) = index {
-                        self.scroll.scroll_to_item(index + 3);
+                        self.scroll.scroll_to_item(index + LIST_PREFIX_CHILDREN);
                     }
                     self.fallback_reveal_pending.set(true);
                 }
                 ProjectStatus::Failed(_) => {
                     self.pending_page = None;
                     self.highlighted = self.data.failed_offset.map(Choice::Retry);
-                    self.scroll.scroll_to_item(self.data.projects.len() + 3);
+                    self.scroll
+                        .scroll_to_item(self.data.projects.len() + LIST_PREFIX_CHILDREN);
                     self.fallback_reveal_pending.set(true);
                 }
                 ProjectStatus::Loading => self.pending_page = None,
@@ -237,8 +240,8 @@ impl SwitcherMenu {
                     .projects
                     .iter()
                     .position(|(project, _)| *project == id)
-                    .map(|index| 3 + index),
-                Choice::Retry(_) | Choice::LoadMore(_) => Some(3 + projects),
+                    .map(|index| LIST_PREFIX_CHILDREN + index),
+                Choice::Retry(_) | Choice::LoadMore(_) => Some(LIST_PREFIX_CHILDREN + projects),
                 Choice::Add | Choice::About | Choice::Quit => None,
             };
             if let Some(index) = index {
