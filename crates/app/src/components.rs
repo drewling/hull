@@ -325,12 +325,14 @@ pub(crate) fn composer_menu_row(keyboard_highlight: bool, cx: &gpui::App) -> gpu
         .menu_row_style(cx)
         .text_size(px(crate::theme::BODY_SIZE))
         .text_color(cx.hull_theme().text)
-        .when(keyboard_highlight, |row| {
-            row.shadow(vec![crate::theme::inset_focus_shadow(
-                cx,
-                px(crate::theme::spacing::XXXS),
-            )])
-        })
+        .when(keyboard_highlight, |row| composer_menu_row_focus(row, cx))
+}
+
+pub(crate) fn composer_menu_row_focus<T: gpui::Styled>(row: T, cx: &gpui::App) -> T {
+    row.shadow(vec![crate::theme::inset_focus_shadow(
+        cx,
+        px(crate::theme::spacing::XXXS),
+    )])
 }
 
 pub(crate) fn composer_menu_shell(id: &'static str, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {

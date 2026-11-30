@@ -181,10 +181,7 @@ impl ModelMenu {
             .text_color(theme.text)
             .when(highlighted && !keyboard, |row| row.bg(theme.hover))
             .when(highlighted && keyboard, |row| {
-                row.shadow(vec![crate::theme::inset_focus_shadow(
-                    cx,
-                    px(spacing::XXXS),
-                )])
+                crate::components::composer_menu_row_focus(row, cx)
             })
             .hover(|row| row.bg(theme.hover));
         match choice.style {
@@ -241,10 +238,7 @@ impl ModelMenu {
             .text_color(theme.status_error)
             .when(highlighted && !keyboard, |row| row.bg(theme.hover))
             .when(highlighted && keyboard, |row| {
-                row.shadow(vec![crate::theme::inset_focus_shadow(
-                    cx,
-                    px(spacing::XXXS),
-                )])
+                crate::components::composer_menu_row_focus(row, cx)
             })
             .hover(|row| row.bg(theme.hover))
             .child(
