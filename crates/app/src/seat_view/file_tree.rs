@@ -48,7 +48,7 @@ pub(super) struct FileTree {
     row_focus: BTreeMap<PathBuf, FocusHandle>,
     scroll: ScrollHandle,
     loading: Option<PathBuf>,
-    error: Option<PathBuf>,
+    error: Option<Rc<PathBuf>>,
     pub(super) visible: bool,
 }
 
@@ -197,7 +197,7 @@ impl SeatView {
                                 viewer.path = root;
                             }
                         }
-                        Err(_) => tree.error = Some(PathBuf::new()),
+                        Err(_) => tree.error = Some(Rc::new(PathBuf::new())),
                     }
                     cx.notify();
                 }
@@ -237,7 +237,7 @@ impl SeatView {
                     tree.loading = None;
                     match result {
                         Ok(entries) => tree.insert_entries(path, entries, cx),
-                        Err(_) => tree.error = Some(path),
+                        Err(_) => tree.error = Some(Rc::new(path)),
                     }
                     cx.notify();
                 }
@@ -505,7 +505,10 @@ impl SeatView {
                                     Rc::ptr_eq(&tree.identity, &identity)
                                         && tree.visible
                                         && tree.loading.is_none()
-                                        && tree.error.as_ref() == Some(&retry)
+                                        && tree
+                                            .error
+                                            .as_ref()
+                                            .is_some_and(|current| Rc::ptr_eq(current, &retry))
                                 }) else {
                                     return;
                                 };
@@ -513,8 +516,8 @@ impl SeatView {
                                     this.file_tree = None;
                                     this.open_project_files(window, cx);
                                 } else {
-                                    tree.expanded.remove(&retry);
-                                    this.toggle_directory(retry.clone(), window, cx);
+                                    tree.expanded.remove(retry.as_ref());
+                                    this.toggle_directory(retry.as_ref().clone(), window, cx);
                                 }
                             },
                         )),
