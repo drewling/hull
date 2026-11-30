@@ -384,11 +384,33 @@ impl ProviderProfiles {
                             cx,
                         )
                     });
-                    let focus_menu = instance.clone();
-                    window.on_next_frame(move |window, cx| {
-                        focus_menu.focus_handle(cx).focus(window, cx)
-                    });
+                    let focus_menu = instance.downgrade();
+                    let current_menu = std::rc::Rc::downgrade(&menu);
                     let popover = cx.entity().downgrade();
+                    let focus_popover = popover.clone();
+                    let starting_focus = window.focused(cx);
+                    let menu_id = instance.entity_id();
+                    window.on_next_frame(move |window, cx| {
+                        let (Some(menu), Some(cache), Some(popover)) = (
+                            focus_menu.upgrade(),
+                            current_menu.upgrade(),
+                            focus_popover.upgrade(),
+                        ) else {
+                            return;
+                        };
+                        let current = cache
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|menu| menu.entity_id() == menu_id);
+                        let focus = menu.focus_handle(cx);
+                        if current
+                            && popover.read(cx).is_open()
+                            && popover.focus_handle(cx).contains(&focus, window)
+                            && window.focused(cx) == starting_focus
+                        {
+                            focus.focus(window, cx);
+                        }
+                    });
                     window
                         .subscribe(
                             &instance,
