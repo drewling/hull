@@ -199,6 +199,43 @@ impl SwitcherMenu {
             .is_some_and(|sidebar| sidebar.read(cx).matches_rendered_host(rendered))
     }
 
+    fn current_row(
+        &self,
+        choice: Choice,
+        rendered: Option<&crate::runtime_data::RuntimeHostData>,
+        cx: &App,
+    ) -> bool {
+        if !self.choices().contains(&choice) {
+            return false;
+        }
+        match choice {
+            Choice::Project(_) | Choice::Retry(_) | Choice::LoadMore(_) => {
+                self.host_matches(rendered, cx)
+                    && self.sidebar.upgrade().is_some_and(|sidebar| {
+                        let sidebar = sidebar.read(cx);
+                        match choice {
+                            Choice::Project(id) => sidebar
+                                .projects
+                                .iter()
+                                .any(|project| project.id == id && project.archived_at.is_none()),
+                            Choice::Retry(offset) => {
+                                sidebar.error
+                                    && sidebar.failed_offset == Some(offset)
+                                    && sidebar.loading_offset.is_none()
+                            }
+                            Choice::LoadMore(offset) => {
+                                !sidebar.error
+                                    && sidebar.next_offset == Some(offset)
+                                    && sidebar.loading_offset.is_none()
+                            }
+                            _ => false,
+                        }
+                    })
+            }
+            Choice::Add | Choice::About | Choice::Quit => true,
+        }
+    }
+
     fn root_choices(&self) -> Vec<Choice> {
         let mut choices = self
             .data

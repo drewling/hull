@@ -47,6 +47,7 @@ impl SwitcherMenu {
         )
         .then(|| self.data.host.clone())
         .flatten();
+        let hover_host = host.clone();
         let row = gpui_kit::base::Button::new(format!("project-switcher-{choice:?}"))
             .role(if is_project {
                 gpui::Role::MenuItemRadio
@@ -82,18 +83,17 @@ impl SwitcherMenu {
                 })
             })
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.highlighted != Some(choice) && enabled {
+                if this.highlighted != Some(choice)
+                    && enabled
+                    && this.current_row(choice, hover_host.as_ref(), cx)
+                {
                     this.pending_page = None;
                     this.highlighted = Some(choice);
                     cx.notify();
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if matches!(
-                    choice,
-                    Choice::Project(_) | Choice::Retry(_) | Choice::LoadMore(_)
-                ) && !this.host_matches(host.as_ref(), cx)
-                {
+                if !this.current_row(choice, host.as_ref(), cx) {
                     return;
                 }
                 this.activate(choice, false, window, cx);
