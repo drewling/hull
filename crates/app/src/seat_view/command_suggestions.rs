@@ -224,7 +224,7 @@ impl SeatView {
                                     index,
                                     entry,
                                     highlighted,
-                                    &text,
+                                    (&text, self.target),
                                     cx,
                                 )),
                         );
@@ -357,9 +357,10 @@ impl SeatView {
         index: usize,
         entry: &CommandEntry,
         selected: bool,
-        rendered_draft: &str,
+        rendered: (&str, super::SeatViewTarget),
         cx: &mut Context<Self>,
     ) -> Button {
+        let (rendered_draft, target) = rendered;
         let rendered_draft = rendered_draft.to_owned();
         let rendered_entry = entry.clone();
         let source = command_source(entry);
@@ -374,7 +375,7 @@ impl SeatView {
             || "Hull built-in".to_owned(),
             |path| path.display().to_string(),
         );
-        let button = Button::new(("seat-command-suggestion", index));
+        let button = Button::new(format!("seat-command-suggestion-{target:?}-{index}"));
         apply_action_variant(button, ActionVariant::Ghost)
             .w_full()
             .h(px(crate::theme::CONTROL_HEIGHT))
@@ -418,7 +419,9 @@ impl SeatView {
             .tooltip(format!("/{} · {source_path}", entry.name))
             .on_click(cx.listener(move |view, _, window, cx| {
                 let current = view.editor.read(cx).value();
-                let eligible = current.as_str() == rendered_draft
+                let eligible = view.active
+                    && view.target == target
+                    && current.as_str() == rendered_draft
                     && !view.transcript.read(cx).is_initial_hull_history_pending()
                     && view.command_task.is_none()
                     && view.command_dismissed.as_deref() != Some(current.as_str())
