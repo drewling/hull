@@ -92,7 +92,7 @@ pub(crate) struct AwayView {
     returning: bool,
     open_on_return: Option<AwayIntervalId>,
     focus_done_pending: bool,
-    done_focus_request: Option<std::rc::Rc<()>>,
+    done_focus_request: Option<tokio_util::sync::CancellationToken>,
     scroll: gpui::ScrollHandle,
     task: Option<Task<()>>,
 }
@@ -111,6 +111,7 @@ impl AwayView {
         briefing_open: bool,
         cx: &mut Context<Self>,
     ) {
+        self.leave_briefing();
         *self = Self {
             data: Some(data),
             projects: std::mem::take(&mut self.projects),
@@ -140,7 +141,9 @@ impl AwayView {
 
     pub(crate) fn leave_briefing(&mut self) {
         self.focus_done_pending = false;
-        self.done_focus_request = None;
+        if let Some(request) = self.done_focus_request.take() {
+            request.cancel();
+        }
     }
 
     /// Leaving for another screen withdraws a pending "open the briefing on return".
