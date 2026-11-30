@@ -434,21 +434,25 @@ impl AppShell {
         }
         let picker_retry = (self.project_picker_failed
             && !window.has_toast::<super::project_management::ProjectPickerToast>(cx))
-        .then(|| PortableImportNotice {
-            message: "Couldn’t open folder.".to_owned(),
-            choose_folder: true,
-        });
-        for (notice, picker_failure) in self
+        .then(|| ("Couldn’t open folder.".to_owned(), true, None));
+        for (message, can_choose_folder, notice) in self
             .portable_import_notice
-            .clone()
-            .into_iter()
-            .map(|notice| (notice, false))
-            .chain(picker_retry.into_iter().map(|notice| (notice, true)))
+            .iter()
+            .map(|notice| {
+                (
+                    notice.message.clone(),
+                    notice.choose_folder,
+                    Some(notice.clone()),
+                )
+            })
+            .chain(picker_retry)
         {
             let dismiss = cx.entity().downgrade();
             let choose_folder = cx.entity().downgrade();
+            let picker_failure = notice.is_none();
+            let choose_notice = notice.clone();
             let mut actions = div().flex().flex_wrap().items_center().gap(px(spacing::SM));
-            if notice.choose_folder {
+            if can_choose_folder {
                 actions = actions.child(
                     crate::components::action_button(
                         if picker_failure {
@@ -470,7 +474,14 @@ impl AppShell {
                             .update(cx, |shell, cx| {
                                 if picker_failure {
                                     shell.retry_project_picker(cx);
-                                } else {
+                                } else if shell
+                                    .portable_import_notice
+                                    .as_ref()
+                                    .zip(choose_notice.as_ref())
+                                    .is_some_and(|(current, displayed)| {
+                                        std::rc::Rc::ptr_eq(current, displayed)
+                                    })
+                                {
                                     shell.portable_import_notice = None;
                                     shell.create_project_from_picker(cx);
                                 }
@@ -497,8 +508,17 @@ impl AppShell {
                             .update(cx, |shell, cx| {
                                 if picker_failure {
                                     shell.project_picker_failed = false;
-                                } else {
+                                } else if shell
+                                    .portable_import_notice
+                                    .as_ref()
+                                    .zip(notice.as_ref())
+                                    .is_some_and(|(current, displayed)| {
+                                        std::rc::Rc::ptr_eq(current, displayed)
+                                    })
+                                {
                                     shell.portable_import_notice = None;
+                                } else {
+                                    return;
                                 }
                                 cx.notify();
                             })
@@ -523,7 +543,7 @@ impl AppShell {
                             .flex_col()
                             .gap(px(spacing::SM))
                             .text_color(theme.text)
-                            .child(div().text_size(px(BODY_SIZE)).child(notice.message))
+                            .child(div().text_size(px(BODY_SIZE)).child(message))
                             .child(actions),
                     ),
             );
