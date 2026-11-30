@@ -468,6 +468,7 @@ fn project_tree(
                 .id("project-root-sidebar-status")
                 .debug_selector(|| "project-root-sidebar-status".to_owned())
                 .role(gpui::Role::Status)
+                .aria_label(message)
                 .w_full()
                 .h(px(SEAT_ROW_HEIGHT))
                 .pl(px(SIDEBAR_TREE_PAD_LEFT + spacing::XXXS))
