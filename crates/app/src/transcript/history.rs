@@ -379,7 +379,10 @@ impl TranscriptView {
     pub(super) fn request_older_run(&mut self, cx: &mut Context<Self>) {
         if !self.history_lookup_allowed
             || self.history_load_state != TranscriptHistoryLoadState::Loaded
-            || matches!(self.older_run_load_state, OlderRunLoadState::Loading(_))
+            || matches!(
+                self.older_run_load_state,
+                OlderRunLoadState::Loading(_) | OlderRunLoadState::Retry
+            )
             || self.next_older_run_index >= self.run_descriptors.len()
         {
             return;
