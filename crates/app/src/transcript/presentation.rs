@@ -127,40 +127,32 @@ impl TranscriptView {
         if self.run.is_none() && self.rows.is_empty() {
             return self.render_no_run_content(cx);
         }
-        if self.rows.is_empty() {
-            if self.provisional_text.is_empty()
-                && (self.history_load_state == TranscriptHistoryLoadState::Loading
-                    || self.current_page_state() == TranscriptPageLoadState::LoadingFirstPage)
+        if self.rows.is_empty() && self.provisional_text.is_empty() {
+            let page_state = self.current_page_state();
+            if self.history_load_state == TranscriptHistoryLoadState::Loading
+                || page_state == TranscriptPageLoadState::LoadingFirstPage
             {
                 return Self::render_initial_loading_content(cx);
             }
-            if self.provisional_text.is_empty() {
-                if self.run_waiting() {
-                    return Self::render_run_waiting(cx);
-                }
-                if self.tool_activity_active() {
-                    let description = self
-                        .tool_activity
-                        .as_ref()
-                        .and_then(|activity| activity.description.clone());
-                    return Self::render_tool_waiting(description, cx);
-                }
+            if self.run_waiting() {
+                return Self::render_run_waiting(cx);
             }
-            if self.current_page_state().is_loading() && self.provisional_text.is_empty() {
+            if self.tool_activity_active() {
+                let description = self
+                    .tool_activity
+                    .as_ref()
+                    .and_then(|activity| activity.description.clone());
+                return Self::render_tool_waiting(description, cx);
+            }
+            if page_state == TranscriptPageLoadState::LoadingNextPage {
                 return div().flex_1().p_4().child(
                     crate::components::loading_state("Loading transcript entries…", cx)
                         .id("transcript-entries-loading")
                         .aria_label("Loading transcript entries…")
-                        .when(
-                            self.current_page_state() != TranscriptPageLoadState::LoadingNextPage,
-                            |loading| loading.role(gpui::Role::Status),
-                        )
                         .test_support(),
                 );
             }
-            if self.provisional_text.is_empty() {
-                return self.render_empty_content(cx);
-            }
+            return self.render_empty_content(cx);
         }
         self.render_transcript_rows(weak, cx)
     }
