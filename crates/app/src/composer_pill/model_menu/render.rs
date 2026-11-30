@@ -66,6 +66,28 @@ impl Render for ModelMenu {
             .w(px(MODEL_MENU_MAX_WIDTH))
             .max_w_full()
             .min_w_0()
+            .on_scroll_wheel(
+                cx.listener(|this, event: &gpui::ScrollWheelEvent, window, _| {
+                    if !this.initial_reveal_pending {
+                        return;
+                    }
+                    let scroll = if this.fallback_scroll.1.get() {
+                        &this.fallback_scroll.0
+                    } else {
+                        &this.scroll
+                    };
+                    let offset = scroll.offset().y;
+                    let max = scroll.max_offset().y;
+                    let delta = event.delta.pixel_delta(window.line_height());
+                    let delta = if delta.y == px(0.) { delta.x } else { delta.y };
+                    // GPUI applies the wheel delta before clamping on the next layout.
+                    if scroll.bounds().contains(&event.position)
+                        && offset.clamp(-max, px(0.)) != (offset - delta).clamp(-max, px(0.))
+                    {
+                        this.initial_reveal_pending = false;
+                    }
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
                     if let Some(focus) = &this.return_focus {

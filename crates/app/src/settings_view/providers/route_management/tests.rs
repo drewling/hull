@@ -126,6 +126,89 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
+async fn settings_model_reveal_after_wheel(test_cx: &mut TestAppContext, horizontal: bool) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let routes: Vec<_> = ('a'..='l').map(|suffix| serde_json::json!({
+        "id": suffix.to_string(), "provider_id": format!("local-{suffix}"),
+        "provider": "chat_completions", "preset": "lmstudio", "model": format!("model-{suffix}")
+    })).collect();
+    std::fs::write(
+        hull_runtime::host_provider_routes_path(root.path()),
+        serde_json::to_vec(&serde_json::json!({"default_route":"l","routes":routes})).unwrap(),
+    )
+    .unwrap();
+    let mut host =
+        crate::runtime_data::test_support::start_test_host(root.path().to_owned()).unwrap();
+    let (settings, mut window) = open_provider_settings(test_cx, host.data());
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    wait_for_route_management_state(&mut window, &settings, "provider settings load", |view| {
+        view.provider_profiles.route_management.is_loaded()
+    })
+    .await;
+    click_label(&mut window, "Model L");
+    let (pos, before) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let first = items
+            .iter()
+            .find(|item| item.label() == Some("Model B"))
+            .expect("model B")
+            .bounds();
+        let pos = items
+            .into_iter()
+            .find(|item| item.role() == Some(gpui::Role::MenuItemRadio) && item.visible())
+            .expect("visible model row")
+            .bounds()
+            .center();
+        (pos, first.top())
+    });
+    window.simulate_mouse_move(pos, None, gpui::Modifiers::default());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: pos,
+        delta: gpui::ScrollDelta::Pixels(if horizontal {
+            gpui::point(px(-40.), px(0.))
+        } else {
+            gpui::point(px(0.), px(-40.))
+        }),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let after = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Model B"))
+            .expect("model B after wheel")
+            .bounds()
+            .top();
+        assert!(
+            after < before,
+            "wheel must actually move the model list: {before:?} → {after:?}"
+        );
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let final_top = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Model B"))
+            .expect("model B after callback")
+            .bounds()
+            .top();
+        assert_eq!(final_top, after, "initial reveal must not undo newer wheel");
+    });
+    crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn settings_model_initial_reveal_preserves_vertical_wheel(test_cx: &mut TestAppContext) {
+    settings_model_reveal_after_wheel(test_cx, false).await;
+}
+
+#[gpui::test]
+async fn settings_model_initial_reveal_preserves_horizontal_wheel(test_cx: &mut TestAppContext) {
+    settings_model_reveal_after_wheel(test_cx, true).await;
+}
+
 #[gpui::test]
 async fn default_model_menu_reveals_saved_route_and_dismisses_when_anchor_scrolls_out(
     test_cx: &mut TestAppContext,
@@ -151,6 +234,28 @@ async fn default_model_menu_reveals_saved_route_and_dismisses_when_anchor_scroll
     })
     .await;
     click_label(&mut window, "Model L");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let outside = gpui::point(px(740.), px(10.));
+    window.simulate_mouse_move(outside, None, gpui::Modifiers::default());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: outside,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(60.))),
+        ..Default::default()
+    });
+    let at_top = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.role() == Some(gpui::Role::MenuItemRadio) && item.visible())
+            .expect("visible model row")
+            .bounds()
+            .center()
+    });
+    window.simulate_mouse_move(at_top, None, gpui::Modifiers::default());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: at_top,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(60.))),
+        ..Default::default()
+    });
     window.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
