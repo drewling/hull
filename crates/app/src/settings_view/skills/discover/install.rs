@@ -2,8 +2,8 @@ use super::{CandidateInstallState, DiscoverSkillsView, safe_path_text, safe_text
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, WeakEntity,
-    div, prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, WeakEntity, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable, WindowExt,
@@ -305,16 +305,20 @@ pub(super) fn render_candidate_metadata(
             repository
         };
         let path = safe_path_text(std::path::Path::new(&candidate.skill_path));
-        metadata = metadata
-            .flex()
-            .flex_col()
-            .children([provenance, path].map(|value| {
+        metadata = metadata.flex().flex_col().children(
+            [
+                ("skill-preview-repository-commit", provenance),
+                ("skill-preview-path", path),
+            ]
+            .map(|(id, value)| {
                 div()
+                    .id(id)
                     .w_full()
                     .role(gpui::Role::Label)
                     .aria_label(value.clone())
                     .child(value)
-            }));
+            }),
+        );
     } else {
         let commit = candidate.commit_sha.chars().take(8).collect::<String>();
         let path = safe_text(&candidate.skill_path);
