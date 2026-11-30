@@ -115,6 +115,7 @@ enum TranscriptPageLoadState {
     LoadingFirstPage,
     Loaded,
     LoadingNextPage,
+    FailedNextPage,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -139,7 +140,10 @@ enum OlderRunLoadState {
     Idle,
     Loading(RunId),
     Pending,
-    Retry,
+    Retry {
+        run: RunId,
+        error: &'static str,
+    },
 }
 
 #[derive(Clone)]
@@ -435,7 +439,10 @@ impl TranscriptPageLoadState {
     }
 
     fn first_page_loaded(self) -> bool {
-        matches!(self, Self::Loaded | Self::LoadingNextPage)
+        matches!(
+            self,
+            Self::Loaded | Self::LoadingNextPage | Self::FailedNextPage
+        )
     }
 
     fn begin_loading(self) -> Self {

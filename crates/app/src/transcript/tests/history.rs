@@ -276,9 +276,20 @@ fn send_host_history(
     crate::runtime_data::RuntimeHostData,
 ) {
     use hull_runtime::testing::{ScriptedProvider, text_turn};
+    let provider = ScriptedProvider::new(turns.iter().map(|_| text_turn(reply)).collect());
+    send_host_history_with_provider(root, turns, provider)
+}
+
+fn send_host_history_with_provider(
+    root: &std::path::Path,
+    turns: &[(RunId, &str)],
+    provider: hull_runtime::testing::ScriptedProvider,
+) -> (
+    tokio::runtime::Runtime,
+    crate::runtime_data::RuntimeHostData,
+) {
     use hull_runtime::{DeliverSeatMessageInput, RouteId, SeatMessageExecution};
     let executor = tokio::runtime::Runtime::new().unwrap();
-    let provider = ScriptedProvider::new(turns.iter().map(|_| text_turn(reply)).collect());
     let runtime = executor.block_on(async {
         let runtime = crate::runtime_data::test_support::scripted_host_runtime(
             root,
@@ -317,6 +328,55 @@ fn send_host_history(
         executor.handle().clone(),
     );
     (executor, host)
+}
+
+fn admitted_host_run(
+    executor: &tokio::runtime::Runtime,
+    host: &crate::runtime_data::RuntimeHostData,
+) -> crate::runtime_data::StartedRun {
+    use hull_runtime::{DeliverSeatMessageInput, RouteId, SeatMessageExecution};
+    let run = RunId::new();
+    let handle = executor
+        .block_on(host.runtime.send_to_seat_with_cancellation(
+            DeliverSeatMessageInput {
+                seat: host.runtime.hull_seat_id(),
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "new run".into(),
+                    }],
+                ),
+                execution: SeatMessageExecution {
+                    run,
+                    work: None,
+                    route: RouteId::from("host-wake-test"),
+                    max_output_tokens: None,
+                },
+            },
+            tokio_util::sync::CancellationToken::new(),
+        ))
+        .unwrap();
+    let admitted = executor.block_on(handle.admitted).unwrap().unwrap();
+    let (sender, completion) = tokio::sync::oneshot::channel();
+    drop(executor.spawn(async move {
+        let result = handle
+            .completion
+            .await
+            .unwrap()
+            .map(|()| hull_core::RunState::Completed);
+        drop(sender.send(result));
+    }));
+    crate::runtime_data::StartedRun {
+        project: admitted.project,
+        task: admitted.task,
+        owner: admitted.owner,
+        run: admitted.run,
+        attempt: admitted.attempt,
+        tool_activity: None,
+        provisional: crate::runtime_data::RunProvisionalReceiver::PerRun(handle.deltas),
+        completion,
+    }
 }
 
 #[gpui::test]
@@ -498,6 +558,36 @@ async fn failed_first_page_keeps_retry_visible_when_older_history_was_requested(
             "do not replace the initial-page error by starting an older page"
         );
     });
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(
+            view.error.is_some(),
+            "automatic underfill must retain first-page Retry"
+        );
+        assert_eq!(
+            view.older_run_load_state,
+            OlderRunLoadState::Idle,
+            "automatic underfill must not replace failed first page"
+        );
+    });
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("first-page Retry remains available")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.error.is_none() && !view.rows.is_empty()
+        })
+        .await;
 }
 
 #[gpui::test]
@@ -544,24 +634,54 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
             );
             let error = view.error;
             view.request_older_run(cx);
-            assert_eq!(view.older_run_load_state, OlderRunLoadState::Retry);
+            assert!(matches!(
+                view.older_run_load_state,
+                OlderRunLoadState::Retry { .. }
+            ));
             assert_eq!(
                 view.error, error,
                 "automatic paging must keep Retry available"
             );
+            view.refresh_from_durable_event(cx);
         });
     });
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::NotLoaded && view.error.is_some()
+        })
+        .await;
+    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("descriptor Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    observed.await.unwrap();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.history_load_state,
+            TranscriptHistoryLoadState::Loading,
+            "Retry must read the failed descriptors first"
+        );
+        assert!(matches!(
+            view.older_run_load_state,
+            OlderRunLoadState::Retry { .. }
+        ));
+        assert!(
+            view.rows.iter().any(|row| row.run == newer),
+            "loaded transcript remains visible"
+        );
+    });
+    release.send(()).unwrap();
 }
 
 #[gpui::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The real transcript load and interrupted view action form one regression."
-)]
-async fn starting_run_during_older_page_load_keeps_history_recoverable(
-    test_cx: &mut gpui::TestAppContext,
-) {
-    use crate::runtime_data::StartedRun;
+async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -577,7 +697,122 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
         seat: SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.rows.iter().any(|row| row.run == newer)
+        })
+        .await;
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+    });
+    window
+        .condition(&view, |view, _| {
+            matches!(view.older_run_load_state, OlderRunLoadState::Retry { .. })
+        })
+        .await;
+    let older_error = window.update(|_, cx| view.read(cx).error);
+    drop(guards);
+    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+    observed.await.unwrap();
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).history_load_state,
+            TranscriptHistoryLoadState::Loading
+        )
+    });
+    release.send(()).unwrap();
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::Loaded
+                && matches!(view.older_run_load_state, OlderRunLoadState::Retry { .. })
+                && view.error == older_error
+        })
+        .await;
+    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+    observed.await.unwrap();
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    release.send(()).unwrap();
+    window
+        .condition(&view, |view, _| {
+            view.error.is_some()
+                && view.loaded_runs.iter().any(|loaded| {
+                    loaded.metadata.run == newer
+                        && loaded.page_load_state == TranscriptPageLoadState::NotLoaded
+                })
+        })
+        .await;
+    drop(guards);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("newer content Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.condition(&view, |view, _| {
+        view.loaded_runs.iter().any(|loaded| loaded.metadata.run == newer && loaded.page_load_state == TranscriptPageLoadState::Loaded)
+            && matches!(view.older_run_load_state, OlderRunLoadState::Retry { run, .. } if run == older)
+            && view.error == older_error
+    }).await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("older history Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.error.is_none() && view.rows.iter().any(|row| row.run == older)
+        })
+        .await;
+}
+
+#[gpui::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The real transcript load and interrupted view action form one regression."
+)]
+async fn starting_run_during_older_page_load_keeps_history_recoverable(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let older = RunId::new();
+    let newer = RunId::new();
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let provider = hull_runtime::testing::ScriptedProvider::new(vec![
+        hull_runtime::testing::text_turn("Acknowledged"),
+        hull_runtime::testing::text_turn("Acknowledged"),
+        hull_runtime::testing::text_turn("new response"),
+    ])
+    .with_gate_at_call(
+        2,
+        std::sync::Arc::new(tokio::sync::Notify::new()),
+        release.clone(),
+    );
+    let (executor, host) = send_host_history_with_provider(
+        root.path(),
+        &[(older, "older message"), (newer, "newer message")],
+        provider,
+    );
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -585,18 +820,7 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
                 && view.rows.iter().any(|row| row.run == newer)
         })
         .await;
-    let (_provisional_sender, provisional) = tokio::sync::mpsc::channel(4);
-    let (_completion_sender, completion) = tokio::sync::oneshot::channel();
-    let started = StartedRun {
-        project: None,
-        task: None,
-        owner: SeatId::HULL_LEAD,
-        run: RunId::new(),
-        attempt: AttemptId::FIRST,
-        tool_activity: None,
-        provisional: crate::runtime_data::RunProvisionalReceiver::PerRun(provisional),
-        completion,
-    };
+    let started = admitted_host_run(&executor, &host);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.request_older_run(cx);
@@ -614,6 +838,13 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
                     .any(|run| run.page_load_state.is_loading())
         })
         .await;
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).error.is_none(),
+            "start refresh error: {:?}",
+            view.read(cx).error
+        )
+    });
     window.update(|_, cx| view.update(cx, |view, cx| view.request_older_run(cx)));
     window
         .condition(&view, |view, _| {
@@ -622,6 +853,7 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
                 .any(|row| row.run == older && message_text(row.message()) == "older message")
         })
         .await;
+    release.notify_one();
 }
 
 #[gpui::test]
@@ -630,20 +862,30 @@ async fn starting_run_during_older_page_load_keeps_history_recoverable(
     reason = "The paged transcript and interrupted view action form one regression."
 )]
 async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui::TestAppContext) {
-    use crate::runtime_data::StartedRun;
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
     let old = RunId::new();
     let prompt = format!("{}{}", "page prompt ".repeat(52_000), "end of prompt");
     let reply = format!("{}{}", "page reply ".repeat(51_000), "end of reply");
-    let (_executor, host) = send_host_history(root.path(), &[(old, &prompt)], &reply);
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let provider = hull_runtime::testing::ScriptedProvider::new(vec![
+        hull_runtime::testing::text_turn(&reply),
+        hull_runtime::testing::text_turn("new response"),
+    ])
+    .with_gate_at_call(
+        1,
+        std::sync::Arc::new(tokio::sync::Notify::new()),
+        release.clone(),
+    );
+    let (executor, host) =
+        send_host_history_with_provider(root.path(), &[(old, &prompt)], provider);
     let target = SeatViewTarget {
         project: None,
         seat: SeatId::HULL_LEAD,
     };
     let (view, window) = test_cx.add_window_view(|window, cx| {
-        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
     });
     window
         .condition(&view, |view, _| {
@@ -654,18 +896,7 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
             })
         })
         .await;
-    let (_provisional_sender, provisional) = tokio::sync::mpsc::channel(4);
-    let (_completion_sender, completion) = tokio::sync::oneshot::channel();
-    let started = StartedRun {
-        project: None,
-        task: None,
-        owner: SeatId::HULL_LEAD,
-        run: RunId::new(),
-        attempt: AttemptId::FIRST,
-        tool_activity: None,
-        provisional: crate::runtime_data::RunProvisionalReceiver::PerRun(provisional),
-        completion,
-    };
+    let started = admitted_host_run(&executor, &host);
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.load_next_page(cx);
@@ -683,12 +914,98 @@ async fn starting_run_during_next_page_load_preserves_cursor(test_cx: &mut gpui:
                     .any(|run| run.page_load_state.is_loading())
         })
         .await;
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).error.is_none(),
+            "start refresh error: {:?}",
+            view.read(cx).error
+        )
+    });
     window.update(|_, cx| view.update(cx, |view, cx| view.load_next_page(cx)));
     window
         .condition(&view, |view, _| {
             view.rows
                 .iter()
                 .any(|row| row.run == old && message_text(row.message()).ends_with("end of reply"))
+        })
+        .await;
+    release.notify_one();
+}
+
+#[gpui::test]
+async fn stale_load_next_cannot_retry_a_failed_transcript_page(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let run = RunId::new();
+    let prompt = format!("{}{}", "page prompt ".repeat(52_000), "end of prompt");
+    let reply = format!("{}{}", "page reply ".repeat(51_000), "end of reply");
+    let (_executor, host) = send_host_history(root.path(), &[(run, &prompt)], &reply);
+    let target = SeatViewTarget {
+        project: None,
+        seat: SeatId::HULL_LEAD,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        TranscriptView::new(host.clone(), target, "Hull".into(), None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            view.current_cursor().is_some() && !view.current_page_state().is_loading()
+        })
+        .await;
+    let cursor = window.update(|_, cx| view.read(cx).current_cursor());
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let load = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.visible() && matches!(item.label(), Some("Load next page" | "Load next chunk"))
+            })
+            .expect("continuation action")
+            .bounds()
+    });
+    window.simulate_click(load.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.current_page_state() == TranscriptPageLoadState::FailedNextPage
+                && view.error.is_some()
+        })
+        .await;
+    drop(guards);
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let error = view.error;
+            view.load_next_page(cx);
+            assert_eq!(
+                view.error, error,
+                "a stale continuation action must not clear Retry"
+            );
+            assert_eq!(
+                view.current_cursor(),
+                cursor,
+                "failed cursor remains intact"
+            );
+            assert_eq!(
+                view.current_page_state(),
+                TranscriptPageLoadState::FailedNextPage
+            );
+        })
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("continuation Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.error.is_none()
+                && !view.current_page_state().is_loading()
+                && view.current_cursor() != cursor
         })
         .await;
 }
