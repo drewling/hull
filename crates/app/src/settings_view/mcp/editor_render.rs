@@ -114,17 +114,7 @@ fn render_footer(
     let intent = editor.intent.clone();
     let valid = rendered.is_some() && !busy && !restart_required;
     DialogFooter::new()
-        .child(
-            gpui_component::dialog::DialogClose::new().trigger(move |button| {
-                crate::components::style_action_button(
-                    button.label("Cancel"),
-                    ActionVariant::Outline,
-                    ActionSize::Default,
-                )
-                .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
-                .disabled(busy)
-            }),
-        )
+        .child(crate::components::dialog_close_action("Cancel", busy))
         .child(
             action_button(
                 "mcp-editor-save",

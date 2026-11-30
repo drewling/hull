@@ -1,7 +1,7 @@
 use crate::theme::ActiveHullTheme as _;
 use gpui::{FontWeight, IntoElement, div, prelude::*, px};
 use gpui_component::{
-    ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
+    Disableable, ElementExt as _, FocusableExt as _, Sizable, ThemeStyled as _,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
@@ -16,14 +16,18 @@ pub(crate) const DIALOG_SECONDARY_ACTION_WIDTH: f32 = 68.0;
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 
-pub(crate) fn dialog_close_action(label: &'static str) -> gpui_component::dialog::DialogClose {
-    gpui_component::dialog::DialogClose::new().trigger(|button| {
+pub(crate) fn dialog_close_action(
+    label: &'static str,
+    disabled: bool,
+) -> gpui_component::dialog::DialogClose {
+    gpui_component::dialog::DialogClose::new().trigger(move |button| {
         style_action_button(
             button.label(label),
             ActionVariant::Outline,
             ActionSize::Default,
         )
         .w(px(DIALOG_SECONDARY_ACTION_WIDTH))
+        .disabled(disabled)
     })
 }
 

@@ -117,7 +117,8 @@ fn open_install_dialog(
         let dialog = dialog
             .title("Add skill")
             .width(px(crate::components::DIALOG_WIDTH));
-        let footer = DialogFooter::new().child(crate::components::dialog_close_action("Cancel"));
+        let footer =
+            DialogFooter::new().child(crate::components::dialog_close_action("Cancel", false));
         if context.is_cancelled() {
             return dialog
                 .child("Reopen this skill in the current project to check its destination.")
