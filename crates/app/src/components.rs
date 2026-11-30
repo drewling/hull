@@ -307,15 +307,10 @@ pub(crate) fn composer_menu_row(keyboard_highlight: bool, cx: &gpui::App) -> gpu
         .text_size(px(crate::theme::BODY_SIZE))
         .text_color(cx.hull_theme().text)
         .when(keyboard_highlight, |row| {
-            row.shadow(vec![
-                gpui::BoxShadow::new(
-                    gpui::Pixels::ZERO,
-                    gpui::Pixels::ZERO,
-                    cx.hull_theme().focus.into(),
-                )
-                .spread_radius(px(crate::theme::spacing::XXXS))
-                .inset(),
-            ])
+            row.shadow(vec![crate::theme::inset_focus_shadow(
+                cx,
+                px(crate::theme::spacing::XXXS),
+            )])
         })
 }
 
