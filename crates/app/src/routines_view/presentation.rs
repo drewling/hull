@@ -334,7 +334,8 @@ impl RoutinesView {
             let control = if self.state.paging_state == super::RoutinePagingState::Loading {
                 loading_status("routines-loading-more", "Loading more routines…", cx)
                     .into_any_element()
-            } else if self.state.paging_state == super::RoutinePagingState::Error {
+            } else if let super::RoutinePagingState::Error(failure) = &self.state.paging_state {
+                let failure = failure.clone();
                 error_state(
                     "routines-page-retry",
                     "Couldn't load more routines.",
@@ -342,7 +343,8 @@ impl RoutinesView {
                     cx.listener(move |this, _, _, cx| {
                         if this.selection == selection
                             && this.state.next_offset == offset
-                            && this.state.paging_state == super::RoutinePagingState::Error
+                            && matches!(&this.state.paging_state, super::RoutinePagingState::Error(current)
+                                if std::rc::Rc::ptr_eq(current, &failure))
                         {
                             this.load_more_routines(cx);
                         }
