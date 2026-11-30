@@ -16,6 +16,17 @@ pub(crate) const DIALOG_SECONDARY_ACTION_WIDTH: f32 = 68.0;
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 
+pub(crate) fn dialog_close_action(label: &'static str) -> gpui_component::dialog::DialogClose {
+    gpui_component::dialog::DialogClose::new().trigger(|button| {
+        style_action_button(
+            button.label(label),
+            ActionVariant::Outline,
+            ActionSize::Default,
+        )
+        .w(px(DIALOG_SECONDARY_ACTION_WIDTH))
+    })
+}
+
 pub(crate) fn view_dialog_footer(
     theme: crate::theme::Theme,
 ) -> gpui_component::dialog::DialogFooter {
