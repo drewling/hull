@@ -1,7 +1,27 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui::{AsyncApp, Bounds, Context, Pixels, Point, Task, WeakEntity, px};
+use gpui::{AsyncApp, Bounds, Context, Pixels, Point, ScrollHandle, Task, WeakEntity, px};
+
+/// Scrolls only as far as needed to reveal bounds within a scroll viewport.
+pub fn reveal_scroll_bounds(scroll: &ScrollHandle, bounds: Bounds<Pixels>, inset: Pixels) -> bool {
+    let viewport = scroll.bounds();
+    let delta = if bounds.top() < viewport.top() + inset {
+        viewport.top() + inset - bounds.top()
+    } else if bounds.bottom() > viewport.bottom() - inset {
+        viewport.bottom() - inset - bounds.bottom()
+    } else {
+        px(0.)
+    };
+    let mut offset = scroll.offset();
+    let next = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+    if next == offset.y {
+        return false;
+    }
+    offset.y = next;
+    scroll.set_offset(offset);
+    true
+}
 
 /// Manages timer-based auto-scrolling during drag interactions.
 ///

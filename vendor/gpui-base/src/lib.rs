@@ -93,7 +93,7 @@ pub use alert_dialog::{
     AlertDialog, AlertDialogAction, AlertDialogBackdrop, AlertDialogCancel, AlertDialogClose,
     AlertDialogDescription, AlertDialogPopup, AlertDialogTitle, AlertDialogTrigger,
 };
-pub use auto_scroll::AutoScroll;
+pub use auto_scroll::{AutoScroll, reveal_scroll_bounds};
 pub use avatar::{Avatar, AvatarFallback, AvatarImage};
 pub use button::{Button, ButtonStyles};
 pub use calendar::{
@@ -244,6 +244,7 @@ pub fn init(cx: &mut App) {
     sheet::init(cx);
     combobox::init(cx);
     color_picker::init(cx);
+    calendar::init(cx);
     select::init(cx);
     number_input::init(cx);
     time_field::init(cx);
