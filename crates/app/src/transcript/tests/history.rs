@@ -354,8 +354,20 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
         }
     }
     assert!(focused, "Retry is keyboard reachable");
-    window.simulate_keystrokes("enter");
     window.update(|window, cx| {
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        window.dispatch_event(
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+            cx,
+        );
         window.draw(cx).clear(cx);
         assert!(
             view.read(cx).toolbar_focus.is_focused(window),
@@ -385,12 +397,14 @@ async fn failed_refresh_keeps_sent_host_message_visible(test_cx: &mut gpui::Test
             .expect("failed refresh offers pointer Retry")
             .bounds()
     });
+    let focus_before_pointer = window.update(|window, cx| window.focused(cx));
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window.update(|window, cx| {
-        assert!(
-            !view.read(cx).toolbar_focus.is_focused(window),
-            "pointer Retry does not take toolbar focus"
-        )
+        assert_eq!(
+            window.focused(cx),
+            focus_before_pointer,
+            "pointer Retry keeps the existing focus"
+        );
     });
     window
         .condition(&view, |view, _| {
