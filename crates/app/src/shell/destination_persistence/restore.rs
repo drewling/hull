@@ -19,7 +19,7 @@ pub(super) async fn validate_destination(
         let page = host
             .load_projects(offset, 500)
             .await
-            .map_err(|_| "The last screen could not be restored. Try again.".to_owned())?;
+            .map_err(|_| "The last screen could not be restored.".to_owned())?;
         projects.extend(page.projects);
         let Some(next) = page.next_offset else { break };
         offset = next;
@@ -72,9 +72,9 @@ async fn validate_project_screen(
         .load_project(selection)
         .await
         .result
-        .map_err(|_| "The last project could not be loaded. Try again.".to_owned())?;
+        .map_err(|_| "The last project could not be loaded.".to_owned())?;
     if snapshot.availability.is_err() {
-        return Err("The last project could not be loaded. Try again.".to_owned());
+        return Err("The last project could not be loaded.".to_owned());
     }
     if saved.destination == AppDestination::Seats
         && !snapshot
@@ -89,7 +89,7 @@ async fn validate_project_screen(
         let home = data.load_project_home(selection).await;
         let tree = home
             .mission_tree
-            .map_err(|_| "The last project could not be loaded. Try again.".to_owned())?;
+            .map_err(|_| "The last project could not be loaded.".to_owned())?;
         if !crate::project_home::scope_is_in_mission_snapshot(scope, &tree) {
             saved.destination = AppDestination::HullConversation;
         }
