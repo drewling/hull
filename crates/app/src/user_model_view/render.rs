@@ -253,7 +253,11 @@ impl UserModelView {
             .child(
                 crate::components::toggle("profile-learning", learning, self.busy, cx)
                     .self_start()
-                    .accessibility_label("Learn from answers and overrides")
+                    .accessibility_label(if self.reload_error.is_some() {
+                        "Learn from answers and overrides (last loaded setting)"
+                    } else {
+                        "Learn from answers and overrides"
+                    })
                     .on_change(move |_, _, _, cx| {
                         weak.update(cx, |view, cx| {
                             view.change(
