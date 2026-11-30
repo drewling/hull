@@ -216,11 +216,12 @@ async fn skill_detail_toggle_preserves_the_definition_and_shows_its_source(
                 .count(),
             1
         );
-        let ((identity, revision), enabled) = view.read(cx).toggle_retry.as_ref().unwrap().as_ref();
+        let failure = view.read(cx).toggle_retry.as_ref().unwrap();
+        let (identity, revision) = &failure.target;
         let detail = view.read(cx).detail.as_ref().unwrap();
         assert_eq!(identity, &detail.identity);
         assert_eq!(revision, &detail.revision);
-        assert!(*enabled);
+        assert!(failure.enabled);
     });
     window
         .real_condition(&view, "changed revision refreshed", |view, _| {

@@ -49,7 +49,7 @@ impl Render for SkillsView {
                                 .as_ref()
                                 .is_some_and(|current| Rc::ptr_eq(current, &failure))
                         {
-                            view.set_enabled(failure.0.clone(), failure.1, window, cx);
+                            view.set_enabled(failure.target.clone(), failure.enabled, window, cx);
                         }
                     }),
                     cx,
