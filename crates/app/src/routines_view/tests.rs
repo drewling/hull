@@ -929,6 +929,86 @@ async fn tab_reveals_routine_schedule_in_short_window(test_cx: &mut gpui::TestAp
             })
         })
     });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.simulate_keystrokes("enter");
+    let partial_delta = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items.iter().any(|item| item.label() == Some("‹")),
+            "calendar opens"
+        );
+        let date = items
+            .iter()
+            .find(|item| item.label() == Some("Date"))
+            .expect("date field")
+            .bounds();
+        let clip = view.read(cx).editor_scroll.bounds();
+        clip.bottom() - date.size.height / 2. - date.top()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), partial_delta)),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let date = items
+            .iter()
+            .find(|item| item.label() == Some("Date"))
+            .expect("date field")
+            .bounds();
+        let clip = view.read(cx).editor_scroll.bounds();
+        assert!(
+            date.top() < clip.bottom() && date.bottom() > clip.bottom(),
+            "date is partially clipped: {date:?}, {clip:?}"
+        );
+        assert!(
+            items.iter().any(|item| item.label() == Some("‹")),
+            "partially visible date keeps calendar open"
+        );
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !items.iter().any(|item| item.label() == Some("‹")),
+            "calendar closes after date leaves the editor viewport"
+        );
+        assert!(
+            view.read(cx).editor_open,
+            "closing calendar keeps editor open"
+        );
+        assert_eq!(
+            view.read(cx).outcome_input.read(cx).value(),
+            "Preserve draft"
+        );
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(140.), gpui::px(220.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let focus = view.read(cx).date_picker.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+    });
     window.simulate_resize(gpui::size(gpui::px(180.), gpui::px(442.)));
     window.simulate_keystrokes("enter");
     let (last_label, calendar_y) = window.update(|window, cx| {
