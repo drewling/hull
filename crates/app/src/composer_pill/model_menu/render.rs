@@ -158,6 +158,7 @@ impl Render for ModelMenu {
                                 div()
                                     .id("model-refresh-status")
                                     .role(gpui::Role::Status)
+                                    .aria_label(label)
                                     .flex()
                                     .items_center()
                                     .gap(px(spacing::ICON_GAP))
