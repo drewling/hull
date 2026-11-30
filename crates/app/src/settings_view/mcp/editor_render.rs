@@ -109,6 +109,7 @@ fn render_footer(
 ) -> DialogFooter {
     let rendered = editor.payload(app).ok();
     let original = editor.original.clone();
+    let new_entry = original.is_none();
     let intent = editor.intent.clone();
     let valid = rendered.is_some() && !busy && !restart_required;
     DialogFooter::new()
@@ -131,8 +132,17 @@ fn render_footer(
             )
             .label(if failed && !restart_required {
                 "Retry"
+            } else if new_entry {
+                "Add server"
             } else {
                 "Save"
+            })
+            .accessibility_label(if failed && !restart_required {
+                "Retry saving server"
+            } else if new_entry {
+                "Confirm add server"
+            } else {
+                "Save server"
             })
             .disabled(!valid)
             .on_click(move |_, window, app| {
