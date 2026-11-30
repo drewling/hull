@@ -43,10 +43,17 @@ use crate::theme::{ActiveHullTheme as _, spacing};
 /// What the shell does for the sidebar: open a row, run a project command, or refresh the Inbox
 /// count when the project list changed.
 pub(crate) enum SidebarEvent {
-    OpenProject { id: ProjectId, name: String },
+    OpenProject {
+        id: ProjectId,
+        name: String,
+    },
     AddProject,
     RenameProject(ProjectId),
-    ArchiveProject { id: ProjectId, archived: bool },
+    ArchiveProject {
+        id: ProjectId,
+        archived: bool,
+        keyboard: bool,
+    },
     OpenRoutines(ProjectId),
     OpenSeat(hull_core::SeatId),
     OpenHullChat,
