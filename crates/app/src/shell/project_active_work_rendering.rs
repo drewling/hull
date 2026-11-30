@@ -22,10 +22,14 @@ pub(super) fn project_home_active_work(
 ) -> gpui::AnyElement {
     match &model.active_work {
         ProjectHomeSection::Loading => super::widgets::loading_active_work(cx).into_any_element(),
-        ProjectHomeSection::Failed(_) => {
-            project_home_active_work_error(model.selection, AppDestination::ProjectHome, shell, cx)
-                .into_any_element()
-        }
+        ProjectHomeSection::Failed(_) => project_home_active_work_error(
+            model.selection,
+            model.active_work_read,
+            AppDestination::ProjectHome,
+            shell,
+            cx,
+        )
+        .into_any_element(),
         ProjectHomeSection::Ready(snapshot) => {
             let missions = mission_rows(model, shell, scroll, window, cx);
             let content = if snapshot.items.is_empty() && missions.is_none() {
