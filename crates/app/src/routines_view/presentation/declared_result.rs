@@ -1,5 +1,5 @@
 use crate::components::{ActionSize, ActionVariant, action_button};
-use crate::components::{empty_state_note, error_state_with_button, loading_state};
+use crate::components::{empty_state_note, error_state_with_button, loading_status};
 use crate::theme::{ActiveHullTheme as _, META_SIZE, spacing};
 use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
@@ -47,11 +47,9 @@ fn render_declared_result_body(
 ) -> gpui::AnyElement {
     let last_run = detail.last_run;
     match &detail.load {
-        DeclaredResultLoad::Loading => loading_state("Loading result…", cx)
-            .id("routine-result-loading")
-            .role(gpui::Role::Status)
-            .aria_label("Loading result…")
-            .into_any_element(),
+        DeclaredResultLoad::Loading => {
+            loading_status("routine-result-loading", "Loading result…", cx).into_any_element()
+        }
         DeclaredResultLoad::Loaded(Err(_)) => {
             let retry_id = gpui::ElementId::from(format!("routine-result-retry-{routine}"));
             error_state_with_button(

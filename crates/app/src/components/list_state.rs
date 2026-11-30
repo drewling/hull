@@ -28,6 +28,17 @@ pub(crate) fn loading_state(label: &'static str, cx: &gpui::App) -> gpui::Div {
         .child(label)
 }
 
+pub(crate) fn loading_status(
+    id: &'static str,
+    label: &'static str,
+    cx: &gpui::App,
+) -> gpui::Stateful<gpui::Div> {
+    loading_state(label, cx)
+        .id(id)
+        .role(gpui::Role::Status)
+        .aria_label(label)
+}
+
 /// A muted, single-line empty state inside an existing list or section.
 pub(crate) fn empty_state_note(label: impl Into<gpui::SharedString>, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();

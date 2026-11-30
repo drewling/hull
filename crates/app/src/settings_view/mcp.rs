@@ -3,7 +3,7 @@ use hull_core::ProjectId;
 use hull_runtime::{ProjectMcpStartupOutcome, ProjectMcpStartupServer, ProjectMcpTransportKind};
 
 use crate::{
-    components::{empty_state_note, loading_state, settings_section},
+    components::{empty_state_note, loading_status, settings_section},
     runtime_data::{McpStartupSnapshotState, RuntimeHostData},
     theme::{
         ActiveHullTheme as _, BODY_LINE_HEIGHT, BODY_SIZE, META_SIZE,
@@ -106,11 +106,12 @@ impl McpSettingsView {
             McpViewState::NoProject => {
                 empty_state_note("Open a project to see its MCP servers.", cx).into_any_element()
             }
-            McpViewState::Loading => loading_state("Reading MCP servers for this project…", cx)
-                .id("mcp-servers-loading")
-                .role(gpui::Role::Status)
-                .aria_label("Reading MCP servers for this project…")
-                .into_any_element(),
+            McpViewState::Loading => loading_status(
+                "mcp-servers-loading",
+                "Reading MCP servers for this project…",
+                cx,
+            )
+            .into_any_element(),
             McpViewState::NoObservation => {
                 empty_state_note("No successful observation yet for this project.", cx)
                     .into_any_element()
