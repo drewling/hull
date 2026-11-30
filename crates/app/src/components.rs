@@ -16,6 +16,15 @@ pub(crate) const DIALOG_SECONDARY_ACTION_WIDTH: f32 = 68.0;
 pub(crate) const STANDARD_DIALOG_WIDTH: f32 = 504.0;
 pub(crate) const FOCUS_REVEAL_INSET: f32 = crate::theme::spacing::XXS;
 
+pub(crate) fn view_dialog_footer(
+    theme: crate::theme::Theme,
+) -> gpui_component::dialog::DialogFooter {
+    gpui_component::dialog::DialogFooter::new()
+        .border_color(theme.border)
+        .px(px(crate::theme::spacing::LG))
+        .py(px(crate::theme::spacing::LG))
+}
+
 pub(crate) fn welcome_card<T: gpui::Styled + gpui::StatefulInteractiveElement>(
     button: T,
     theme: crate::theme::Theme,
