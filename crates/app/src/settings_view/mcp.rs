@@ -35,6 +35,7 @@ pub(super) struct McpSettingsView {
     pending_action: Option<actions::PendingAction>,
     import_result: Vec<String>,
     notice: Option<String>,
+    restart_required: bool,
     busy: bool,
     error: Option<String>,
     editor: Option<editor::McpEditor>,
@@ -58,6 +59,7 @@ impl McpSettingsView {
             pending_action: None,
             import_result: Vec::new(),
             notice: None,
+            restart_required: false,
             busy: false,
             error: None,
             editor: None,
@@ -86,6 +88,7 @@ impl McpSettingsView {
             self.pending_action = None;
             self.import_result.clear();
             self.notice = None;
+            self.restart_required = false;
             self.task.take();
             self.servers = None;
             self.busy = false;
@@ -218,7 +221,7 @@ impl McpSettingsView {
                 crate::components::toggle(
                     format!("mcp-enabled-{index}"),
                     server.enabled,
-                    self.busy,
+                    self.busy || self.restart_required,
                     cx,
                 )
                 .accessibility_label(format!("Enable {name}"))
@@ -251,7 +254,7 @@ impl McpSettingsView {
                 )
                 .label("Remove")
                 .accessibility_label(format!("Remove {name}"))
-                .disabled(self.busy)
+                .disabled(self.busy || self.restart_required)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     if !remove_context.is_cancelled() {
                         view.confirm_remove(remove.clone(), window, cx);
@@ -304,6 +307,9 @@ impl Render for McpSettingsView {
                     .as_ref()
                     .filter(|_| self.editor.is_none() && self.import_draft.is_none()),
                 |body, error| {
+                    let failure = error.clone();
+                    let pending = self.pending_action.clone();
+                    let context = self.context.clone();
                     body.child(crate::components::error_row(
                         empty_state_note(error.clone(), cx)
                             .id("mcp-settings-error")
@@ -316,7 +322,14 @@ impl Render for McpSettingsView {
                         )
                         .label("Retry")
                         .disabled(self.busy)
-                        .on_click(cx.listener(|view, _, _, cx| view.retry_action(cx))),
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if !context.is_cancelled()
+                                && view.error.as_ref() == Some(&failure)
+                                && view.pending_action == pending
+                            {
+                                view.retry_action(cx);
+                            }
+                        })),
                     ))
                 },
             );

@@ -28,8 +28,14 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
         let busy = view.busy;
         let context = view.dialog_context.clone();
         let owner = (weak.clone(), context.clone());
-        let body = render(draft, busy, view.error.as_deref(), owner.clone(), app);
-        let footer = render_footer(draft, busy, owner, app);
+        let body = render(
+            draft,
+            busy,
+            (view.error.as_deref(), view.restart_required),
+            owner.clone(),
+            app,
+        );
+        let footer = render_footer(draft, (busy, view.restart_required), owner, app);
         let close = weak.clone();
         dialog
             .title("Import MCP servers")
@@ -50,7 +56,7 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
 
 fn render_footer(
     draft: &ImportDraft,
-    busy: bool,
+    (busy, restart_required): (bool, bool),
     (weak, context): Owner,
     app: &App,
 ) -> DialogFooter {
@@ -65,12 +71,16 @@ fn render_footer(
             .disabled(busy)
         },
     ));
-    if draft.preview.is_some() {
-        let valid = draft.decisions(app).is_some_and(|decisions| {
+    if let Some(preview) = &draft.preview {
+        let token = preview.token.clone();
+        let rendered_decisions = draft.decisions(app);
+        let rendered_phase = draft.confirm_replace;
+        let valid = rendered_decisions.as_ref().is_some_and(|decisions| {
             decisions
                 .iter()
                 .any(|decision| !matches!(decision.action, HostMcpImportAction::Skip))
         }) && !busy
+            && !restart_required
             && !draft.preview_expired;
         footer = footer.child(
             action_button(
@@ -86,7 +96,20 @@ fn render_footer(
             .disabled(!valid)
             .on_click(move |_, window, app| {
                 if !context.is_cancelled() {
-                    drop(weak.update(app, |view, cx| view.confirm_import(window, cx)));
+                    drop(weak.update(app, |view, cx| {
+                        let current = view.import_draft.as_ref().is_some_and(|draft| {
+                            !draft.preview_expired
+                                && draft.confirm_replace == rendered_phase
+                                && draft
+                                    .preview
+                                    .as_ref()
+                                    .is_some_and(|preview| preview.token == token)
+                                && draft.decisions(cx) == rendered_decisions
+                        });
+                        if current {
+                            view.confirm_import(window, cx);
+                        }
+                    }));
                 }
             }),
         );
@@ -97,11 +120,20 @@ fn render_footer(
 fn render(
     draft: &ImportDraft,
     busy: bool,
-    error: Option<&str>,
+    (error, restart_required): (Option<&str>, bool),
     owner: Owner,
     app: &App,
 ) -> AnyElement {
     let mut body = div().w_full().flex().flex_col().gap(px(spacing::SM));
+    if restart_required && error.is_none() {
+        body = body.child(
+            div()
+                .id("mcp-import-restart")
+                .role(gpui::Role::Status)
+                .aria_label("Restart Hull before importing.")
+                .child("Restart Hull before importing. A fresh preview is required afterward."),
+        );
+    }
     if busy {
         body = body.child(crate::components::loading_status(
             "mcp-import-loading",
@@ -127,6 +159,9 @@ fn render(
             Some(ImportRetry::Projects | ImportRetry::Preview(_))
         ) {
             let (weak, context) = owner;
+            let retry = draft.retry;
+            let token = draft.preview.as_ref().map(|preview| preview.token.clone());
+            let failure = error.to_owned();
             body = body.child(
                 action_button(
                     "mcp-import-retry",
@@ -137,7 +172,20 @@ fn render(
                 .disabled(busy)
                 .on_click(move |_, window, app| {
                     if !context.is_cancelled() {
-                        drop(weak.update(app, |view, cx| view.retry_import(window, cx)));
+                        drop(weak.update(app, |view, cx| {
+                            let current = view.error.as_ref() == Some(&failure)
+                                && view.import_draft.as_ref().is_some_and(|draft| {
+                                    draft.retry == retry
+                                        && draft
+                                            .preview
+                                            .as_ref()
+                                            .map(|preview| preview.token.clone())
+                                            == token
+                                });
+                            if current {
+                                view.retry_import(window, cx);
+                            }
+                        }));
                     }
                 }),
             );
