@@ -223,37 +223,33 @@ impl SwitcherMenu {
             .into_any_element()
     }
 
-    fn menu_header(&self, window: &Window, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
-        crate::components::composer_menu_shell(
-            "project-switcher-menu",
-            window.viewport_size().height * 0.8,
-            cx,
-        )
-        .debug_selector(|| "project-switcher-menu".into())
-        .role(gpui::Role::Menu)
-        .aria_label("Switch project")
-        .track_focus(&self.focus)
-        .w(px(MENU_WIDTH))
-        .when(self.fallback_scroll.1.get(), |panel| {
-            panel
-                .overflow_y_scroll()
-                .track_scroll(&self.fallback_scroll.0)
-        })
-        .map(|panel| navigation(panel, cx.entity()))
-        .on_mouse_down_out(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
-            cx.emit(DismissEvent);
-        }))
-        .on_action(
-            cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
-                this.return_focus.focus(window, cx);
+    fn menu_header(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        crate::components::composer_menu_shell("project-switcher-menu", cx)
+            .debug_selector(|| "project-switcher-menu".into())
+            .role(gpui::Role::Menu)
+            .aria_label("Switch project")
+            .track_focus(&self.focus)
+            .w(px(MENU_WIDTH))
+            .when(self.fallback_scroll.1.get(), |panel| {
+                panel
+                    .overflow_y_scroll()
+                    .track_scroll(&self.fallback_scroll.0)
+            })
+            .map(|panel| navigation(panel, cx.entity()))
+            .on_mouse_down_out(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
                 cx.emit(DismissEvent);
-            }),
-        )
+            }))
+            .on_action(
+                cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                    this.return_focus.focus(window, cx);
+                    cx.emit(DismissEvent);
+                }),
+            )
     }
 }
 
 impl Render for SwitcherMenu {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
         let fallback = self.fallback_scroll.1.get();
         if fallback && !self.was_fallback {
@@ -290,7 +286,7 @@ impl Render for SwitcherMenu {
         for (id, name) in &self.data.projects {
             list = list.child(self.row(Choice::Project(*id), name.clone(), cx));
         }
-        self.menu_header(window, cx)
+        self.menu_header(cx)
             .child(list.child(self.project_status(cx)))
             .child(
                 div()
