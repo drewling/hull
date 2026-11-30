@@ -212,13 +212,13 @@ impl SeatView {
                 if !found {
                     let message = format!("No commands or skills match ‘{query}’");
                     panel = panel.child(
-                        div()
+                        crate::components::composer_menu_row(false, cx)
                             .id("command-no-matches")
                             .role(gpui::Role::Status)
                             .aria_label(message.clone())
+                            .h_auto()
+                            .min_h(px(crate::theme::CONTROL_HEIGHT))
                             .px(px(spacing::COMPACT))
-                            .text_size(px(META_SIZE))
-                            .text_color(cx.hull_theme().text_muted)
                             .child(message)
                             .test_support(),
                     );
