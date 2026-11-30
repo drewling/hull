@@ -39,17 +39,18 @@ pub(in crate::settings_view::providers) fn render_status(
         ));
     }
     if route_management.operation == RouteOperation::Idle
-        && route_management.retry_add.is_some()
+        && let Some((_, _, _, identity)) = &route_management.retry_add
         && !window.has_toast::<ProviderAddError>(cx)
     {
+        let identity = identity.clone();
         status = status.child(error_state(
             "settings-provider-add-content-retry",
             "Couldn’t save provider.",
             false,
-            cx.listener(|view, _, window, cx| {
+            cx.listener(move |view, _, window, cx| {
                 view.provider_profiles
                     .route_management
-                    .retry_add(window, cx);
+                    .retry_add(&identity, window, cx);
             }),
             cx,
         ));
