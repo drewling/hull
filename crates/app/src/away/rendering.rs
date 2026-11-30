@@ -129,7 +129,18 @@ impl AwayView {
             );
         }
         if let Some(error) = &self.status_error {
-            content = content.child(div().text_color(theme.status_waiting).child(error.clone()));
+            let status = div().px(px(spacing::SM));
+            content = content.child(if self.policy.is_none() && self.data.is_some() {
+                status.child(crate::components::error_state(
+                    "away-policy-content-retry",
+                    error.clone(),
+                    !self.can_retry_policy(),
+                    cx.listener(|view, _, _, cx| view.retry_policy(cx)),
+                    cx,
+                ))
+            } else {
+                status.text_color(theme.status_waiting).child(error.clone())
+            });
         }
         content
     }
