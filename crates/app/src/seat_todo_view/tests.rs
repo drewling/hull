@@ -228,6 +228,46 @@ async fn missing_seat_plan_does_not_claim_the_saved_plan_is_too_large(
 }
 
 #[gpui::test]
+async fn stale_work_plan_retry_does_not_reload_a_changed_target(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let target = SeatViewTarget {
+        project: None,
+        seat: hull_core::SeatId::new(),
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
+    });
+    window
+        .condition(&view, |view, _| {
+            matches!(view.state, TodoPlanLoadState::Failed)
+        })
+        .await;
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Retry loading the work plan"))
+            .expect("retry is available")
+            .bounds()
+    });
+    let other = SeatViewTarget {
+        project: target.project,
+        seat: hull_core::SeatId::new(),
+    };
+    window.update(|_, cx| view.update(cx, |view, _| view.target = other));
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).target, other);
+        assert!(matches!(view.read(cx).state, TodoPlanLoadState::Failed));
+    });
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "One mounted plan checks repeated saves, refresh, and long-title rendering."
