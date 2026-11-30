@@ -571,6 +571,10 @@ impl ModelPage {
                     .when(self.loading && (has_save_error || count > 0), |row| {
                         row.child(
                             h_flex()
+                                .id("provider-models-loading")
+                                .role(gpui::Role::Status)
+                                .aria_label("Loading models…")
+                                .test_support()
                                 .w(px(PROVIDER_MODEL_FIND_WIDTH))
                                 .h(px(crate::theme::CONTROL_HEIGHT))
                                 .child(crate::hull_spinner::hull_spinner(
@@ -602,7 +606,13 @@ impl ModelPage {
             );
         if self.loading && count == 0 && !has_save_error {
             return page
-                .child(crate::components::loading_state("Loading models…", cx))
+                .child(
+                    crate::components::loading_state("Loading models…", cx)
+                        .id("provider-models-loading")
+                        .role(gpui::Role::Status)
+                        .aria_label("Loading models…")
+                        .test_support(),
+                )
                 .into_any_element();
         }
         if count == 0 && (self.load_error.is_some() || has_save_error) {
