@@ -8,7 +8,6 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::button::Button;
 use gpui_component::{Disableable, h_flex};
 use gpui_kit::TestSupportExt;
 
@@ -506,72 +505,57 @@ fn render_paging_controls(
     next_offset: Option<usize>,
     shell: &gpui::WeakEntity<CompletedResults>,
 ) -> gpui::AnyElement {
+    let offset = model.offset;
+    let busy = model.task.is_some() || model.accepting.is_some();
+    let page_button = |id: &'static str, label: &'static str, next: bool, target: Option<usize>| {
+        let enabled = target.is_some() && !busy;
+        let context = model.action_context.clone();
+        let weak = shell.clone();
+        action_button(id, ActionVariant::Ghost, ActionSize::Small)
+            .debug_selector(move || id.to_owned())
+            .label(label)
+            .disabled(!enabled)
+            .tab_stop(enabled)
+            .on_click(move |_, window, cx| {
+                let Some(target) = target else { return };
+                if !enabled || context.is_cancelled() {
+                    return;
+                }
+                weak.update(cx, |results, cx| {
+                    let ProjectHomeSection::Ready(page) = &results.items else {
+                        return;
+                    };
+                    if results.offset != offset
+                        || results.task.is_some()
+                        || results.accepting.is_some()
+                        || (next && page.next_offset != Some(target))
+                    {
+                        return;
+                    }
+                    results.focus.focus(window, cx);
+                    results.notice = None;
+                    results.error = None;
+                    results.load_page(target, cx);
+                })
+                .ok();
+            })
+    };
     h_flex()
         .gap(px(spacing::SM))
-        .child(render_previous_page_button(
-            model.offset,
-            model.task.is_some() || model.accepting.is_some(),
-            shell.clone(),
+        .child(page_button(
+            "completed-results-previous",
+            "Previous results",
+            false,
+            (offset != 0)
+                .then(|| offset.saturating_sub(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE)),
         ))
-        .child(render_next_page_button(
-            next_offset.filter(|_| model.task.is_none() && model.accepting.is_none()),
-            shell.clone(),
+        .child(page_button(
+            "completed-results-next",
+            "More results",
+            true,
+            next_offset,
         ))
         .into_any_element()
-}
-
-fn render_previous_page_button(
-    offset: usize,
-    busy: bool,
-    weak: gpui::WeakEntity<CompletedResults>,
-) -> Button {
-    action_button(
-        "completed-results-previous",
-        ActionVariant::Ghost,
-        ActionSize::Small,
-    )
-    .debug_selector(|| "completed-results-previous".to_owned())
-    .label("Previous results")
-    .disabled(offset == 0 || busy)
-    .tab_stop(offset != 0 && !busy)
-    .on_click(move |_, window, cx| {
-        weak.update(cx, |results, cx| {
-            results.focus.focus(window, cx);
-            results.notice = None;
-            results.error = None;
-            results.load_page(
-                offset.saturating_sub(hull_runtime::PROJECT_COMPLETED_WORK_PAGE_SIZE),
-                cx,
-            );
-        })
-        .ok();
-    })
-}
-
-fn render_next_page_button(
-    next_offset: Option<usize>,
-    weak: gpui::WeakEntity<CompletedResults>,
-) -> Button {
-    let can_load_more = next_offset.is_some();
-    action_button(
-        "completed-results-next",
-        ActionVariant::Ghost,
-        ActionSize::Small,
-    )
-    .debug_selector(|| "completed-results-next".to_owned())
-    .label("More results")
-    .disabled(!can_load_more)
-    .tab_stop(can_load_more)
-    .on_click(move |_, window, cx| {
-        let Some(offset) = next_offset else { return };
-        weak.update(cx, |results, cx| {
-            results.focus.focus(window, cx);
-            results.notice = None;
-            results.error = None;
-            results.load_page(offset, cx);
-        })
-        .ok();
-    })
 }
 
 fn completed_work_status(
