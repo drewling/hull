@@ -18,7 +18,6 @@ const BRIEFING_ACTION_WIDTH: f32 = 64.0;
 impl Render for AwayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        self.focus_done_when_pending(window, cx);
         let content = self.render_header(window, cx).when(
             self.briefing_failed && !window.has_toast::<Self>(cx),
             |content| {
@@ -66,7 +65,12 @@ impl Render for AwayView {
 }
 
 impl AwayView {
-    fn focus_done_when_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_done_when_pending(
+        &mut self,
+        region: &gpui::FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.focus_done_pending {
             self.focus_done_pending = false;
             let done_focus = window
@@ -78,11 +82,28 @@ impl AwayView {
                 })
                 .read(cx)
                 .clone();
-            cx.on_next_frame(window, move |_, window, cx| done_focus.focus(window, cx));
+            let request = tokio_util::sync::CancellationToken::new();
+            if let Some(previous) = self.done_focus_request.replace(request.clone()) {
+                previous.cancel();
+            }
+            let region = region.clone();
+            let starting_focus = window.focused(cx);
+            cx.on_next_frame(window, move |view, window, cx| {
+                if request.is_cancelled() {
+                    return;
+                }
+                view.done_focus_request = None;
+                if !view.focus_done_pending
+                    && window.focused(cx) == starting_focus
+                    && region.contains(&done_focus, window)
+                {
+                    done_focus.focus(window, cx);
+                }
+            });
         }
     }
 
-    fn render_header(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
         let focus = window.use_keyed_state("away-done-reveal", cx, |_, cx| {
             (
@@ -90,7 +111,8 @@ impl AwayView {
                 std::rc::Rc::<std::cell::Cell<bool>>::default(),
             )
         });
-        let (focus, was_focused) = focus.read(cx);
+        let (focus, was_focused) = focus.read(cx).clone();
+        self.focus_done_when_pending(&focus, window, cx);
         let mut content = div().flex().flex_col().w_full().gap(px(spacing::SM)).child(
             div()
                 .px(px(spacing::SM))
@@ -99,7 +121,7 @@ impl AwayView {
                 .justify_between()
                 .child(page_title("While you were away"))
                 .child(
-                    focus_reveal_region(self.scroll.clone(), focus, was_focused).child(
+                    focus_reveal_region(self.scroll.clone(), &focus, &was_focused).child(
                         action_button(
                             "away-briefing-dismiss",
                             ActionVariant::Outline,
