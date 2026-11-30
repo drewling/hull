@@ -160,6 +160,7 @@ pub(crate) struct SeatView {
     todo_view: Option<Entity<crate::seat_todo_view::SeatTodoView>>,
     todo_subscription: Option<Subscription>,
     todo_open: bool,
+    todo_popup_focus: Option<gpui::WeakFocusHandle>,
     editor: Entity<TextareaState>,
     draft_preferences_path: PathBuf,
     restoring_draft: Option<String>,
@@ -361,7 +362,7 @@ impl SeatView {
         });
         let todo_subscription = todo_view
             .as_ref()
-            .map(|view| cx.observe(view, Self::work_plan_changed));
+            .map(|view| cx.observe_in(view, window, Self::work_plan_changed));
         let editor = cx.new(|cx| {
             let mut editor = TextareaState::new(window, cx)
                 .placeholder(format!("Message {seat_name}…"))
@@ -498,6 +499,7 @@ impl SeatView {
             todo_view,
             todo_subscription,
             todo_open: false,
+            todo_popup_focus: None,
             editor,
             draft_preferences_path,
             restoring_draft: None,
@@ -626,6 +628,7 @@ impl SeatView {
         }
         if target_changed {
             self.todo_open = false;
+            self.todo_popup_focus = None;
             self.todo_view = (target.project.is_none() || project_seat.is_some()).then(|| {
                 let attention = project_seat
                     .as_ref()
@@ -643,7 +646,7 @@ impl SeatView {
             self.todo_subscription = self
                 .todo_view
                 .as_ref()
-                .map(|view| cx.observe(view, Self::work_plan_changed));
+                .map(|view| cx.observe_in(view, window, Self::work_plan_changed));
             self.model_picker = (target.project.is_none() || project_seat.is_some()).then(|| {
                 let model_data =
                     crate::runtime_data::RuntimeModelData::new(data.clone(), target.project);
@@ -904,9 +907,23 @@ impl SeatView {
     fn work_plan_changed(
         &mut self,
         todo: Entity<crate::seat_todo_view::SeatTodoView>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.todo_view.as_ref() != Some(&todo) {
+            return;
+        }
         if !todo.read(cx).has_plan_trigger() {
+            let focus = self
+                .todo_popup_focus
+                .take()
+                .and_then(|focus| focus.upgrade());
+            if self.active
+                && self.todo_open
+                && focus.is_some_and(|focus| focus.contains_focused(window, cx))
+            {
+                self.focus_composer(window, cx);
+            }
             self.todo_open = false;
         }
         cx.notify();
