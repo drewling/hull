@@ -352,12 +352,24 @@ impl RoutinesView {
         } else if let Some(error) = self.mutation_error
             && !window.has_toast::<Self>(cx)
         {
+            let selection = self.selection;
+            let command = self.pending_command.clone();
+            let author = self.pending_author.as_ref().map(|author| author.request);
             content = content.child(error_state(
                 "routine-mutation-retry",
                 error,
-                self.mutation_busy
-                    || (self.pending_command.is_none() && self.pending_author.is_none()),
-                cx.listener(|this, _, _, cx| this.retry_command(cx)),
+                self.mutation_busy || (command.is_none() && author.is_none()),
+                cx.listener(move |this, _, _, cx| {
+                    if this.selection == selection
+                        && this.mutation_error == Some(error)
+                        && this.revision_conflict.is_none()
+                        && !this.mutation_busy
+                        && this.pending_command == command
+                        && this.pending_author.as_ref().map(|author| author.request) == author
+                    {
+                        this.retry_command(cx);
+                    }
+                }),
                 cx,
             ));
         } else if self.mutation_busy {
