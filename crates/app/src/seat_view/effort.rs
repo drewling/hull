@@ -1,10 +1,16 @@
 use gpui::{Context, Window};
 use hull_runtime::{ProviderEffort, RouteId};
+use std::rc::Rc;
 
 use super::SeatView;
 use crate::toast_stack::{Notice, ToastWindowExt as _};
 
 struct EffortSaveNotice;
+
+pub(super) struct EffortSaveFailure {
+    route: RouteId,
+    effort: Option<ProviderEffort>,
+}
 
 impl SeatView {
     pub(super) fn route_effort(
@@ -41,12 +47,12 @@ impl SeatView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl gpui::IntoElement> {
-        let (route, effort) = self.effort_retry.clone()?;
-        if window.has_toast1::<EffortSaveNotice>(route.as_str().to_owned(), cx)
+        let failure = self.effort_retry.clone()?;
+        if window.has_toast1::<EffortSaveNotice>(failure.route.as_str().to_owned(), cx)
             || self.effort_task.is_some()
             || !self
                 .route_effort(cx)
-                .is_some_and(|(current, saved)| current == route && saved != effort)
+                .is_some_and(|(current, saved)| current == failure.route && saved != failure.effort)
         {
             return None;
         }
@@ -57,9 +63,12 @@ impl SeatView {
             false,
             cx.listener(move |view, _, window, cx| {
                 if view.target == target
-                    && view.effort_retry.as_ref() == Some(&(route.clone(), effort))
+                    && view
+                        .effort_retry
+                        .as_ref()
+                        .is_some_and(|current| Rc::ptr_eq(current, &failure))
                 {
-                    view.save_effort(route.clone(), effort, window, cx);
+                    view.save_effort(failure.route.clone(), failure.effort, window, cx);
                 }
             }),
             cx,
@@ -92,7 +101,11 @@ impl SeatView {
             drop(view.update_in(cx, |view, window, cx| {
                 view.effort_task = None;
                 if result.is_err() && view.target == target {
-                    view.effort_retry = Some((route.clone(), effort));
+                    let failure = Rc::new(EffortSaveFailure {
+                        route: route.clone(),
+                        effort,
+                    });
+                    view.effort_retry = Some(failure.clone());
                     let weak = cx.weak_entity();
                     window.push_toast(
                         Notice::error()
@@ -100,17 +113,22 @@ impl SeatView {
                             .message("Couldn’t save reasoning effort.")
                             .action(move |_, _| {
                                 let weak = weak.clone();
-                                let route = route.clone();
+                                let failure = failure.clone();
                                 crate::theme::toast_retry("retry-effort-save").on_click(
                                     move |_, window, cx| {
-                                        let route = route.clone();
                                         // The toast can outlive the seat that created it.
                                         drop(weak.update(cx, |view, cx| {
                                             if view.target == target
-                                                && view.effort_retry.as_ref()
-                                                    == Some(&(route.clone(), effort))
+                                                && view.effort_retry.as_ref().is_some_and(
+                                                    |current| Rc::ptr_eq(current, &failure),
+                                                )
                                             {
-                                                view.save_effort(route, effort, window, cx);
+                                                view.save_effort(
+                                                    failure.route.clone(),
+                                                    failure.effort,
+                                                    window,
+                                                    cx,
+                                                );
                                             }
                                         }));
                                     },

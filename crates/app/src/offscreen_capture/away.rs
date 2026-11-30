@@ -1,4 +1,4 @@
-use crate::away::{AwayEvent, AwayView, Returned};
+use crate::away::{AwayView, Returned};
 use gpui::{BorrowAppContext as _, Context};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,9 +21,8 @@ pub(crate) fn initialize(view: &mut AwayView, cx: &mut Context<AwayView>) -> boo
     } else {
         Returned::Checked
     };
-    view.briefing_failed = scenario == Some(Scenario::Failed);
-    if view.briefing_failed {
-        cx.emit(AwayEvent::BriefingFailed);
+    if scenario == Some(Scenario::Failed) {
+        view.fail_briefing(cx);
     }
     true
 }

@@ -89,11 +89,13 @@ impl RoutinesView {
                                 .child(error),
                         )
                     })
-                    .when(
-                        !self.mutation_busy
-                            && self.editor_retry_matches(cx)
-                            && !window.has_toast::<Self>(cx),
-                        |panel| {
+                    .when_some(
+                        self.save_failure.clone().filter(|_| {
+                            !self.mutation_busy
+                                && self.editor_retry_matches(cx)
+                                && !window.has_toast::<Self>(cx)
+                        }),
+                        |panel, failure| {
                             let selection = self.selection;
                             let command = self.pending_command.clone();
                             let author = self.pending_author.as_ref().map(|author| author.request);
@@ -103,7 +105,11 @@ impl RoutinesView {
                                     "Couldn’t save routine.",
                                     false,
                                     cx.listener(move |view, _, _, cx| {
-                                        view.retry_save(selection, (&command, author), cx);
+                                        view.retry_save(
+                                            selection,
+                                            (&failure, &command, author),
+                                            cx,
+                                        );
                                     }),
                                     cx,
                                 ),
@@ -318,7 +324,7 @@ impl RoutinesView {
 
     fn render_instruction(&self, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let failed = !self.instruction_loaded && self.instruction_load_task.is_none();
+        let failed = self.instruction_failure.as_ref();
         let mut field = div().flex().flex_col().gap(px(spacing::XS)).child(
             div()
                 .text_size(px(META_SIZE))
@@ -329,7 +335,7 @@ impl RoutinesView {
             field.child(
                 div()
                     .w_full()
-                    .h(px(if failed {
+                    .h(px(if failed.is_some() {
                         ROUTINE_INSTRUCTION_ERROR_HEIGHT
                     } else {
                         ROUTINE_INSTRUCTION_HEIGHT
@@ -365,7 +371,8 @@ impl RoutinesView {
                     .h(px(ROUTINE_INSTRUCTION_HEIGHT)),
             )
         };
-        if failed && let Some(editing) = &self.editing {
+        if let (Some(failure), Some(editing)) = (failed, &self.editing) {
+            let failure = failure.clone();
             let selection = self.selection;
             let editing = editing.clone();
             let retry_id = gpui::ElementId::from("retry-routine-instruction");
@@ -377,7 +384,12 @@ impl RoutinesView {
             .label("Retry")
             .w(px(INLINE_RETRY_WIDTH))
             .on_click(cx.listener(move |this, _, window, cx| {
-                if this.selection == selection {
+                if this.selection == selection
+                    && this
+                        .instruction_failure
+                        .as_ref()
+                        .is_some_and(|live| std::rc::Rc::ptr_eq(live, &failure))
+                {
                     this.load_instruction(editing.clone(), window, cx);
                 }
             }));

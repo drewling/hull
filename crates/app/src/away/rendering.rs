@@ -18,9 +18,13 @@ const BRIEFING_ACTION_WIDTH: f32 = 64.0;
 impl Render for AwayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.hull_theme();
-        let content = self.render_header(window, cx).when(
-            self.briefing_failed && !window.has_toast::<Self>(cx),
-            |content| {
+        let failure = self
+            .briefing_failure
+            .clone()
+            .filter(|_| !window.has_toast::<Self>(cx));
+        let content = self
+            .render_header(window, cx)
+            .when_some(failure, |content, failure| {
                 content.child(
                     div()
                         .px(px(spacing::SM))
@@ -28,14 +32,13 @@ impl Render for AwayView {
                             "away-briefing-content-retry",
                             "Couldn’t load the briefing.",
                             !self.can_retry_briefing(),
-                            cx.listener(|view, _, _, cx| {
-                                view.retry(cx);
+                            cx.listener(move |view, _, _, cx| {
+                                view.retry(&failure, cx);
                             }),
                             cx,
                         )),
                 )
-            },
-        );
+            });
         let content = if self.interval.is_some() {
             self.render_loaded(content, window, cx)
         } else {
@@ -243,7 +246,7 @@ impl AwayView {
         }
         if self.briefing_loading {
             content = content.child(briefing_loading(cx));
-        } else if self.items.is_empty() && self.briefing_loaded && !self.briefing_failed {
+        } else if self.items.is_empty() && self.briefing_loaded && self.briefing_failure.is_none() {
             content = content.child(div().px(px(spacing::SM)).pt(px(spacing::LG)).child(
                 empty_state(
                     IconName::Inbox,
@@ -257,7 +260,7 @@ impl AwayView {
     }
 
     fn render_unloaded(&self, content: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        if self.briefing_failed {
+        if self.briefing_failure.is_some() {
             return content;
         }
         match self.returned {

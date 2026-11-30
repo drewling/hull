@@ -8,11 +8,13 @@ impl RoutinesView {
         cx: &mut Context<Self>,
     ) {
         self.instruction_load_task = None;
+        self.instruction_failure = None;
         self.instruction_loaded = routine.is_none();
         self.instruction_editable = routine.is_none();
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
+        self.save_failure = None;
         self.time_edited = false;
         self.time_error_visible = false;
         self.frequency = routine
@@ -68,6 +70,7 @@ impl RoutinesView {
         {
             return;
         }
+        self.instruction_failure = None;
         let data = self.data.clone();
         let selection = self.selection;
         let window_handle = window.window_handle();
@@ -91,6 +94,8 @@ impl RoutinesView {
                         this.instruction_input.update(cx, |input, cx| {
                             input.set_value(instruction.unwrap_or_default(), window, cx);
                         });
+                    } else {
+                        this.instruction_failure = Some(Rc::new(()));
                     }
                     cx.notify();
                 })
@@ -105,6 +110,7 @@ impl RoutinesView {
         if self.mutation_busy {
             return;
         }
+        self.save_failure = None;
         let pending_save = self.pending_command.as_ref().is_some_and(|command| {
             matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
         });
@@ -118,6 +124,7 @@ impl RoutinesView {
 
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.instruction_load_task = None;
+        self.instruction_failure = None;
         self.discard_failed_save(window, cx);
         if let Some(draft) = self.conflict_draft.as_mut()
             && self

@@ -28,7 +28,7 @@ impl SettingsView {
             let result = host.builtin_tool_names().await;
             this.update(cx, |view, cx| {
                 view.builtin_tools_task = None;
-                view.builtin_tools_failed = result.is_err();
+                view.builtin_tools_failed = result.is_err().then(|| std::rc::Rc::new(()));
                 match result {
                     Ok(names) => view.builtin_tools = Some(names),
                     Err(error) => tracing::warn!(%error, "built-in tools unavailable"),
@@ -143,9 +143,12 @@ impl SettingsView {
                 div()
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child("Tools available to Hull and seats. MCP tools add or remove project servers."),
+                    .child(
+                        "Tools available to Hull and seats. Manage MCP servers in MCP settings.",
+                    ),
             )
-            .when(self.builtin_tools_failed, |content| {
+            .when(self.builtin_tools_failed.is_some(), |content| {
+                let failure = self.builtin_tools_failed.clone();
                 let loading = self.builtin_tools_task.is_some();
                 let retry_focus = cx.focus_handle();
                 let retry = crate::components::error_row(
@@ -173,7 +176,13 @@ impl SettingsView {
                         let retry_focus = retry_focus.clone();
                         move |view, _, window, cx| {
                             if view.page != super::SettingsPage::Tools
-                                || !view.builtin_tools_failed
+                                || !view
+                                    .builtin_tools_failed
+                                    .as_ref()
+                                    .zip(failure.as_ref())
+                                    .is_some_and(|(current, rendered)| {
+                                        std::rc::Rc::ptr_eq(current, rendered)
+                                    })
                                 || view.builtin_tools_task.is_some()
                             {
                                 return;
@@ -187,16 +196,18 @@ impl SettingsView {
                 );
                 content.child(retry.track_focus(&retry_focus).tab_stop(false))
             })
-            .when(self.builtin_tools.is_some(), |content| content.child(
-                div()
-                    .w_full()
-                    .max_w(px(CONTENT_WIDTH))
-                    .flex()
-                    .items_start()
-                    .gap(px(spacing::XS))
-                    .child(column("Files, shell and web", FILES_COLUMN_WIDTH, files))
-                    .child(column("Hull and projects", COLUMN_WIDTH, team)),
-            ));
+            .when(self.builtin_tools.is_some(), |content| {
+                content.child(
+                    div()
+                        .w_full()
+                        .max_w(px(CONTENT_WIDTH))
+                        .flex()
+                        .items_start()
+                        .gap(px(spacing::XS))
+                        .child(column("Files, shell and web", FILES_COLUMN_WIDTH, files))
+                        .child(column("Hull and projects", COLUMN_WIDTH, team)),
+                )
+            });
         settings_section("Tools", "Explore Hull’s built-in tools.", None, content, cx)
             .relative()
             .left(px(
@@ -247,14 +258,14 @@ mod tests {
             settings.update(cx, |view, cx| view.set_runtime_state(Some(host), false, cx));
         });
         window
-            .condition(&settings, |view, _| view.builtin_tools_failed)
+            .condition(&settings, |view, _| view.builtin_tools_failed.is_some())
             .await;
         window.update(|_, cx| {
             settings.update(cx, |view, cx| {
                 assert_eq!(view.builtin_tools, loaded);
                 view.set_runtime_state(None, false, cx);
                 assert!(view.builtin_tools.is_none());
-                assert!(!view.builtin_tools_failed);
+                assert!(view.builtin_tools_failed.is_none());
             });
         });
     }

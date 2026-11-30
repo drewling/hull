@@ -19,6 +19,29 @@ fn card(
 /// Hull's own only when this exact text is there (kept in step with `hull_voice`'s attribution).
 const HULL_NOTICE: &str = "Parakeet TDT 0.6B v3 int8 by NVIDIA. Licensed under CC BY 4.0.\nSource: https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3\nLicense: https://creativecommons.org/licenses/by/4.0/\n";
 
+#[gpui::test]
+async fn retained_retry_does_not_start_a_later_failed_install(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
+            let first_failure = view.state.clone();
+            view.finish(&Ok(Err(VoiceError::ChecksumMismatch)), cx);
+            let second_failure = view.state.clone();
+            view.activate(&first_failure, None, false, window, cx);
+            let (InstallState::Failed(current), InstallState::Failed(second)) =
+                (&view.state, &second_failure)
+            else {
+                panic!("stale Retry must leave the second failure visible");
+            };
+            assert!(Arc::ptr_eq(current, second));
+            assert!(view.task.is_none());
+            assert_eq!(view.copy().2, Some("Retry"));
+        });
+    });
+}
+
 fn model_files(root: &std::path::Path) -> PathBuf {
     let directory = hull_voice::model_directory(root);
     std::fs::create_dir_all(&directory).unwrap();
