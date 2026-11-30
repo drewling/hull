@@ -439,8 +439,24 @@ impl SeatView {
                 theme,
             ),
             FileContent::Unsupported => {
-                let open = viewer.path.clone();
-                let reveal = open.clone();
+                let weak = cx.weak_entity();
+                let target = self.target;
+                let rendered_path = viewer.path.clone();
+                let current_path = move |cx: &gpui::App| {
+                    let view = weak.upgrade()?;
+                    let view = view.read(cx);
+                    if !view.active || view.target != target {
+                        return None;
+                    }
+                    view.file_viewer
+                        .as_ref()
+                        .filter(|viewer| {
+                            viewer.path == rendered_path
+                                && matches!(viewer.content, FileContent::Unsupported)
+                        })
+                        .map(|viewer| viewer.path.clone())
+                };
+                let open_path = current_path.clone();
                 div()
                     .my_auto()
                     .flex_shrink_0()
@@ -476,11 +492,11 @@ impl SeatView {
                                 .px(px(spacing::XS))
                                 .text_size(px(BODY_SIZE))
                                 .on_click(move |_, window, cx| {
-                                    crate::transcript::links::confirm_external_file(
-                                        open.clone(),
-                                        window,
-                                        cx,
-                                    );
+                                    if let Some(path) = open_path(cx) {
+                                        crate::transcript::links::confirm_external_file(
+                                            path, window, cx,
+                                        );
+                                    }
                                 }),
                             )
                             .child(
@@ -492,7 +508,11 @@ impl SeatView {
                                 .label("Reveal in Finder")
                                 .px(px(spacing::XS))
                                 .text_size(px(BODY_SIZE))
-                                .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+                                .on_click(move |_, _, cx| {
+                                    if let Some(path) = current_path(cx) {
+                                        cx.reveal_path(&path);
+                                    }
+                                }),
                             ),
                     )
                     .into_any_element()
