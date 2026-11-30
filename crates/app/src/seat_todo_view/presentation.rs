@@ -157,6 +157,7 @@ fn render_plan_continuation(
             } else {
                 "Load more saved steps"
             })
+            .when(plan.loading_more, |action| action.role(gpui::Role::Status))
             .into_any_element(),
     )
 }
