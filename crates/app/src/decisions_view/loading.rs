@@ -163,6 +163,14 @@ impl DecisionsView {
         self.reload_with_completion(append, None, cx);
     }
 
+    pub(super) fn retry_list_load(&mut self, request: CommandId, cx: &mut Context<Self>) {
+        if let Some((failed_request, append)) = self.failed_load
+            && request == failed_request
+        {
+            self.reload(append, cx);
+        }
+    }
+
     pub(super) fn reload_with_completion(
         &mut self,
         append: bool,
@@ -170,7 +178,7 @@ impl DecisionsView {
         cx: &mut Context<Self>,
     ) {
         self.handling_task = None;
-        self.failed_load_append = None;
+        self.failed_load = None;
         self.state.handling_load.loading = false;
         let cursor = if append { self.state.next } else { None };
         let request = self.state.begin_load(self.state.filter);
@@ -285,8 +293,8 @@ impl DecisionsView {
                         }),
                         append,
                     );
-                    this.failed_load_append =
-                        (!load_succeeded || handling_failed).then_some(append);
+                    this.failed_load =
+                        (!load_succeeded || handling_failed).then_some((result.request, append));
                     this.notices.disconnected = disconnected;
                     if disconnected {
                         this.state.status = InboxStatus::Disconnected;
@@ -309,7 +317,7 @@ impl DecisionsView {
                                 && view.state.filter == filter
                                 && (!append || view.state.next == cursor)
                             {
-                                view.reload(append, cx);
+                                view.retry_list_load(request, cx);
                             }
                         },
                     );
@@ -342,7 +350,7 @@ impl DecisionsView {
                     this.state
                         .finish_load(request, Err(read_error(error).to_owned()), append);
                 if accepted {
-                    this.failed_load_append = Some(append);
+                    this.failed_load = Some((request, append));
                     this.state.inbox_count = crate::decisions::InboxCountState::Failed;
                     this.schedule_pending_row_focus(window, cx);
                     cx.notify();
@@ -355,7 +363,7 @@ impl DecisionsView {
                     app,
                     this.clone(),
                     "Couldn’t load the Inbox.",
-                    move |view, _, cx| view.reload(append, cx),
+                    move |view, _, cx| view.retry_list_load(request, cx),
                 );
             }
             accepted

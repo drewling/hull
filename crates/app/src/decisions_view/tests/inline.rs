@@ -180,7 +180,7 @@ async fn definitive_retry_rejection_removes_the_old_retry_toast(
             1,
             "answer Retry remains after the toast expires"
         );
-        if view.read(cx).failed_load_append.is_some()
+        if view.read(cx).failed_load.is_some()
             && !window.has_toast1::<DecisionsView>("Couldn’t load the Inbox.", cx)
         {
             assert_eq!(

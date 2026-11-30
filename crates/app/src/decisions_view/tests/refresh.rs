@@ -223,7 +223,10 @@ async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext)
         use crate::toast_stack::ToastWindowExt as _;
         window.draw(cx).clear(cx);
         assert!(!window.has_toast1::<DecisionsView>("Couldn’t load the Inbox.", cx));
-        assert_eq!(view.read(cx).failed_load_append, Some(false));
+        assert_eq!(
+            view.read(cx).failed_load.map(|(_, append)| append),
+            Some(false)
+        );
         assert_eq!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
@@ -240,7 +243,9 @@ async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext)
         })
     });
     window
-        .condition(&view, |view, _| view.failed_load_append == Some(true))
+        .condition(&view, |view, _| {
+            view.failed_load.is_some_and(|(_, append)| append)
+        })
         .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     window
@@ -252,7 +257,10 @@ async fn failed_empty_inbox_offers_one_retry(test_cx: &mut gpui::TestAppContext)
         window.draw(cx).clear(cx);
         assert!(!window.has_toast1::<DecisionsView>("Couldn’t load the Inbox.", cx));
         assert_eq!(view.read(cx).state.next, Some(cursor));
-        assert_eq!(view.read(cx).failed_load_append, Some(true));
+        assert_eq!(
+            view.read(cx).failed_load.map(|(_, append)| append),
+            Some(true)
+        );
         assert_eq!(
             gpui_kit::base::test_support::snapshots(window)
                 .iter()
