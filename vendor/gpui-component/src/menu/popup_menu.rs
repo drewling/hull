@@ -1525,7 +1525,9 @@ impl Render for PopupMenu {
             .iter()
             .any(|item| item.has_left_icon(self.check_side));
 
-        let max_width = self.max_width();
+        let max_width = self
+            .max_width()
+            .min(gpui_base::Positioner::available_size(window, px(8.)).width);
         let options = RenderOptions {
             has_left_icon,
             check_side: self.check_side,
@@ -1558,11 +1560,13 @@ impl Render for PopupMenu {
                     .when(cx.theme().popup_menu_radius.is_some(), |this| {
                         this.gap_y(px(0.))
                     })
-                    .min_w(rems(8.))
+                    .min_w(rems(8.).to_pixels(window.rem_size()).min(max_width))
                     .when(cx.theme().popup_menu_radius.is_some(), |this| {
-                        this.min_w(px(160.))
+                        this.min_w(px(160.).min(max_width))
                     })
-                    .when_some(self.min_width, |this, min_width| this.min_w(min_width))
+                    .when_some(self.min_width, |this, min_width| {
+                        this.min_w(min_width.min(max_width))
+                    })
                     .when(self.match_trigger_width, |this| this.w_full().min_w_0())
                     .max_w(max_width)
                     .when(self.scrollable, |this| {
