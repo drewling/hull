@@ -1,7 +1,6 @@
 use gpui::{Anchor, ClipboardItem, Context, Window, div, prelude::*, px, relative};
 use gpui_component::{
     IconName,
-    button::{ButtonCustomVariant, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
     popover::Popover,
 };
@@ -163,7 +162,6 @@ impl SeatView {
         } else {
             "Show work plan"
         })
-        .custom(ButtonCustomVariant::new(cx).hover(cx.hull_theme().raised.into()))
         .child(
             gpui::svg()
                 .path("icons/list-todo.svg")
