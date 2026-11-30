@@ -137,7 +137,7 @@ fn configured_add_dialog(
     }
     let back = display
         .provider
-        .map(|_| render_back_button(weak_content.clone(), display.previewing));
+        .map(|_| render_back_button(weak_content.clone(), &display));
     dialog
         .when_some(back, |dialog, back| {
             dialog.header(h_flex().w_full().justify_start().child(back))
@@ -394,7 +394,8 @@ fn render_setup(
     form.into_any_element()
 }
 
-fn render_back_button(weak: gpui::WeakEntity<SettingsView>, busy: bool) -> Button {
+fn render_back_button(weak: gpui::WeakEntity<SettingsView>, display: &AddDialogDisplay) -> Button {
+    let form = display.server_url.as_ref().map(|input| input.entity_id());
     crate::components::action_button(
         "provider-add-back",
         crate::components::ActionVariant::Ghost,
@@ -403,12 +404,17 @@ fn render_back_button(weak: gpui::WeakEntity<SettingsView>, busy: bool) -> Butto
     .label("Back")
     .accessibility_label("Back to providers")
     .icon(gpui_component::IconName::ChevronLeft)
-    .disabled(busy)
+    .disabled(display.previewing)
     .on_click(move |_, window, app| {
         weak.update(app, |view, cx| {
-            view.provider_profiles
-                .route_management
-                .back_to_choices(window, cx);
+            let management = &mut view.provider_profiles.route_management;
+            if management
+                .flow
+                .as_ref()
+                .is_some_and(|flow| Some(flow.server_url.entity_id()) == form && !flow.previewing)
+            {
+                management.back_to_choices(window, cx);
+            }
         })
         .ok();
     })
