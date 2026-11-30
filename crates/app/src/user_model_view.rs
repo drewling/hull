@@ -6,7 +6,7 @@ mod tests;
 
 use gpui::{AppContext as _, Context, FocusHandle, Task, Window};
 use hull_core::{EventId, UserProfileSnapshot};
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
 use crate::runtime_data::{
     RuntimeHostData,
@@ -56,7 +56,7 @@ pub(crate) struct UserModelView {
     loading: bool,
     busy: bool,
     notice: Option<String>,
-    retry_change: Option<ProfileChange>,
+    retry_change: Option<Rc<ProfileChange>>,
     confirmation: bool,
     focus: FocusHandle,
     evidence_focus: HashMap<EventId, FocusHandle>,
@@ -69,7 +69,7 @@ pub(crate) struct UserModelView {
     load_task: Option<Task<()>>,
     change_task: Option<Task<()>>,
     /// Why the last read failed. Kept apart from `notice` so a change's own outcome is not overwritten.
-    reload_error: Option<String>,
+    reload_error: Option<Rc<str>>,
 }
 
 impl UserModelView {
@@ -390,7 +390,7 @@ impl UserModelView {
                     if matches!(error, ProfileChangeError::Runtime(_))
                         && !matches!(change, ProfileChange::Rewrite)
                     {
-                        this.retry_change = Some(change);
+                        this.retry_change = Some(Rc::new(change));
                     }
                     this.notice = Some(profile_change_error_copy(error, change));
                 }

@@ -230,10 +230,10 @@ async fn retry_changes_only_a_profile_with_the_same_revision(test_cx: &mut gpui:
         let retry = window.update(|window, cx| {
             view.update(cx, |view, _| {
                 view.notice = Some("Could not change learning.".into());
-                view.retry_change = Some(ProfileChange::Learning {
+                view.retry_change = Some(std::rc::Rc::new(ProfileChange::Learning {
                     revision: pending_revision,
                     enabled: false,
-                });
+                }));
             });
             window.draw(cx).clear(cx);
             gpui_kit::base::test_support::snapshots(window)
