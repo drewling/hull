@@ -181,12 +181,36 @@ async fn failed_last_screen_write_stays_recoverable_until_retry_succeeds(
         shell.update(cx, |shell, cx| shell.open_settings(window, cx));
     });
     window
-        .condition(&shell, |shell, _| shell.destination_write_failed)
+        .condition(&shell, |shell, _| shell.destination_write_failed.is_some())
         .await;
     window
         .executor()
         .advance_clock(std::time::Duration::from_secs(9));
     window.run_until_parked();
+    let first_failure = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.role() == Some(gpui::Role::Status)
+                        && item.label() == Some(WRITE_ERROR)
+                        && item.visible()
+                })
+        );
+        shell.read(cx).destination_write_failed.clone().unwrap()
+    });
+    window.update(|_, cx| {
+        shell.update(cx, |shell, _| shell.persist_current_destination());
+    });
+    window
+        .condition(&shell, |shell, _| {
+            shell
+                .destination_write_failed
+                .as_ref()
+                .is_some_and(|failure| !std::sync::Arc::ptr_eq(failure, &first_failure))
+        })
+        .await;
     let retry = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
@@ -205,7 +229,7 @@ async fn failed_last_screen_write_stays_recoverable_until_retry_succeeds(
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window
         .condition(&shell, |shell, _| {
-            !shell.destination_write_failed && saved_path.is_file()
+            shell.destination_write_failed.is_none() && saved_path.is_file()
         })
         .await;
     let saved: SavedDestination =

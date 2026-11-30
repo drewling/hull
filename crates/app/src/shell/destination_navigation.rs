@@ -283,6 +283,9 @@ impl AppShell {
         }
         self.set_destination(AppDestination::Settings, cx);
         self.selected_index = None;
+        if !opening && self.destination_write_failed.is_some() {
+            self.persist_current_destination();
+        }
         if let Some(view) = &self.settings_view {
             let selected_project = self.runtime_data.as_ref().map(|data| data.project());
             view.update(cx, |view, cx| {

@@ -150,7 +150,8 @@ pub struct AppShell {
     destination_restore_overridden: bool,
     destination_read_error: Option<String>,
     destination_restore_error: Option<String>,
-    destination_write_failed: bool,
+    destination_write_failed: Option<std::sync::Arc<()>>,
+    destination_write_status: Option<tokio::sync::watch::Receiver<Option<std::sync::Arc<()>>>>,
     destination_writer:
         Option<tokio::sync::watch::Sender<Option<destination_persistence::SavedDestination>>>,
     shell_path: Option<std::path::PathBuf>,
@@ -406,7 +407,8 @@ impl AppShell {
             destination_restore_overridden: false,
             destination_read_error: None,
             destination_restore_error: None,
-            destination_write_failed: false,
+            destination_write_failed: None,
+            destination_write_status: None,
             destination_writer: None,
             shell_path: launch.shell_path,
             inherited_shell_environment: launch.inherited_shell_environment,
@@ -506,7 +508,14 @@ impl AppShell {
                 let active = shell.active_seat_view(cx) == Some(view);
                 view.update(cx, |view, cx| view.set_active(active, cx));
             }
-            shell.persist_current_destination();
+            let destination_changed = shell
+                .destination_writer
+                .as_ref()
+                .zip(shell.current_saved_destination().as_ref())
+                .is_some_and(|(writer, saved)| writer.borrow().as_ref() != Some(saved));
+            if destination_changed {
+                shell.persist_current_destination();
+            }
             let away = shell.away.read(cx).is_away();
             if let Some(chat) = &shell.hull_conversation {
                 chat.update(cx, |chat, cx| chat.set_away(away, cx));
