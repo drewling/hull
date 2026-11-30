@@ -210,7 +210,12 @@ pub(super) fn project_scope_view(
                     content = content.child(super::widgets::loading_active_work(cx))
                 }
                 ProjectHomeSection::Failed(_) => {
-                    content = content.child(project_home_error_section("Active work", shell, cx))
+                    content = content.child(project_home_active_work_error(
+                        model.selection,
+                        AppDestination::ProjectScope(scope),
+                        shell,
+                        cx,
+                    ))
                 }
             }
         }
@@ -596,25 +601,40 @@ pub(super) fn project_home_raised_group(
         .child(content)
 }
 
-pub(super) fn project_home_error_section(
-    title: &'static str,
+pub(super) fn project_home_active_work_error(
+    selection: ProjectSelection,
+    destination: AppDestination,
     shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
 ) -> impl IntoElement {
     let weak = shell.clone();
-    let retry_id = gpui::ElementId::from(format!("retry-project-home-{title}"));
+    let retry_id = gpui::ElementId::from("retry-project-home-Active work");
     project_home_section(
-        title,
+        "Active work",
         project_home_raised_group(
             error_state_with_button(
                 retry_id.clone(),
                 "Couldn't load this project",
                 action_button(retry_id, ActionVariant::Ghost, ActionSize::Small)
-                    .debug_selector(move || format!("retry-project-home-{title}"))
+                    .debug_selector(|| "retry-project-home-Active work".to_owned())
                     .label("Retry")
                     .on_click(move |_, _, cx| {
                         // The view or window may already be closed.
-                        weak.update(cx, AppShell::request_project_home_load).ok();
+                        weak.update(cx, |shell, cx| {
+                            if shell.destination == destination
+                                && shell.project_home.as_ref().is_some_and(|home| {
+                                    home.selection == selection
+                                        && matches!(home.active_work, ProjectHomeSection::Failed(_))
+                                })
+                                && shell
+                                    .runtime_data
+                                    .as_ref()
+                                    .is_some_and(|data| data.project() == selection.project())
+                            {
+                                shell.request_project_home_load(cx);
+                            }
+                        })
+                        .ok();
                     }),
                 cx,
             )
