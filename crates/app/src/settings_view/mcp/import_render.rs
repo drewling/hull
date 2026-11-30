@@ -259,6 +259,11 @@ fn render_preview(draft: &ImportDraft, busy: bool, owner: Owner, app: &App) -> A
         .as_deref()
         .map(|name| super::safe_server_name(Some(name)))
         .unwrap_or_else(|| "Selected project".into());
+    let selected = draft
+        .choices
+        .iter()
+        .filter(|choice| !matches!(choice.action, HostMcpImportAction::Skip))
+        .count();
     let mut body = div()
         .w_full()
         .flex()
@@ -266,7 +271,11 @@ fn render_preview(draft: &ImportDraft, busy: bool, owner: Owner, app: &App) -> A
         .gap(px(spacing::SM))
         .child(format!(
             "Review servers from {source}. The source file will not be changed."
-        ));
+        ))
+        .child(
+            "Importing enabled servers may start them and make their tools available to all seats.",
+        )
+        .child(format!("{selected} of {} selected", preview.entries.len()));
     for (index, (entry, choice)) in preview.entries.iter().zip(&draft.choices).enumerate() {
         body = body.child(render_entry(
             index,
