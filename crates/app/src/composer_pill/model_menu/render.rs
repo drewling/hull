@@ -57,11 +57,11 @@ impl Render for ModelMenu {
                     .then(|| (index, pending_heading.take()))
             })
             .collect();
-        let no_models = !no_search
-            && !self.search.read(cx).value().is_empty()
-            && !rows
-                .iter()
-                .any(|(index, _)| self.choices.get(*index).is_some_and(is_model));
+        let no_models = self.shows_no_models_row(
+            rows.iter()
+                .any(|(index, _)| self.choices.get(*index).is_some_and(is_model)),
+            cx,
+        );
         crate::components::composer_menu_shell("model-menu", cx)
             .when(fallback, |menu| {
                 menu.overflow_y_scroll()
