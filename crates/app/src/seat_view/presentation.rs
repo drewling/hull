@@ -232,6 +232,7 @@ impl SeatView {
                 | super::send::SendBlocker::Silent(reason) => reason.to_owned(),
             }),
             editor_disabled: self.composer_sending,
+            host_unavailable: false,
             notice,
             sending: self.composer_sending,
             stop_active: self.active_run().is_some(),

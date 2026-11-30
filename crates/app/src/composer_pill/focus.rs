@@ -102,8 +102,10 @@ impl Composer {
         cx: &App,
     ) -> Vec<FocusHandle> {
         let (config, status, handles) = (&self.config, &self.status, &self.focus);
-        let mut order = Vec::new();
-        order.push(self.editor.read(cx).focus_handle(cx));
+        if status.host_unavailable {
+            return Vec::new();
+        }
+        let mut order = vec![self.editor.read(cx).focus_handle(cx)];
         if status.attachment_name.is_some() && !status.attachment_busy && !status.sending {
             order.push(handles.remove_attachment.clone());
         }

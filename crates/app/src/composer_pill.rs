@@ -224,6 +224,7 @@ pub(crate) struct ComposerStatus {
     pub stop_active: bool,
     pub stop_disabled: bool,
     pub editor_disabled: bool,
+    pub host_unavailable: bool,
     pub progress: Option<String>,
     pub sending: bool,
     pub context_usage: Option<hull_runtime::ContextUsageState>,
