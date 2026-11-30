@@ -163,6 +163,8 @@ impl TranscriptView {
             );
         }
         if let Some(error) = self.error {
+            let target = self.target;
+            let run = self.run;
             toolbar = toolbar.child(
                 crate::components::error_row(
                     div()
@@ -178,7 +180,10 @@ impl TranscriptView {
                         crate::components::ActionSize::Small,
                     )
                     .label("Retry")
-                    .on_click(cx.listener(|this, event, window, cx| {
+                    .on_click(cx.listener(move |this, event, window, cx| {
+                        if this.target != target || this.run != run || this.error != Some(error) {
+                            return;
+                        }
                         let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
                             && this.toolbar_focus.contains_focused(window, cx);
                         this.retry_load(cx);
