@@ -154,6 +154,29 @@ fn loading_main(
         )
 }
 
+pub(super) fn project_active_work_row_frame(
+    index: usize,
+    dot_color: gpui::Rgba,
+    cx: &gpui::App,
+) -> gpui::Div {
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap(px(spacing::SM))
+        .px(px(spacing::MD))
+        .py(px(spacing::SM))
+        .when(index > 0, |row| {
+            row.border_t_1().border_color(cx.hull_theme().border)
+        })
+        .child(
+            div()
+                .mt(px(spacing::XXS + spacing::XXXS))
+                .size(px(spacing::XS))
+                .rounded(px(SURFACE_RADIUS))
+                .bg(dot_color),
+        )
+}
+
 pub(super) fn loading_section_placeholder(
     title: &'static str,
     row_count: usize,
@@ -167,20 +190,7 @@ pub(super) fn loading_section_placeholder(
             div().w(width).h(px(height)).bg(theme.skeleton_fill())
         };
         list = list.child(
-            h_flex()
-                .w_full()
-                .items_start()
-                .gap(px(spacing::SM))
-                .px(px(spacing::MD))
-                .py(px(spacing::SM))
-                .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-                .child(
-                    div()
-                        .mt(px(spacing::XXS + spacing::XXXS))
-                        .size(px(spacing::XS))
-                        .rounded(px(SURFACE_RADIUS))
-                        .bg(theme.skeleton_fill()),
-                )
+            project_active_work_row_frame(index, theme.skeleton_fill(), cx)
                 .child(
                     div()
                         .flex_1()
