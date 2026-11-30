@@ -339,9 +339,10 @@ impl Render for ModelMenu {
                         .menu_row_style(cx)
                         .text_size(px(crate::theme::BODY_SIZE))
                         .when(self.selected == settings_index && keyboard, |row| {
-                            row.bg(cx.hull_theme().hover).shadow(vec![
-                                crate::theme::inset_focus_shadow(cx, px(spacing::XXXS)),
-                            ])
+                            crate::components::composer_menu_row_focus(
+                                row.bg(cx.hull_theme().hover),
+                                cx,
+                            )
                         })
                         .hover(|row| row.bg(cx.hull_theme().hover))
                         .cursor_pointer()
