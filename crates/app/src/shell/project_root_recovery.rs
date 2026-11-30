@@ -112,7 +112,7 @@ fn project_root_recovery_issue_notice(
         && model.root_recovery_path.is_none();
     let unavailable = !missing_path && model.shows_unavailable_folder_recovery();
     let notice = if unavailable {
-        crate::components::outlined_surface(div(), theme)
+        crate::components::raised_surface(theme)
     } else {
         div()
     }
