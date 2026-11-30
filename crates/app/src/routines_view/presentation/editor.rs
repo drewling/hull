@@ -56,7 +56,7 @@ impl RoutinesView {
                 this.handle_editor_key_down(event, window, cx);
             }))
             .child(
-                div()
+                crate::components::outlined_surface(div(), theme)
                     .key_context("RoutineEditor")
                     .track_focus(&self.editor_focus)
                     .tab_group()
@@ -68,9 +68,6 @@ impl RoutinesView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::SM))
-                    .rounded(px(SURFACE_RADIUS))
-                    .border_1()
-                    .border_color(theme.border)
                     .bg(theme.surface)
                     .text_color(theme.text)
                     .shadow_lg()
