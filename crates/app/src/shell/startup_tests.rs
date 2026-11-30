@@ -1673,6 +1673,73 @@ async fn competing_host_startup_error_releases_settings_retry(test_cx: &mut gpui
 }
 
 #[gpui::test]
+async fn retained_startup_details_does_not_expand_a_new_failure_or_pending_retry(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent};
+
+    cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell = controlled_shell(root.path(), "exit 7");
+    let launch = failed_login_launch(cx, root.path(), &shell);
+    let (view, window) = mount_shell_with_toasts(cx, launch);
+    window
+        .condition(&view, |view, _| {
+            view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
+        })
+        .await;
+    for retry in [false, true] {
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let position = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.visible() && item.label() == Some("Details"))
+                .expect("mounted startup Details")
+                .bounds()
+                .center();
+            window.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: MouseButton::Left,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            view.update(cx, |shell, cx| {
+                if retry {
+                    shell.retry_runtime_host(cx);
+                    assert!(shell.runtime_bootstrap_task.is_some());
+                } else {
+                    let text = shell.runtime_startup_error.as_ref().unwrap().to_string();
+                    shell.runtime_startup_error = Some(text.into());
+                    cx.notify();
+                }
+            });
+            window.dispatch_event(
+                MouseUpEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: MouseButton::Left,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            assert!(
+                !view.read(cx).runtime_startup_details_expanded,
+                "retained Details must not expand a replacement or pending Retry"
+            );
+        });
+    }
+    window
+        .condition(&view, |view, _| view.runtime_bootstrap_task.is_none())
+        .await;
+}
+
+#[gpui::test]
 async fn failed_login_details_start_collapsed_and_expand_on_request(
     test_cx: &mut gpui::TestAppContext,
 ) {
