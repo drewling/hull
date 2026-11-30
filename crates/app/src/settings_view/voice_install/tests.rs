@@ -36,6 +36,31 @@ fn labels(window: &mut gpui::VisualTestContext) -> Vec<String> {
 }
 
 #[gpui::test]
+async fn kept_model_folder_is_named_without_retry_or_modifying_it(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let kept = root.path().join("kept\u{202e}folder");
+    std::fs::create_dir(&kept).unwrap();
+    std::fs::write(kept.join("mine"), b"keep").unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::FolderKept(kept.clone()))), cx);
+            let (status, detail, action) = view.copy();
+            assert_eq!(status, "Model folder kept");
+            assert!(detail.contains("keptfolder"));
+            assert!(!detail.contains('\u{202e}'));
+            assert_eq!(action, None);
+        });
+    });
+    let shown = labels(window);
+    assert!(shown.iter().any(|label| label == "Model folder kept"));
+    assert!(!shown.iter().any(|label| label == "Retry"));
+    assert_eq!(std::fs::read(kept.join("mine")).unwrap(), b"keep");
+}
+
+#[gpui::test]
 async fn an_incomplete_model_offers_download_again_and_is_left_alone_until_then(
     test_cx: &mut gpui::TestAppContext,
 ) {

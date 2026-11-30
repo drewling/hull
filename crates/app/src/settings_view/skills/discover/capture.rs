@@ -1,5 +1,6 @@
 use super::*;
 use hull_runtime::skills::discovery::{GitHubSkillScanIssue, GitHubSkillScanStatus};
+use std::path::Path;
 
 pub(super) const REPOSITORY: &str = "capture/skills";
 pub(super) const DELAY: std::time::Duration = std::time::Duration::from_secs(3);
