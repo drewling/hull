@@ -271,7 +271,7 @@ impl Sidebar {
         };
         let group = format!("project-row-group-{id:?}");
         let select = weak.clone();
-        let name = project.name.clone();
+        let host = self.data.clone();
         let busy = props.command_busy;
         let menu = ProjectMenu {
             id,
@@ -331,17 +331,36 @@ impl Sidebar {
                         }),
                 )
                 .on_click(move |event, _, cx| {
-                    let event = if event.click_count() == 2 {
-                        SidebarEvent::RenameProject(id)
-                    } else if active {
-                        SidebarEvent::OpenProject {
-                            id,
-                            name: name.clone(),
-                        }
-                    } else {
+                    let Some(sidebar) = select.upgrade() else {
                         return;
                     };
-                    Self::send(&select, event, cx);
+                    let sidebar_event = {
+                        let sidebar = sidebar.read(cx);
+                        if !sidebar
+                            .data
+                            .as_ref()
+                            .zip(host.as_ref())
+                            .is_some_and(|(current, rendered)| current.same_host(rendered))
+                        {
+                            return;
+                        }
+                        let Some(project) = sidebar.projects.iter().find(|project| {
+                            project.id == id && project.archived_at.is_none() == active
+                        }) else {
+                            return;
+                        };
+                        if event.click_count() == 2 {
+                            SidebarEvent::RenameProject(id)
+                        } else if active {
+                            SidebarEvent::OpenProject {
+                                id,
+                                name: project.name.clone(),
+                            }
+                        } else {
+                            return;
+                        }
+                    };
+                    sidebar.update(cx, |_, cx| cx.emit(sidebar_event));
                 }),
             )
             .child(
