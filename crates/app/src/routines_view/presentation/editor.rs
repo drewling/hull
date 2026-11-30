@@ -44,13 +44,7 @@ impl RoutinesView {
             .selected_target
             .and_then(|id| self.seat_names.get(&id))
             .map_or("No seat available", |(name, _)| name.as_str());
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.overlay_scrim)
+        crate::components::view_dialog_scrim(theme)
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 this.handle_editor_key_down(event, window, cx);
             }))
@@ -136,13 +130,7 @@ impl RoutinesView {
         let Some(routine) = self.confirm_delete.as_ref() else {
             return div().into_any_element();
         };
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.overlay_scrim)
+        crate::components::view_dialog_scrim(theme)
             .child(
                 crate::components::raised_surface(theme)
                     .w_full()
