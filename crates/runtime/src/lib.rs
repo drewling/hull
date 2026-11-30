@@ -9,6 +9,7 @@ mod ask_user;
 pub mod auth;
 mod bounded_process;
 mod command_submission;
+pub use command_submission::ArchiveProjectOutcome;
 pub mod commands;
 mod context_compaction;
 mod filesystem_scan;
