@@ -160,8 +160,9 @@ impl Sidebar {
                 )
                 .into_any_element(),
             );
-        } else if self.next_offset.is_some() {
+        } else if let Some(offset) = self.next_offset {
             let more = weak.clone();
+            let host = self.data.clone();
             rows.push(
                 crate::components::action_button(
                     "load-more-projects",
@@ -176,7 +177,19 @@ impl Sidebar {
                 .disabled(loading || props.command_busy)
                 .on_click(move |_, _, cx| {
                     // The view or window may already be closed.
-                    more.update(cx, Self::load_more).ok();
+                    more.update(cx, |sidebar, cx| {
+                        if !sidebar.error
+                            && sidebar.next_offset == Some(offset)
+                            && sidebar
+                                .data
+                                .as_ref()
+                                .zip(host.as_ref())
+                                .is_some_and(|(current, rendered)| current.same_host(rendered))
+                        {
+                            sidebar.load_more(cx);
+                        }
+                    })
+                    .ok();
                 })
                 .into_any_element(),
             );
