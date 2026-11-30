@@ -63,7 +63,7 @@ pub(super) struct SkillsView {
     toggle_retry: Option<Rc<SkillToggleFailure>>,
     discover: Option<Entity<discover::DiscoverSkillsView>>,
     agent_install_enabled: Option<bool>,
-    agent_install_error: Option<String>,
+    agent_install_error: Option<Rc<str>>,
     agent_install_retry: Option<bool>,
     agent_install_busy: bool,
     agent_install_read_task: Option<gpui::Task<()>>,
