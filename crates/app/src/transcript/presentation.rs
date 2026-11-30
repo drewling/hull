@@ -193,7 +193,7 @@ impl TranscriptView {
                             )),
                     );
             }
-            let mut failed = div()
+            return div()
                 .flex_1()
                 .flex()
                 .flex_col()
@@ -205,18 +205,6 @@ impl TranscriptView {
                     self.error
                         .unwrap_or("No completed run is available for this seat."),
                 );
-            if self.error.is_some() {
-                failed = failed.child(
-                    crate::components::action_button(
-                        "transcript-history-retry",
-                        crate::components::ActionVariant::Ghost,
-                        crate::components::ActionSize::Small,
-                    )
-                    .label("Retry")
-                    .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
-                );
-            }
-            return failed;
         }
         div()
     }
@@ -310,7 +298,7 @@ impl TranscriptView {
         } else {
             "No messages yet."
         });
-        let mut empty = div()
+        div()
             .flex_1()
             .flex()
             .flex_col()
@@ -325,19 +313,7 @@ impl TranscriptView {
                     .aria_label(message)
                     .child(message)
                     .test_support(),
-            );
-        if self.error.is_some() {
-            empty = empty.child(
-                crate::components::action_button(
-                    "transcript-retry",
-                    crate::components::ActionVariant::Ghost,
-                    crate::components::ActionSize::Small,
-                )
-                .label("Retry")
-                .on_click(cx.listener(|this, _, _, cx| this.retry_load(cx))),
-            );
-        }
-        empty
+            )
     }
 
     fn render_transcript_rows(&self, weak: &gpui::WeakEntity<Self>, cx: &gpui::App) -> gpui::Div {
