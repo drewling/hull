@@ -135,14 +135,28 @@ impl TranscriptView {
                 return Self::render_initial_loading_content(cx);
             }
             if self.run_waiting() {
-                return Self::render_run_waiting(cx);
+                return Self::render_waiting(
+                    "transcript-run-waiting-status",
+                    "Hull is working".into(),
+                    "Working…".into(),
+                    cx,
+                );
             }
             if self.tool_activity_active() {
                 let description = self
                     .tool_activity
                     .as_ref()
                     .and_then(|activity| activity.description.clone());
-                return Self::render_tool_waiting(description, cx);
+                let label = description.as_deref().map_or_else(
+                    || "Hull is working".to_owned(),
+                    |text| format!("Hull: {text}"),
+                );
+                return Self::render_waiting(
+                    "transcript-tool-activity-status",
+                    label.into(),
+                    description.unwrap_or_else(|| "Using a tool…".into()).into(),
+                    cx,
+                );
             }
             if page_state == TranscriptPageLoadState::LoadingNextPage {
                 return div().flex_1().p_4().child(
@@ -198,7 +212,12 @@ impl TranscriptView {
         div()
     }
 
-    fn render_run_waiting(cx: &gpui::App) -> gpui::Div {
+    fn render_waiting(
+        id: &'static str,
+        label: gpui::SharedString,
+        text: gpui::SharedString,
+        cx: &gpui::App,
+    ) -> gpui::Div {
         let theme = cx.hull_theme();
         div()
             .flex_1()
@@ -215,10 +234,10 @@ impl TranscriptView {
             ))
             .child(
                 div()
-                    .id("transcript-run-waiting-status")
+                    .id(id)
                     .role(gpui::Role::Status)
-                    .aria_label("Hull is working")
-                    .child("Working…")
+                    .aria_label(label)
+                    .child(text)
                     .test_support(),
             )
     }
@@ -247,35 +266,6 @@ impl TranscriptView {
             ));
         }
         content
-    }
-
-    fn render_tool_waiting(description: Option<String>, cx: &gpui::App) -> gpui::Div {
-        let theme = cx.hull_theme();
-        let label = description.as_deref().map_or_else(
-            || "Hull is working".to_owned(),
-            |text| format!("Hull: {text}"),
-        );
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .text_color(theme.text_muted)
-            .child(crate::hull_spinner::hull_spinner(
-                crate::hull_spinner::HULL_SPINNER_HERO_SIZE,
-                false,
-                cx,
-            ))
-            .child(
-                div()
-                    .id("transcript-tool-activity-status")
-                    .role(gpui::Role::Status)
-                    .aria_label(label)
-                    .child(description.unwrap_or_else(|| "Using a tool…".into()))
-                    .test_support(),
-            )
     }
 
     fn render_empty_content(&self, cx: &mut Context<Self>) -> gpui::Div {
