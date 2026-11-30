@@ -249,18 +249,22 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
     status
 }
 
+fn folder_context_current(
+    view: &SkillsView,
+    project: Option<hull_core::ProjectId>,
+    host: Option<&RuntimeHostData>,
+) -> bool {
+    view.project == project
+        && host.is_some_and(|host| view.data.as_ref().is_some_and(|data| data.same_host(host)))
+}
+
 fn add_folder_button(state: &FolderDialogState) -> impl IntoElement {
     let weak = state.weak.clone();
     let host = state.host.clone();
     let project = state.project;
     let busy = state.busy;
-    let current = move |view: &SkillsView| {
-        view.project == project
-            && host
-                .as_ref()
-                .is_some_and(|host| view.data.as_ref().is_some_and(|data| data.same_host(host)))
-            && !view.busy
-    };
+    let current =
+        move |view: &SkillsView| folder_context_current(view, project, host.as_ref()) && !view.busy;
     action_button(
         "add-skill-folder",
         ActionVariant::Outline,
@@ -354,11 +358,7 @@ fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &A
                     let source = remove_source.clone();
                     remove_weak
                         .update(app, |view, cx| {
-                            if view.project == project
-                                && host.as_ref().is_some_and(|host| {
-                                    view.data.as_ref().is_some_and(|data| data.same_host(host))
-                                })
-                            {
+                            if folder_context_current(view, project, host.as_ref()) {
                                 view.unregister_folder(source, cx);
                             }
                         })
