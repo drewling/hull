@@ -13,6 +13,7 @@ impl TranscriptView {
         let data = self.data.clone();
         self.history_load_state = TranscriptHistoryLoadState::Loading;
         self.error = None;
+        self.failed_page = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_seat_transcript_runs(target).await;
             #[cfg(test)]
@@ -127,6 +128,7 @@ impl TranscriptView {
             {
                 self.error = Some(error);
                 self.error_owner = std::sync::Arc::new(());
+                self.failed_page = Some((run, None));
             }
         }
     }
@@ -431,7 +433,13 @@ impl TranscriptView {
         self.older_run_load_state == OlderRunLoadState::Loading(run)
     }
 
-    fn fail_page_load(&mut self, run: RunId, loading_next_page: bool, error: &'static str) {
+    fn fail_page_load(
+        &mut self,
+        run: RunId,
+        cursor: Option<TranscriptCursor>,
+        error: &'static str,
+    ) {
+        let loading_next_page = cursor.is_some();
         if !loading_next_page
             && self.initial_history != InitialHistory::Loaded
             && self
@@ -457,6 +465,7 @@ impl TranscriptView {
         }
         self.error = Some(error);
         self.error_owner = std::sync::Arc::new(());
+        self.failed_page = Some((run, cursor));
     }
 
     fn load_run_page(
@@ -477,11 +486,11 @@ impl TranscriptView {
         {
             return;
         }
-        let loading_next_page = cursor.is_some();
         loaded.page_load_state = loaded.page_load_state.begin_loading();
         let target = self.target;
         let data = self.data.clone();
         self.error = None;
+        self.failed_page = None;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.load_transcript_content_page(target, run, cursor).await;
             // The view or window may already be closed.
@@ -493,16 +502,14 @@ impl TranscriptView {
                 match result {
                     Ok(page) => {
                         if let Err(error) = this.accept_content_page(run, cursor, page, cx) {
-                            this.fail_page_load(run, loading_next_page, error);
+                            this.fail_page_load(run, cursor, error);
                         }
                         if this.is_loading_older_run(run) {
                             this.older_run_load_state = OlderRunLoadState::Idle;
                             this.recalculate_loaded_run_count();
                         }
                     }
-                    Err(error) => {
-                        this.fail_page_load(run, loading_next_page, transcript_error_copy(&error))
-                    }
+                    Err(error) => this.fail_page_load(run, cursor, transcript_error_copy(&error)),
                 }
                 if this.older_run_load_state == OlderRunLoadState::Pending {
                     this.older_run_load_state = OlderRunLoadState::Idle;
@@ -600,24 +607,9 @@ impl TranscriptView {
     pub(super) fn retry_load(&mut self, cx: &mut Context<Self>) {
         if self.history_load_state != TranscriptHistoryLoadState::Loaded {
             self.load_history(cx);
-        } else if let Some(run) = self
-            .loaded_runs
-            .iter()
-            .find(|loaded| loaded.page_load_state == TranscriptPageLoadState::NotLoaded)
-            .map(|loaded| loaded.metadata.run)
+        } else if let OlderRunLoadState::Retry { run, .. } = self.older_run_load_state
+            && self.failed_page == Some((run, None))
         {
-            self.load_run_page(run, None, cx);
-        } else if let Some(loaded) = self
-            .loaded_runs
-            .iter()
-            .find(|loaded| loaded.page_load_state == TranscriptPageLoadState::FailedNextPage)
-        {
-            let run = loaded.metadata.run;
-            let cursor = loaded.fragment_cursor.or(loaded.next_cursor);
-            if cursor.is_some() {
-                self.load_run_page(run, cursor, cx);
-            }
-        } else if let OlderRunLoadState::Retry { run, .. } = self.older_run_load_state {
             if self.history_lookup_allowed
                 && self
                     .run_descriptors
@@ -632,8 +624,8 @@ impl TranscriptView {
                 self.error = None;
                 self.request_older_run(cx);
             }
-        } else {
-            self.load_next_page(cx);
+        } else if let Some((run, cursor)) = self.failed_page {
+            self.load_run_page(run, cursor, cx);
         }
     }
 

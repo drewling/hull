@@ -1164,8 +1164,12 @@ async fn stale_load_next_cannot_retry_a_failed_transcript_page(test_cx: &mut gpu
         })
         .await;
     drop(guards);
+    let unloaded_run = RunId::new();
     window.update(|_, cx| {
         view.update(cx, |view, cx| {
+            let mut metadata = view.loaded_runs[0].metadata.clone();
+            metadata.run = unloaded_run;
+            view.insert_loaded_run(metadata, 0, cx);
             let error = view.error;
             view.load_next_page(cx);
             assert_eq!(
@@ -1199,6 +1203,12 @@ async fn stale_load_next_cannot_retry_a_failed_transcript_page(test_cx: &mut gpu
                 && view.current_cursor() != cursor
         })
         .await;
+    window.update(|_, cx| {
+        assert!(view.read(cx).loaded_runs.iter().any(|loaded| {
+            loaded.metadata.run == unloaded_run
+                && loaded.page_load_state == TranscriptPageLoadState::NotLoaded
+        }));
+    });
 }
 
 #[gpui::test]
