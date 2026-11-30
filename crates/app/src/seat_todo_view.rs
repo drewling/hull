@@ -20,6 +20,7 @@ use crate::{
     },
 };
 use paging::{TodoPlanLoadState, TodoPlanPages};
+use std::rc::Rc;
 
 const TODO_PLAN_ITEM_ROW_HEIGHT: f32 = 19.0;
 const WORK_PLAN_HEADER_HEIGHT: f32 = 48.0;
@@ -99,7 +100,7 @@ impl SeatTodoView {
 
     pub(crate) fn minimum_chrome_height(&self) -> f32 {
         WORK_PLAN_HEADER_HEIGHT
-            + if matches!(self.state, TodoPlanLoadState::Failed) {
+            + if matches!(self.state, TodoPlanLoadState::Failed(_)) {
                 WORK_PLAN_ERROR_HEIGHT
             } else {
                 WORK_PLAN_LOADING_BODY_MIN_HEIGHT
@@ -224,7 +225,7 @@ impl SeatTodoView {
             )
     }
 
-    fn render_plan_error(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_plan_error(&self, failure: Rc<()>, cx: &mut Context<Self>) -> impl IntoElement {
         let message = "Couldn’t load the work plan.";
         let target = self.target;
         div()
@@ -272,7 +273,7 @@ impl SeatTodoView {
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 if this.target != target
-                                    || !matches!(this.state, TodoPlanLoadState::Failed)
+                                    || !matches!(&this.state, TodoPlanLoadState::Failed(live) if Rc::ptr_eq(live, &failure))
                                 {
                                     return;
                                 }
@@ -310,8 +311,7 @@ impl Render for SeatTodoView {
             self.was_fallback = fallback;
             self.viewport = viewport;
         }
-        let continuation_error =
-            matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.continuation_error);
+        let continuation_error = matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.continuation_error.is_some());
         if continuation_error != self.was_continuation_error {
             self.continuation_was_focused.set(false);
             self.was_continuation_error = continuation_error;
@@ -354,7 +354,9 @@ impl Render for SeatTodoView {
                     .line_height(px(WORK_PLAN_TITLE_LINE_HEIGHT))
                     .child("Loading work plan…"),
             ),
-            TodoPlanLoadState::Failed => panel.child(self.render_plan_error(cx)),
+            TodoPlanLoadState::Failed(failure) => {
+                panel.child(self.render_plan_error(failure.clone(), cx))
+            }
             TodoPlanLoadState::Ready(plan) if plan.items.is_empty() => panel,
             TodoPlanLoadState::Ready(plan) => {
                 panel.child(presentation::render_expanded_plan(self, plan, cx))
