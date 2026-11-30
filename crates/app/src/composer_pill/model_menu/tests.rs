@@ -763,6 +763,44 @@ fn long_model_menu(cx: &mut TestAppContext) -> (Entity<ModelMenuHarness>, &mut V
 }
 
 #[gpui::test]
+fn model_picker_uses_preferred_width_and_fits_narrow_viewport(cx: &mut TestAppContext) {
+    let (view, window) = long_model_menu(cx);
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let list = menu.read(cx).scroll.bounds();
+        assert!(
+            list.size.width >= gpui::px(270.),
+            "normal picker retains 280pt shell: {list:?}"
+        );
+    });
+    window.simulate_resize(gpui::size(gpui::px(120.), gpui::px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        let list = menu.read(cx).scroll.bounds();
+        assert!(
+            list.left() >= gpui::px(0.) && list.right() <= window.viewport_size().width,
+            "picker list fits narrow viewport: {list:?}"
+        );
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let footer = items
+            .iter()
+            .find(|item| item.label() == Some("Manage providers…"))
+            .unwrap()
+            .bounds();
+        assert!(
+            footer.left() >= gpui::px(0.) && footer.right() <= window.viewport_size().width,
+            "footer fits narrow viewport: {footer:?}"
+        );
+    });
+}
+
+#[gpui::test]
 fn reordered_model_refresh_reveals_preserved_keyboard_target(cx: &mut TestAppContext) {
     let (view, window) = long_model_menu(cx);
     for _ in 0..16 {
