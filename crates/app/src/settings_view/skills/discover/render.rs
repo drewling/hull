@@ -422,7 +422,6 @@ fn render_add_dialog(
     enabled: bool,
     cx: &mut Context<DiscoverSkillsView>,
 ) -> impl IntoElement {
-    let border = cx.hull_theme().border;
     let context = view.install_context.clone();
     action_button(
         "add-github-repository",
@@ -430,7 +429,6 @@ fn render_add_dialog(
         ActionSize::Default,
     )
     .label("Add repository")
-    .when(enabled, |button| button.border_color(border))
     .disabled(!enabled)
     .on_click(cx.listener(move |view, _, window, cx| {
         if !context.is_cancelled()
