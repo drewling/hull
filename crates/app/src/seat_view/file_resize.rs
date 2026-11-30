@@ -83,6 +83,14 @@ impl SeatView {
             .w(px(FILE_DIVIDER_HIT_WIDTH))
             .h_full()
             .flex_none()
+            .when(matches!(divider, FileDivider::Tree), |handle| {
+                handle
+                    .absolute()
+                    .left(px(
+                        self.file_panel_width(divider, window) - FILE_DIVIDER_HIT_WIDTH / 2.
+                    ))
+                    .top_0()
+            })
             .when(focused, |handle| {
                 handle.border_l_1().border_color(cx.hull_theme().focus)
             })
