@@ -1,167 +1,163 @@
 use super::*;
-use hull_runtime::{ProjectMcpStartupOutcome as Outcome, ProjectMcpTransportKind::Stdio};
+use hull_runtime::{
+    HostMcpImportAction, HostMcpImportClassification, HostMcpImportDecision, HostMcpRecordedStatus,
+    HostMcpTransport, open_project_free_host_runtime,
+};
 
-fn write_snapshot_config(root: &Path, project_root: &Path) {
-    let config = serde_json::json!({
-        "mcpServers": {
-            "broken": {
-                "command": root.join("missing-mcp").to_string_lossy(),
-                "args": ["private-argument"],
-                "env": {"PRIVATE_TOKEN": "private-value"}
-            },
-            "invalid": 42,
-            "unsupported": {
-                "type": "sse",
-                "url": "https://mcp.example/private",
-                "headers": {"Authorization": "Bearer private-header"}
-            },
-            "": {"command": ""},
-            "healthy": {"command": "python3", "args": [fixture().to_string_lossy(), "stdio"]}
-        }
-    });
+#[tokio::test]
+async fn host_registry_registration_does_not_require_a_selected_project() {
+    let root = tempfile::tempdir().unwrap();
+    let start = root.path().join("host-started");
+    let exit = root.path().join("host-exit");
+    let registry = serde_json::json!({"mcpServers": {
+        "healthy": {"command":"python3", "args":[fixture(), "stdio"], "cwd":root.path(),
+                    "env":{"MCP_START_MARKER": start, "MCP_EXIT_MARKER": exit, "PRIVATE_TOKEN":"private-value"}},
+        "invalid": {"type":"sse", "url":"https://mcp.example/private", "headers":{"Authorization":"Bearer private-header"}},
+        "disabled": {"command":"unused", "cwd":root.path(), "enabled":false}
+    }});
     fs::write(
-        project_root.join(".mcp.json"),
-        serde_json::to_vec(&config).unwrap(),
+        root.path().join("mcp.json"),
+        serde_json::to_vec(&registry).unwrap(),
     )
     .unwrap();
-}
-
-fn assert_snapshot_hides_config_values(snapshot: &hull_runtime::ProjectMcpStartupSnapshot) {
-    let debug = format!("{snapshot:?}");
-    for value in [
-        "private-argument",
-        "private-value",
-        "mcp.example",
-        "private-header",
-        "sse",
-    ] {
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    assert!(
+        runtime
+            .list_projects(0, 10)
+            .await
+            .unwrap()
+            .projects
+            .is_empty()
+    );
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    let row = |name| rows.iter().find(|item| item.name == name).unwrap();
+    assert_eq!(row("healthy").status, HostMcpRecordedStatus::Registered);
+    assert_eq!(row("healthy").transport, HostMcpTransport::Stdio);
+    assert!(row("healthy").fields.env);
+    assert_eq!(row("invalid").status, HostMcpRecordedStatus::Skipped);
+    assert_eq!(row("disabled").status, HostMcpRecordedStatus::NotObserved);
+    assert!(!row("disabled").enabled);
+    let debug = format!("{rows:?}");
+    for value in ["private-value", "mcp.example", "private-header"] {
         assert!(!debug.contains(value));
     }
-}
-
-async fn make_runtime(
-    data_dir: &Path,
-    shell_environment: Option<hull_runtime::ShellEnvironment>,
-) -> Runtime {
-    fs::create_dir_all(data_dir).unwrap();
-    Runtime::open_with_tools(
-        data_dir,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        shell_environment,
-    )
-    .await
-    .unwrap()
-}
-
-fn assert_entry(
-    snapshot: &hull_runtime::ProjectMcpStartupSnapshot,
-    name: Option<&str>,
-    transport: Option<hull_runtime::ProjectMcpTransportKind>,
-    outcome: hull_runtime::ProjectMcpStartupOutcome,
-) {
-    let entry = snapshot
-        .servers
-        .iter()
-        .find(|entry| entry.name.as_deref() == name)
-        .unwrap();
-    assert_eq!(entry.transport, transport);
-    assert_eq!(entry.outcome, outcome);
+    assert_eq!(call_log_lines(&start), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+    assert!(exit.exists());
 }
 
 #[tokio::test]
-async fn project_snapshot_reports_safe_scoped_startup_outcomes() {
+async fn project_configuration_starts_only_after_explicit_import() {
     let root = tempfile::tempdir().unwrap();
-    let data_dir = root.path().join("data");
+    let data = root.path().join("data");
     let project_root = root.path().join("project");
-    fs::create_dir_all(&project_root).unwrap();
-    write_snapshot_config(root.path(), &project_root);
-    let project = ProjectId::new();
-    let runtime = make_runtime(&data_dir, Some(shell_environment(root.path()).await)).await;
-    runtime
-        .create_project(project, "MCP snapshot".into(), project_root)
+    for directory in [&data, &project_root] {
+        fs::create_dir(directory).unwrap();
+    }
+    let start = root.path().join("project-started");
+    let path = project_root.join(".mcp.json");
+    let config = serde_json::json!({"mcpServers": {
+        "selected": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_START_MARKER":start}},
+        "unselected": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_START_MARKER":start}},
+        "invalid": 42
+    }});
+    let original = serde_json::to_vec(&config).unwrap();
+    fs::write(&path, &original).unwrap();
+    let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
-        .unwrap();
-    let other_project = ProjectId::new();
-    assert!(
-        runtime
-            .project_mcp_startup_snapshot(project)
-            .unwrap()
-            .is_none()
-    );
-    runtime
-        .register_host_project_context(&data_dir, project)
-        .await
-        .unwrap();
-    assert!(
-        runtime
-            .project_mcp_startup_snapshot(other_project)
-            .unwrap()
-            .is_none()
-    );
-    let snapshot = runtime
-        .project_mcp_startup_snapshot(project)
         .unwrap()
+        .runtime;
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Explicit import".into(), project_root)
+        .await
         .unwrap();
-
-    assert_eq!(snapshot.servers.len(), 5);
-    assert_entry(&snapshot, Some("healthy"), Some(Stdio), Outcome::Registered);
-    assert_entry(&snapshot, Some("broken"), Some(Stdio), Outcome::Skipped);
-    assert_entry(&snapshot, Some("invalid"), None, Outcome::Skipped);
-    assert_entry(&snapshot, Some("unsupported"), None, Outcome::Skipped);
-    assert_entry(&snapshot, None, Some(Stdio), Outcome::Skipped);
-    assert_snapshot_hides_config_values(&snapshot);
+    runtime
+        .register_host_project_context(&data, project)
+        .await
+        .unwrap();
+    assert!(runtime.host_mcp_servers().await.unwrap().is_empty());
+    assert!(!start.exists());
+    let preview = runtime.preview_project_mcp_import(project).await.unwrap();
+    assert!(preview.entries.iter().any(|entry| entry.name == "invalid"
+        && entry.classification == HostMcpImportClassification::Invalid));
+    assert!(!start.exists());
+    runtime
+        .confirm_project_mcp_import(
+            preview.token,
+            vec![HostMcpImportDecision {
+                source_name: "selected".into(),
+                action: HostMcpImportAction::Import,
+            }],
+        )
+        .await
+        .unwrap();
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("only the selected entry should be imported")
+    };
+    assert_eq!(row.name, "selected");
+    assert_eq!(row.status, HostMcpRecordedStatus::Registered);
+    assert_eq!(call_log_lines(&start), 1);
+    assert_eq!(fs::read(path).unwrap(), original);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }
 
 #[tokio::test]
-async fn project_snapshot_distinguishes_empty_unobserved_and_parse_failure() {
+async fn invalid_project_source_does_not_break_context_or_reuse_an_old_preview() {
     let root = tempfile::tempdir().unwrap();
-    let data_dir = root.path().join("data");
-    let empty_root = root.path().join("empty");
-    let invalid_root = root.path().join("invalid");
-    fs::create_dir_all(&data_dir).unwrap();
-    fs::create_dir_all(&empty_root).unwrap();
-    fs::create_dir_all(&invalid_root).unwrap();
-    fs::write(invalid_root.join(".mcp.json"), "{").unwrap();
-    let runtime = make_runtime(&data_dir, None).await;
-    let empty_project = ProjectId::new();
-    let invalid_project = ProjectId::new();
-    runtime
-        .create_project(empty_project, "Empty MCP".into(), empty_root)
+    let data = root.path().join("data");
+    let project_root = root.path().join("project");
+    fs::create_dir(&data).unwrap();
+    fs::create_dir(&project_root).unwrap();
+    let path = project_root.join(".mcp.json");
+    let runtime = open_project_free_host_runtime(&data, shell_environment(root.path()).await)
         .await
-        .unwrap();
-    runtime
-        .create_project(invalid_project, "Invalid MCP".into(), invalid_root)
-        .await
-        .unwrap();
-    assert!(
-        runtime
-            .project_mcp_startup_snapshot(empty_project)
-            .unwrap()
-            .is_none()
-    );
-    runtime
-        .register_host_project_context(&data_dir, empty_project)
-        .await
-        .unwrap();
-    let empty = runtime
-        .project_mcp_startup_snapshot(empty_project)
         .unwrap()
+        .runtime;
+    let project = ProjectId::new();
+    runtime
+        .create_project(project, "Broken import source".into(), project_root)
+        .await
         .unwrap();
-    assert!(empty.servers.is_empty());
     assert!(
         runtime
-            .register_host_project_context(&data_dir, invalid_project)
+            .preview_project_mcp_import(project)
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    let original = br#"{"mcpServers":{"fixture":{"command":"unused","enabled":false}}}"#;
+    fs::write(&path, original).unwrap();
+    let token = runtime
+        .preview_project_mcp_import(project)
+        .await
+        .unwrap()
+        .token;
+    fs::write(&path, b"{").unwrap();
+    runtime
+        .register_host_project_context(&data, project)
+        .await
+        .unwrap();
+    assert!(runtime.preview_project_mcp_import(project).await.is_err());
+    fs::write(&path, original).unwrap();
+    assert!(
+        runtime
+            .confirm_project_mcp_import(
+                token,
+                vec![HostMcpImportDecision {
+                    source_name: "fixture".into(),
+                    action: HostMcpImportAction::Import,
+                }]
+            )
             .await
             .is_err()
     );
-    assert!(
-        runtime
-            .project_mcp_startup_snapshot(invalid_project)
-            .unwrap()
-            .is_none()
-    );
+    assert!(runtime.host_mcp_servers().await.unwrap().is_empty());
+    assert!(!data.join("mcp.json").exists());
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
 }

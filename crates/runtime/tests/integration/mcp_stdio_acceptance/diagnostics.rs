@@ -1,172 +1,90 @@
 use super::*;
+use hull_runtime::{HostMcpRecordedStatus, open_project_free_host_runtime};
 
 #[tokio::test]
-async fn project_home_reports_scoped_mcp_failure_even_when_roster_is_unavailable() {
+async fn host_registry_records_a_collision_with_an_existing_host_tool() {
     let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let calls = root.path().join("calls");
-    let registration = stdio_registration(
-        project,
-        root.path(),
-        &calls,
-        &root.path().join("exit"),
-        None,
-    );
-    let runtime = Runtime::open_with_mcp_servers(
-        root.path(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        vec![registration],
-        None,
-    )
-    .await
-    .unwrap();
-    let home = runtime.project_home_snapshot(project, 10, false).await;
-    assert!(home.roster.is_err());
-    let failures = home.mcp_failures.unwrap();
-    assert_eq!(failures.len(), 1);
-    let other_home = runtime
-        .project_home_snapshot(ProjectId::new(), 10, false)
-        .await;
-    assert!(other_home.mcp_failures.unwrap().is_empty());
-    assert!(
-        failures[0]
-            .reason
-            .contains("login shell environment unavailable")
-    );
-    assert!(!calls.exists());
-    assert!(
-        runtime
-            .list_projects(0, 10)
-            .await
-            .unwrap()
-            .projects
-            .is_empty()
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn direct_registration_rejects_mcp_management_name_collision() {
-    let root = tempfile::tempdir().unwrap();
-    let server = StdioServer {
-        program: "python3".into(),
-        arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
-        working_directory: root.path().to_path_buf(),
-        environment: vec![("MCP_TOOL_NAME".into(), "add_mcp_server".into())],
-    };
-    let project = ProjectId::new();
-    let registration =
-        McpServerRegistration::stdio(project, "fixture", auth_hash(b"fixture"), server);
-    let runtime = Runtime::open_with_mcp_servers(
-        root.path(),
-        vec![],
-        vec![],
-        vec![],
-        vec![registration],
-        Some(shell_environment(root.path()).await),
-    )
-    .await
-    .unwrap();
-    assert!(
-        runtime
-            .project_mcp_failures(project)
-            .unwrap()
-            .iter()
-            .any(|failure| failure.server == "fixture" && failure.reason.contains("conflicts"))
-    );
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn project_registration_rejects_server_tools_named_like_mcp_management() {
-    let root = tempfile::tempdir().unwrap();
-    let project = ProjectId::new();
-    let config = serde_json::json!({"mcpServers": {
-        "add": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_TOOL_NAME":"add_mcp_server"}},
-        "remove": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_TOOL_NAME":"remove_mcp_server"}},
-        "install": {"command":"python3", "args":[fixture(), "stdio"], "env":{"MCP_TOOL_NAME":"github_skill_install"}}
-    }});
-    fs::write(
-        root.path().join(".mcp.json"),
-        serde_json::to_vec(&config).unwrap(),
-    )
-    .unwrap();
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        vec![],
-        vec![],
-        vec![],
-        Some(shell_environment(root.path()).await),
-    )
-    .await
-    .unwrap();
-    runtime
-        .create_project(project, "Project".into(), root.path().to_path_buf())
-        .await
-        .unwrap();
-    runtime
-        .register_host_project_context(root.path(), project)
-        .await
-        .unwrap();
-    let failures = runtime.project_mcp_failures(project).unwrap();
-    for name in ["add", "remove", "install"] {
-        assert!(
-            failures
-                .iter()
-                .any(|failure| failure.server == name && failure.reason.contains("conflicts"))
-        );
-    }
-    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-}
-
-#[tokio::test]
-async fn project_registration_reports_collision_with_an_existing_project_tool() {
-    let root = tempfile::tempdir().unwrap();
-    let data = root.path().join("data");
-    fs::create_dir_all(&data).unwrap();
-    let project = ProjectId::new();
-    let config = serde_json::json!({"mcpServers": {"conflicting": {
-        "command": "python3", "args": [fixture(), "stdio"],
-        "env": {"MCP_EXIT_MARKER": root.path().join("conflicting-exit")}
+    let start = root.path().join("started");
+    let registry = serde_json::json!({"mcpServers": {"fixture": {
+        "command": "python3", "args": [fixture(), "stdio"], "cwd": root.path(),
+        "env": {"MCP_START_MARKER":start, "MCP_TOOL_NAME":"github_skill_install"}
     }}});
     fs::write(
-        root.path().join(".mcp.json"),
-        serde_json::to_vec(&config).unwrap(),
+        root.path().join("mcp.json"),
+        serde_json::to_vec(&registry).unwrap(),
     )
     .unwrap();
-    let installed = stdio_registration(
-        project,
-        root.path(),
-        &root.path().join("calls"),
-        &root.path().join("installed-exit"),
-        None,
+    let runtime = open_project_free_host_runtime(root.path(), shell_environment(root.path()).await)
+        .await
+        .unwrap()
+        .runtime;
+    let rows = runtime.host_mcp_servers().await.unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("expected one configured server")
+    };
+    assert_eq!(row.name, "fixture");
+    assert_eq!(row.status, HostMcpRecordedStatus::Skipped);
+    assert_eq!(call_log_lines(&start), 1);
+    runtime.shutdown(ShutdownMode::Drain).await.unwrap();
+}
+
+#[tokio::test]
+async fn host_mcp_schema_and_calls_share_one_session_across_project_seats() {
+    let root = tempfile::tempdir().unwrap();
+    let start = root.path().join("started");
+    let calls = root.path().join("calls");
+    let exit = root.path().join("exit");
+    let registration = McpServerRegistration::host_stdio(
+        "fixture",
+        auth_hash(b"fixture"),
+        StdioServer {
+            program: "python3".into(),
+            arguments: vec![fixture().into_os_string(), OsString::from("stdio")],
+            working_directory: root.path().to_path_buf(),
+            environment: vec![
+                ("MCP_START_MARKER".into(), start.clone().into_os_string()),
+                ("MCP_CALL_LOG".into(), calls.clone().into_os_string()),
+                ("MCP_EXIT_MARKER".into(), exit.clone().into_os_string()),
+            ],
+        },
     );
+    let provider = mcp_provider(TOOL_TEXT);
+    let (route, provider_registration, _) = route_and_provider(provider.clone());
     let runtime = Runtime::open_with_mcp_servers(
-        &data,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        vec![installed],
+        root.path(),
+        vec![route],
+        vec![provider_registration],
+        vec![],
+        vec![registration],
         Some(shell_environment(root.path()).await),
     )
     .await
     .unwrap();
-    runtime
-        .create_project(project, "Project tools".into(), root.path().to_path_buf())
-        .await
-        .unwrap();
-    runtime
-        .register_host_project_context(&data, project)
-        .await
-        .unwrap();
-    let failures = runtime.project_mcp_failures(project).unwrap();
-    assert_eq!(failures.len(), 1);
-    assert_eq!(failures[0].server, "conflicting");
-    assert!(failures[0].reason.contains("conflicts"));
-    assert!(root.path().join("conflicting-exit").exists());
-    assert!(!root.path().join("installed-exit").exists());
+    for folder in ["one", "two"] {
+        let project = ProjectId::new();
+        let (task, owner) =
+            create_project_and_task_at_root(&runtime, project, root.path().join(folder)).await;
+        runtime
+            .register_host_project_context(root.path(), project)
+            .await
+            .unwrap();
+        generate_command(&runtime, project, task, owner)
+            .await
+            .unwrap();
+    }
+    provider.requests(|requests| {
+        let [first, first_result, second, second_result] = requests else { panic!("expected two complete calls") };
+        for request in [first, second] {
+            assert!(tool_names(request).contains(&"echo"));
+        }
+        for request in [first_result, second_result] {
+            assert!(request.messages.iter().flat_map(Message::content).any(|block| matches!(block,
+                ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content }
+                    if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text == TOOL_TEXT))))));
+        }
+    });
+    assert_eq!(call_log_lines(&calls), 2);
+    assert_eq!(call_log_lines(&start), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
-    assert!(root.path().join("installed-exit").exists());
+    assert!(exit.exists());
 }
