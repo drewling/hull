@@ -45,6 +45,7 @@ impl RoutinesView {
             self.editing = Some(draft.editing);
             self.instruction_editable = draft.instruction_editable;
             self.instruction_loaded = true;
+            self.instruction_failure = None;
             self.selected_target = draft.selected_target;
             self.frequency = draft.frequency;
             self.frequency_change = draft.frequency_change;

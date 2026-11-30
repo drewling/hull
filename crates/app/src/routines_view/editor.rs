@@ -8,6 +8,7 @@ impl RoutinesView {
         cx: &mut Context<Self>,
     ) {
         self.instruction_load_task = None;
+        self.instruction_failure = None;
         self.instruction_loaded = routine.is_none();
         self.instruction_editable = routine.is_none();
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
@@ -68,6 +69,7 @@ impl RoutinesView {
         {
             return;
         }
+        self.instruction_failure = None;
         let data = self.data.clone();
         let selection = self.selection;
         let window_handle = window.window_handle();
@@ -91,6 +93,8 @@ impl RoutinesView {
                         this.instruction_input.update(cx, |input, cx| {
                             input.set_value(instruction.unwrap_or_default(), window, cx);
                         });
+                    } else {
+                        this.instruction_failure = Some(Rc::new(()));
                     }
                     cx.notify();
                 })
@@ -118,6 +122,7 @@ impl RoutinesView {
 
     pub(super) fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.instruction_load_task = None;
+        self.instruction_failure = None;
         self.discard_failed_save(window, cx);
         if let Some(draft) = self.conflict_draft.as_mut()
             && self
