@@ -226,7 +226,6 @@ impl ModelPicker {
         *self.menu.borrow_mut() = None;
         self.open = false;
         self.menu_notice = None;
-        self.status = Some("Saving model for the next turn…".to_owned());
         cx.notify();
         cx.spawn(async move |this, cx| {
             let outcome = save_model_choice(data, seat, target).await;
