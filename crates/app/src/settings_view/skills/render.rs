@@ -249,6 +249,12 @@ fn render_agent_install_copy(error: Option<&str>, theme: crate::theme::Theme) ->
         )
         .child(
             div()
+                .id("skill-install-setting-message")
+                .when_some(error, |message, error| {
+                    message
+                        .role(gpui::Role::Status)
+                        .aria_label(error.to_owned())
+                })
                 .text_size(px(META_SIZE))
                 .text_color(if error.is_some() {
                     theme.status_error
