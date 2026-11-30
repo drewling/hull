@@ -54,7 +54,7 @@ fn failed_login_launch(
 }
 
 #[gpui::test]
-fn dismissing_preserved_data_toast_clears_retained_notice(test_cx: &mut gpui::TestAppContext) {
+fn dismissing_preserved_data_toast_removes_it(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
     use std::time::Duration;
 
@@ -97,14 +97,11 @@ fn dismissing_preserved_data_toast_clears_retained_notice(test_cx: &mut gpui::Te
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(window.toasts(cx).is_empty());
-        assert!(shell.read(cx).data_reset_notice.is_none());
     });
 }
 
 #[gpui::test]
-fn preserved_data_notice_survives_toast_expiry_until_keyboard_dismissed(
-    test_cx: &mut gpui::TestAppContext,
-) {
+fn preserved_data_notice_expires_without_a_persistent_banner(test_cx: &mut gpui::TestAppContext) {
     use crate::toast_stack::ToastWindowExt as _;
     use std::time::Duration;
 
@@ -114,14 +111,11 @@ fn preserved_data_notice_survives_toast_expiry_until_keyboard_dismissed(
     let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
     let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
     let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    let message = "Previous Hull data is preserved in the data folder as hull.sqlite.v99.bak.";
     window.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.pending_data_reset_notice = Some(
-                "Previous Hull data is preserved in the data folder as hull.sqlite.v99.bak."
-                    .to_owned(),
-            );
+            shell.pending_data_reset_notice = Some(message.to_owned());
             shell.open_settings(window, cx);
-            shell.focus_handle.focus(window, cx);
             cx.notify();
         });
         window.draw(cx).clear(cx);
@@ -133,73 +127,12 @@ fn preserved_data_notice_survives_toast_expiry_until_keyboard_dismissed(
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
         assert!(window.toasts(cx).is_empty());
-        assert!(gpui_kit::base::test_support::snapshots(window).iter().any(|item| {
-            item.label() == Some("Previous Hull data is preserved in the data folder as hull.sqlite.v99.bak.")
-        }));
-    });
-    assert!((0..32).any(|_| {
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
                 .iter()
-                .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
-        })
-    }));
-    assert!(
-        (0..32).any(|_| {
-            window.simulate_keystrokes("tab");
-            window.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                gpui_kit::base::test_support::snapshots(window)
-                    .iter()
-                    .any(|item| item.label() != Some("Dismiss") && item.focused() == Some(true))
-            })
-        }),
-        "Tab leaves the notice while it is present"
-    );
-    assert!((0..32).any(|_| {
-        window.simulate_keystrokes("tab");
-        window.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            gpui_kit::base::test_support::snapshots(window)
-                .iter()
-                .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
-        })
-    }));
-    // Toolkit buttons activate on release; simulate_keystrokes only sends key-down.
-    let keystroke = gpui::Keystroke::parse("space").unwrap();
-    window.simulate_event(gpui::KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
+                .any(|item| item.label() == Some(message))
+        );
     });
-    window.simulate_event(gpui::KeyUpEvent { keystroke });
-    window.run_until_parked();
-    clock.advance_clock(Duration::from_secs(1));
-    window.run_until_parked();
-    window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        assert!(window.toasts(cx).is_empty());
-        assert!(shell.read(cx).data_reset_notice.is_none());
-    });
-    assert!(
-        (0..32).any(|_| {
-            window.simulate_keystrokes("tab");
-            window.update(|window, cx| {
-                window.draw(cx).clear(cx);
-                let height = window.viewport_size().height;
-                gpui_kit::base::test_support::snapshots(window)
-                    .iter()
-                    .any(|item| {
-                        item.focused() == Some(true)
-                            && item.bounds().top() >= gpui::px(0.)
-                            && item.bounds().bottom() <= height
-                    })
-            })
-        }),
-        "Tab reaches a page control after dismissal"
-    );
 }
 
 #[gpui::test]
