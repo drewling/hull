@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_data::ProjectLoadError;
 
 #[cfg(test)]
 mod tests;
@@ -293,10 +294,13 @@ impl RoutinesView {
                 {
                     return;
                 }
-                detail.load =
-                    DeclaredResultLoad::Loaded(result.map(|page| {
-                        initial_declared_result_pages(selection, routine, last_run, page)
-                    }));
+                detail.load = DeclaredResultLoad::Loaded(
+                    result
+                        .map(|page| {
+                            initial_declared_result_pages(selection, routine, last_run, page)
+                        })
+                        .map_err(|_| Rc::new(DeclaredResultPageError::Request)),
+                );
                 view.declared_result_task = None;
                 cx.notify();
             })
@@ -383,7 +387,7 @@ impl RoutinesView {
         &mut self,
         routine: RoutineId,
         last_run: hull_core::RoutineLastRun,
-        rendered: &DeclaredResultAction,
+        (rendered, failure): (&DeclaredResultAction, Option<&Rc<DeclaredResultPageError>>),
         cx: &mut Context<Self>,
     ) -> bool {
         if self.declared_result_task.is_some()
@@ -399,12 +403,18 @@ impl RoutinesView {
                 return None;
             }
             match &detail.load {
-                DeclaredResultLoad::Loaded(Err(_)) => Some(DeclaredResultAction::RetryFirstPage),
-                DeclaredResultLoad::Loaded(Ok(pages)) => pages.action(),
+                DeclaredResultLoad::Loaded(Err(error)) => {
+                    Some((DeclaredResultAction::RetryFirstPage, Some(error)))
+                }
+                DeclaredResultLoad::Loaded(Ok(pages)) => {
+                    pages.action().map(|action| (action, pages.error.as_ref()))
+                }
                 DeclaredResultLoad::Loading => None,
             }
         });
-        if action.as_ref() != Some(rendered) {
+        if !action.is_some_and(|(current, error)| {
+            &current == rendered && error.map(Rc::as_ptr) == failure.map(Rc::as_ptr)
+        }) {
             return false;
         }
         match rendered {
@@ -450,7 +460,7 @@ fn apply_declared_result_page_response(
         }
         Ok(None) => clear_stale_declared_result(pages),
         Err(error) if error.is_revision_conflict() => clear_stale_declared_result(pages),
-        Err(_) => pages.error = Some(DeclaredResultPageError::Request),
+        Err(_) => pages.error = Some(Rc::new(DeclaredResultPageError::Request)),
     }
 }
 
@@ -555,5 +565,5 @@ fn clear_stale_declared_result(pages: &mut DeclaredResultPages) {
     pages.evidence.clear();
     pages.total_evidence = 0;
     pages.loading_more = false;
-    pages.error = Some(DeclaredResultPageError::Changed);
+    pages.error = Some(Rc::new(DeclaredResultPageError::Changed));
 }
