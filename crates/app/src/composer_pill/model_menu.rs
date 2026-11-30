@@ -250,6 +250,13 @@ impl ModelMenu {
         self.scroll.scroll_to_item(prefix + row);
     }
 
+    fn dismiss_to_return_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(focus) = &self.return_focus {
+            focus.focus(window, cx);
+        }
+        cx.emit(DismissEvent);
+    }
+
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let target = self
             .choices
@@ -259,20 +266,14 @@ impl ModelMenu {
         if (self.show_settings && index == self.choices.len())
             || matches!(target, Some(super::ModelChoiceTarget::OpenSettings))
         {
-            if let Some(focus) = &self.return_focus {
-                focus.focus(window, cx);
-            }
-            cx.emit(DismissEvent);
+            self.dismiss_to_return_focus(window, cx);
             window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
         } else if let Some(target) = target
             && let Some(handler) = &self.handler
         {
             handler(target, window, cx);
             if !matches!(target, super::ModelChoiceTarget::RefreshSelection) {
-                if let Some(focus) = &self.return_focus {
-                    focus.focus(window, cx);
-                }
-                cx.emit(DismissEvent);
+                self.dismiss_to_return_focus(window, cx);
             }
         }
     }

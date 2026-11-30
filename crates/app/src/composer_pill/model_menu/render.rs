@@ -14,15 +14,6 @@ use super::{
     is_removed, model_warning,
 };
 
-impl ModelMenu {
-    fn dismiss_to_return_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(focus) = &self.return_focus {
-            focus.focus(window, cx);
-        }
-        cx.emit(DismissEvent);
-    }
-}
-
 impl Render for ModelMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings_index = self.choices.len();
