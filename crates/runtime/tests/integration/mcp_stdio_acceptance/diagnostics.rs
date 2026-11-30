@@ -29,7 +29,7 @@ async fn host_registry_records_a_collision_with_an_existing_host_tool() {
 }
 
 #[tokio::test]
-async fn host_mcp_schema_and_calls_share_one_session_across_project_seats() {
+async fn hull_and_project_seats_share_one_host_mcp_session() {
     let root = tempfile::tempdir().unwrap();
     let start = root.path().join("started");
     let calls = root.path().join("calls");
@@ -60,6 +60,26 @@ async fn host_mcp_schema_and_calls_share_one_session_across_project_seats() {
     )
     .await
     .unwrap();
+    runtime
+        .generate(
+            runtime.hull_seat_id(),
+            hull_runtime::SeatMessageExecution {
+                run: RunId::new(),
+                work: None,
+                route: RouteId::from(ROUTE),
+                max_output_tokens: Some(64),
+            },
+            vec![Message::new(
+                MessageId::new(),
+                Role::User,
+                vec![ContentBlock::Text {
+                    text: "Call echo".into(),
+                }],
+            )],
+            None,
+        )
+        .await
+        .unwrap();
     for folder in ["one", "two"] {
         let project = ProjectId::new();
         let (task, owner) =
@@ -73,17 +93,17 @@ async fn host_mcp_schema_and_calls_share_one_session_across_project_seats() {
             .unwrap();
     }
     provider.requests(|requests| {
-        let [first, first_result, second, second_result] = requests else { panic!("expected two complete calls") };
-        for request in [first, second] {
+        let [hull, hull_result, first, first_result, second, second_result] = requests else { panic!("expected three complete calls") };
+        for request in [hull, first, second] {
             assert!(tool_names(request).contains(&"echo"));
         }
-        for request in [first_result, second_result] {
+        for request in [hull_result, first_result, second_result] {
             assert!(request.messages.iter().flat_map(Message::content).any(|block| matches!(block,
                 ContentBlock::ToolResult(result) if matches!(result.outcome(), ToolOutcome::Success { content }
                     if content.iter().any(|block| matches!(block, ContentBlock::Text { text } if text == TOOL_TEXT))))));
         }
     });
-    assert_eq!(call_log_lines(&calls), 2);
+    assert_eq!(call_log_lines(&calls), 3);
     assert_eq!(call_log_lines(&start), 1);
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     assert!(exit.exists());
