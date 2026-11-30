@@ -226,6 +226,75 @@ fn short_turns() -> [(Role, String); 4] {
 }
 
 #[gpui::test]
+fn stale_turn_mark_does_not_steal_newer_focus(test_cx: &mut gpui::TestAppContext) {
+    use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
+    test_cx.executor().allow_parking();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(super::navigator_bindings());
+    });
+    let (_root, _executor, view, window) = mount_turn_page(test_cx, short_turns());
+    let (position, key) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let bounds = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Loaded turns:"))
+            })
+            .expect("navigator")
+            .bounds();
+        let key = view
+            .read(cx)
+            .rows
+            .iter()
+            .filter(|row| row.message().role() == Role::User)
+            .nth(1)
+            .expect("second turn")
+            .key();
+        (point(bounds.center().x, bounds.top() + px(7.5)), key)
+    });
+    window.simulate_mouse_move(position, None, Modifiers::default());
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        view.update(cx, |view, cx| {
+            view.rows.retain(|row| row.key() != key);
+            view.list.reset(view.rows.len());
+            view.toolbar_focus.focus(window, cx);
+            cx.notify();
+        });
+        assert!(
+            view.read(cx).toolbar_focus.is_focused(window),
+            "newer toolbar focus established"
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(
+            view.read(cx).toolbar_focus.is_focused(window),
+            "stale turn mark must not steal newer focus"
+        );
+    });
+}
+
+#[gpui::test]
 async fn turn_navigator_keyboard_jump_pauses_tail_and_uses_loaded_turns(
     test_cx: &mut gpui::TestAppContext,
 ) {
