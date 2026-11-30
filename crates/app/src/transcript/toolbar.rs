@@ -176,10 +176,7 @@ impl TranscriptView {
                 "Loading next page"
             };
             toolbar = toolbar.child(
-                crate::components::loading_state(label, cx)
-                    .id("transcript-continuation-loading")
-                    .role(gpui::Role::Status)
-                    .aria_label(label)
+                crate::components::loading_status("transcript-continuation-loading", label, cx)
                     .test_support(),
             );
         }
