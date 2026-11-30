@@ -85,14 +85,7 @@ impl Render for ModelMenu {
                     } else {
                         &this.scroll
                     };
-                    let offset = scroll.offset().y;
-                    let max = scroll.max_offset().y;
-                    let delta = event.delta.pixel_delta(window.line_height());
-                    let delta = if delta.y == px(0.) { delta.x } else { delta.y };
-                    // GPUI applies the wheel delta before clamping on the next layout.
-                    if scroll.bounds().contains(&event.position)
-                        && offset.clamp(-max, px(0.)) != (offset - delta).clamp(-max, px(0.))
-                    {
+                    if crate::components::wheel_moved_scroll(scroll, event, window) {
                         this.initial_reveal_pending = false;
                     }
                 }),
