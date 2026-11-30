@@ -1,4 +1,7 @@
-use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, WeakEntity, Window, div, px};
+use gpui::{
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
+};
 use gpui_component::{Disableable as _, Selectable as _, dialog::DialogFooter, input::Input};
 use hull_runtime::{
     HostMcpImportAction, HostMcpImportClassification, HostMcpImportEntry, HostMcpTransport,

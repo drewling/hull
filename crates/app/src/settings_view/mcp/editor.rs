@@ -1,4 +1,4 @@
-use gpui::{Context, Entity, Window};
+use gpui::{AppContext as _, Context, Entity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use hull_runtime::{
     HostMcpEdit, HostMcpFieldPresence, HostMcpSummary, HostMcpTransport, McpFieldChange,
