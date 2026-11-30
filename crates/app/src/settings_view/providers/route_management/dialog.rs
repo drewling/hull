@@ -126,7 +126,8 @@ fn configured_add_dialog(
     });
     let (display, enabled) = current.unwrap_or((display, false));
     let title = display.provider.map_or("Add provider", setup_title);
-    let mut footer = DialogFooter::new().child(crate::components::dialog_close_action("Cancel"));
+    let mut footer =
+        DialogFooter::new().child(crate::components::dialog_close_action("Cancel", false));
     if display.provider.is_some() {
         footer = footer.child(render_submit_action(
             &display,

@@ -87,7 +87,7 @@ fn open_folder_dialog(
             .width(px(crate::components::DIALOG_WIDTH))
             .footer(
                 gpui_component::dialog::DialogFooter::new()
-                    .child(crate::components::dialog_close_action("Done")),
+                    .child(crate::components::dialog_close_action("Done", false)),
             )
             .on_close(move |_, _, _| {
                 scroll.set_offset(gpui::point(px(0.), px(0.)));
