@@ -361,6 +361,16 @@ async fn deferred_shortcuts_find_preserves_newer_focus_and_page(
     window.update(|window, cx| {
         settings.update(cx, |view, cx| {
             view.focus_filter(window, cx);
+            view.leave(cx);
+        });
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(settings.read(cx).focus.is_focused(window));
+        assert!(!settings.read(cx).filter_has_focus(window, cx));
+    });
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.focus_filter(window, cx);
             view.select_page(SettingsPage::Voice, cx);
         });
         window.simulate_next_frame(cx);

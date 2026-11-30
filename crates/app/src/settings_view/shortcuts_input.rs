@@ -25,7 +25,16 @@ impl SettingsView {
     pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let previous_focus = window.focused(cx);
         self.select_page(SettingsPage::Shortcuts, cx);
+        if let Some(request) = self.filter_focus_request.take() {
+            request.cancel();
+        }
+        let request = tokio_util::sync::CancellationToken::new();
+        self.filter_focus_request = Some(request.clone());
         cx.on_next_frame(window, move |this, window, cx| {
+            if request.is_cancelled() {
+                return;
+            }
+            this.filter_focus_request = None;
             let focused = window.focused(cx);
             if this.page == SettingsPage::Shortcuts
                 && (focused.is_none() || focused == previous_focus)
