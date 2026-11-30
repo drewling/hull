@@ -371,6 +371,15 @@ impl RenderOnce for Popover {
             .horizontal_offset(self.horizontal_offset)
             .match_trigger_width(self.match_trigger_width)
             .constrain_height(self.constrain_height)
+            .when(open, |popup| {
+                let state = state.downgrade();
+                popup.on_anchor_hidden(move |window, cx| {
+                    if let Some(state) = state.upgrade() {
+                        state.update(cx, |state, cx| state.dismiss(window, cx));
+                        cx.notify(parent_view_id);
+                    }
+                })
+            })
             .minimum_chrome_height(self.minimum_chrome_height)
             .when_some(self.fallback_active, |this, active| {
                 this.fallback_active(active)
