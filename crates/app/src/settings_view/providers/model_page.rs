@@ -611,6 +611,7 @@ impl ModelPage {
                     .when(
                         !self.loading && (self.load_error.is_none() || has_save_error),
                         |row| {
+                            let route = self.route.clone();
                             row.child(
                                 crate::components::action_button(
                                     "find-provider-models",
@@ -620,8 +621,23 @@ impl ModelPage {
                                 .label("Find models")
                                 .w(px(PROVIDER_MODEL_FIND_WIDTH))
                                 .on_click(cx.listener(
-                                    |view, _, window, cx| {
-                                        view.provider_profiles.find_models(window, cx)
+                                    move |view, _, window, cx| {
+                                        let profiles = &mut view.provider_profiles;
+                                        let has_save_error = profiles
+                                            .model_drafts
+                                            .values()
+                                            .any(|page| page.failed_models.is_some());
+                                        if profiles.model_page.as_ref() == Some(&route)
+                                            && profiles.model_drafts.get(&route).is_some_and(
+                                                |page| {
+                                                    !page.loading
+                                                        && (page.load_error.is_none()
+                                                            || has_save_error)
+                                                },
+                                            )
+                                        {
+                                            profiles.find_models(window, cx);
+                                        }
                                     },
                                 )),
                             )
