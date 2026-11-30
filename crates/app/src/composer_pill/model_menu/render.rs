@@ -287,19 +287,12 @@ impl Render for ModelMenu {
                                 .child(
                                     div()
                                         .id(("model-reveal", index))
-                                        .on_prepaint(move |bounds, window, cx| {
-                                            if active.get()
-                                                && highlighted
-                                                && window.last_input_was_keyboard()
-                                                && pending.replace(false)
-                                            {
-                                                crate::components::reveal_bounds(
-                                                    scroll.into(),
-                                                    bounds,
-                                                    cx,
-                                                );
-                                            }
-                                        })
+                                        .on_prepaint(crate::components::reveal_keyboard_highlight(
+                                            scroll,
+                                            active,
+                                            highlighted,
+                                            pending,
+                                        ))
                                         .child(if is_removed(choice) {
                                             model_warning::removed_notice(choice, cx)
                                                 .into_any_element()
@@ -328,15 +321,12 @@ impl Render for ModelMenu {
                 .child(
                     div()
                         .id("model-settings")
-                        .on_prepaint(move |bounds, window, cx| {
-                            if active.get()
-                                && highlighted
-                                && window.last_input_was_keyboard()
-                                && pending.replace(false)
-                            {
-                                crate::components::reveal_bounds(scroll.into(), bounds, cx);
-                            }
-                        })
+                        .on_prepaint(crate::components::reveal_keyboard_highlight(
+                            scroll,
+                            active,
+                            highlighted,
+                            pending,
+                        ))
                         .role(gpui::Role::MenuItem)
                         .aria_label("Manage providers…")
                         .flex_shrink_0()
