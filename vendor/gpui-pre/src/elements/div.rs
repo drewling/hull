@@ -782,6 +782,12 @@ pub trait InteractiveElement: Sized {
         Stateful { element: self }
     }
 
+    /// Reveal the newly focused descendant vertically within this tracked scroll viewport.
+    fn reveal_focused_descendant_vertically(mut self) -> Self {
+        self.interactivity().reveal_focused_descendant = true;
+        self
+    }
+
     /// Track the focus state of the given focus handle on this element.
     /// If the focus handle is focused by the application, this element will
     /// apply its focused styles.
@@ -2016,7 +2022,14 @@ impl Element for Div {
             scroll_handle.scroll_to_active_item();
         }
 
-        self.interactivity.prepaint(
+        let reveal = self.interactivity.reveal_focused_descendant
+            && self.interactivity.tracked_scroll_handle.is_some();
+        let previous_capture = if reveal {
+            window.focused_bounds_capture.replace(None)
+        } else {
+            None
+        };
+        let result = self.interactivity.prepaint(
             global_id,
             inspector_id,
             bounds,
@@ -2052,7 +2065,33 @@ impl Element for Div {
 
                 hitbox
             },
-        )
+        );
+        if reveal {
+            let target = window.focused_bounds_capture.take().flatten();
+            window.focused_bounds_capture = previous_capture;
+            if let (Some(target), Some(handle)) =
+                (target, self.interactivity.tracked_scroll_handle.as_ref())
+            {
+                let mut state = handle.0.borrow_mut();
+                if state.revealed_focus_generation != Some(window.focus_generation) {
+                    state.revealed_focus_generation = Some(window.focus_generation);
+                    let inset = px(4.);
+                    let delta = if target.top() < state.bounds.top() + inset {
+                        state.bounds.top() + inset - target.top()
+                    } else if target.bottom() > state.bounds.bottom() - inset {
+                        state.bounds.bottom() - inset - target.bottom()
+                    } else {
+                        px(0.)
+                    };
+                    if delta != px(0.) {
+                        let mut offset = state.offset.borrow_mut();
+                        offset.y = (offset.y + delta).clamp(-state.max_offset.y, px(0.));
+                        window.refresh();
+                    }
+                }
+            }
+        }
+        result
     }
 
     #[cfg_attr(feature = "stacker", stacksafe::stacksafe)]
@@ -2144,6 +2183,7 @@ pub struct Interactivity {
     pub(crate) focusable: bool,
     pub(crate) tracked_focus_handle: Option<FocusHandle>,
     pub(crate) tracked_scroll_handle: Option<ScrollHandle>,
+    pub(crate) reveal_focused_descendant: bool,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     pub(crate) ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
@@ -2324,6 +2364,11 @@ impl Interactivity {
         );
 
         if let Some(focus_handle) = self.tracked_focus_handle.as_ref() {
+            if focus_handle.is_focused(window)
+                && let Some(captured) = window.focused_bounds_capture.as_mut()
+            {
+                *captured = Some(bounds);
+            }
             window.set_focus_handle(focus_handle, cx);
 
             if window.a11y.is_active() {
@@ -4227,6 +4272,7 @@ struct ScrollHandleState {
     scroll_to_bottom: bool,
     overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
+    revealed_focus_generation: Option<u64>,
 }
 
 #[derive(Default, Debug, Clone, Copy)]
