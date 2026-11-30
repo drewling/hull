@@ -196,14 +196,12 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
         let retry = state.weak.clone();
         let project = state.project;
         let host = state.host.clone();
+        let context = state.context.clone();
         let rendered_error = error.clone();
         let activate = Rc::new(move |window: &mut gpui::Window, app: &mut App| {
             retry
                 .update(app, |view, cx| {
-                    if view.project == project
-                        && host.as_ref().is_some_and(|host| {
-                            view.data.as_ref().is_some_and(|data| data.same_host(host))
-                        })
+                    if folder_context_current(view, project, host.as_ref(), context.as_ref())
                         && view.error.as_ref() == Some(&rendered_error)
                         && !view.loading
                     {
