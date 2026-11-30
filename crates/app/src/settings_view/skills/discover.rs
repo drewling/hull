@@ -59,6 +59,7 @@ pub(super) struct DiscoverSkillsView {
     scans: Vec<GitHubSkillScan>,
     destinations: Vec<SkillSourceView>,
     install: Option<CandidateInstall>,
+    install_context: tokio_util::sync::CancellationToken,
     filter: Entity<InputState>,
     repository_input: Entity<InputState>,
     error: Option<String>,
@@ -99,6 +100,7 @@ impl DiscoverSkillsView {
             scans: Vec::new(),
             destinations: Vec::new(),
             install: None,
+            install_context: tokio_util::sync::CancellationToken::new(),
             filter,
             repository_input,
             error: None,
@@ -127,6 +129,8 @@ impl DiscoverSkillsView {
             _ => true,
         };
         if self.project != project || host_changed {
+            self.install_context.cancel();
+            self.install_context = tokio_util::sync::CancellationToken::new();
             self.repositories = None;
             self.scans.clear();
             self.destinations.clear();
@@ -221,7 +225,10 @@ impl DiscoverSkillsView {
                 if repositories_succeeded && destinations_succeeded {
                     view.error = None;
                 }
-                if view.repositories.is_some() && view.destinations.is_empty() {
+                if view.repositories.is_some()
+                    && view.destinations.is_empty()
+                    && !view.install_in_flight()
+                {
                     view.install = None;
                 }
                 cx.notify();
@@ -524,6 +531,7 @@ impl DiscoverSkillsView {
         };
         self.busy = true;
         self.set_install_state(CandidateInstallState::Installing(target_path.clone()));
+        let context = self.install_context.clone();
         let task = cx.spawn(async move |this, cx| {
             let outcome = data
                 .submit_project_command(move |runtime| async move {
@@ -532,7 +540,11 @@ impl DiscoverSkillsView {
                 .await;
             this.update(cx, |view, cx| {
                 view.busy = false;
-                view.task = None;
+                if context.is_cancelled() {
+                    view.install = None;
+                    cx.notify();
+                    return;
+                }
                 match outcome {
                     Ok(GitHubSkillInstallOutcome::Installed { path, .. }) => {
                         view.set_install_state(CandidateInstallState::Installed(path));
