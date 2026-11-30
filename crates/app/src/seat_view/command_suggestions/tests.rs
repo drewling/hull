@@ -783,8 +783,53 @@ async fn arrow_navigation_keeps_the_selected_command_in_the_scroll_view(
     let mut host = start_test_host(root.path().to_owned()).unwrap();
     let data = host.data();
     let (view, window) = mount_chat(cx, &data);
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    let composer = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::TextInput) && item.focused() == Some(true))
+            .expect("focused composer")
+            .bounds()
+    });
     window.simulate_input("/scroll");
     wait_for_matching_suggestions(&view, window, "/scroll-15").await;
+    let footer = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let after = items
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::TextInput) && item.focused() == Some(true))
+            .unwrap()
+            .bounds();
+        assert_eq!(
+            composer, after,
+            "opening suggestions must not reposition the composer"
+        );
+        items
+            .iter()
+            .find(|item| item.label() == Some("Manage skills"))
+            .unwrap()
+            .bounds()
+    });
+    let list = window.update(|_, cx| view.read(cx).command_scroll.bounds());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let after = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Manage skills"))
+            .unwrap()
+            .bounds();
+        assert_eq!(
+            footer, after,
+            "footer remains pinned as command rows scroll"
+        );
+    });
     let count = window.update(|_, cx| {
         let Some(Ok(registry)) = view.read(cx).command_registry.as_ref() else {
             return 0;
