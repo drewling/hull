@@ -338,6 +338,7 @@ impl Composer {
             .map(|menu| menu.read(cx).fallback_scroll.clone())
             .unwrap_or_default();
         let content_fallback = fallback.clone();
+        let composer = cx.weak_entity();
         let popover = Popover::new(format!("{id}.popover"))
             .constrain_height(true)
             .minimum_chrome_height(px(CONTROL_HEIGHT * 2. + spacing::SM * 2.))
@@ -386,11 +387,34 @@ impl Composer {
                         cx,
                     )
                 });
-                let focus_menu = menu.clone();
-                window.on_next_frame(move |window, cx| {
-                    focus_menu.focus_handle(cx).focus(window, cx);
-                });
+                let focus_menu = menu.downgrade();
+                let owner = composer.clone();
                 let popover = cx.entity().downgrade();
+                let focus_popover = popover.clone();
+                let starting_focus = window.focused(cx);
+                let menu_id = menu.entity_id();
+                window.on_next_frame(move |window, cx| {
+                    let still_open = focus_popover
+                        .upgrade()
+                        .is_some_and(|popover| popover.read(cx).is_open());
+                    let current_menu = owner.upgrade().is_some_and(|owner| {
+                        let composer = owner.read(cx);
+                        composer.status.model_menu_open
+                            && composer
+                                .status
+                                .model_menu
+                                .borrow()
+                                .as_ref()
+                                .is_some_and(|menu| menu.entity_id() == menu_id)
+                    });
+                    if still_open
+                        && current_menu
+                        && window.focused(cx) == starting_focus
+                        && let Some(menu) = focus_menu.upgrade()
+                    {
+                        menu.focus_handle(cx).focus(window, cx);
+                    }
+                });
                 let return_focus = return_focus.clone();
                 let provider_focus = provider_focus.clone();
                 let focus_state = focus_state.clone();
