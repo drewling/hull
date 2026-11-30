@@ -41,8 +41,10 @@ impl AppShell {
         }
     }
 
-    pub(super) fn retry_project_root_recovery(
+    fn retry_project_root_recovery(
         &mut self,
+        selection: ProjectSelection,
+        issue: crate::runtime_data::ProjectRecoveryIssue,
         retry_focus: gpui::FocusHandle,
         cx: &mut Context<Self>,
     ) {
@@ -52,11 +54,16 @@ impl AppShell {
         let Some(home) = self.project_home.as_mut() else {
             return;
         };
-        if home.project != data.project() || !home.begin_root_recovery() {
+        if self.destination != AppDestination::ProjectHome
+            || home.project != data.project()
+            || home.selection != selection
+            || home.root_recovery_issue != Some(issue)
+            || home.root_recovery_path.is_none()
+            || !home.begin_root_recovery()
+        {
             return;
         }
 
-        let selection = home.selection;
         let project = data.project();
         let window_handle = self.window_handle;
         cx.notify();
@@ -149,6 +156,7 @@ fn project_root_recovery_issue_notice(
                 cx,
             ))
             .child(project_root_recovery_retry_button(
+                (model.selection, issue),
                 checking,
                 unavailable,
                 shell,
@@ -280,6 +288,7 @@ fn project_root_recovery_details(
 }
 
 fn project_root_recovery_retry_button(
+    (selection, issue): (ProjectSelection, crate::runtime_data::ProjectRecoveryIssue),
     checking: bool,
     unavailable: bool,
     shell: &gpui::WeakEntity<AppShell>,
@@ -327,7 +336,7 @@ fn project_root_recovery_retry_button(
             };
             // The view or window may already be closed.
             weak.update(cx, |shell, cx| {
-                shell.retry_project_root_recovery(retry_focus, cx);
+                shell.retry_project_root_recovery(selection, issue, retry_focus, cx);
             })
             .ok();
         }
