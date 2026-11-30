@@ -166,6 +166,9 @@ impl TranscriptView {
             toolbar = toolbar.child(
                 crate::components::error_row(
                     div()
+                        .id("transcript-toolbar-error")
+                        .role(gpui::Role::Status)
+                        .aria_label(error)
                         .text_size(px(META_SIZE))
                         .text_color(theme.status_error)
                         .child(error),
