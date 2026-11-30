@@ -57,6 +57,7 @@ pub(super) struct SkillsView {
     agent_install_retry: Option<bool>,
     agent_install_busy: bool,
     agent_install_read_task: Option<gpui::Task<()>>,
+    agent_install_write_task: Option<gpui::Task<()>>,
 }
 
 impl SkillsView {
@@ -99,6 +100,7 @@ impl SkillsView {
             agent_install_retry: None,
             agent_install_busy: false,
             agent_install_read_task: None,
+            agent_install_write_task: None,
         };
         view.refresh_agent_install_setting(cx);
         view.refresh(cx);
@@ -113,6 +115,19 @@ impl SkillsView {
     ) {
         let project_changed = self.project != project;
         let disconnected = data.is_none();
+        let same_host = self
+            .data
+            .as_ref()
+            .zip(data.as_ref())
+            .is_some_and(|(current, next)| current.same_host(next));
+        if !same_host {
+            self.agent_install_read_task.take();
+            self.agent_install_write_task.take();
+            self.agent_install_enabled = None;
+            self.agent_install_error = None;
+            self.agent_install_retry = None;
+            self.agent_install_busy = false;
+        }
         self.data = data.clone();
         if project_changed {
             self.project = project;
@@ -264,7 +279,7 @@ impl SkillsView {
         self.agent_install_read_task.take();
         self.agent_install_busy = true;
         self.agent_install_error = None;
-        cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = data
                 .submit_project_command(move |runtime| async move {
                     runtime
@@ -273,6 +288,7 @@ impl SkillsView {
                 })
                 .await;
             this.update(cx, |view, cx| {
+                view.agent_install_write_task = None;
                 view.agent_install_busy = false;
                 match result {
                     Ok(()) => {
@@ -288,8 +304,8 @@ impl SkillsView {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        });
+        self.agent_install_write_task = Some(task);
         cx.notify();
     }
 
