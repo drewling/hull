@@ -150,10 +150,9 @@ impl RoutinesView {
                             .flex_col()
                             .gap(px(spacing::MD))
                             .child(
-                                div()
+                                gpui_component::dialog::DialogTitle::new()
                                     .text_size(px(TITLE_SIZE))
                                     .line_height(px(20.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child("Delete routine?"),
                             )
                             .child(div().text_size(px(META_SIZE)).line_height(px(15.0)).child(
