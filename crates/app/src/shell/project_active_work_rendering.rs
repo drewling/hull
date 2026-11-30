@@ -160,14 +160,16 @@ fn project_home_active_work_rows(
         .child(project_home_raised_group(list, cx));
     if snapshot.items.len() > 8 {
         let weak = shell.clone();
-        let label = if model.active_work_expanded {
+        let selection = model.selection;
+        let expanded = model.active_work_expanded;
+        let label = if expanded {
             "Show fewer".to_owned()
         } else {
             format!("Show all {}", snapshot.items.len())
         };
         content = content.child(
             crate::components::action_button(
-                "project-home-active-work-show-all",
+                format!("project-home-active-work-expand-{}-{expanded}", selection.project()),
                 crate::components::ActionVariant::Ghost,
                 crate::components::ActionSize::Small,
             )
@@ -175,10 +177,15 @@ fn project_home_active_work_rows(
             .on_click(move |_, _, cx| {
                 // The view or window may already be closed.
                 weak.update(cx, |shell, cx| {
-                    if let Some(home) = shell.project_home.as_mut() {
-                        home.active_work_expanded = !home.active_work_expanded;
+                    if shell.destination == AppDestination::ProjectHome
+                        && let Some(home) = shell.project_home.as_mut()
+                        && home.selection == selection
+                        && home.active_work_expanded == expanded
+                        && matches!(&home.active_work, ProjectHomeSection::Ready(work) if work.items.len() > 8)
+                    {
+                        home.active_work_expanded = !expanded;
+                        cx.notify();
                     }
-                    cx.notify();
                 })
                 .ok();
             }),
