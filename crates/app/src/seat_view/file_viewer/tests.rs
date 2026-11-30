@@ -5,6 +5,100 @@ use hull_runtime::testing::ScriptedProvider;
 use std::sync::Arc;
 
 #[gpui::test]
+fn stale_unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
+    use gpui::InputEvent as _;
+
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.reset_prompt_builder();
+    });
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap().join("first.zip");
+    let replacement = path.with_file_name("second.zip");
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    for stale in [true, false] {
+        window.update(|window, cx| {
+            let view = harness.read(cx).view.clone();
+            view.update(cx, |view, cx| {
+                view.file_viewer = Some(FileViewer {
+                    path: path.clone(),
+                    content: FileContent::Unsupported,
+                });
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            let position = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.visible() && item.label() == Some("Open in default app"))
+                .expect("mounted Open action")
+                .bounds()
+                .center();
+            window.dispatch_event(
+                gpui::MouseDownEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            if stale {
+                view.update(cx, |view, cx| {
+                    view.file_viewer = Some(FileViewer {
+                        path: replacement.clone(),
+                        content: FileContent::Unsupported,
+                    });
+                    cx.notify();
+                });
+            }
+            window.dispatch_event(
+                gpui::MouseUpEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        if !stale {
+            let (question, destination) =
+                window.pending_prompt().expect("current action still asks");
+            assert_eq!(question, "Open this file in its default app?");
+            assert_eq!(destination, path.to_str().unwrap());
+        }
+        let prompted = window.has_pending_prompt();
+        if prompted {
+            window.simulate_prompt_answer("Cancel");
+        }
+        assert_eq!(
+            prompted, !stale,
+            "only current Viewer may ask to open externally"
+        );
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 #[expect(
     clippy::too_many_lines,
     reason = "One mounted read from Loading to content."
