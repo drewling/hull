@@ -261,6 +261,9 @@ pub(super) fn main_region(
             )
             .child(
                 div()
+                    .id("workspace-roster-unavailable")
+                    .role(gpui::Role::Status)
+                    .aria_label("Couldn’t load Hull. Hull couldn’t read the local workspace.")
                     .text_size(px(EMPTY_STATE_TITLE_SIZE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Couldn’t load Hull"),
