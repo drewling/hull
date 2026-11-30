@@ -415,10 +415,12 @@ impl AppShell {
                         // The view or window may already be closed.
                         choose_folder
                             .update(cx, |shell, cx| {
-                                if !picker_failure {
+                                if picker_failure {
+                                    shell.retry_project_picker(cx);
+                                } else {
                                     shell.portable_import_notice = None;
+                                    shell.create_project_from_picker(cx);
                                 }
-                                shell.create_project_from_picker(cx);
                             })
                             .ok();
                     }),
