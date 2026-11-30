@@ -183,6 +183,7 @@ impl TranscriptView {
         if let Some(error) = self.error {
             let target = self.target;
             let run = self.run;
+            let error_owner = self.error_owner.clone();
             toolbar = toolbar.child(
                 crate::components::error_row(
                     div()
@@ -199,7 +200,11 @@ impl TranscriptView {
                     )
                     .label("Retry")
                     .on_click(cx.listener(move |this, event, window, cx| {
-                        if this.target != target || this.run != run || this.error != Some(error) {
+                        if this.target != target
+                            || this.run != run
+                            || this.error != Some(error)
+                            || !std::sync::Arc::ptr_eq(&this.error_owner, &error_owner)
+                        {
                             return;
                         }
                         let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
