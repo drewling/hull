@@ -138,6 +138,7 @@ impl SeatView {
             .gap(px(spacing::XXXS));
         match registry {
             Err(error) => {
+                let target = self.target;
                 let failed_query = error.query.clone();
                 panel = panel.child(
                     crate::components::error_row(
@@ -157,7 +158,12 @@ impl SeatView {
                         .on_click(cx.listener(
                             move |view, _, window, cx| {
                                 let text = view.editor.read(cx).value();
-                                if command_query(&text).as_ref() == Some(&failed_query)
+                                if view.active
+                                    && view.target == target
+                                    && view.command_dismissed.as_deref() != Some(text.as_str())
+                                    && view.command_task.is_none()
+                                    && !view.transcript.read(cx).is_initial_hull_history_pending()
+                                    && command_query(&text).as_ref() == Some(&failed_query)
                                     && view.command_registry.as_ref().is_some_and(|result| {
                                         result
                                             .as_ref()
