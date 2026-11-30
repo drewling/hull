@@ -208,18 +208,20 @@ mod tests {
             reason: None,
             evidence: Vec::new(),
         };
-        let mut fixture = AwayView::default();
-        fixture.interval = Some(AwayInterval {
-            id: AwayIntervalId::new(),
-            policy_revision: AwayPolicyRevision::FIRST,
-            started_at: Timestamp::now(),
-            ended: None,
-        });
-        fixture.briefing_loaded = true;
-        fixture.items = vec![
-            item("waiting", BriefingKind::Waiting),
-            item("update", BriefingKind::WorkCompleted),
-        ];
+        let fixture = AwayView {
+            interval: Some(AwayInterval {
+                id: AwayIntervalId::new(),
+                policy_revision: AwayPolicyRevision::FIRST,
+                started_at: Timestamp::now(),
+                ended: None,
+            }),
+            briefing_loaded: true,
+            items: vec![
+                item("waiting", BriefingKind::Waiting),
+                item("update", BriefingKind::WorkCompleted),
+            ],
+            ..AwayView::default()
+        };
         let (view, window) = cx.add_window_view(move |_, _| fixture);
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
