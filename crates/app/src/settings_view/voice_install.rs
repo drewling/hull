@@ -4,6 +4,7 @@ use gpui::{
     Context, FocusHandle, InteractiveElement as _, Render, Task, Window, div, prelude::*, px,
 };
 use gpui_component::{Icon, h_flex};
+use gpui_kit::TestSupportExt as _;
 use hull_voice::{InstallPhase, MODEL_DOWNLOAD_BYTES, VoiceError};
 use std::path::PathBuf;
 use tokio::{runtime::Handle, sync::watch};
@@ -342,7 +343,8 @@ impl VoiceInstall {
                     .line_height(px(DETAIL_LINE))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
-                    .child(status),
+                    .child(status)
+                    .test_support(),
             )
             .child(
                 h_flex()
