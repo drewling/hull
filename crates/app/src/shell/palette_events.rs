@@ -265,8 +265,13 @@ impl AppShell {
             set_keyboard_navigation_active(&mut self.ui.roster, false);
         }
         cx.notify();
-        cx.on_next_frame(window, |shell, window, cx| {
-            if let Some(view) = shell.active_seat_view(cx) {
+        let starting_focus = window.focused(cx);
+        let seat_view_id = self.active_seat_view(cx).map(Entity::entity_id);
+        cx.on_next_frame(window, move |shell, window, cx| {
+            if window.focused(cx) == starting_focus
+                && let Some(view) = shell.active_seat_view(cx)
+                && Some(view.entity_id()) == seat_view_id
+            {
                 view.update(cx, |view, cx| view.focus_composer(window, cx));
             }
         });
