@@ -68,6 +68,7 @@ fn mission_rows(
         return None;
     }
     let mut list = div().w_full().flex().flex_col();
+    let selection = model.selection;
     for (index, mission) in tree.missions.iter().enumerate() {
         let scope = hull_core::Scope::new(model.project, Some(mission.id), None).ok()?;
         let weak = shell.clone();
@@ -128,8 +129,17 @@ fn mission_rows(
                         )
                         .on_click(move |_, _, cx| {
                             // The view or window may already be closed.
-                            weak.update(cx, |shell, cx| shell.open_project_scope(scope, cx))
-                                .ok();
+                            weak.update(cx, |shell, cx| {
+                                if shell.destination == AppDestination::ProjectHome
+                                    && shell
+                                        .project_home
+                                        .as_ref()
+                                        .is_some_and(|home| home.selection == selection)
+                                {
+                                    shell.open_project_scope(scope, cx);
+                                }
+                            })
+                            .ok();
                         }),
                 ),
         );
