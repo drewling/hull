@@ -107,7 +107,7 @@ fn folder_dialog_content(
         )
         .children(render_folder_status(&state, cx));
     if let Some(sources) = &state.sources {
-        let add = add_folder_button(state.weak.clone(), state.project, state.busy);
+        let add = add_folder_button(&state);
         let rows = sources
             .iter()
             .map(|source| render_folder_row(source, &state, cx));
@@ -218,11 +218,18 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
     status
 }
 
-fn add_folder_button(
-    weak: WeakEntity<SkillsView>,
-    project: Option<hull_core::ProjectId>,
-    busy: bool,
-) -> impl IntoElement {
+fn add_folder_button(state: &FolderDialogState) -> impl IntoElement {
+    let weak = state.weak.clone();
+    let host = state.host.clone();
+    let project = state.project;
+    let busy = state.busy;
+    let current = move |view: &SkillsView| {
+        view.project == project
+            && host
+                .as_ref()
+                .is_some_and(|host| view.data.as_ref().is_some_and(|data| data.same_host(host)))
+            && !view.busy
+    };
     action_button(
         "add-skill-folder",
         ActionVariant::Outline,
@@ -233,6 +240,8 @@ fn add_folder_button(
     .dropdown_menu(move |menu, _, _| {
         let project_weak = weak.clone();
         let user_weak = weak.clone();
+        let project_current = current.clone();
+        let user_current = current.clone();
         menu.item(
             PopupMenuItem::new("Add project folder…")
                 .disabled(busy || project.is_none())
@@ -240,7 +249,9 @@ fn add_folder_button(
                     if let Some(project) = project {
                         project_weak
                             .update(app, |view, cx| {
-                                view.register_folder(SkillSourceScope::Project(project), cx)
+                                if project_current(view) {
+                                    view.register_folder(SkillSourceScope::Project(project), cx);
+                                }
                             })
                             .ok();
                     }
@@ -252,7 +263,9 @@ fn add_folder_button(
                 .on_click(move |_, _, app| {
                     user_weak
                         .update(app, |view, cx| {
-                            view.register_folder(SkillSourceScope::User, cx)
+                            if user_current(view) {
+                                view.register_folder(SkillSourceScope::User, cx);
+                            }
                         })
                         .ok();
                 }),
@@ -264,6 +277,8 @@ fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &A
     let source_id = source.id.clone();
     let remove_source = (*source).clone();
     let remove_weak = state.weak.clone();
+    let host = state.host.clone();
+    let project = state.project;
     let scope = match source.scope {
         Some(SkillSourceScope::User) => "User",
         Some(SkillSourceScope::Project(_)) => "Project",
@@ -307,7 +322,15 @@ fn render_folder_row(source: &SkillSourceView, state: &FolderDialogState, cx: &A
                 .on_click(move |_, _, app| {
                     let source = remove_source.clone();
                     remove_weak
-                        .update(app, |view, cx| view.unregister_folder(source, cx))
+                        .update(app, |view, cx| {
+                            if view.project == project
+                                && host.as_ref().is_some_and(|host| {
+                                    view.data.as_ref().is_some_and(|data| data.same_host(host))
+                                })
+                            {
+                                view.unregister_folder(source, cx);
+                            }
+                        })
                         .ok();
                 }),
             )
