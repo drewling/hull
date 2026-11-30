@@ -61,23 +61,28 @@ async fn hull_and_project_seats_share_one_host_mcp_session() {
     .await
     .unwrap();
     runtime
-        .generate(
-            runtime.hull_seat_id(),
-            hull_runtime::SeatMessageExecution {
-                run: RunId::new(),
-                work: None,
-                route: RouteId::from(ROUTE),
-                max_output_tokens: Some(64),
+        .send_to_seat_with_cancellation(
+            hull_runtime::DeliverSeatMessageInput {
+                seat: runtime.hull_seat_id(),
+                execution: hull_runtime::SeatMessageExecution {
+                    run: RunId::new(),
+                    work: None,
+                    route: RouteId::from(ROUTE),
+                    max_output_tokens: Some(64),
+                },
+                message: Message::new(
+                    MessageId::new(),
+                    Role::User,
+                    vec![ContentBlock::Text {
+                        text: "Call echo".into(),
+                    }],
+                ),
             },
-            vec![Message::new(
-                MessageId::new(),
-                Role::User,
-                vec![ContentBlock::Text {
-                    text: "Call echo".into(),
-                }],
-            )],
-            None,
+            tokio_util::sync::CancellationToken::new(),
         )
+        .await
+        .unwrap()
+        .wait_for_completion()
         .await
         .unwrap();
     for folder in ["one", "two"] {
