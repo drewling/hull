@@ -1008,6 +1008,101 @@ async fn reloading_projects_replaces_an_in_flight_page_from_the_previous_host(
 }
 
 #[gpui::test]
+fn sidebar_add_rechecks_live_project_command_busy(test_cx: &mut gpui::TestAppContext) {
+    use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
+    use crate::decisions::InboxCountState;
+    use crate::sidebar::{Active, SeatList, SidebarEvent, SidebarProps, WideFocus};
+    use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, px, size};
+    use std::{cell::Cell, rc::Rc};
+    crate::theme::prepare_test_app_context(test_cx);
+    let (sidebar, window) = test_cx.add_window_view(|_, cx| {
+        let mut sidebar = Sidebar::new(Vec::new());
+        sidebar.set_props(SidebarProps {
+            project_name: String::new(),
+            selected_project: None,
+            active: Active::HullChat,
+            selected_seat: None,
+            rail_index: 0,
+            keyboard_navigation: false,
+            narrow_detail_focus: false,
+            overlay: false,
+            collapsed: false,
+            wide_focus: WideFocus::Other,
+            roster_focus: cx.focus_handle(),
+            seats: SeatList::Ready(Vec::new()),
+            no_seats: true,
+            screen_loading: false,
+            root_issue: None,
+            needs_you: None,
+            inbox: InboxCountState::Ready(0),
+            chat_unread: false,
+            away: AwayFooterState {
+                status: AwayFooterStatus::Present,
+                busy: false,
+                briefing: AwayBriefingState::Hidden,
+            },
+            command_busy: false,
+            notice: None,
+            switcher_active: false,
+        });
+        sidebar
+    });
+    let adds = Rc::new(Cell::new(0));
+    window.simulate_resize(size(px(1200.), px(800.)));
+    let row = window.update(|window, cx| {
+        let count = adds.clone();
+        window
+            .subscribe(&sidebar, cx, move |_, event: &SidebarEvent, _, _| {
+                if matches!(event, SidebarEvent::AddProject) {
+                    count.set(count.get() + 1);
+                }
+            })
+            .detach();
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Add project"))
+            .expect("Add project")
+            .bounds()
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        sidebar.update(cx, |sidebar, _| {
+            sidebar.props.as_mut().unwrap().command_busy = true
+        });
+        window.dispatch_event(
+            MouseUpEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    window.update(|_, _| assert_eq!(adds.get(), 0, "stale Add must not dispatch while busy"));
+    window.update(|window, cx| {
+        sidebar.update(cx, |sidebar, _| {
+            sidebar.props.as_mut().unwrap().command_busy = false
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_click(row.center(), Modifiers::default());
+    window.update(|_, _| assert_eq!(adds.get(), 1, "fresh Add dispatches"));
+}
+
+#[gpui::test]
 async fn change_during_initial_page_load_refreshes_without_a_timer(
     test_cx: &mut gpui::TestAppContext,
 ) {

@@ -432,7 +432,18 @@ fn project_header(
                         .focus(|style| style.opacity(1.))
                 })
                 .disabled(busy)
-                .on_click(move |_, _, cx| Sidebar::send(&add, SidebarEvent::AddProject, cx)),
+                .on_click(move |_, _, cx| {
+                    add.update(cx, |sidebar, cx| {
+                        if sidebar
+                            .props
+                            .as_ref()
+                            .is_some_and(|props| !props.command_busy)
+                        {
+                            cx.emit(SidebarEvent::AddProject);
+                        }
+                    })
+                    .ok();
+                }),
             )
         })
 }
