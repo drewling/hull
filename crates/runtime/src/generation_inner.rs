@@ -503,9 +503,7 @@ impl Runtime {
                             response::ProviderResponseAction::Stop => break,
                         }
                     }
-                    let refresh_tools = turn.tool_calls.iter().any(|call| {
-                        matches!(call.name(), "add_mcp_server" | "remove_mcp_server" | "code_mode")
-                    });
+                    let refresh_tools = turn.tool_calls.iter().any(|call| call.name() == "code_mode");
                     let should_stop_generation = tool_turn::run(
                         self,
                         tool_turn::ToolTurnInput {

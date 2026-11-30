@@ -40,28 +40,6 @@ pub(crate) fn tool_schemas() -> Vec<ToolSchema> {
             }),
         ),
         super::away_decision::schema(),
-        schema(
-            "add_mcp_server",
-            serde_json::json!({
-                "type": "object",
-                "description": "Add and connect an MCP server in a project. Existing servers and other configuration are preserved.",
-                "properties": {
-                    "project_id": {"type": "string"},
-                    "name": {"type": "string"},
-                    "server": {"type": "object", "description": "MCP configuration: stdio uses command, args and env; HTTP uses type http, url and headers."}
-                },
-                "required": ["name", "server"], "additionalProperties": false
-            }),
-        ),
-        schema(
-            "remove_mcp_server",
-            serde_json::json!({
-                "type": "object",
-                "description": "Remove and disconnect an MCP server from a project.",
-                "properties": {"project_id": {"type": "string"}, "name": {"type": "string"}},
-                "required": ["name"], "additionalProperties": false
-            }),
-        ),
         super::project::seat_listing_schema(),
         super::ToolRegistration::project_shell(ProjectId::new())
             .schema()
@@ -168,21 +146,11 @@ fn validate_hook_input(original: &ToolCall, call: &ToolCall) -> Option<ToolOutco
             | "project.create_mission"
             | "project.create_slice"
             | "project.rename_seat"
-            | "add_mcp_server"
-            | "remove_mcp_server"
     ) && original.arguments().get("project_id") != call.arguments().get("project_id")
     {
         return Some(tool_error(
             "not_authorized",
             "A hook cannot change the selected project.",
-        ));
-    }
-    if matches!(call.name(), "add_mcp_server" | "remove_mcp_server")
-        && original.arguments().get("name") != call.arguments().get("name")
-    {
-        return Some(tool_error(
-            "not_authorized",
-            "A hook cannot change the selected server.",
         ));
     }
     if call.name() == "project.rename_seat"
@@ -248,9 +216,6 @@ async fn execute(
         "code_mode" => super::code_mode::execute(context, call, cancellation, native_search).await,
         "list_projects" => list_projects(runtime, (context.run.run, context.run.owner)).await,
         "answer_decision" => super::away_decision::answer(runtime, &context, call).await,
-        "add_mcp_server" | "remove_mcp_server" => {
-            crate::project_mcp_config::manage(runtime, &context, call, cancellation).await
-        }
         "project.create_pod"
         | "project.create_seat"
         | "project.create_mission"
