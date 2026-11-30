@@ -59,7 +59,7 @@ struct ProviderProfileRow {
     observation_task: Option<Task<()>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct ProfileFeedback {
     message: &'static str,
     is_error: bool,
