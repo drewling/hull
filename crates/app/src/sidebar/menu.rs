@@ -104,10 +104,36 @@ impl Sidebar {
                         cx,
                     )
                 });
-                let focus_menu = menu.clone();
-                window
-                    .on_next_frame(move |window, cx| focus_menu.focus_handle(cx).focus(window, cx));
+                let focus_menu = menu.downgrade();
+                let current_menu = std::rc::Rc::downgrade(&content_menu);
+                let focus_sidebar = menu_sidebar.clone();
                 let popover = cx.entity().downgrade();
+                let focus_popover = popover.clone();
+                let starting_focus = window.focused(cx);
+                let menu_id = menu.entity_id();
+                window.on_next_frame(move |window, cx| {
+                    let (Some(menu), Some(cache), Some(popover), Some(sidebar)) = (
+                        focus_menu.upgrade(),
+                        current_menu.upgrade(),
+                        focus_popover.upgrade(),
+                        focus_sidebar.upgrade(),
+                    ) else {
+                        return;
+                    };
+                    let current = cache
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|menu| menu.entity_id() == menu_id);
+                    let focus = menu.focus_handle(cx);
+                    if sidebar.read(cx).switcher_open
+                        && popover.read(cx).is_open()
+                        && current
+                        && popover.focus_handle(cx).contains(&focus, window)
+                        && window.focused(cx) == starting_focus
+                    {
+                        focus.focus(window, cx);
+                    }
+                });
                 window
                     .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
                         if let Some(popover) = popover.upgrade() {
