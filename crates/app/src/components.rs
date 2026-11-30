@@ -478,6 +478,94 @@ mod tests {
     use super::*;
 
     #[gpui::test]
+    fn tab_reveals_last_control_in_a_tall_shared_dialog(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, size};
+        use gpui_component::WindowExt as _;
+        cx.update(crate::theme::init_test_app);
+        let (_, window) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|_| gpui::EmptyView);
+            gpui_component::Root::new(content, window, cx)
+        });
+        window.simulate_resize(size(px(760.), px(480.)));
+        let (first, last) = window.update(|_, cx| {
+            (
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            )
+        });
+        let target = last.clone();
+        window.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, _| {
+                dialog
+                    .title("Long form")
+                    .close_button(false)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .id("first")
+                                    .h(px(32.))
+                                    .track_focus(&first)
+                                    .debug_selector(|| "first-control".into()),
+                            )
+                            .child(div().h(px(650.)))
+                            .child(
+                                div()
+                                    .id("last")
+                                    .h(px(32.))
+                                    .track_focus(&target)
+                                    .debug_selector(|| "last-control".into()),
+                            ),
+                    )
+                    .footer(div().h(px(32.)).debug_selector(|| "footer-probe".into()))
+            });
+            window.draw(cx).clear(cx);
+        });
+        window.run_until_parked();
+        window.simulate_keystrokes("tab tab");
+        let focused_last = window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            last.is_focused(window)
+        });
+        assert!(focused_last, "Tab must focus the last control");
+        let control = window.debug_bounds("last-control").unwrap();
+        let footer = window.debug_bounds("footer-probe").unwrap();
+        assert!(
+            control.bottom() <= footer.top(),
+            "focused control {control:?} is below footer {footer:?}"
+        );
+        window.simulate_event(gpui::ScrollWheelEvent {
+            position: gpui::point(px(300.), px(250.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(500.))),
+            ..Default::default()
+        });
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let after_wheel = window.debug_bounds("last-control").unwrap();
+        assert!(
+            after_wheel.top() > control.top(),
+            "manual scrolling must not snap back"
+        );
+        assert_eq!(window.debug_bounds("footer-probe").unwrap(), footer);
+        window.simulate_keystrokes("shift-tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let first = window.debug_bounds("first-control").unwrap();
+        let dialog = window.debug_bounds("dialog-0").unwrap();
+        assert!(
+            first.top() >= dialog.top(),
+            "first focused control must be revealed: {first:?}"
+        );
+        assert_eq!(window.debug_bounds("footer-probe").unwrap(), footer);
+    }
+
+    #[gpui::test]
     fn vertical_focus_reveal_never_moves_the_horizontal_offset(cx: &mut gpui::TestAppContext) {
         use gpui_component::ElementExt as _;
         struct Root {

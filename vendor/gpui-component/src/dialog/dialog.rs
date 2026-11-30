@@ -760,6 +760,7 @@ impl RenderOnce for Dialog {
                                                             v_flex()
                                                                 .size_full()
                                                                 .overflow_y_scrollbar()
+                                                                .reveal_focused_vertically()
                                                                 .pl(paddings.left)
                                                                 .pr(paddings.right)
                                                                 .children(self.children),
