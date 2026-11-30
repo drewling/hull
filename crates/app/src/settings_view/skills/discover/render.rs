@@ -498,9 +498,7 @@ fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl
                 view.repositories
                     .iter()
                     .flat_map(|repositories| &repositories.sources)
-                    .map(|source| {
-                        render_repository_row(source, &view.scans, weak.clone(), view.busy, theme)
-                    })
+                    .map(|source| render_repository_row(source, view, weak.clone(), theme))
                     .collect::<Vec<_>>()
             });
             let empty = rows.is_empty();
@@ -528,14 +526,27 @@ fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl
 
 fn render_repository_row(
     repository: &GitHubSkillRepository,
-    scans: &[GitHubSkillScan],
+    view: &DiscoverSkillsView,
     weak: WeakEntity<DiscoverSkillsView>,
-    busy: bool,
     theme: crate::theme::Theme,
 ) -> AnyElement {
     let id = repository.id.clone();
     let remove_id = id.clone();
-    let scan_status = scans
+    let host = view.data.clone();
+    let project = view.project;
+    let current = move |view: &DiscoverSkillsView, id: &GitHubSkillRepositoryId| {
+        !view.busy
+            && view.project == project
+            && host
+                .as_ref()
+                .is_some_and(|host| view.data.as_ref().is_some_and(|data| data.same_host(host)))
+            && view.repositories.as_ref().is_some_and(|repositories| {
+                repositories.sources.iter().any(|source| &source.id == id)
+            })
+    };
+    let scan_current = current.clone();
+    let scan_status = view
+        .scans
         .iter()
         .find(|scan| scan.repository.id == id)
         .map(scan_status_text)
@@ -569,11 +580,15 @@ fn render_repository_row(
             .icon(gpui_kit::assets::IconName::RefreshCw)
             .accessibility_label("Scan")
             .tooltip(format!("Scan {}", repository_label(repository)))
-            .disabled(busy)
+            .disabled(view.busy)
             .on_click(move |_, window, cx| {
                 let id = id.clone();
                 scan_weak
-                    .update(cx, |view, cx| view.scan_repository(id, window, cx))
+                    .update(cx, |view, cx| {
+                        if scan_current(view, &id) {
+                            view.scan_repository(id, window, cx);
+                        }
+                    })
                     .ok();
             }),
         )
@@ -589,11 +604,15 @@ fn render_repository_row(
             .icon(gpui_kit::assets::IconName::CircleMinus)
             .accessibility_label("Remove")
             .tooltip(format!("Remove {}", repository_label(repository)))
-            .disabled(busy)
+            .disabled(view.busy)
             .on_click(move |_, _, cx| {
                 let id = remove_id.clone();
                 remove_weak
-                    .update(cx, |view, cx| view.remove_repository(id, cx))
+                    .update(cx, |view, cx| {
+                        if current(view, &id) {
+                            view.remove_repository(id, cx);
+                        }
+                    })
                     .ok();
             }),
         )
