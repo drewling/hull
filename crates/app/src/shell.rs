@@ -8,7 +8,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
 use gpui_component::{Disableable, Icon, IconName, h_flex, tooltip::Tooltip};
 use hull_core::SeatView;
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use objc2_app_kit::NSWorkspace;
 
@@ -159,7 +159,7 @@ pub struct AppShell {
     inherited_shell_environment: Vec<(std::ffi::OsString, std::ffi::OsString)>,
     startup_cancellation: tokio_util::sync::CancellationToken,
     runtime_host: Option<Arc<RuntimeHost>>,
-    runtime_startup_error: Option<String>,
+    runtime_startup_error: Option<Rc<str>>,
     runtime_startup_toast_visible: bool,
     runtime_startup_details_expanded: bool,
     runtime_data: Option<RuntimeProjectData>,
@@ -555,7 +555,7 @@ impl AppShell {
             }
             Ok(None) => {}
             Err(error) => {
-                self.runtime_startup_error = Some(error);
+                self.runtime_startup_error = Some(error.into());
                 self.runtime_startup_details_expanded = false;
                 return;
             }
@@ -584,7 +584,7 @@ impl AppShell {
                         let host = match Self::install_global_runtime_host(host, cx) {
                             Ok(host) => host,
                             Err(error) => {
-                                shell.runtime_startup_error = Some(error);
+                                shell.runtime_startup_error = Some(error.into());
                                 shell.runtime_startup_details_expanded = false;
                                 if let Some(view) = &shell.settings_view {
                                     view.update(cx, |view, cx| {
@@ -599,7 +599,7 @@ impl AppShell {
                     }
                     Err(error) => {
                         shell.runtime_startup_error =
-                            Some(startup_error::startup_error_copy(error));
+                            Some(startup_error::startup_error_copy(error).into());
                         shell.runtime_startup_details_expanded = false;
                         if let Some(view) = &shell.settings_view {
                             view.update(cx, |view, cx| view.set_runtime_state(None, false, cx));

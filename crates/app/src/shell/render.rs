@@ -906,7 +906,7 @@ impl AppShell {
 
     fn render_runtime_startup_details(
         &self,
-        error: String,
+        error: Rc<str>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -917,6 +917,8 @@ impl AppShell {
         let theme = cx.hull_theme();
         let details_expanded = self.runtime_startup_details_expanded;
         let details_shell = cx.entity().downgrade();
+        let destination = self.destination;
+        let displayed_error = error.clone();
         div()
             .flex_1()
             .h_full()
@@ -936,7 +938,10 @@ impl AppShell {
             })
             .child(
                 crate::components::apply_action_variant(
-                    Button::new("runtime-bootstrap-error-details-toggle"),
+                    Button::new((
+                        "runtime-bootstrap-error-details-toggle",
+                        error.as_ptr() as usize,
+                    )),
                     crate::components::ActionVariant::Ghost,
                 )
                 .accessibility_label("Details")
@@ -967,9 +972,17 @@ impl AppShell {
                     // The view or window may already be closed.
                     details_shell
                         .update(app, |shell, cx| {
-                            shell.runtime_startup_details_expanded =
-                                !shell.runtime_startup_details_expanded;
-                            cx.notify();
+                            if shell.destination == destination
+                                && shell.runtime_bootstrap_task.is_none()
+                                && shell
+                                    .runtime_startup_error
+                                    .as_ref()
+                                    .is_some_and(|current| Rc::ptr_eq(current, &displayed_error))
+                                && shell.runtime_startup_details_expanded == details_expanded
+                            {
+                                shell.runtime_startup_details_expanded = !details_expanded;
+                                cx.notify();
+                            }
                         })
                         .ok();
                 }),
@@ -985,8 +998,8 @@ impl AppShell {
                         .mt(px(spacing::XS))
                         .text_size(px(BODY_SIZE))
                         .text_color(theme.text_muted)
-                        .aria_label(error.clone())
-                        .child(error)
+                        .aria_label(error.to_string())
+                        .child(error.to_string())
                         .test_support(),
                 )
             })
