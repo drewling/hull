@@ -183,6 +183,12 @@ pub enum RuntimeError {
     ProviderUsageUnavailable,
     #[error("MCP session shutdown failed")]
     McpShutdown,
+    #[error(
+        "MCP settings were saved, but the server state could not be refreshed. Reopen Settings to check the recorded state."
+    )]
+    McpSavedRefreshFailed,
+    #[error("MCP settings changed. Refresh the list and review your changes.")]
+    McpRegistryChanged,
     #[error("MCP invocation was rejected before dispatch")]
     McpCallRejected,
     #[error("provider requested a tool that is not registered")]

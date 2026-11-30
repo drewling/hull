@@ -8,7 +8,7 @@ use crate::{
     HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport,
     McpFieldChange, Runtime, RuntimeError,
     host_mcp_registry::{apply_host_mcp_changes, read_host_mcp_registry},
-    project_mcp_config::validate_host_mcp_structure,
+    project_mcp_config::validate_host_mcp_import,
 };
 
 type Registry = BTreeMap<String, Value>;
@@ -77,7 +77,7 @@ impl Runtime {
         expected_revision: Option<String>,
     ) -> Result<(), RuntimeError> {
         self.update_host_mcp(move |registry| {
-            if name.trim().is_empty() || name.trim() != name || name.chars().any(char::is_control) {
+            if name.trim() != name || !crate::host_mcp_import::valid_import_name(&name) {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
             let mut changes = Changes::new();
@@ -118,7 +118,7 @@ impl Runtime {
                 .as_object_mut()
                 .ok_or(RuntimeError::InvalidToolRegistration)?
                 .insert("enabled".into(), Value::Bool(enabled));
-            if enabled && !validate_host_mcp_structure(&name, &replacement) {
+            if enabled && !validate_host_mcp_import(&name, &replacement) {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
             Ok(Changes::from([(name, (Some(original), Some(replacement)))]))
@@ -142,7 +142,7 @@ impl Runtime {
         .await
     }
 
-    fn host_mcp_directory(&self) -> Result<PathBuf, RuntimeError> {
+    pub(super) fn host_mcp_directory(&self) -> Result<PathBuf, RuntimeError> {
         self.inner
             .hook_config_paths
             .as_ref()
@@ -172,15 +172,16 @@ impl Runtime {
                     let changes = edit(&registry)?;
                     apply_host_mcp_changes(&directory, &changes, &registry, || Ok(())).map_err(
                         |error| match error.kind() {
-                            std::io::ErrorKind::AlreadyExists => {
-                                RuntimeError::InvalidToolRegistration
-                            }
+                            std::io::ErrorKind::AlreadyExists => RuntimeError::McpRegistryChanged,
                             _ => RuntimeError::StoreWorkerFailed,
                         },
                     )
                 })
                 .await?;
-            runtime.refresh_host_mcp().await
+            runtime
+                .refresh_host_mcp()
+                .await
+                .map_err(|_| RuntimeError::McpSavedRefreshFailed)
         })
         .await
         .map_err(|_| RuntimeError::StoreWorkerFailed)?
@@ -201,11 +202,9 @@ fn matching_server<'a>(
     name: &str,
     expected: &str,
 ) -> Result<&'a Value, RuntimeError> {
-    let server = registry
-        .get(name)
-        .ok_or(RuntimeError::InvalidToolRegistration)?;
+    let server = registry.get(name).ok_or(RuntimeError::McpRegistryChanged)?;
     if revision(server)? != expected {
-        return Err(RuntimeError::InvalidToolRegistration);
+        return Err(RuntimeError::McpRegistryChanged);
     }
     Ok(server)
 }
@@ -269,7 +268,7 @@ fn edited_server(
     apply_field(&mut fields, "env", edit.env)?;
     apply_field(&mut fields, "headers", edit.headers)?;
     let server = Value::Object(fields);
-    if !validate_host_mcp_structure(name, &server) {
+    if !validate_host_mcp_import(name, &server) {
         return Err(RuntimeError::InvalidToolRegistration);
     }
     Ok(server)

@@ -24,6 +24,29 @@ pub struct McpServerRegistration {
 }
 
 impl McpServerRegistration {
+    /// Register an app-wide stdio server.
+    #[must_use]
+    pub fn host_stdio(server: &str, revision: ContentHash, config: StdioServer) -> Self {
+        Self {
+            key: SessionKey::host(server, revision),
+            transport: McpTransportConfig::Stdio(config),
+        }
+    }
+
+    /// Register an app-wide Streamable HTTP server.
+    #[must_use]
+    pub fn host_http(
+        server: &str,
+        revision: ContentHash,
+        endpoint: String,
+        headers: HttpHeaders,
+    ) -> Self {
+        Self {
+            key: SessionKey::host(server, revision),
+            transport: McpTransportConfig::StreamableHttp { endpoint, headers },
+        }
+    }
+
     /// Register a stdio server declared as `server` by the config at `config_revision`.
     #[must_use]
     pub fn stdio(
@@ -111,7 +134,7 @@ pub(crate) async fn connect_mcp_servers(
     cancellation: CancellationToken,
 ) -> (
     Vec<ConnectedMcpServer>,
-    Vec<(hull_core::ProjectId, McpServerFailure)>,
+    Vec<(Option<hull_core::ProjectId>, McpServerFailure)>,
 ) {
     let mut seen = HashSet::new();
     let mut connected = Vec::new();

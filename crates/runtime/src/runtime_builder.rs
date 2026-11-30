@@ -27,8 +27,12 @@ pub(super) struct RuntimeInner {
     pub(super) skill_config_lock: Arc<Mutex<()>>,
     pub(super) provider_rate_limits: Mutex<HashMap<RouteId, Vec<ProviderRateLimitWindow>>>,
     pub(super) tools: HashMap<(Option<ProjectId>, String), ToolRegistration>,
+    pub(super) host_mcp: RwLock<crate::HostMcpContext>,
+    pub(super) host_mcp_mutation_gate: tokio::sync::Semaphore,
+    pub(super) host_mcp_import_preview:
+        Mutex<Option<crate::host_mcp_import_management::PendingHostMcpImport>>,
     pub(super) project_host_contexts: RwLock<HashMap<ProjectId, ProjectHostContext>>,
-    pub(super) mcp_failures: RwLock<HashMap<ProjectId, Vec<McpServerFailure>>>,
+    pub(super) mcp_failures: RwLock<HashMap<Option<ProjectId>, Vec<McpServerFailure>>>,
     pub(super) project_context_registration_gates:
         AsyncMutex<HashMap<ProjectId, std::sync::Weak<tokio::sync::Semaphore>>>,
     pub(super) project_mutation_lock: Arc<Mutex<()>>,
@@ -227,14 +231,22 @@ impl Runtime {
             tokio_util::sync::CancellationToken::new(),
         )
         .await;
-        let mut failures: HashMap<super::ProjectId, Vec<super::McpServerFailure>> = failures
-            .into_iter()
-            .fold(HashMap::new(), |mut failures, (project, failure)| {
-                failures.entry(project).or_default().push(failure);
-                failures
-            });
+        let mut failures: HashMap<Option<super::ProjectId>, Vec<super::McpServerFailure>> =
+            failures
+                .into_iter()
+                .fold(HashMap::new(), |mut failures, (project, failure)| {
+                    failures.entry(project).or_default().push(failure);
+                    failures
+                });
         let mut sessions = Vec::with_capacity(connected.len());
-        let host_schemas = super::tools::host::tool_schemas();
+        let mut host_tools = HashMap::new();
+        let mut host_sessions = Vec::new();
+        let mut host_schemas = super::tools::host::tool_schemas();
+        host_schemas.extend(
+            super::tools::project_scoped_tool_registrations(ProjectId::new())
+                .into_iter()
+                .map(|tool| tool.schema().clone()),
+        );
         for entry in connected {
             let project = entry.session.key().project();
             let collision = entry.catalog.tools.iter().any(|schema| {
@@ -242,10 +254,13 @@ impl Runtime {
                     || schema.name == "github_skill_install"
                     || schema.name == "project.ask_user"
                     || schema.name == "todo"
+                    || matches!(schema.name.as_str(), "add_mcp_server" | "remove_mcp_server")
+                    || host_tools.contains_key(&schema.name)
                     || tools.iter().any(|tool| {
                         tool.schema().name == schema.name
                             && (tool.project_scope().is_none()
-                                || tool.project_scope() == Some(project))
+                                || project.is_none()
+                                || tool.project_scope() == project)
                     })
             });
             if collision {
@@ -259,15 +274,24 @@ impl Runtime {
                 close_logged(std::slice::from_ref(&entry.session)).await;
                 continue;
             }
-            tools.extend(entry.catalog.tools.into_iter().map(|schema| {
-                ToolRegistration::mcp(
+            for schema in entry.catalog.tools {
+                let registration = ToolRegistration::mcp(
                     project,
                     entry.session.clone(),
                     entry.catalog.revision.clone(),
                     schema,
-                )
-            }));
-            sessions.push(entry.session);
+                );
+                if project.is_none() {
+                    host_tools.insert(registration.schema().name.clone(), registration);
+                } else {
+                    tools.push(registration);
+                }
+            }
+            if project.is_none() {
+                host_sessions.push(entry.session);
+            } else {
+                sessions.push(entry.session);
+            }
         }
         match Self::build_with_sessions(
             store,
@@ -280,6 +304,15 @@ impl Runtime {
             shell_environment,
         ) {
             Ok(runtime) => {
+                *runtime
+                    .inner
+                    .host_mcp
+                    .write()
+                    .map_err(|_| RuntimeError::StoreWorkerFailed)? = crate::HostMcpContext {
+                    tools: host_tools,
+                    sessions: host_sessions,
+                    retired: Vec::new(),
+                };
                 if let Err(error) = runtime.pin_project_roots().await {
                     if let Err(shutdown_error) = runtime.shutdown(crate::ShutdownMode::Drain).await
                     {
@@ -296,6 +329,7 @@ impl Runtime {
             }
             Err(error) => {
                 close_logged(&sessions).await;
+                close_logged(&host_sessions).await;
                 Err(error)
             }
         }
@@ -394,6 +428,9 @@ impl Runtime {
                 skill_config_lock: Arc::new(Mutex::new(())),
                 provider_rate_limits: Mutex::new(HashMap::new()),
                 tools: tool_map,
+                host_mcp: RwLock::new(crate::HostMcpContext::default()),
+                host_mcp_mutation_gate: tokio::sync::Semaphore::new(1),
+                host_mcp_import_preview: Mutex::new(None),
                 project_host_contexts: RwLock::new(HashMap::new()),
                 mcp_failures: RwLock::new(HashMap::new()),
                 project_context_registration_gates: AsyncMutex::new(HashMap::new()),
