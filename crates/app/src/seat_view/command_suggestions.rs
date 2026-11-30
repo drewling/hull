@@ -116,11 +116,10 @@ impl SeatView {
         }
         let registry = self.command_registry.as_ref()?;
         let fallback = self.command_fallback.1.get();
-        if fallback && !self.command_fallback_was_active.replace(fallback) {
+        let was_fallback = self.command_fallback_was_active.replace(fallback);
+        if fallback && !was_fallback {
             self.command_reveal_pending.set(true);
             self.command_footer_was_focused.set(false);
-        } else {
-            self.command_fallback_was_active.set(fallback);
         }
         let height_limit = px(COMMAND_MENU_MAX_HEIGHT);
         let mut panel = div()
