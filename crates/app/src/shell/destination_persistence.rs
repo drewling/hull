@@ -127,13 +127,17 @@ impl AppShell {
         let read = self.destination_read.take();
         let window = self.window_handle;
         self.destination_restore_task = Some(cx.spawn(async move |this, cx| {
+            let mut read_failed = false;
             let outcome = match read {
                 Some(read) => match read.await {
                     Ok(Ok((Some(saved), notice))) => validate_destination(&host, saved)
                         .await
                         .map(|saved| (Some(saved), notice)),
                     Ok(Ok((None, notice))) => Ok((None, notice)),
-                    Ok(Err(error)) => Err(error),
+                    Ok(Err(error)) => {
+                        read_failed = true;
+                        Err(error)
+                    },
                     Err(_) => Err("The last screen could not be restored.".to_owned()),
                 },
                 None => Err("The last screen could not be restored.".to_owned()),
@@ -160,6 +164,11 @@ impl AppShell {
                                 shell.apply_restored_destination(restored, window, cx);
                             }
                             shell.persist_current_destination();
+                        }
+                        Err(error) if read_failed => {
+                            shell.destination_read_error = Some(format!(
+                                "{error} Hull will not save the current screen."
+                            ));
                         }
                         Err(error) => {
                             show_screen_persistence_error(window, cx, error);
