@@ -134,6 +134,11 @@ pub(crate) struct SeatView {
     command_enter_pending: bool,
     command_selected_index: Option<usize>,
     command_scroll: gpui::ScrollHandle,
+    command_fallback: (gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
+    command_fallback_was_active: std::cell::Cell<bool>,
+    command_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
+    command_footer_focus: FocusHandle,
+    command_footer_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     welcome_scroll: gpui::ScrollHandle,
     welcome_example_focus: [(FocusHandle, std::rc::Rc<std::cell::Cell<bool>>); 3],
     transcript: Entity<crate::transcript::TranscriptView>,
@@ -452,6 +457,11 @@ impl SeatView {
             command_enter_pending: false,
             command_selected_index: None,
             command_scroll: gpui::ScrollHandle::new(),
+            command_fallback: Default::default(),
+            command_fallback_was_active: std::cell::Cell::new(false),
+            command_reveal_pending: Default::default(),
+            command_footer_focus: cx.focus_handle(),
+            command_footer_was_focused: Default::default(),
             welcome_scroll: gpui::ScrollHandle::new(),
             welcome_example_focus: std::array::from_fn(|_| {
                 (cx.focus_handle(), std::rc::Rc::default())
