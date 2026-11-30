@@ -62,7 +62,7 @@ pub(super) struct OutcomeContinuation {
 #[derive(Default)]
 pub(super) struct EvidenceArtifactContinuation {
     pub(super) selection: Option<hull_core::WorkEvidenceArtifactSelection>,
-    pub(super) text: Option<String>,
+    pub(super) text: Option<Rc<str>>,
     pub(super) visible_chars: usize,
     pub(super) loading: bool,
     pub(super) error: Option<ContinuationError>,
