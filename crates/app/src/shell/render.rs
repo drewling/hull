@@ -749,7 +749,12 @@ impl AppShell {
             .px(px(spacing::XL))
             .pt(px(spacing::XL))
             .child(page_title("Inbox"))
-            .child(loading_state("Connecting to Hull…", cx))
+            .child(
+                loading_state("Connecting to Hull…", cx)
+                    .id("inbox-runtime-connecting")
+                    .role(gpui::Role::Status)
+                    .aria_label("Connecting to Hull…"),
+            )
             .child(
                 div().flex().child(
                     crate::components::action_button(
