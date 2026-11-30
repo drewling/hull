@@ -1,4 +1,4 @@
-use super::super::{TranscriptHistoryLoadState, TranscriptPageLoadState};
+use super::super::{OlderRunLoadState, TranscriptHistoryLoadState, TranscriptPageLoadState};
 use super::*;
 use crate::{runtime_data::RuntimeProjectData, seat_view::SeatViewTarget};
 use hull_core::{ProjectId, SeatId, TranscriptCursor};
@@ -537,10 +537,19 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
         .condition(&view, |view, _| view.error.is_some())
         .await;
     window.update(|_, cx| {
-        assert!(
-            !view.read(cx).is_hull_history_unresolved(),
-            "an older-page error must not revoke the known initial history"
-        )
+        view.update(cx, |view, cx| {
+            assert!(
+                !view.is_hull_history_unresolved(),
+                "an older-page error must not revoke the known initial history"
+            );
+            let error = view.error;
+            view.request_older_run(cx);
+            assert_eq!(view.older_run_load_state, OlderRunLoadState::Retry);
+            assert_eq!(
+                view.error, error,
+                "automatic paging must keep Retry available"
+            );
+        });
     });
 }
 
