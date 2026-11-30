@@ -1606,8 +1606,45 @@ async fn initial_oversized_message_requires_visible_fragment_continuation(
         project: None,
         seat: SeatId::HULL_LEAD,
     };
-    let (view, window) = test_cx.add_window_view(move |window, cx| {
-        TranscriptView::new(host, target, "Hull".into(), None, window, cx)
+    struct Harness {
+        transcript: gpui::Entity<TranscriptView>,
+        after: gpui::FocusHandle,
+    }
+    impl gpui::Render for Harness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::prelude::*;
+            gpui::div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .on_key_down(|event, window, cx| {
+                    if event.keystroke.key == "tab" {
+                        window.focus_next(cx);
+                        window.prevent_default();
+                    }
+                })
+                .child(self.transcript.clone())
+                .child(
+                    gpui::div()
+                        .id("after-transcript")
+                        .track_focus(&self.after)
+                        .tab_stop(true)
+                        .child("After transcript"),
+                )
+        }
+    }
+    use gpui::AppContext as _;
+    let (harness, window) = test_cx.add_window_view(move |window, cx| Harness {
+        transcript: cx.new(|cx| TranscriptView::new(host, target, "Hull".into(), None, window, cx)),
+        after: cx.focus_handle().tab_stop(true),
+    });
+    let (view, after) = window.update(|_, cx| {
+        let harness = harness.read(cx);
+        (harness.transcript.clone(), harness.after.clone())
     });
     wait_for_first_fragment_page(window, &view).await;
     window.update(|_, cx| {
@@ -1627,8 +1664,47 @@ async fn initial_oversized_message_requires_visible_fragment_continuation(
             label.contains("memory proportional") && label.contains("bytes")
         }));
     });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.focus_next(cx);
+        // Dispatch both keys before yielding to the page worker.
+        for key in ["enter", "tab"] {
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            window.dispatch_event(
+                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                cx,
+            );
+            assert_eq!(
+                view.read(cx).current_page_state(),
+                TranscriptPageLoadState::LoadingNextPage
+            );
+            window.draw(cx).clear(cx);
+            if key == "enter" {
+                assert!(view.read(cx).toolbar_focus.is_focused(window));
+            }
+        }
+        assert!(
+            after.is_focused(window),
+            "Tab must reach the next control while loading"
+        );
+    });
+    window
+        .condition(&view, |view, _| !view.current_page_state().is_loading())
+        .await;
     load_fragmented_message_to_completion(window, &view, run, message).await;
-    window.update(|_, cx| {
+    window.update(|window, cx| {
+        assert!(
+            after.is_focused(window),
+            "page completion leaves newer focus alone"
+        );
         let view = view.read(cx);
         let mut visible = view
             .rows

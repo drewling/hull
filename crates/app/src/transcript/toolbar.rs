@@ -17,10 +17,11 @@ impl TranscriptView {
             || self.current_cursor().is_some()
             || self.current_page_state().is_loading()
             || self.error.is_some();
+        let toolbar = div().track_focus(&self.toolbar_focus).tab_stop(false);
         if !has_content {
-            return div();
+            return toolbar;
         }
-        let mut toolbar = div()
+        let mut toolbar = toolbar
             .w_full()
             .h(px(TRANSCRIPT_STATUS_ROW_HEIGHT))
             .flex_shrink_0()
@@ -136,7 +137,16 @@ impl TranscriptView {
                 )
                 .debug_selector(move || id.to_owned())
                 .label(label)
-                .on_click(cx.listener(|this, _, _, cx| this.load_next_page(cx))),
+                .on_click(cx.listener(|this, event, window, cx| {
+                    let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
+                        && this.toolbar_focus.contains_focused(window, cx);
+                    this.load_next_page(cx);
+                    if keyboard_owned
+                        && this.current_page_state() == TranscriptPageLoadState::LoadingNextPage
+                    {
+                        this.toolbar_focus.focus(window, cx);
+                    }
+                })),
             );
         } else if self.current_page_state() == TranscriptPageLoadState::LoadingNextPage {
             let label = if self.fragment_progress().is_some() {
