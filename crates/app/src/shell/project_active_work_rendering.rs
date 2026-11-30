@@ -1,9 +1,7 @@
 use super::project_home_rendering::{
     project_home_error_section, project_home_raised_group, project_home_section,
 };
-use super::{
-    AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, SURFACE_RADIUS, spacing,
-};
+use super::{AppShell, BODY_SIZE, META_SIZE, ProjectHomeModel, ProjectHomeSection, spacing};
 use crate::components::empty_state_note;
 use crate::hull_row::HullRow;
 use crate::theme::ActiveHullTheme as _;
@@ -265,74 +263,61 @@ pub(super) fn project_home_active_work_row(
     };
     let title = item.title.clone();
 
-    h_flex()
-        .w_full()
-        .items_start()
-        .gap(px(spacing::SM))
-        .px(px(spacing::MD))
-        .py(px(spacing::SM))
-        .when(index > 0, |row| row.border_t_1().border_color(theme.border))
-        .child(
-            div()
-                .mt(px(spacing::XXS + spacing::XXXS))
-                .size(px(spacing::XS))
-                .rounded(px(SURFACE_RADIUS))
-                .bg(status_color),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XXXS))
-                .child(
-                    h_flex()
+    let row = super::widgets::project_active_work_row_frame(index, status_color, cx);
+    row.child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XXXS))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(spacing::SM))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(BODY_SIZE))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id(("active-work-status", index))
+                            .debug_selector({
+                                let status = status.clone();
+                                move || format!("active-work-status-{status}")
+                            })
+                            .role(gpui::Role::Label)
+                            .aria_label(status.clone())
+                            .text_size(px(META_SIZE))
+                            .text_color(theme.text_muted)
+                            .child(status),
+                    ),
+            )
+            .when(!meta.is_empty(), |details| {
+                details.child(
+                    div()
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(meta),
+                )
+            })
+            .when_some(cancellation_declaration, |details, declaration| {
+                details.child(
+                    div()
                         .w_full()
                         .min_w_0()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(spacing::SM))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(BODY_SIZE))
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .id(("active-work-status", index))
-                                .debug_selector({
-                                    let status = status.clone();
-                                    move || format!("active-work-status-{status}")
-                                })
-                                .role(gpui::Role::Label)
-                                .aria_label(status.clone())
-                                .text_size(px(META_SIZE))
-                                .text_color(theme.text_muted)
-                                .child(status),
-                        ),
+                        .text_size(px(META_SIZE))
+                        .text_color(theme.text_muted)
+                        .child(declaration),
                 )
-                .when(!meta.is_empty(), |details| {
-                    details.child(
-                        div()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(meta),
-                    )
-                })
-                .when_some(cancellation_declaration, |details, declaration| {
-                    details.child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .text_size(px(META_SIZE))
-                            .text_color(theme.text_muted)
-                            .child(declaration),
-                    )
-                }),
-        )
+            }),
+    )
 }
 
 /// Line 2 of an Active work row. Segments with nothing to say are dropped, so unknown scope or
