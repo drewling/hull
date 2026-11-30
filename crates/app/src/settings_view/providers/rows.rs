@@ -383,7 +383,10 @@ fn render_profile_action(
     let action_kind = profile_action_kind(row.status, row.busy, row.feedback.as_ref());
     let is_saved = has_saved_session(row.status);
     // Every action names its provider, so two Connect buttons are not the same name to assistive technology.
-    let provider = provider_label(row.option.provider);
+    let provider_id = row.option.provider;
+    let route_id = row.option.route_id.clone();
+    let feedback = row.feedback.clone();
+    let provider = provider_label(provider_id);
     let phase = match (row.busy, is_saved) {
         (true, true) => LoadingPhase::Updating,
         (true, false) => LoadingPhase::Waiting,
@@ -422,9 +425,18 @@ fn render_profile_action(
             .accessibility_label(format!("Retry checking {provider}"))
             .track_focus(action_focus)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(row) = this.provider_profiles.rows.get_mut(index) {
-                    row.feedback = None;
+                let Some(row) = this.provider_profiles.rows.get_mut(index) else {
+                    return;
+                };
+                if row.option.provider != provider_id
+                    || row.option.route_id != route_id
+                    || row.feedback != feedback
+                    || profile_action_kind(row.status, row.busy, row.feedback.as_ref())
+                        != ProfileActionKind::RetryStatus
+                {
+                    return;
                 }
+                row.feedback = None;
                 this.provider_profiles.observe_row(index, cx);
                 cx.notify();
             })),
