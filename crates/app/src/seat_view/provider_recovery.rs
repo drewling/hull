@@ -65,7 +65,8 @@ impl super::SeatView {
             if busy || !feedback.actions.is_empty() {
                 let weak = cx.weak_entity();
                 let target = view.target;
-                notice = notice.action(move |_, _| {
+                let host = view.data.clone();
+                notice = notice.action(move |_, cx| {
                     let button = crate::theme::toast_retry("provider-recovery-action")
                         .label(feedback.action_label.clone());
                     if busy {
@@ -74,12 +75,23 @@ impl super::SeatView {
                             .accessibility_label("Refreshing provider settings")
                             .disabled(true);
                     }
+                    let Ok(failure_id) =
+                        weak.read_with(cx, |view, _| view.provider_recovery_id.clone())
+                    else {
+                        return button.disabled(true);
+                    };
                     let weak = weak.clone();
                     let feedback = feedback.clone();
+                    let host = host.clone();
                     button.on_click(move |_, window, cx| {
                         // A retained toast can outlive the seat that created it.
                         drop(weak.update(cx, |view, cx| {
-                            view.retry_displayed_provider_recovery(target, &feedback, window, cx);
+                            view.retry_displayed_provider_recovery(
+                                (target, &host, &failure_id),
+                                &feedback,
+                                window,
+                                cx,
+                            );
                         }));
                     })
                 });
@@ -103,13 +115,20 @@ impl super::SeatView {
         }
         let feedback = feedback.clone();
         let target = self.target;
+        let host = self.data.clone();
+        let failure_id = self.provider_recovery_id.clone();
         Some(crate::components::error_state_with_button(
             "composer-provider-content-retry".into(),
             feedback.message.clone(),
             crate::theme::toast_retry("composer-provider-content-retry")
                 .label(feedback.action_label.clone())
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    view.retry_displayed_provider_recovery(target, &feedback, window, cx);
+                    view.retry_displayed_provider_recovery(
+                        (target, &host, &failure_id),
+                        &feedback,
+                        window,
+                        cx,
+                    );
                 })),
             cx,
         ))
@@ -117,12 +136,16 @@ impl super::SeatView {
 
     fn retry_displayed_provider_recovery(
         &mut self,
-        target: super::SeatViewTarget,
+        (target, host, failure_id): (super::SeatViewTarget, &RuntimeHostData, &std::rc::Rc<()>),
         feedback: &Feedback,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.target == target && self.provider_toast_feedback(cx) == Some((feedback, false)) {
+        if self.target == target
+            && self.data.same_host(host)
+            && std::rc::Rc::ptr_eq(&self.provider_recovery_id, failure_id)
+            && self.provider_toast_feedback(cx) == Some((feedback, false))
+        {
             self.run_recovery_action(0, true, window, cx);
         }
     }
