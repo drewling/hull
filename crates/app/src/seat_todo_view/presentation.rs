@@ -137,6 +137,7 @@ fn render_plan_continuation(
         this.load_more(window, cx);
     }));
     if plan.continuation_error {
+        let message = "Couldn't load more steps. Loaded steps are still shown.";
         let theme = cx.hull_theme();
         return Some(
             crate::components::error_row(
@@ -145,7 +146,8 @@ fn render_plan_continuation(
                     .text_size(px(META_SIZE))
                     .text_color(theme.status_error)
                     .role(gpui::Role::Status)
-                    .child("Couldn't load more steps. Loaded steps are still shown."),
+                    .aria_label(message)
+                    .child(message),
                 action
                     .label("Retry")
                     .accessibility_label("Retry loading more saved steps"),
