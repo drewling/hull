@@ -63,7 +63,13 @@ impl AppShell {
                 && (destination == AppDestination::ProjectHome || destination.is_inbox());
         }
         if destination != AppDestination::AwayBriefing && destination != self.destination {
-            self.away.update(cx, |away, _| away.cancel_return());
+            let leaving_briefing = self.destination == AppDestination::AwayBriefing;
+            self.away.update(cx, |away, _| {
+                away.cancel_return();
+                if leaving_briefing {
+                    away.leave_briefing();
+                }
+            });
         }
         if destination == AppDestination::AwayBriefing && self.destination != destination {
             self.away_return_destination = Some(self.destination);

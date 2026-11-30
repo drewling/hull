@@ -78,7 +78,22 @@ impl AwayView {
                 })
                 .read(cx)
                 .clone();
-            cx.on_next_frame(window, move |_, window, cx| done_focus.focus(window, cx));
+            let request = std::rc::Rc::new(());
+            let pending = std::rc::Rc::downgrade(&request);
+            self.done_focus_request = Some(request);
+            let starting_focus = window.focused(cx);
+            cx.on_next_frame(window, move |view, window, cx| {
+                if pending.upgrade().is_none() {
+                    return;
+                }
+                view.done_focus_request = None;
+                if !view.focus_done_pending
+                    && window.focused(cx) == starting_focus
+                    && done_focus.contains(&done_focus, window)
+                {
+                    done_focus.focus(window, cx);
+                }
+            });
         }
     }
 
