@@ -6,7 +6,7 @@ pub(super) struct LeadReadFailure {
 }
 
 impl LeadReadFailure {
-    fn is_current(self: &Rc<Self>, shell: &AppShell) -> bool {
+    pub(super) fn is_current(self: &Rc<Self>, shell: &AppShell) -> bool {
         shell.destination == AppDestination::ProjectHome
             && shell.runtime_data.as_ref().is_some_and(|data| {
                 data.project() == self.selection.project() && data.host_data().same_host(&self.host)
