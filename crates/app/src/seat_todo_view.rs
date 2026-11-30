@@ -323,11 +323,7 @@ impl Render for SeatTodoView {
             .w(px(WORK_PLAN_POPOVER_WIDTH))
             .max_w_full()
             .min_h_0()
-            .when(self.fallback_scroll.1.get(), |panel| {
-                panel
-                    .overflow_y_scroll()
-                    .track_scroll(&self.fallback_scroll.0)
-            })
+            .map(|panel| crate::components::popup_fallback_scroll(panel, &self.fallback_scroll))
             .flex()
             .flex_col()
             .rounded(px(WORK_PLAN_PANEL_RADIUS))
