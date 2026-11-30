@@ -65,19 +65,18 @@ impl ImportDraft {
                     if context.is_cancelled() || !matches!(event, InputEvent::Change) {
                         return;
                     }
-                    if let Some(draft) = &mut view.import_draft {
-                        if draft
+                    if let Some(draft) = &mut view.import_draft
+                        && draft
                             .preview
                             .as_ref()
                             .is_some_and(|preview| preview.token == token)
-                        {
-                            draft.confirm_replace = false;
-                            if !draft.preview_expired {
-                                draft.retry = None;
-                                view.error = None;
-                            }
-                            cx.notify();
+                    {
+                        draft.confirm_replace = false;
+                        if !draft.preview_expired {
+                            draft.retry = None;
+                            view.error = None;
                         }
+                        cx.notify();
                     }
                 })
                 .detach();

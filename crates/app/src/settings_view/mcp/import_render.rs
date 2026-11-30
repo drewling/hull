@@ -396,22 +396,20 @@ fn render_choice(
             if view.busy {
                 return;
             }
-            if let Some(draft) = &mut view.import_draft {
-                if draft
+            if let Some(draft) = &mut view.import_draft
+                && draft
                     .preview
                     .as_ref()
                     .is_some_and(|preview| preview.token == token)
-                {
-                    if let Some(choice) = draft.choices.get_mut(index) {
-                        choice.action = action.clone();
-                        draft.confirm_replace = false;
-                        if !draft.preview_expired {
-                            draft.retry = None;
-                            view.error = None;
-                        }
-                        cx.notify();
-                    }
+                && let Some(choice) = draft.choices.get_mut(index)
+            {
+                choice.action = action.clone();
+                draft.confirm_replace = false;
+                if !draft.preview_expired {
+                    draft.retry = None;
+                    view.error = None;
                 }
+                cx.notify();
             }
         }));
     })
