@@ -91,7 +91,7 @@ impl RoutinesView {
             result_last_run,
             expanded,
             run_now_blocked_reason,
-            command_busy,
+            (command_busy, self.selection),
             cx,
         )
         .into_any_element();
@@ -186,7 +186,7 @@ impl RoutinesView {
         last_run: Option<hull_core::RoutineLastRun>,
         expanded: bool,
         run_now_blocked_reason: Option<&'static str>,
-        command_busy: bool,
+        (command_busy, delete_selection): (bool, ProjectSelection),
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let routine_for_pause = routine.clone();
@@ -204,8 +204,16 @@ impl RoutinesView {
             this.open_editor(Some(&routine_for_edit), window, cx);
         }));
         let delete_handler = Rc::new(cx.listener(move |this, _, _, cx| {
-            this.confirm_delete = Some(routine_for_delete.clone());
-            cx.notify();
+            if this.selection == delete_selection
+                && this.confirm_delete.is_none()
+                && this.state.rows.iter().any(|routine| {
+                    routine.id == routine_for_delete.id
+                        && routine.revision == routine_for_delete.revision
+                })
+            {
+                this.confirm_delete = Some(routine_for_delete.clone());
+                cx.notify();
+            }
         }));
         let enabled = routine.enabled;
         h_flex()
