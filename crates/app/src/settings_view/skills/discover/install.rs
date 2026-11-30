@@ -102,6 +102,7 @@ fn open_install_dialog(
     };
     let host = opening_view.read(app).data.clone();
     let project = opening_view.read(app).project;
+    let context = opening_view.read(app).install_context.clone();
     let scroll = gpui::ScrollHandle::new();
     let focus = [
         (app.focus_handle(), Rc::new(Cell::new(false))),
@@ -113,6 +114,15 @@ fn open_install_dialog(
         let Some(view) = weak.upgrade() else {
             return dialog;
         };
+        if context.is_cancelled() {
+            return dialog
+                .title("Add skill")
+                .width(px(crate::components::DIALOG_WIDTH))
+                .child("Reopen this skill in the current project to check its destination.")
+                .footer(
+                    DialogFooter::new().child(crate::components::dialog_close_action("Cancel")),
+                );
+        }
         let display = install_dialog_display(view.read(app), &candidate);
         let footer = render_install_footer(&display, &candidate_key);
         let action_destination = display.selected.clone();
@@ -123,6 +133,8 @@ fn open_install_dialog(
         let action_candidate = candidate.clone();
         let content_host = host.clone();
         let action_host = host.clone();
+        let content_context = context.clone();
+        let action_context = context.clone();
         dialog
             .title("Add skill")
             .width(px(crate::components::DIALOG_WIDTH))
@@ -137,6 +149,7 @@ fn open_install_dialog(
                         &focus,
                         content_host.clone(),
                         project,
+                        content_context.clone(),
                     ),
                     app,
                 )
@@ -145,7 +158,8 @@ fn open_install_dialog(
             .on_ok(move |_, _, app| {
                 action_weak
                     .update(app, |view, cx| {
-                        if view.project != project
+                        if action_context.is_cancelled()
+                            || view.project != project
                             || !action_host.as_ref().is_some_and(|host| {
                                 view.data.as_ref().is_some_and(|data| data.same_host(host))
                             })
@@ -254,12 +268,13 @@ fn render_install_content(
     content: DialogContent,
     display: &InstallDialogDisplay,
     candidate: &GitHubSkillCandidate,
-    (weak, scroll, focus, host, project): (
+    (weak, scroll, focus, host, project, context): (
         WeakEntity<DiscoverSkillsView>,
         &gpui::ScrollHandle,
         &PreviewFocusRegions,
         Option<super::RuntimeHostData>,
         Option<hull_core::ProjectId>,
+        tokio_util::sync::CancellationToken,
     ),
     cx: &mut gpui::App,
 ) -> DialogContent {
@@ -293,7 +308,7 @@ fn render_install_content(
                         display.sources.clone(),
                         display.selected.as_ref().map(|source| &source.id),
                         candidate.clone(),
-                        (weak, host, project),
+                        (weak, host, project, context),
                         display.busy,
                     )),
             )
@@ -457,10 +472,11 @@ fn render_destination_picker(
     sources: Vec<SkillSourceView>,
     selected_id: Option<&hull_runtime::skills::SkillSourceId>,
     candidate: GitHubSkillCandidate,
-    (weak, host, project): (
+    (weak, host, project, context): (
         WeakEntity<DiscoverSkillsView>,
         Option<super::RuntimeHostData>,
         Option<hull_core::ProjectId>,
+        tokio_util::sync::CancellationToken,
     ),
     busy: bool,
 ) -> AnyElement {
@@ -490,6 +506,7 @@ fn render_destination_picker(
                         let candidate = candidate.clone();
                         let weak = weak.clone();
                         let host = host.clone();
+                        let context = context.clone();
                         let checked = selected_id.as_ref() == Some(&source.id);
                         menu.item(
                             PopupMenuItem::new(destination_label(&source))
@@ -497,7 +514,8 @@ fn render_destination_picker(
                                 .disabled(busy)
                                 .on_click(move |_, _, app| {
                                     weak.update(app, |view, cx| {
-                                        if view.project == project
+                                        if !context.is_cancelled()
+                                            && view.project == project
                                             && host.as_ref().is_some_and(|host| {
                                                 view.data
                                                     .as_ref()
