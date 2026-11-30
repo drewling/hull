@@ -354,11 +354,11 @@ fn render_skill_row(
     }
 }
 
-fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {
+pub(super) fn skill_icon(theme: crate::theme::Theme) -> impl IntoElement {
     div()
         .size(px(crate::theme::CONTROL_HEIGHT + spacing::SM))
         .flex_shrink_0()
-        .rounded(px(crate::theme::CONTROL_RADIUS))
+        .rounded(px(crate::theme::SURFACE_RADIUS))
         .bg(theme.surface)
         .flex()
         .items_center()
