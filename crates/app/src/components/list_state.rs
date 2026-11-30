@@ -13,7 +13,7 @@ use gpui_kit::TestSupportExt;
 use crate::theme::{BODY_SIZE, ICON_SIZE, META_SIZE, spacing};
 
 /// A muted one-line note while the first page is on its way.
-pub(crate) fn loading_state(label: &'static str, cx: &gpui::App) -> impl IntoElement + use<> {
+pub(crate) fn loading_state(label: &'static str, cx: &gpui::App) -> gpui::Div {
     let theme = cx.hull_theme();
     h_flex()
         .py(px(spacing::SM))
