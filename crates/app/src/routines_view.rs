@@ -36,7 +36,7 @@ use crate::components::{empty_state, error_state, loading_state};
 use crate::runtime_data::ProjectLoadError;
 use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
 use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
-use crate::theme::{BODY_SIZE, META_SIZE, SURFACE_RADIUS, TITLE_SIZE, spacing};
+use crate::theme::{BODY_SIZE, META_SIZE, TITLE_SIZE, spacing};
 
 const ROUTINES_MAX_WIDTH: f32 = 1120.;
 const ROUTINES_EDITOR_MAX_WIDTH: f32 = 520.;
