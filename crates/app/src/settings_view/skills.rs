@@ -10,6 +10,11 @@ use std::{cell::Cell, collections::HashMap, fmt::Display, rc::Rc};
 
 struct SkillToggleToast;
 
+struct SkillToggleFailure {
+    target: (SkillDefinitionIdentity, Option<hull_core::ContentHash>),
+    enabled: bool,
+}
+
 #[derive(Clone)]
 struct SkillDetail {
     identity: SkillDefinitionIdentity,
@@ -55,10 +60,7 @@ pub(super) struct SkillsView {
     library_context: tokio_util::sync::CancellationToken,
     toggle_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
-    toggle_retry: Option<(
-        (SkillDefinitionIdentity, Option<hull_core::ContentHash>),
-        bool,
-    )>,
+    toggle_retry: Option<Rc<SkillToggleFailure>>,
     discover: Option<Entity<discover::DiscoverSkillsView>>,
     agent_install_enabled: Option<bool>,
     agent_install_error: Option<String>,
@@ -398,8 +400,12 @@ impl SkillsView {
                         return;
                     }
                     if result.is_err() {
-                        view.toggle_retry = Some((retry.clone(), enabled));
-                        view.show_toggle_error(retry, enabled, window, cx);
+                        let failure = Rc::new(SkillToggleFailure {
+                            target: retry,
+                            enabled,
+                        });
+                        view.toggle_retry = Some(failure.clone());
+                        view.show_toggle_error(failure, window, cx);
                     }
                     view.refresh(cx);
                     cx.notify();
@@ -413,8 +419,7 @@ impl SkillsView {
 
     fn show_toggle_error(
         &self,
-        retry: (SkillDefinitionIdentity, Option<hull_core::ContentHash>),
-        enabled: bool,
+        failure: Rc<SkillToggleFailure>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -428,7 +433,7 @@ impl SkillsView {
                 .message("Couldn’t save the skill setting.")
                 .action(move |_, _| {
                     let weak = weak.clone();
-                    let retry = retry.clone();
+                    let failure = failure.clone();
                     let host = host.clone();
                     crate::theme::toast_retry("retry-skill-enabled").on_click(
                         move |_, window, cx| {
@@ -437,9 +442,17 @@ impl SkillsView {
                                     && view.data.as_ref().zip(host.as_ref()).is_some_and(
                                         |(current, rendered)| current.same_host(rendered),
                                     )
-                                    && view.toggle_retry.as_ref() == Some(&(retry.clone(), enabled))
+                                    && view
+                                        .toggle_retry
+                                        .as_ref()
+                                        .is_some_and(|current| Rc::ptr_eq(current, &failure))
                                 {
-                                    view.set_enabled(retry.clone(), enabled, window, cx);
+                                    view.set_enabled(
+                                        failure.target.clone(),
+                                        failure.enabled,
+                                        window,
+                                        cx,
+                                    );
                                 }
                             })
                             .ok();
