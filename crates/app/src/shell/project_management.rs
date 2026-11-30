@@ -4,6 +4,14 @@ use gpui::Focusable as _;
 pub(super) struct ProjectPickerToast;
 
 impl AppShell {
+    pub(super) fn retry_project_picker(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.project_picker_failed || self.project_picker_task.is_some() {
+            return false;
+        }
+        self.create_project_from_picker(cx);
+        true
+    }
+
     pub(super) fn create_project_from_picker(&mut self, cx: &mut Context<Self>) {
         if self.project_picker_task.is_some() {
             return;
@@ -33,14 +41,14 @@ impl AppShell {
                                 let notification = cx.weak_entity();
                                 crate::theme::toast_retry("retry-folder-picker").on_click(
                                     move |_, window, cx| {
-                                        notification
-                                            .update(cx, |notice, cx| notice.dismiss(window, cx))
-                                            .ok();
-                                        retry
-                                            .update(cx, |shell, cx| {
-                                                shell.create_project_from_picker(cx)
-                                            })
-                                            .ok();
+                                        if retry
+                                            .update(cx, |shell, cx| shell.retry_project_picker(cx))
+                                            .unwrap_or(false)
+                                        {
+                                            notification
+                                                .update(cx, |notice, cx| notice.dismiss(window, cx))
+                                                .ok();
+                                        }
                                     },
                                 )
                             }),
