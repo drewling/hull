@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::{
     host_mcp_api::{HostMcpImportAction, HostMcpImportClassification, HostMcpImportDecision},
+    host_mcp_registry::HostMcpChanges,
     project_root::BoundProjectRoot,
 };
 
@@ -109,7 +110,7 @@ pub(crate) fn project_import_changes(
     registry: &BTreeMap<String, Value>,
     decisions: &[HostMcpImportDecision],
     valid: impl Fn(&str, &Value) -> bool,
-) -> io::Result<BTreeMap<String, (Option<Value>, Option<Value>)>> {
+) -> io::Result<HostMcpChanges> {
     let mut changes = BTreeMap::new();
     let mut selected = std::collections::BTreeSet::new();
     for decision in decisions {
