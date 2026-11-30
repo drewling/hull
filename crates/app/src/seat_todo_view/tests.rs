@@ -110,6 +110,75 @@ fn focused_plan_continuation_keeps_room_for_its_outline(test_cx: &mut gpui::Test
     });
 }
 
+#[gpui::test]
+fn stale_plan_continuation_cannot_load_a_new_target_or_cursor(test_cx: &mut gpui::TestAppContext) {
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, _runtime, _executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let seat = hull_core::SeatId::new();
+    let target = SeatViewTarget {
+        project: None,
+        seat,
+    };
+    let (view, window) = test_cx.add_window_view(|window, cx| {
+        SeatTodoView::new(data.host_data(), target, SeatAttention::None, window, cx)
+    });
+    let retry = window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_task.take();
+            view.expanded = true;
+            view.state = TodoPlanLoadState::Ready(TodoPlanPages {
+                items: vec![hull_core::TodoItem {
+                    id: hull_core::TodoItemId::new(),
+                    title: "Saved step".into(),
+                    status: TodoStatus::Pending,
+                    blocked_reason: None,
+                }],
+                total_items: 3,
+                next_cursor: Some(hull_core::TodoPlanCursor {
+                    project: None,
+                    seat,
+                    revision: 1,
+                    offset: 1,
+                }),
+                loading_more: false,
+                continuation_error: false,
+            });
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Load more saved steps"))
+            .expect("continuation is available")
+            .bounds()
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, _| view.target.seat = hull_core::SeatId::new());
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.load_task.is_none());
+        assert!(matches!(&view.state, TodoPlanLoadState::Ready(plan) if !plan.loading_more));
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.target = target;
+            if let TodoPlanLoadState::Ready(plan) = &mut view.state {
+                plan.next_cursor.as_mut().unwrap().offset = 2;
+            }
+        });
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.load_task.is_none());
+        assert!(matches!(&view.state, TodoPlanLoadState::Ready(plan) if !plan.loading_more));
+    });
+}
+
 #[test]
 fn waiting_plan_copy_uses_one_plain_reason() {
     let item = hull_core::TodoItem {
