@@ -1,6 +1,6 @@
 use gpui::{
-    Anchor, Context, DismissEvent, EventEmitter, FocusHandle, IntoElement, WeakEntity, Window,
-    prelude::*, px,
+    Anchor, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, IntoElement, WeakEntity,
+    Window, prelude::*, px,
 };
 use gpui_component::{
     Disableable as _, FocusableExt as _, Icon, IconName, Sizable as _, ThemeStyled as _,
@@ -211,10 +211,23 @@ impl Composer {
                             route,
                             composer,
                         });
-                        let focus_menu = menu.clone();
+                        let focus_menu = menu.downgrade();
+                        let focus_popover = popover.clone();
+                        let starting_focus = window.focused(cx);
                         window.on_next_frame(move |window, cx| {
-                            let focus = focus_menu.read(cx).focus.clone();
-                            focus.focus(window, cx);
+                            let (Some(menu), Some(popover)) =
+                                (focus_menu.upgrade(), focus_popover.upgrade())
+                            else {
+                                return;
+                            };
+                            let focus = menu.read(cx).focus.clone();
+                            if popover.read(cx).is_open()
+                                && popover.focus_handle(cx).contains(&focus, window)
+                                && menu.read(cx).composer.upgrade().is_some()
+                                && window.focused(cx) == starting_focus
+                            {
+                                focus.focus(window, cx);
+                            }
                         });
                         window
                             .subscribe(&menu, cx, move |_, _: &DismissEvent, window, cx| {
