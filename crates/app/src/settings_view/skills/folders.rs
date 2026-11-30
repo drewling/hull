@@ -12,7 +12,7 @@ use gpui_component::{
     scroll::ScrollableElement as _,
 };
 use hull_runtime::SkillSourceView;
-use std::path::Path;
+use std::{cell::RefCell, path::Path};
 
 const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
 const ADD_SKILL_FOLDER_WIDTH: f32 = 120.0;
@@ -63,18 +63,29 @@ fn open_folder_dialog(
     weak: WeakEntity<SkillsView>,
     context: tokio_util::sync::CancellationToken,
 ) {
+    let bound = weak
+        .upgrade()
+        .is_some_and(|entity| entity.read(app).data.is_some());
+    let context = Rc::new(RefCell::new(bound.then_some(context)));
     gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
         let Some(entity) = weak.upgrade() else {
             return dialog;
         };
         let view = entity.read(app);
+        if context.borrow().is_none() && view.data.is_some() {
+            *context.borrow_mut() = Some(view.library_context.clone());
+        }
+        let expired = context
+            .borrow()
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled());
         let scroll = view.folder_scroll.clone();
         let retry_was_focused = view.folder_retry_focus.1.clone();
         let dialog = dialog.on_close(move |_, _, _| {
             scroll.set_offset(gpui::point(px(0.), px(0.)));
             retry_was_focused.set(false);
         });
-        if context.is_cancelled() {
+        if expired {
             return dialog
                 .title("Skill folders")
                 .width(px(crate::components::DIALOG_WIDTH))
