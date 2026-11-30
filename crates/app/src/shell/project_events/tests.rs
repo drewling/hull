@@ -914,6 +914,48 @@ async fn unavailable_project_folder_keeps_one_retry_and_restores_work(
     assert!(window.debug_bounds("project-root-sidebar-status").is_none());
     assert!(window.debug_bounds("active-work-status-Paused").is_none());
     let retry = window.debug_bounds(RETRY).expect("persistent folder Retry");
+    window.update(|window, cx| {
+        use gpui::InputEvent as _;
+        let position = retry.center();
+        let modifiers = gpui::Modifiers::default();
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let selection = shell.update(cx, |shell, _| {
+            let home = shell.project_home.as_mut().unwrap();
+            let selection = home.selection;
+            home.selection = ProjectSelection::new(project, hull_core::CommandId::new());
+            selection
+        });
+        let title_focus = shell.read(cx).project_home_title_focus.clone();
+        title_focus.focus(window, cx);
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        shell.update(cx, |shell, _| {
+            let home = shell.project_home.as_mut().unwrap();
+            assert_eq!(
+                home.root_recovery_feedback,
+                ProjectRootRecoveryFeedback::Idle
+            );
+            home.selection = selection;
+        });
+    });
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window
         .condition(&shell, |shell, _| {
