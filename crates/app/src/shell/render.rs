@@ -708,20 +708,6 @@ impl AppShell {
     ) -> gpui::AnyElement {
         self.prepare_no_project_open_folder_focus(window, cx);
         if self.destination == AppDestination::HullConversation {
-            if self.hull_conversation.is_none() && self.runtime_bootstrap_task.is_some() {
-                return div()
-                    .id("hull-runtime-starting")
-                    .role(gpui::Role::Status)
-                    .aria_label("Starting Hull")
-                    .flex_1()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(loading_state("Starting Hull…", cx))
-                    .test_support()
-                    .into_any_element();
-            }
             if let Some(view) = &self.hull_conversation {
                 let sidebar = self.sidebar.read(cx);
                 let no_projects = sidebar.has_no_projects();
@@ -844,11 +830,18 @@ impl AppShell {
                 composer
             })
         });
-        welcome_scroll(
-            welcome_column(true, false, cx).child(composer.clone()),
-            &self.startup_welcome_scroll,
-        )
-        .into_any_element()
+        let content = welcome_column(true, false, cx)
+            .child(composer.clone())
+            .when(self.runtime_bootstrap_task.is_some(), |column| {
+                column.child(
+                    loading_state("Starting Hull…", cx)
+                        .id("hull-runtime-starting")
+                        .role(gpui::Role::Status)
+                        .aria_label("Starting Hull")
+                        .test_support(),
+                )
+            });
+        welcome_scroll(content, &self.startup_welcome_scroll).into_any_element()
     }
 
     fn render_inbox_main_content(

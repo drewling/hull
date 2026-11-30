@@ -1515,6 +1515,16 @@ async fn pending_bootstrap_shows_starting_until_hull_chat_is_ready(
             .unwrap();
         assert_eq!(starting.role(), Some(gpui::Role::Status));
         assert!(
+            snapshots
+                .iter()
+                .any(|item| item.label() == Some("Welcome to Hull"))
+        );
+        assert!(
+            snapshots.iter().any(|item| {
+                item.label() == Some("Open folder") && item.disabled() == Some(true)
+            })
+        );
+        assert!(
             !snapshots
                 .iter()
                 .any(|item| item.label() == Some("Send message"))
