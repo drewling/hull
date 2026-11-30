@@ -265,10 +265,8 @@ impl SeatView {
         Some(
             crate::components::composer_menu_shell("seat-command-suggestions", cx)
                 .max_h(height_limit)
-                .when(fallback, |shell| {
-                    shell
-                        .overflow_y_scroll()
-                        .track_scroll(&self.command_fallback.0)
+                .map(|shell| {
+                    crate::components::popup_fallback_scroll(shell, &self.command_fallback)
                 })
                 .w(px(COMMAND_MENU_WIDTH))
                 .max_w_full()
