@@ -112,6 +112,27 @@ impl RuntimeProjectData {
             .map_err(ProjectLoadError::from)
     }
 
+    pub async fn load_project_metadata(
+        &self,
+    ) -> Result<hull_core::ProjectRecord, ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let roster = self
+            .tracker
+            .run_read(&self.executor, async move {
+                runtime
+                    .project_roster(project, super::PROJECT_SEAT_LIMIT)
+                    .await
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)?;
+        if roster.project.id != project {
+            return Err(ProjectLoadError::Busy);
+        }
+        Ok(roster.project)
+    }
+
     /// Loads metadata, seat usage/status, and actionable decisions independently through the
     /// existing Runtime facade. Each source preserves its own failure state for partial rendering.
     pub async fn load_project_home(

@@ -33,6 +33,58 @@ pub(super) fn parse_decision_notification_tag(
 }
 
 impl AppShell {
+    pub(super) fn retry_project_metadata(
+        &mut self,
+        selection: ProjectSelection,
+        failed_read: ProjectSelection,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data) = self
+            .runtime_data
+            .as_ref()
+            .filter(|data| data.project() == selection.project())
+            .cloned()
+        else {
+            return;
+        };
+        let Some(home) = self.project_home.as_mut().filter(|home| {
+            self.destination == AppDestination::ProjectHome
+                && home.selection == selection
+                && home.metadata_read == failed_read
+                && matches!(home.metadata, ProjectHomeSection::Failed(_))
+                && matches!(
+                    home.root_recovery_issue,
+                    None | Some(crate::runtime_data::ProjectRecoveryIssue::ContextUnavailable)
+                )
+        }) else {
+            return;
+        };
+        let read = ProjectSelection::new(selection.project(), CommandId::new());
+        home.metadata_read = read;
+        home.metadata = ProjectHomeSection::Loading;
+        drop(self.project_metadata_task.take());
+        self.project_metadata_task = Some(cx.spawn(async move |this, cx| {
+            let result = data.load_project_metadata().await;
+            this.update(cx, |shell, cx| {
+                let Some(home) = shell
+                    .project_home
+                    .as_mut()
+                    .filter(|home| home.selection == selection && home.metadata_read == read)
+                else {
+                    return;
+                };
+                home.metadata = match result {
+                    Ok(project) => ProjectHomeSection::Ready(project),
+                    Err(error) => ProjectHomeSection::Failed(error),
+                };
+                shell.project_metadata_task.take();
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
     pub(super) fn request_project_home_load(&mut self, cx: &mut Context<Self>) {
         self.request_project_home_load_inner(false, cx);
     }

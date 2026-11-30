@@ -383,8 +383,12 @@ fn project_home_header(
     let root_recovery = model.and_then(|model| {
         super::project_root_recovery::project_root_recovery_notice(model, shell, cx)
     });
-    let metadata =
-        super::project_home_metadata::project_home_metadata(model, root_recovery.is_some(), cx);
+    let metadata = super::project_home_metadata::project_home_metadata(
+        model,
+        root_recovery.is_some(),
+        shell,
+        cx,
+    );
     let weak = shell.clone();
     div()
         .flex()
