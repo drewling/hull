@@ -82,32 +82,32 @@ fn focused_plan_continuation_keeps_room_for_its_outline(test_cx: &mut gpui::Test
         });
         window.draw(cx).clear(cx);
     });
-    let mut retry_found = false;
-    for _ in 0..10 {
-        window.update(|window, cx| {
-            window.focus_next(cx);
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-            if let Some(item) = gpui_kit::base::test_support::snapshots(window)
-                .into_iter()
-                .find(|item| {
-                    item.label() == Some("Retry loading more saved steps")
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let retry = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry loading more saved steps"))
+            .unwrap();
+        assert_eq!(
+            retry.focused(),
+            Some(true),
+            "Retry retains continuation focus"
+        );
+        let viewport = view.read(cx).plan_scroll.bounds();
+        assert!(
+            retry.bounds().top() >= viewport.top() && retry.bounds().bottom() <= viewport.bottom()
+        );
+        view.update(cx, |view, cx| view.load_more(window, cx));
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Loading more saved steps…")
                         && item.focused() == Some(true)
                 })
-            {
-                let viewport = view.read(cx).plan_scroll.bounds();
-                assert!(
-                    item.bounds().top() >= viewport.top()
-                        && item.bounds().bottom() <= viewport.bottom()
-                );
-                retry_found = true;
-            }
-        });
-        if retry_found {
-            break;
-        }
-    }
-    assert!(retry_found, "continuation Retry remains keyboard reachable");
+        );
+    });
 }
 
 #[test]
