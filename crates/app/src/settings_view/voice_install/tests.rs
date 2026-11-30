@@ -266,6 +266,37 @@ async fn install_failure_offers_retry(test_cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+async fn finished_install_keeps_focus_in_the_voice_card(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state = InstallState::Installing(InstallPhase::Verifying);
+            cx.notify();
+        });
+    });
+    labels(window);
+    window.update(|window, cx| window.focus_next(cx));
+    window.update(|window, _| {
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| { item.label() == Some("Cancel") && item.focused() == Some(true) })
+        );
+    });
+    window.update(|_, cx| view.update(cx, |view, cx| view.finish(&Ok(Ok(true)), cx)));
+    labels(window);
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).focus_anchor.contains_focused(window, cx),
+            "finishing must not leave focus on the removed Cancel button"
+        );
+    });
+}
+
+#[gpui::test]
 async fn focus_returns_to_the_button_after_a_cancelled_install(test_cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().unwrap();
     let (view, window, _runtime) = card(test_cx, root.path().to_path_buf());
@@ -317,6 +348,39 @@ impl Render for VoiceFocusHarness {
                 .child("Other control"),
         )
     }
+}
+
+#[gpui::test]
+async fn install_completion_does_not_take_newer_focus(test_cx: &mut gpui::TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    test_cx.update(crate::theme::init_test_app);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let handle = runtime.handle().clone();
+    let path = root.path().to_path_buf();
+    let (host, window) = test_cx.add_window_view(move |_, cx| VoiceFocusHarness {
+        card: cx.new(|cx| VoiceInstall::new(path, handle, cx)),
+        other: cx.focus_handle(),
+    });
+    let (view, other) = window.update(|_, cx| {
+        let host = host.read(cx);
+        (host.card.clone(), host.other.clone())
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.state = InstallState::Installing(InstallPhase::Verifying);
+            cx.notify();
+        })
+    });
+    labels(window);
+    window.update(|window, cx| window.focus_next(cx));
+    window.update(|_, cx| view.update(cx, |view, cx| view.finish(&Ok(Ok(true)), cx)));
+    labels(window);
+    window.update(|window, cx| other.focus(window, cx));
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(other.is_focused(window), "a newer focus move must win");
+    });
 }
 
 #[gpui::test]
