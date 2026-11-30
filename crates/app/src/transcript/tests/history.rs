@@ -574,7 +574,10 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
             );
             let error = view.error;
             view.request_older_run(cx);
-            assert_eq!(view.older_run_load_state, OlderRunLoadState::Retry);
+            assert!(matches!(
+                view.older_run_load_state,
+                OlderRunLoadState::Retry(_)
+            ));
             assert_eq!(
                 view.error, error,
                 "automatic paging must keep Retry available"
@@ -605,7 +608,10 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
             TranscriptHistoryLoadState::Loading,
             "Retry must read the failed descriptors first"
         );
-        assert_eq!(view.older_run_load_state, OlderRunLoadState::Retry);
+        assert!(matches!(
+            view.older_run_load_state,
+            OlderRunLoadState::Retry(_)
+        ));
         assert!(
             view.rows.iter().any(|row| row.run == newer),
             "loaded transcript remains visible"
@@ -645,10 +651,33 @@ async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestApp
     });
     window
         .condition(&view, |view, _| {
-            view.older_run_load_state == OlderRunLoadState::Retry
+            matches!(view.older_run_load_state, OlderRunLoadState::Retry(_))
+        })
+        .await;
+    let older_error = window.update(|_, cx| view.read(cx).error);
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::NotLoaded && view.error.is_some()
         })
         .await;
     drop(guards);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("descriptor Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::Loaded
+                && matches!(view.older_run_load_state, OlderRunLoadState::Retry(_))
+                && view.error == older_error
+        })
+        .await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
