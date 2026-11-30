@@ -297,7 +297,7 @@ impl Render for VoiceInstall {
             .child(
                 h_flex()
                     .gap(px(spacing::MD))
-                    .items_center()
+                    .items_start()
                     .child(
                         div()
                             .size(px(ICON_TILE))
@@ -319,6 +319,7 @@ impl Render for VoiceInstall {
                                 crate::components::ActionVariant::Outline,
                                 crate::components::ActionSize::Small,
                             )
+                            .mt(px((ICON_TILE - crate::theme::CONTROL_HEIGHT_SM) / 2.0))
                             .when(label == "Download voice model", |button| {
                                 button.w(px(162.0)).max_w_full()
                             })
