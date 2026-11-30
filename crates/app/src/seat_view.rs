@@ -355,7 +355,7 @@ impl SeatView {
         });
         let todo_subscription = todo_view
             .as_ref()
-            .map(|view| cx.observe(view, |_, _, cx| cx.notify()));
+            .map(|view| cx.observe(view, Self::work_plan_changed));
         let editor = cx.new(|cx| {
             let mut editor = TextareaState::new(window, cx)
                 .placeholder(format!("Message {seat_name}…"))
@@ -627,7 +627,7 @@ impl SeatView {
             self.todo_subscription = self
                 .todo_view
                 .as_ref()
-                .map(|view| cx.observe(view, |_, _, cx| cx.notify()));
+                .map(|view| cx.observe(view, Self::work_plan_changed));
             self.model_picker = (target.project.is_none() || project_seat.is_some()).then(|| {
                 let model_data =
                     crate::runtime_data::RuntimeModelData::new(data.clone(), target.project);
@@ -874,6 +874,17 @@ impl SeatView {
         self.transcript.update(cx, |transcript, cx| {
             transcript.refresh_questions(decisions, cx);
         });
+    }
+
+    fn work_plan_changed(
+        &mut self,
+        todo: Entity<crate::seat_todo_view::SeatTodoView>,
+        cx: &mut Context<Self>,
+    ) {
+        if !todo.read(cx).has_plan_trigger() {
+            self.todo_open = false;
+        }
+        cx.notify();
     }
 
     pub(crate) fn refresh_todo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
