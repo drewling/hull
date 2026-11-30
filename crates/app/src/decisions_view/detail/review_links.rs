@@ -3,7 +3,11 @@ use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::transcript::links::{confirm_browser_open, review_web_destination};
 use hull_core::workflows::decision::ReviewLink;
 
-pub(super) fn render(links: &[ReviewLink], cx: &gpui::App) -> gpui::Div {
+pub(super) fn render(
+    decision: DecisionId,
+    links: &[ReviewLink],
+    cx: &mut Context<DecisionsView>,
+) -> gpui::Div {
     let theme = cx.hull_theme();
     div()
         .mt(px(spacing::SM))
@@ -22,15 +26,21 @@ pub(super) fn render(links: &[ReviewLink], cx: &gpui::App) -> gpui::Div {
             if let ReviewLink::Url { target, .. } = link
                 && let Some(destination) = review_web_destination(target)
             {
+                let displayed = link.clone();
                 return action_button(
-                    ("inbox-review-link", index),
+                    format!("inbox-review-link-{decision}-{index}"),
                     ActionVariant::Ghost,
                     ActionSize::Small,
                 )
                 .label(label)
-                .on_click(move |_, window, cx| {
-                    confirm_browser_open(destination.clone(), window, cx);
-                })
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if view.state.selected().is_some_and(|snapshot| {
+                        snapshot.request.id == decision
+                            && snapshot.request.review_links.get(index) == Some(&displayed)
+                    }) {
+                        confirm_browser_open(destination.clone(), window, cx);
+                    }
+                }))
                 .into_any_element();
             }
             div()
