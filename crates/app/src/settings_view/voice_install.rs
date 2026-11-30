@@ -346,7 +346,9 @@ impl VoiceInstall {
 
 fn download_bar(fraction: f32, cx: &gpui::App) -> impl gpui::IntoElement {
     let theme = cx.hull_theme();
-    div()
+    gpui_kit::base::Progress::new("voice-model-progress")
+        .accessibility_label("Voice model download")
+        .value(fraction * 100.0)
         .w_full()
         .max_w(px(PROGRESS_WIDTH))
         .h(px(spacing::XXS))
