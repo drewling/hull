@@ -281,8 +281,9 @@ impl Runtime {
             &bytes,
         )
         .map_err(HostProviderConfigError::Read)?;
-        self.refresh_host_provider_routes_admitted(data_dir)?;
-        Ok(())
+        self.refresh_host_provider_routes_admitted(data_dir)
+            .map(|_| ())
+            .map_err(|_| HostProviderConfigError::ModelsSavedRefreshFailed)
     }
 
     /// Lists configured routes without returning raw route IDs, provider IDs, endpoints, or keys.
