@@ -3,6 +3,19 @@ use std::{collections::HashMap, sync::Arc};
 use crate::{McpServerFailure, McpSession, Runtime, RuntimeError, ToolRegistration};
 
 impl Runtime {
+    pub(super) fn ensure_host_mcp_refresh_available(&self) -> Result<(), RuntimeError> {
+        let context = self
+            .inner
+            .host_mcp
+            .read()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?;
+        if context.retired.is_empty() {
+            Ok(())
+        } else {
+            Err(RuntimeError::McpRefreshUnavailable)
+        }
+    }
+
     /// Caller holds the host MCP mutation permit and an admitted public-operation token.
     pub(crate) async fn refresh_host_mcp(&self) -> Result<(), RuntimeError> {
         let data_dir = self
