@@ -5,6 +5,196 @@ use hull_core::ProjectId;
 use hull_runtime::{ShutdownMode, open_project_free_host_runtime};
 
 #[gpui::test]
+fn project_context_menu_does_not_return_after_its_row_is_clipped_by_resize(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
+    use crate::decisions::InboxCountState;
+    use crate::sidebar::{Active, SeatList, SidebarProps, WideFocus};
+    use gpui::prelude::*;
+    use gpui::{Modifiers, MouseButton, point, px, size};
+    struct Harness {
+        sidebar: gpui::Entity<Sidebar>,
+        external: gpui::FocusHandle,
+    }
+    impl gpui::Render for Harness {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            gpui::div()
+                .size_full()
+                .flex()
+                .child(self.sidebar.clone())
+                .child(
+                    gpui::div()
+                        .id("external-focus")
+                        .track_focus(&self.external)
+                        .size(px(40.)),
+                )
+        }
+    }
+    crate::theme::prepare_test_app_context(test_cx);
+    let external = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let capture = external.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let projects = (0..20)
+            .map(|index| hull_core::ProjectListItem {
+                id: ProjectId::new(),
+                name: format!("Sample {index}"),
+                root: "/tmp/sample".into(),
+                created_at: hull_core::Timestamp::now(),
+                order: index,
+                archived_at: None,
+            })
+            .collect();
+        let mut sidebar = Sidebar::new(projects);
+        sidebar.set_props(SidebarProps {
+            project_name: String::new(),
+            selected_project: None,
+            active: Active::HullChat,
+            selected_seat: None,
+            rail_index: 0,
+            keyboard_navigation: false,
+            narrow_detail_focus: false,
+            overlay: false,
+            collapsed: false,
+            wide_focus: WideFocus::Other,
+            roster_focus: cx.focus_handle(),
+            seats: SeatList::Ready(Vec::new()),
+            no_seats: true,
+            screen_loading: false,
+            root_issue: None,
+            needs_you: None,
+            inbox: InboxCountState::Ready(0),
+            chat_unread: false,
+            away: AwayFooterState {
+                status: AwayFooterStatus::Present,
+                busy: false,
+                briefing: AwayBriefingState::Hidden,
+            },
+            command_busy: false,
+            notice: None,
+            switcher_active: false,
+        });
+        let sidebar = cx.new(|_| sidebar);
+        let external = cx.focus_handle();
+        *capture.borrow_mut() = Some(external.clone());
+        let harness = cx.new(|_| Harness { sidebar, external });
+        gpui_kit::base::Root::new(harness, window, cx)
+    });
+    let external = external.borrow().clone().unwrap();
+    window.simulate_resize(size(px(1200.), px(800.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let row = window
+        .debug_bounds("project-context-Sample 12")
+        .expect("project row");
+    let press = point(row.center().x, row.center().y);
+    window.simulate_resize(size(px(1200.), px(480.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let minimum_list = window
+        .debug_bounds("sidebar-list")
+        .expect("sidebar list at minimum height");
+    assert!(
+        row.top() >= minimum_list.bottom(),
+        "row is fully clipped at minimum size: {row:?}, {minimum_list:?}"
+    );
+    let partial_height = px(480.) + row.center().y - minimum_list.bottom();
+    window.simulate_resize(size(px(1200.), px(800.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "project context menu opens"
+        );
+    });
+    window.simulate_resize(size(px(1200.), partial_height));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "partially visible row keeps context menu open"
+        );
+    });
+    let partial = window
+        .debug_bounds("sidebar-list")
+        .expect("partially clipped list");
+    assert!(
+        row.top() < partial.bottom() && row.bottom() > partial.bottom(),
+        "row is partly clipped: {row:?}, {partial:?}"
+    );
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "Escape still dismisses the partial menu"
+        );
+    });
+    window.simulate_resize(size(px(1200.), px(800.)));
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "visible row reopens menu"
+        );
+        external.focus(window, cx);
+    });
+    window.simulate_resize(size(px(1200.), px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, _| {
+        assert!(
+            external.is_focused(window),
+            "dismissal leaves newer external focus alone"
+        )
+    });
+    window.update(|window, _| {
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "menu is hidden while its row is clipped"
+        )
+    });
+    window.simulate_resize(size(px(1200.), px(800.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Rename")),
+            "dismissed context menu must not return after expanding"
+        );
+    });
+}
+
+#[gpui::test]
 fn empty_project_sidebar_has_one_empty_state_and_a_named_add_control(
     test_cx: &mut gpui::TestAppContext,
 ) {
