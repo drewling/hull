@@ -147,7 +147,8 @@ impl SettingsView {
             )
             .when(self.builtin_tools_failed, |content| {
                 let loading = self.builtin_tools_task.is_some();
-                content.child(crate::components::error_row(
+                let retry_focus = cx.focus_handle();
+                let retry = crate::components::error_row(
                     div()
                         .id("builtin-tools-error")
                         .role(gpui::Role::Status)
@@ -164,8 +165,19 @@ impl SettingsView {
                     .label(if loading { "Checking…" } else { "Retry" })
                     .w(px(crate::theme::WIDE_RETRY_WIDTH))
                     .disabled(loading)
-                    .on_click(cx.listener(|view, _, _, cx| view.load_builtin_tools(cx))),
-                ))
+                    .on_click(cx.listener({
+                        let retry_focus = retry_focus.clone();
+                        move |view, _, window, cx| {
+                            if view.page == super::SettingsPage::Tools
+                                && retry_focus.contains_focused(window, cx)
+                            {
+                                view.focus_page_entry(window, cx);
+                            }
+                            view.load_builtin_tools(cx);
+                        }
+                    })),
+                );
+                content.child(retry.track_focus(&retry_focus).tab_stop(false))
             })
             .when(self.builtin_tools.is_some(), |content| content.child(
                 div()
