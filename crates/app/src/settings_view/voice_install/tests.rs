@@ -263,6 +263,70 @@ async fn focus_returns_to_the_button_after_a_cancelled_install(test_cx: &mut gpu
     });
 }
 
+struct VoiceFocusHarness {
+    card: gpui::Entity<VoiceInstall>,
+    other: FocusHandle,
+}
+
+impl Render for VoiceFocusHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+        div().child(self.card.clone()).child(
+            div()
+                .track_focus(&self.other)
+                .tab_stop(true)
+                .child("Other control"),
+        )
+    }
+}
+
+#[gpui::test]
+async fn cancel_completion_does_not_take_focus_from_another_control(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    test_cx.update(crate::theme::init_test_app);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let handle = runtime.handle().clone();
+    let path = root.path().to_path_buf();
+    let (host, window) = test_cx.add_window_view(move |_, cx| VoiceFocusHarness {
+        card: cx.new(|cx| VoiceInstall::new(path, handle, cx)),
+        other: cx.focus_handle(),
+    });
+    let (view, other) = window.update(|_, cx| {
+        let host = host.read(cx);
+        (host.card.clone(), host.other.clone())
+    });
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.cancellation = Some(CancellationToken::new());
+            view.state = InstallState::Installing(InstallPhase::Verifying);
+            cx.notify();
+        })
+    });
+    labels(window);
+    window.update(|window, cx| window.focus_next(cx));
+    window.update(|window, cx| view.update(cx, |view, cx| view.cancel(window, cx)));
+    labels(window);
+    window.update(|window, cx| other.focus(window, cx));
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.finish(&Ok(Err(VoiceError::Cancelled)), cx)
+        })
+    });
+    for _ in 0..3 {
+        window.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+    window.update(|window, _| {
+        assert!(
+            other.is_focused(window),
+            "completion must not steal newer focus"
+        )
+    });
+}
+
 #[gpui::test]
 async fn a_pointer_cancel_does_not_pull_focus_onto_the_button(test_cx: &mut gpui::TestAppContext) {
     let root = tempfile::tempdir().unwrap();

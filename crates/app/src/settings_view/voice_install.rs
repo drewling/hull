@@ -125,7 +125,7 @@ impl VoiceInstall {
     }
 
     /// The one action on the card: stop while installing, otherwise start (or try again).
-    fn activate(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.state, InstallState::Installing(_)) {
             self.cancel(window, cx);
         } else {
@@ -140,11 +140,13 @@ impl VoiceInstall {
         }
     }
 
-    fn cancel(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(cancellation) = &self.cancellation {
             cancellation.cancel();
-            // The button goes away while cancelling; keyboard focus on the card is put back afterwards.
             self.restore_focus = self.focus_anchor.contains_focused(window, cx);
+            if self.restore_focus {
+                self.focus_anchor.focus(window, cx);
+            }
             self.state = InstallState::Cancelling;
             cx.notify();
         }
@@ -232,8 +234,9 @@ impl Render for VoiceInstall {
         if action.is_some() && std::mem::take(&mut self.restore_focus) {
             let anchor = self.focus_anchor.clone();
             cx.on_next_frame(window, move |_, window, cx| {
-                anchor.focus(window, cx);
-                window.focus_next(cx);
+                if anchor.is_focused(window) {
+                    window.focus_next(cx);
+                }
             });
         }
         crate::components::raised_surface(theme)
