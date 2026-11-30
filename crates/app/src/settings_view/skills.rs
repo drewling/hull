@@ -252,6 +252,7 @@ impl SkillsView {
             .ok();
         });
         self.agent_install_read_task = Some(task);
+        cx.notify();
     }
 
     fn set_agent_install_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
