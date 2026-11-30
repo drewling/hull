@@ -266,7 +266,15 @@ impl SeatTodoView {
                         .h(px(WORK_PLAN_RETRY_HEIGHT))
                         .rounded(px(CONTROL_RADIUS))
                         .accessibility_label("Retry loading the work plan")
-                        .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if window.last_input_was_keyboard()
+                                && this.retry_focus.contains_focused(window, cx)
+                            {
+                                // Close precedes Retry in the error panel's tab order.
+                                window.focus_prev(cx);
+                            }
+                            this.load(window, cx);
+                        })),
                     ),
             )
     }
