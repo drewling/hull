@@ -196,11 +196,19 @@ impl AwayView {
                     .gap(px(spacing::XS))
                     .child(
                         div()
+                            .id(if waiting {
+                                "away-waiting-heading"
+                            } else {
+                                "away-updates-heading"
+                            })
+                            .role(gpui::Role::Heading)
+                            .aria_label(title)
                             .px(px(spacing::SM))
                             .text_size(px(BODY_SIZE))
                             .line_height(px(spacing::MD))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
+                            .child(title)
+                            .test_support(),
                     )
                     .child(cards),
             );
