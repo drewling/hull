@@ -26,13 +26,14 @@ const PROGRESS_WIDTH: f32 = 380.0;
 /// Decimal megabytes, as the approved card shows them (487,211,443 bytes is 487 MB).
 const BYTES_PER_MEGABYTE: u64 = 1_000_000;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum InstallState {
     NotInstalled,
     Installing(InstallPhase),
     /// A stop was requested; the install only counts as stopped once it has actually returned.
     Cancelling,
     Failed,
+    FolderKept(PathBuf),
     Incomplete,
     /// The model location is a link, a plain file or a folder whose ownership Hull cannot confirm: left untouched.
     Blocked,
@@ -164,6 +165,7 @@ impl VoiceInstall {
             // (a stopped replacement leaves the incomplete model exactly as it was).
             Ok(Err(VoiceError::Cancelled)) => state_on_disk(&self.artifact_root),
             Ok(Err(VoiceError::IncompleteInstallation)) => InstallState::Blocked,
+            Ok(Err(VoiceError::FolderKept(path))) => InstallState::FolderKept(path.clone()),
             // Error values can carry local paths or request URLs, so do not log them.
             Ok(Err(_)) => {
                 tracing::warn!("voice model install failed");
@@ -207,6 +209,14 @@ impl VoiceInstall {
                 "Couldn’t install voice model.",
                 String::new(),
                 Some("Retry"),
+            ),
+            InstallState::FolderKept(ref path) => (
+                "Model folder kept",
+                format!(
+                    "Hull could not restore the previous folder. It remains at {}. Check it before trying again.",
+                    super::safe_path_text(path)
+                ),
+                None,
             ),
             InstallState::Incomplete => (
                 "Model incomplete",
