@@ -62,13 +62,13 @@ impl Sidebar {
             ))
             .children(empty);
         for project in &self.projects {
-            let focus = window
+            let row_focus = window
                 .use_keyed_state(format!("project-row-focus-{}", project.id), cx, |_, cx| {
                     cx.focus_handle()
                 })
                 .read(cx)
                 .clone();
-            rows = rows.child(self.project_row(project, props, width, &focus, cx));
+            rows = rows.child(self.project_row(project, props, width, &row_focus, cx));
             before += 1;
             if project.archived_at.is_none() && props.selected_project == Some(project.id) {
                 let first_seat = before + usize::from(props.root_issue.is_some());
