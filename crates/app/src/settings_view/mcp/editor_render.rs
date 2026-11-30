@@ -7,6 +7,7 @@ use gpui_component::{
     dialog::DialogFooter,
     input::{Input, InputContentType},
 };
+use gpui_kit::TestSupportExt as _;
 use hull_runtime::HostMcpTransport;
 
 use super::{
@@ -384,7 +385,8 @@ fn render_fields(
                         .aria_label("Enter a JSON object with string values.")
                         .text_color(app.hull_theme().status_error)
                         .text_size(px(META_SIZE))
-                        .child("Enter a JSON object with string values."),
+                        .child("Enter a JSON object with string values.")
+                        .test_support(),
                 );
             }
         }
