@@ -170,11 +170,9 @@ pub(super) fn skill_list(
     rows: impl Iterator<Item = AnyElement>,
     theme: crate::theme::Theme,
 ) -> gpui::Div {
-    div()
+    crate::components::outlined_surface(div(), theme)
         .w_full()
         .rounded(px(crate::theme::CONTROL_RADIUS))
-        .border_1()
-        .border_color(theme.border)
         .overflow_hidden()
         .children(rows)
 }
