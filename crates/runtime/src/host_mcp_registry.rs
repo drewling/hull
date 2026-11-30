@@ -52,6 +52,8 @@ pub(crate) fn read_host_mcp_registry(data_dir: &Path) -> io::Result<BTreeMap<Str
 pub(crate) fn apply_host_mcp_changes(
     data_dir: &Path,
     changes: &BTreeMap<String, (Option<Value>, Option<Value>)>,
+    expected_registry: &BTreeMap<String, Value>,
+    validate_source: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     if changes.iter().any(|(name, (_, replacement))| {
         name.trim().is_empty() || replacement.as_ref().is_some_and(|value| !value.is_object())
@@ -81,15 +83,20 @@ pub(crate) fn apply_host_mcp_changes(
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
         .ok_or_else(invalid_config)?;
-    if changes
-        .iter()
-        .any(|(name, (expected, _))| servers.get(name) != expected.as_ref())
+    if servers.len() != expected_registry.len()
+        || expected_registry
+            .iter()
+            .any(|(name, value)| servers.get(name) != Some(value))
+        || changes
+            .iter()
+            .any(|(name, (expected, _))| servers.get(name) != expected.as_ref())
     {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "MCP server changed or already exists",
         ));
     }
+    validate_source()?;
     for (name, (_, replacement)) in changes {
         if let Some(server) = replacement {
             servers.insert(name.clone(), server.clone());
