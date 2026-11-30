@@ -2575,7 +2575,11 @@ async fn project_switcher_actions_remain_reachable_when_chrome_exceeds_side_room
 }
 
 #[gpui::test]
-async fn keyboard_load_more_reveals_newly_loaded_selected_project(cx: &mut gpui::TestAppContext) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercises a real failed page and keyboard retry in the same mounted menu."
+)]
+async fn keyboard_page_retry_reveals_newly_loaded_selected_project(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
         crate::theme::init_test_app(cx);
@@ -2621,7 +2625,7 @@ async fn keyboard_load_more_reveals_newly_loaded_selected_project(cx: &mut gpui:
             mount_seat_project(shell, data, seat, window, cx)
         });
         let sidebar = shell.read(cx).sidebar.clone();
-        sidebar.update(cx, |sidebar, cx| sidebar.reload(host, cx));
+        sidebar.update(cx, |sidebar, cx| sidebar.reload(host.clone(), cx));
         sidebar
     });
     window
@@ -2657,6 +2661,38 @@ async fn keyboard_load_more_reveals_newly_loaded_selected_project(cx: &mut gpui:
             footer.bounds()
         );
     });
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    window.simulate_keystrokes("enter");
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        std::time::Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Retry loading projects"))
+        },
+    )
+    .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let retry = items
+            .iter()
+            .find(|item| item.label() == Some("Retry loading projects"))
+            .expect("page Retry");
+        let footer = items
+            .iter()
+            .find(|item| item.label() == Some("Add project…"))
+            .expect("pinned footer");
+        assert!(
+            retry.bounds().top() >= px(0.) && retry.bounds().bottom() <= footer.bounds().top(),
+            "failed page preserves the page-end Retry: {:?}",
+            retry.bounds()
+        );
+    });
+    drop(guards);
     window.simulate_keystrokes("enter");
     window
         .condition(&sidebar, |sidebar, _| {
