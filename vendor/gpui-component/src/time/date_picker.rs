@@ -173,6 +173,7 @@ pub struct DatePickerState {
     /// The first day of the week. Defaults to Sunday.
     first_day_of_week: Weekday,
     bounds: Bounds<Pixels>,
+    trigger_visible: bool,
 }
 
 impl Focusable for DatePickerState {
@@ -250,6 +251,7 @@ impl DatePickerState {
             _subscriptions,
             first_day_of_week: Weekday::Sun,
             bounds: Bounds::default(),
+            trigger_visible: false,
         }
     }
 
@@ -776,7 +778,26 @@ impl RenderOnce for DatePicker {
             .relative()
             .on_prepaint({
                 let state = self.state.clone();
-                move |bounds, _, cx| state.update(cx, |state, _| state.bounds = bounds)
+                move |bounds, window, cx| {
+                    let visible = bounds.intersects(&window.content_mask().bounds);
+                    let dismiss = state.update(cx, |state, _| {
+                        state.bounds = bounds;
+                        state.trigger_visible = visible;
+                        state.open && !visible
+                    });
+                    if dismiss {
+                        let state = state.downgrade();
+                        window.defer(cx, move |window, cx| {
+                            if let Some(state) = state.upgrade() {
+                                state.update(cx, |state, cx| {
+                                    if state.open && !state.trigger_visible {
+                                        state.dismiss(window, cx);
+                                    }
+                                });
+                            }
+                        });
+                    }
+                }
             })
             .input_text_size(self.size)
             .refine_style(&self.style)
