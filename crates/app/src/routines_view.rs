@@ -64,6 +64,7 @@ pub(crate) struct RoutinesView {
     roster_availability: crate::view_model::RosterAvailability,
     load_task: Option<Task<()>>,
     instruction_load_task: Option<Task<()>>,
+    instruction_failure: Option<Rc<()>>,
     instruction_loaded: bool,
     instruction_editable: bool,
     declared_result: Option<DeclaredResultDetail>,
@@ -466,6 +467,7 @@ impl RoutinesView {
             roster_availability,
             load_task: None,
             instruction_load_task: None,
+            instruction_failure: None,
             instruction_loaded: true,
             instruction_editable: true,
             declared_result: None,
@@ -531,6 +533,7 @@ impl RoutinesView {
             self.editor_open = false;
             self.editing = None;
             self.instruction_load_task = None;
+            self.instruction_failure = None;
             self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
             self.state = RoutinesViewState::default();
             self.pending_command = None;

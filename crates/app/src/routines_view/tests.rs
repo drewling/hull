@@ -2700,6 +2700,47 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
                 .any(|item| item.label() == Some("Retry") && item.focused() == Some(true)),
             "Retry must be focused after one Tab"
         );
+        use gpui::InputEvent as _;
+        let position = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+            .unwrap()
+            .bounds()
+            .center();
+        let modifiers = gpui::Modifiers::default();
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let replacement = Rc::new(());
+        view.update(cx, |view, _| {
+            view.instruction_failure = Some(replacement.clone())
+        });
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(view.read(cx).instruction_load_task.is_none());
+        assert!(
+            view.read(cx)
+                .instruction_failure
+                .as_ref()
+                .is_some_and(|live| Rc::ptr_eq(live, &replacement))
+        );
+        window.draw(cx).clear(cx);
     });
     let keystroke = gpui::Keystroke::parse("enter").unwrap();
     window.simulate_event(gpui::KeyDownEvent {
