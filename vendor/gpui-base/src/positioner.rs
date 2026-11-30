@@ -63,6 +63,7 @@ pub struct ResolvedPosition {
 pub struct Positioner {
     strategy: Strategy,
     side_bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
+    horizontal_offset: Pixels,
     settled_side: Option<Rc<Cell<Option<Placement>>>>,
     refresh_on_side: bool,
     on_position: Option<Box<dyn Fn(ResolvedPosition)>>,
@@ -99,6 +100,7 @@ impl Positioner {
                 offset: px(0.),
             },
             side_bounds: None,
+            horizontal_offset: px(0.),
             settled_side: None,
             refresh_on_side: false,
             on_position: None,
@@ -117,6 +119,7 @@ impl Positioner {
         Self {
             strategy: Strategy::Corner { anchor, position },
             side_bounds: None,
+            horizontal_offset: px(0.),
             settled_side: None,
             refresh_on_side: false,
             on_position: None,
@@ -166,6 +169,11 @@ impl Positioner {
         if let Strategy::Side { offset: slot, .. } = &mut self.strategy {
             *slot = offset;
         }
+        self
+    }
+
+    pub(crate) fn horizontal_offset(mut self, offset: Pixels) -> Self {
+        self.horizontal_offset = offset;
         self
     }
 
@@ -426,10 +434,11 @@ impl Element for Positioner {
             window.client_inset().unwrap_or(px(0.)),
         );
         let mut strategy = self.strategy;
-        if let (Strategy::Side { trigger_bounds, .. }, Some(tracked)) =
-            (&mut strategy, &self.side_bounds)
-        {
-            *trigger_bounds = tracked.get();
+        if let Strategy::Side { trigger_bounds, .. } = &mut strategy {
+            if let Some(tracked) = &self.side_bounds {
+                *trigger_bounds = tracked.get();
+            }
+            trigger_bounds.origin.x += self.horizontal_offset;
         }
         let margin = frame.map(|inset| *inset + self.margin);
         let viewport = window.viewport_size();
