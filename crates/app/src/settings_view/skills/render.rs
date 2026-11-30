@@ -310,8 +310,11 @@ fn render_agent_install_check_button(
     .on_click(cx.listener(move |view, _, _, cx| {
         if view.agent_install_busy
             || view.agent_install_read_task.is_some()
-            || error.is_none()
-            || view.agent_install_error != error
+            || !view
+                .agent_install_error
+                .as_ref()
+                .zip(error.as_ref())
+                .is_some_and(|(current, rendered)| Rc::ptr_eq(current, rendered))
             || view.agent_install_retry != retry
             || !view
                 .data
