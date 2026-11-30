@@ -777,6 +777,7 @@ impl SeatView {
             self.command_task = None;
             self.command_registry = None;
             self.dismiss_provider_recovery_toast(cx);
+            self.dismiss_attachment_retry_toast(cx);
             self.transcript
                 .update(cx, |transcript, cx| transcript.hide_question_answers(cx));
         }
