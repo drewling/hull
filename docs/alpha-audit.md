@@ -51,7 +51,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
 
 - **P8 · finish unfinished page behavior** found in partly-compared rows. Each item is a source change with an owner; it closes when the change lands with proportionate checks.
   - **P8-01 · Runtime:** Voice model download, progress, installed and cancel states match page 12 (12).
-  - **P8-02 · Flow audit:** Learned refresh and rebuild failures say what actually happened, with truthful recovery (09).
   - **P8-06 · Cleanup:** shared components match the page 00 component sheet (00).
   - **P8-07 · Design:** Composer and skill command states on pages 04 and 05 render as designed (04, 05).
   - **P8-09 · FigCraft:** Skills install preview source matches the live frame without installing or calling the network (10).
