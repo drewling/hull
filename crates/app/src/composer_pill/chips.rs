@@ -194,7 +194,8 @@ impl Composer {
 
     fn attachment_button(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let id = format!("{}.attach-file", self.config.id_prefix);
-        let disabled = self.status.attachment_busy || self.status.sending;
+        let disabled =
+            self.status.host_unavailable || self.status.attachment_busy || self.status.sending;
         #[cfg(target_os = "macos")]
         let glass = !disabled && super::control_glass::enabled(window);
         #[cfg(not(target_os = "macos"))]
