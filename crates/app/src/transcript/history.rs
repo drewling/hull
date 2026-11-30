@@ -448,7 +448,7 @@ impl TranscriptView {
             .find(|loaded| loaded.metadata.run == run)
         {
             loaded.page_load_state = if loading_next_page {
-                TranscriptPageLoadState::Loaded
+                TranscriptPageLoadState::FailedNextPage
             } else {
                 TranscriptPageLoadState::NotLoaded
             };
@@ -594,6 +594,23 @@ impl TranscriptView {
     pub(super) fn retry_load(&mut self, cx: &mut Context<Self>) {
         if self.history_load_state != TranscriptHistoryLoadState::Loaded {
             self.load_history(cx);
+        } else if let Some(run) = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.page_load_state == TranscriptPageLoadState::NotLoaded)
+            .map(|loaded| loaded.metadata.run)
+        {
+            self.load_run_page(run, None, cx);
+        } else if let Some(loaded) = self
+            .loaded_runs
+            .iter()
+            .find(|loaded| loaded.page_load_state == TranscriptPageLoadState::FailedNextPage)
+        {
+            let run = loaded.metadata.run;
+            let cursor = loaded.fragment_cursor.or(loaded.next_cursor);
+            if cursor.is_some() {
+                self.load_run_page(run, cursor, cx);
+            }
         } else if let OlderRunLoadState::Retry { run, .. } = self.older_run_load_state {
             if self.history_lookup_allowed
                 && self
@@ -609,13 +626,6 @@ impl TranscriptView {
                 self.error = None;
                 self.request_older_run(cx);
             }
-        } else if let Some(run) = self
-            .loaded_runs
-            .iter()
-            .find(|loaded| loaded.page_load_state == TranscriptPageLoadState::NotLoaded)
-            .map(|loaded| loaded.metadata.run)
-        {
-            self.load_run_page(run, None, cx);
         } else {
             self.load_next_page(cx);
         }
@@ -708,6 +718,11 @@ impl TranscriptView {
         self.loaded_runs
             .iter()
             .find(|loaded| loaded.page_load_state.is_loading())
+            .or_else(|| {
+                self.loaded_runs.iter().find(|loaded| {
+                    loaded.page_load_state == TranscriptPageLoadState::FailedNextPage
+                })
+            })
             .or_else(|| {
                 self.run.and_then(|run| {
                     self.loaded_runs.iter().find(|loaded| {

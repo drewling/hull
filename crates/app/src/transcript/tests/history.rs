@@ -673,6 +673,35 @@ async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestApp
                 && view.error == older_error
         })
         .await;
+    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+    observed.await.unwrap();
+    let guards = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    release.send(()).unwrap();
+    window
+        .condition(&view, |view, _| {
+            view.error.is_some()
+                && view.loaded_runs.iter().any(|loaded| {
+                    loaded.metadata.run == newer
+                        && loaded.page_load_state == TranscriptPageLoadState::NotLoaded
+                })
+        })
+        .await;
+    drop(guards);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("newer content Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window.condition(&view, |view, _| {
+        view.loaded_runs.iter().any(|loaded| loaded.metadata.run == newer && loaded.page_load_state == TranscriptPageLoadState::Loaded)
+            && matches!(view.older_run_load_state, OlderRunLoadState::Retry { run, .. } if run == older)
+            && view.error == older_error
+    }).await;
     window.update(|window, cx| window.draw(cx).clear(cx));
     let retry = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
