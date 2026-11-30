@@ -67,10 +67,7 @@ pub(super) fn project_rename_overlay(
                         }),
                 )
                 .child(
-                    gpui_component::dialog::DialogFooter::new()
-                        .border_color(theme.border)
-                        .px(px(spacing::LG))
-                        .py(px(spacing::LG))
+                    crate::components::view_dialog_footer(theme)
                         .gap(px(spacing::XS))
                         .child(
                             crate::components::action_button(
