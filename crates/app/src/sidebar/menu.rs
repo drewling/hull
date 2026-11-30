@@ -275,9 +275,6 @@ pub(super) fn project_actions_menu(
                         if !current_host || !current_project || !ready {
                             return;
                         }
-                        if sidebar.menu_project == Some(id) {
-                            sidebar.menu_project = None;
-                        }
                         cx.emit(event(id, active, keyboard, owner.clone()));
                     })
                     .ok();
