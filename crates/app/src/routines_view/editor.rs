@@ -142,8 +142,19 @@ impl RoutinesView {
         self.editing = None;
         self.edit_base_state = EditBaseState::Current;
         self.editor_error = None;
-        if let Some(EditorReturnTarget::Focus(focus)) = self.editor_return.take() {
-            cx.on_next_frame(window, move |_, window, cx| focus.focus(window, cx));
+        if let Some(EditorReturnTarget::Focus(focus)) = self.editor_return.take()
+            && self.editor_focus.contains_focused(window, cx)
+        {
+            let closing_focus = window.focused(cx);
+            let selection = self.selection;
+            cx.on_next_frame(window, move |this, window, cx| {
+                if !this.editor_open
+                    && this.selection == selection
+                    && window.focused(cx) == closing_focus
+                {
+                    focus.focus(window, cx);
+                }
+            });
         }
         cx.notify();
     }
