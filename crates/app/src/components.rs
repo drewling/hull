@@ -317,14 +317,9 @@ pub(crate) fn composer_menu_row(keyboard_highlight: bool, cx: &gpui::App) -> gpu
         })
 }
 
-pub(crate) fn composer_menu_shell(
-    id: &'static str,
-    max_height: gpui::Pixels,
-    cx: &gpui::App,
-) -> gpui::Stateful<gpui::Div> {
+pub(crate) fn composer_menu_shell(id: &'static str, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .max_h(max_height)
         .min_h_0()
         .menu_content_style(cx)
         .flex()

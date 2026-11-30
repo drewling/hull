@@ -2065,6 +2065,11 @@ async fn project_switcher_keyboard_reveals_long_menu_without_activating(
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
+    let menu = window.debug_bounds("project-switcher-menu").unwrap();
+    assert!(
+        menu.size.height > px(480. * 0.8) && menu.bottom() <= px(480.),
+        "long switcher should use the available side, not an arbitrary viewport fraction: {menu:?}"
+    );
     let quit_before = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
