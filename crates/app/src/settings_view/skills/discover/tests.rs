@@ -487,16 +487,20 @@ async fn discover_uses_runtime_preview_before_install_confirmation(cx: &mut gpui
             ),
             "a stale Check cannot become Add"
         );
-        view.update(cx, |view, _| view.data = data);
+        view.update(cx, |view, cx| {
+            view.data = data;
+            cx.notify();
+        });
     });
     window.update(|window, cx| {
         gpui_component::WindowExt::close_dialog(window, cx);
+        window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
     let add = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .into_iter()
-            .find(|item| item.label() == Some("Add"))
+            .find(|item| item.label() == Some("Review add"))
             .unwrap()
             .bounds()
             .center()
