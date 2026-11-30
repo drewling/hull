@@ -212,7 +212,8 @@ impl AppShell {
                         // A closed shell no longer needs the write status.
                         status_shell
                             .update(cx, |shell, cx| {
-                                shell.destination_write_failed = failed;
+                                shell.destination_write_failed =
+                                    failed.then(|| std::rc::Rc::new(()));
                                 cx.notify();
                             })
                             .ok();
