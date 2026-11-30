@@ -216,7 +216,7 @@ async fn skill_detail_toggle_preserves_the_definition_and_shows_its_source(
                 .count(),
             1
         );
-        let ((identity, revision), enabled) = view.read(cx).toggle_retry.as_ref().unwrap();
+        let ((identity, revision), enabled) = view.read(cx).toggle_retry.as_ref().unwrap().as_ref();
         let detail = view.read(cx).detail.as_ref().unwrap();
         assert_eq!(identity, &detail.identity);
         assert_eq!(revision, &detail.revision);
