@@ -135,17 +135,19 @@ impl TranscriptView {
             .map(|turn| turn.key)
     }
 
-    fn jump_to_turn(&mut self, key: TranscriptMessageKey, cx: &mut Context<Self>) {
-        if let Some(index) = self
+    fn jump_to_turn(&mut self, key: TranscriptMessageKey, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self
             .rows
             .iter()
             .position(|row| row.key() == key && row.message().role() == Role::User)
-        {
-            let scroll_motion = self.scroll_motion.clone();
-            scroll_motion.reveal_item(self, index, cx);
-            self.navigator.selection = Some(key);
-            cx.notify();
-        }
+        else {
+            return false;
+        };
+        let scroll_motion = self.scroll_motion.clone();
+        scroll_motion.reveal_item(self, index, cx);
+        self.navigator.selection = Some(key);
+        cx.notify();
+        true
     }
 
     fn navigate_turn(&mut self, navigation: TurnNavigation, cx: &mut Context<Self>) {
@@ -251,8 +253,9 @@ impl TranscriptView {
             .on_click(move |_, window, cx| {
                 click_owner
                     .update(cx, |this, cx| {
-                        this.navigator.focus.focus(window, cx);
-                        this.jump_to_turn(key, cx);
+                        if this.jump_to_turn(key, cx) {
+                            this.navigator.focus.focus(window, cx);
+                        }
                     })
                     .ok();
             })
