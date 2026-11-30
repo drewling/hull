@@ -168,13 +168,14 @@ impl Sidebar {
 }
 
 /// What one project row's actions menu needs to draw and to act.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct ProjectMenu {
     pub(super) id: ProjectId,
     pub(super) active: bool,
     pub(super) busy: bool,
     pub(super) open: bool,
     pub(super) selected: bool,
+    pub(super) host: Option<crate::runtime_data::RuntimeHostData>,
 }
 
 pub(super) fn project_actions_button(
@@ -216,14 +217,18 @@ pub(super) fn project_actions_button(
     .focus(|style| style.opacity(1.))
     .opacity(if open || selected { 1. } else { 0. })
     .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-        project_actions_menu(popup, menu, &menu_weak, &owner)
+        project_actions_menu(popup, menu.clone(), &menu_weak, &owner)
     })
     .on_open_change(move |open, _, cx| {
         let open = *open;
         // The view or window may already be closed.
         open_weak
             .update(cx, |sidebar, cx| {
-                sidebar.menu_project = open.then_some(id);
+                if open {
+                    sidebar.menu_project = Some(id);
+                } else if sidebar.menu_project == Some(id) {
+                    sidebar.menu_project = None;
+                }
                 cx.notify();
             })
             .ok();
@@ -237,20 +242,39 @@ pub(super) fn project_actions_menu(
     owner: &gpui::FocusHandle,
 ) -> PopupMenu {
     let ProjectMenu {
-        id, active, busy, ..
+        id,
+        active,
+        busy,
+        host,
+        ..
     } = menu;
     let item =
         |label: &'static str,
          event: fn(ProjectId, bool, bool, gpui::FocusHandle) -> SidebarEvent| {
             let weak = weak.clone();
             let owner = owner.clone();
+            let host = host.clone();
             PopupMenuItem::new(label)
                 .disabled(busy)
                 .on_click(move |click, _, cx| {
                     let keyboard = matches!(click, gpui::ClickEvent::Keyboard(_));
                     // The view or window may already be closed.
                     weak.update(cx, |sidebar, cx| {
-                        sidebar.menu_project = None;
+                        let current_host = sidebar
+                            .data
+                            .as_ref()
+                            .zip(host.as_ref())
+                            .is_some_and(|(current, rendered)| current.same_host(rendered));
+                        let current_project = sidebar.projects.iter().any(|project| {
+                            project.id == id && project.archived_at.is_none() == active
+                        });
+                        let ready = sidebar
+                            .props
+                            .as_ref()
+                            .is_some_and(|props| !props.command_busy);
+                        if !current_host || !current_project || !ready {
+                            return;
+                        }
                         cx.emit(event(id, active, keyboard, owner.clone()));
                     })
                     .ok();
