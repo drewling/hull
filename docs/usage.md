@@ -67,6 +67,8 @@ Open Settings > MCP servers to manage servers available to all seats. Choose **A
 
 Use a server's switch to enable or disable it, **Edit** to change its configuration, or **Remove** and confirm to remove it. Existing configuration values are not shown in the editor. Keep, replace or clear fields deliberately; changing transport requires clearing incompatible fields.
 
+If Hull reports that a change was saved but refresh failed, restart Hull before changing MCP settings; do not repeat the saved change. If it reports that the change was not saved, restart before changing MCP settings. An import that was not saved needs a new preview.
+
 To bring in an existing project configuration, choose **Import from project** and select a registered project. Review the preview before choosing **Import selected**. New entries are selected for import; identical and invalid entries are skipped. Name conflicts default to Skip; choose Rename or Replace explicitly, and confirm replacements. If the preview expires, refresh it and review your choices again. Import does not modify the project's `.mcp.json`; Hull does not automatically import or run project configurations.
 
 ## Turn on web search
