@@ -338,7 +338,7 @@ impl AppShell {
                 );
             }
         }
-        if self.destination_write_failed {
+        if let Some(failure) = self.destination_write_failed.clone() {
             let retry_disabled = self
                 .destination_writer
                 .as_ref()
@@ -361,7 +361,23 @@ impl AppShell {
                     .label("Retry")
                     .accessibility_label("Retry saving last screen")
                     .disabled(retry_disabled)
-                    .on_click(cx.listener(|shell, _, _, _| shell.persist_current_destination())),
+                    .on_click(cx.listener(move |shell, _, _, _| {
+                        if shell
+                            .destination_write_failed
+                            .as_ref()
+                            .is_some_and(|current| std::sync::Arc::ptr_eq(current, &failure))
+                            && shell
+                                .destination_write_status
+                                .as_ref()
+                                .is_some_and(|status| {
+                                    status.borrow().as_ref().is_some_and(|current| {
+                                        std::sync::Arc::ptr_eq(current, &failure)
+                                    })
+                                })
+                        {
+                            shell.persist_current_destination();
+                        }
+                    })),
                 )
                 .w_full()
                 .px(px(spacing::LG))
