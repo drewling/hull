@@ -2980,7 +2980,7 @@ async fn mounted_stale_edit_refreshes_and_preserves_the_draft(test_cx: &mut gpui
             view.state.rows.first().map(|item| item.revision),
             view.outcome_input.read(cx).value().to_string(),
             view.edit_base_state == super::EditBaseState::Stale,
-            view.mutation_error.as_deref(),
+            view.mutation_error.clone(),
             view.mutation_busy,
         )
     });
