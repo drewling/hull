@@ -596,7 +596,13 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
         .await;
     save_plan();
     window.update(|window, cx| {
-        view.update(cx, |view, cx| view.load_more(window, cx));
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| {
+            view.continuation_focus.focus(window, cx);
+            window.focus_next(cx);
+            assert!(view.continuation_focus.contains_focused(window, cx));
+            view.load_more(window, cx);
+        });
     });
     window
         .condition(&view, |view, _| {
@@ -604,6 +610,14 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
         })
         .await;
     window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| {
+                    item.label() == Some("Close work plan") && item.focused() == Some(true)
+                })
+        );
         view.update(cx, |view, cx| view.refresh(window, cx));
     });
     window
