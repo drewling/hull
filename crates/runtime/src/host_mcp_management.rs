@@ -7,12 +7,11 @@ use serde_json::{Map, Value};
 use crate::{
     HostMcpEdit, HostMcpFieldPresence, HostMcpRecordedStatus, HostMcpSummary, HostMcpTransport,
     McpFieldChange, Runtime, RuntimeError,
-    host_mcp_registry::{apply_host_mcp_changes, read_host_mcp_registry},
+    host_mcp_registry::{HostMcpChanges, apply_host_mcp_changes, read_host_mcp_registry},
     project_mcp_config::validate_host_mcp_import,
 };
 
 type Registry = BTreeMap<String, Value>;
-type Changes = BTreeMap<String, (Option<Value>, Option<Value>)>;
 
 impl Runtime {
     /// Reads host server metadata without exposing configuration values.
@@ -80,7 +79,7 @@ impl Runtime {
             if name.trim() != name || !crate::host_mcp_import::valid_import_name(&name) {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
-            let mut changes = Changes::new();
+            let mut changes = HostMcpChanges::new();
             let (previous, target_expected) = match (original_name, expected_revision) {
                 (Some(original), Some(expected)) => {
                     let previous = matching_server(registry, &original, &expected)?.clone();
@@ -121,7 +120,10 @@ impl Runtime {
             if enabled && !validate_host_mcp_import(&name, &replacement) {
                 return Err(RuntimeError::InvalidToolRegistration);
             }
-            Ok(Changes::from([(name, (Some(original), Some(replacement)))]))
+            Ok(HostMcpChanges::from([(
+                name,
+                (Some(original), Some(replacement)),
+            )]))
         })
         .await
     }
@@ -137,7 +139,7 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         self.update_host_mcp(move |registry| {
             let original = matching_server(registry, &name, &expected_revision)?.clone();
-            Ok(Changes::from([(name, (Some(original), None))]))
+            Ok(HostMcpChanges::from([(name, (Some(original), None))]))
         })
         .await
     }
@@ -152,7 +154,7 @@ impl Runtime {
 
     async fn update_host_mcp(
         &self,
-        edit: impl FnOnce(&Registry) -> Result<Changes, RuntimeError> + Send + 'static,
+        edit: impl FnOnce(&Registry) -> Result<HostMcpChanges, RuntimeError> + Send + 'static,
     ) -> Result<(), RuntimeError> {
         let operation = self.begin_public_operation()?;
         let directory = self.host_mcp_directory()?;

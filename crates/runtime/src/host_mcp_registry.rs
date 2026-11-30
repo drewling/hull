@@ -8,6 +8,8 @@ use std::{
 
 use serde_json::{Map, Value};
 
+pub(crate) type HostMcpChanges = BTreeMap<String, (Option<Value>, Option<Value>)>;
+
 #[cfg(test)]
 mod tests;
 
@@ -51,7 +53,7 @@ pub(crate) fn read_host_mcp_registry(data_dir: &Path) -> io::Result<BTreeMap<Str
 
 pub(crate) fn apply_host_mcp_changes(
     data_dir: &Path,
-    changes: &BTreeMap<String, (Option<Value>, Option<Value>)>,
+    changes: &HostMcpChanges,
     expected_registry: &BTreeMap<String, Value>,
     validate_source: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
