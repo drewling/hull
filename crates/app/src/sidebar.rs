@@ -280,7 +280,8 @@ impl Sidebar {
             self.width
         };
         let weak = cx.weak_entity();
-        let focus = Focus::new(props, false);
+        let roster_focus =
+            props.keyboard_navigation && (props.overlay || props.wide_focus == WideFocus::Roster);
         let chat = rows::hull_chat_row(window, cx, false, props, &weak);
         let sidebar = div()
             .w(px(width))
@@ -312,7 +313,7 @@ impl Sidebar {
                         cx,
                     )),
             )
-            .child(self.project_list(props, width - SIDEBAR_ROW_INSET * 2.0, focus.roster, cx));
+            .child(self.project_list(props, width - SIDEBAR_ROW_INSET * 2.0, roster_focus, cx));
         let footer = div()
             .w_full()
             .flex()
@@ -341,8 +342,7 @@ impl Sidebar {
     ) -> AnyElement {
         let theme = cx.hull_theme();
         let weak = cx.weak_entity();
-        let focus = Focus::new(props, true);
-        let roster_focus = focus.roster && !underlay;
+        let roster_focus = props.keyboard_navigation && !props.narrow_detail_focus && !underlay;
         let handles = RailFocusHandles::new(window, cx);
         let footer = rail::footer(
             props.away,
@@ -430,25 +430,6 @@ impl RailFocusHandles {
                 })
                 .read(cx)
                 .clone(),
-        }
-    }
-}
-
-/// Which parts of the sidebar show a keyboard focus ring.
-struct Focus {
-    roster: bool,
-}
-
-impl Focus {
-    fn new(props: &SidebarProps, rail: bool) -> Self {
-        let keyboard = props.keyboard_navigation;
-        Self {
-            roster: keyboard
-                && if rail {
-                    !props.narrow_detail_focus
-                } else {
-                    props.overlay || props.wide_focus == WideFocus::Roster
-                },
         }
     }
 }
