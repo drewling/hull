@@ -154,10 +154,8 @@ impl DecisionsView {
             .max_w(px(INBOX_DETAIL_WIDTH))
             .p(px(spacing::MD))
             .when(self.state.selected().is_some(), |content| {
-                content
+                crate::components::outlined_surface(content, theme)
                     .bg(theme.raised)
-                    .border_1()
-                    .border_color(theme.border)
                     .rounded(px(INBOX_DETAIL_RADIUS))
             })
             .flex()
