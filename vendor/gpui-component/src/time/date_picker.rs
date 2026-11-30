@@ -704,13 +704,15 @@ impl RenderOnce for DatePicker {
             };
         let padding = rem * 1.5;
         let time_height = if state.edited_time_precision().is_some() {
-            rem * match self.size {
-                Size::Small => 2.5,
-                Size::Large => 4.25,
-                Size::Medium => 3.5,
-                Size::XSmall => 2.75,
-                Size::Size(_) => 3.,
-            }
+            px(1.)
+                + rem
+                    * match self.size {
+                        Size::Small => 2.5,
+                        Size::Large => 4.25,
+                        Size::Medium => 3.5,
+                        Size::XSmall => 2.75,
+                        Size::Size(_) => 3.,
+                    }
         } else {
             px(0.)
         };
@@ -718,7 +720,8 @@ impl RenderOnce for DatePicker {
             .presets
             .as_ref()
             .map_or(px(0.), |presets| rem * (2. * presets.len() as f32));
-        let pin_calendar_header = calendar_height >= padding + row_height * 3. + time_height
+        let pin_calendar_header = self.number_of_months <= 1
+            && calendar_height >= padding + row_height * 3. + rem * 0.125 + time_height
             && calendar_height >= padding + preset_height;
 
         BaseDatePicker::new(self.id, &state.focus_handle)

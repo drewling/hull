@@ -514,6 +514,36 @@ fn date_picker_keeps_time_and_presets_reachable_when_dates_scroll(cx: &mut gpui:
         );
         assert!(date_after.top() < last.1.top(), "wheel moves the date rows");
     });
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(159.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let header = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(180.), gpui::px(65.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let after = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds();
+        assert!(
+            after.top() < header.top() - gpui::px(4.),
+            "insufficient space for controls uses whole-surface fallback"
+        );
+    });
     window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(110.)));
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -537,6 +567,86 @@ fn date_picker_keeps_time_and_presets_reachable_when_dates_scroll(cx: &mut gpui:
         assert!(
             time.top() >= gpui::px(0.) && time.bottom() <= window.viewport_size().height,
             "whole-surface fallback reveals the time input: {time:?}"
+        );
+    });
+}
+
+#[gpui::test]
+fn date_picker_time_pin_threshold_includes_calendar_gap(cx: &mut gpui::TestAppContext) {
+    use gpui::{AppContext as _, div, prelude::*};
+    struct Root(gpui::Entity<gpui_component::date_picker::DatePickerState>);
+    impl gpui::Render for Root {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div()
+                .size_full()
+                .child(gpui_component::date_picker::DatePicker::new(&self.0))
+        }
+    }
+    cx.update(crate::theme::init_test_app);
+    let (_, window) = cx.add_window_view(|window, cx| {
+        let date = cx.new(|cx| {
+            gpui_component::date_picker::DatePickerState::new(window, cx)
+                .time_precision(gpui_component::time_field::TimePrecision::Minute)
+        });
+        let root = cx.new(|_| Root(date));
+        gpui_kit::base::Root::new(root, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(400.), gpui::px(161.)));
+    let trigger = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Date"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(trigger, gpui::Modifiers::default());
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let before = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(gpui::px(100.), gpui::px(80.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let after = items
+            .iter()
+            .find(|item| item.label() == Some("‹"))
+            .unwrap()
+            .bounds();
+        let time = items
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::TimeInput))
+            .unwrap()
+            .bounds();
+        assert!(
+            after.top() < before.top() - gpui::px(4.),
+            "a viewport short of the full row plus gap scrolls the whole surface"
+        );
+        assert!(
+            time.top() >= gpui::px(0.) && time.bottom() <= window.viewport_size().height,
+            "time remains reachable"
         );
     });
 }
