@@ -306,6 +306,7 @@ impl Sidebar {
         let menu = ProjectMenu {
             id,
             active,
+            expected: project.archived_at,
             busy,
             open: self.menu_project == Some(id),
             selected,

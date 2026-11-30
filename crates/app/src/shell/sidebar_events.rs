@@ -80,7 +80,7 @@ impl AppShell {
                 self.workspace_inbox_count
                     .update(cx, |count, cx| count.fail(cx));
             }
-            SidebarEvent::ProjectsChanged(projects) => {
+            SidebarEvent::ProjectLifecycleChanged(projects) => {
                 if self
                     .archive_retry
                     .as_ref()
@@ -89,6 +89,8 @@ impl AppShell {
                     self.archive_retry = None;
                     self.archive_retry_visible = false;
                 }
+            }
+            SidebarEvent::ProjectsChanged(projects) => {
                 if let Some(inbox) = &self.inbox {
                     drop(inbox.update(cx, |inbox, cx| {
                         inbox.refresh_external_projects(Some(projects), cx)
