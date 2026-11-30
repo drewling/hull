@@ -2338,6 +2338,170 @@ async fn project_switcher_keyboard_reveals_long_menu_without_activating(
 }
 
 #[gpui::test]
+async fn project_archive_menu_focus_survives_row_reorder(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let (shell, window, root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(1200.), px(480.)));
+    let host = window.update(|_, cx| shell.read(cx).runtime_host.as_ref().unwrap().data());
+    let runtime = host.runtime.clone();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let target = hull_core::ProjectId::new();
+    let mut previously_archived = Vec::new();
+    for index in 0..14 {
+        let project = if index == 10 {
+            target
+        } else {
+            hull_core::ProjectId::new()
+        };
+        if index < 10 {
+            previously_archived.push(project);
+        }
+        let name = if index == 10 {
+            "Archive target".to_owned()
+        } else {
+            format!("Other {index:02}")
+        };
+        let path = root.path().join(format!("project-{index}"));
+        std::fs::create_dir(&path).unwrap();
+        executor
+            .block_on(runtime.create_project(project, name, path))
+            .unwrap();
+    }
+    for project in previously_archived {
+        executor
+            .block_on(runtime.archive_project(project, true))
+            .unwrap();
+    }
+    let sidebar = window.update(|_, cx| shell.read(cx).sidebar.clone());
+    window
+        .real_condition(&sidebar, "scratch projects loaded", |sidebar, _| {
+            sidebar.projects().len() >= 14
+                && sidebar
+                    .projects()
+                    .iter()
+                    .filter(|project| project.archived_at.is_some())
+                    .count()
+                    == 10
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.activate_window();
+    });
+    let row = window
+        .debug_bounds("project-context-Archive target")
+        .expect("project row");
+    let press = row.center();
+    window.simulate_mouse_down(press, MouseButton::Right, Modifiers::default());
+    window.simulate_mouse_up(press, MouseButton::Right, Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Archive")),
+            "project context menu open"
+        );
+    });
+    window.simulate_keystrokes("down down down enter");
+    window
+        .real_condition(&sidebar, "target archived", |sidebar, _| {
+            sidebar
+                .projects()
+                .iter()
+                .any(|item| item.id == target && item.archived_at.is_some())
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            shell.read(cx).sidebar_toggle_focus.is_focused(window),
+            "successful keyboard Archive moves focus to visible navigation"
+        );
+        assert!(
+            !gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Archive")),
+            "archive menu closes"
+        );
+    });
+    window.update(|window, cx| {
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.focused() == Some(true) && item.visible()),
+            "Tab reaches a visible control after Archive, focused {:?}: {:?}",
+            window.focused(cx),
+            items
+                .iter()
+                .filter(|item| item.focused() == Some(true))
+                .map(|item| (
+                    item.label().map(str::to_owned),
+                    item.visible(),
+                    item.bounds()
+                ))
+                .collect::<Vec<_>>()
+        );
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: point(px(40.), px(250.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let archived_row = window
+        .debug_bounds("project-context-Archive target")
+        .expect("archived project row");
+    window.simulate_mouse_down(
+        archived_row.center(),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    window.simulate_mouse_up(
+        archived_row.center(),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Restore")),
+            "restore menu opens"
+        );
+    });
+    window.simulate_keystrokes("down down down enter");
+    window
+        .real_condition(&sidebar, "target restored", |sidebar, _| {
+            sidebar
+                .projects()
+                .iter()
+                .any(|item| item.id == target && item.archived_at.is_none())
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            shell.read(cx).sidebar_toggle_focus.is_focused(window),
+            "successful keyboard Restore keeps a visible focus owner"
+        );
+    });
+}
+
+#[gpui::test]
 async fn project_switcher_reveals_selected_project_on_open(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {
