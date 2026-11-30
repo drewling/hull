@@ -252,11 +252,12 @@ impl TranscriptView {
             .px(px(crate::theme::spacing::MD))
             .py(px(crate::theme::spacing::LG));
         content = content.child(
-            crate::components::loading_state("Loading this seat…", cx)
-                .id("transcript-initial-loading")
-                .role(gpui::Role::Status)
-                .aria_label("Loading this seat…")
-                .test_support(),
+            crate::components::loading_status(
+                "transcript-initial-loading",
+                "Loading this seat…",
+                cx,
+            )
+            .test_support(),
         );
         for (first_width, second_width) in TRANSCRIPT_SKELETON_WIDTHS {
             content = content.child(render_transcript_skeleton_message(
