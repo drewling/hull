@@ -417,16 +417,21 @@ impl ProviderProfiles {
         );
     }
 
-    fn save_models(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
-        let Some(route) = self.model_page.clone() else {
+    fn save_models(
+        &mut self,
+        route: &RouteId,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
+        if self.model_page.as_ref() != Some(route) {
             return;
-        };
-        let Some(page) = self.model_drafts.get(&route) else {
+        }
+        let Some(page) = self.model_drafts.get(route) else {
             return;
         };
         let mut models: Vec<_> = page.selected.iter().cloned().collect();
         models.sort();
-        self.submit_model_save(route, models, window, cx);
+        self.submit_model_save(route.clone(), models, window, cx);
     }
 
     fn submit_model_save(
@@ -670,17 +675,18 @@ impl ModelPage {
                 .into_any_element();
         }
         let radius = crate::theme::CONTROL_HEIGHT / 2.;
+        let route = self.route.clone();
         let save = crate::components::action_button(
-            "save-provider-models",
+            format!("save-provider-models-{}", route.as_str()),
             crate::components::ActionVariant::Primary,
             crate::components::ActionSize::Default,
         )
         .label("Save")
         .disabled(self.saving)
         .w(px(PROVIDER_MODEL_SAVE_WIDTH))
-        .on_click(
-            cx.listener(|view, _, window, cx| view.provider_profiles.save_models(window, cx)),
-        );
+        .on_click(cx.listener(move |view, _, window, cx| {
+            view.provider_profiles.save_models(&route, window, cx);
+        }));
         #[cfg(target_os = "macos")]
         let save = if _glass && !self.saving {
             div()
