@@ -878,26 +878,41 @@ impl AppShell {
                 Notice::error()
                     .id::<RuntimeStartupToast>()
                     .message("Couldn’t start agents.")
-                    .action(move |_, _| {
+                    .action(move |_, cx| {
+                        let failure = weak
+                            .upgrade()
+                            .and_then(|shell| shell.read(cx).runtime_startup_error.clone());
+                        let button = crate::theme::toast_retry("runtime-bootstrap-retry");
+                        let Some(failure) = failure else {
+                            return button.disabled(true);
+                        };
                         let weak = weak.clone();
-                        crate::theme::toast_retry("runtime-bootstrap-retry").on_click(
-                            move |_, window, cx| {
-                                // The window or failure may have gone away since this was drawn.
-                                drop(weak.update(cx, |shell, cx| {
-                                    shell.retry_startup_failure(window, cx);
-                                }));
-                            },
-                        )
+                        button.on_click(move |_, window, cx| {
+                            // The failure may have changed since this action was painted.
+                            drop(weak.update(cx, |shell, cx| {
+                                shell.retry_startup_failure(&failure, window, cx);
+                            }));
+                        })
                     }),
                 cx,
             );
         });
     }
 
-    fn retry_startup_failure(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn retry_startup_failure(
+        &mut self,
+        failure: &Rc<str>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         use crate::toast_stack::ToastWindowExt as _;
 
-        if self.show_runtime_startup_toast() {
+        if self.show_runtime_startup_toast()
+            && self
+                .runtime_startup_error
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, failure))
+        {
             window.remove_toast::<RuntimeStartupToast>(cx);
             self.runtime_startup_toast_visible = false;
             self.retry_runtime_host(cx);
@@ -932,7 +947,12 @@ impl AppShell {
                     "runtime-bootstrap-content-retry",
                     "Couldn’t start agents.",
                     false,
-                    cx.listener(|shell, _, window, cx| shell.retry_startup_failure(window, cx)),
+                    cx.listener({
+                        let failure = error.clone();
+                        move |shell, _, window, cx| {
+                            shell.retry_startup_failure(&failure, window, cx)
+                        }
+                    }),
                     cx,
                 ))
             })
