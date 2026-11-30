@@ -287,6 +287,10 @@ fn mission_usage_header(
     };
     let tooltip_usage = h_flex()
         .id("mission-usage-summary")
+        .when(
+            matches!(usage, Some(ProjectHomeSection::Loading) | None),
+            |row| row.role(gpui::Role::Status).aria_label("Loading usage…"),
+        )
         .items_center()
         .min_h(px(CONTROL_HEIGHT_SM))
         .text_size(px(META_SIZE))
