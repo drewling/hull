@@ -458,7 +458,23 @@ impl RoutinesView {
                 );
             }
             super::RevisionConflictStage::Refreshed => {
-                if notice.edited_routine.is_some() {
+                let selection = self.selection;
+                let request = self.state.request();
+                let draft_revision = |view: &Self| {
+                    view.conflict_draft
+                        .as_ref()
+                        .map(|draft| (draft.editing.id, draft.editing.revision))
+                };
+                let displayed_draft = draft_revision(self);
+                let owns_conflict = move |view: &Self| {
+                    view.selection == selection
+                        && view.revision_conflict == Some(notice)
+                        && view.state.request() == request
+                        && draft_revision(view) == displayed_draft
+                };
+                if displayed_draft
+                    .is_some_and(|(routine, _)| notice.edited_routine == Some(routine))
+                {
                     notice_row = notice_row.child(
                         action_button(
                             "routine-conflict-review-draft",
@@ -466,9 +482,13 @@ impl RoutinesView {
                             ActionSize::Small,
                         )
                         .label("Review draft")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.review_conflict_draft(window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                if owns_conflict(this) {
+                                    this.review_conflict_draft(window, cx);
+                                }
+                            },
+                        )),
                     );
                 }
                 notice_row = notice_row.child(
@@ -482,7 +502,11 @@ impl RoutinesView {
                     } else {
                         "Dismiss"
                     })
-                    .on_click(cx.listener(|this, _, _, cx| this.dismiss_conflict_notice(cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if owns_conflict(this) {
+                            this.dismiss_conflict_notice(cx);
+                        }
+                    })),
                 );
             }
         }
