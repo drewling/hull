@@ -203,7 +203,12 @@ fn render(
         .accessibility_label("Enable server for all seats")
         .on_change(move |_, _, _, app| {
             if !context.is_cancelled() { drop(weak.update(app, |view, cx| {
-                if !view.busy { if let Some(editor) = &mut view.editor { if std::rc::Rc::ptr_eq(&editor.intent, &intent) && editor.enabled == enabled { editor.intent = std::rc::Rc::new(()); editor.enabled = !enabled; view.error = None; cx.notify(); } } }
+                if !view.busy && let Some(editor) = &mut view.editor && std::rc::Rc::ptr_eq(&editor.intent, &intent) && editor.enabled == enabled {
+                    editor.intent = std::rc::Rc::new(());
+                    editor.enabled = !enabled;
+                    view.error = None;
+                    cx.notify();
+                }
             })); }
         }))
         .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted)
@@ -359,15 +364,15 @@ fn render_stale(
                 .on_click(move |_, _, app| {
                     if !context.is_cancelled() {
                         drop(weak.update(app, |view, cx| {
-                            if let Some(editor) = &mut view.editor {
-                                if editor.latest.as_ref().is_some_and(|latest| {
+                            if let Some(editor) = &mut view.editor
+                                && editor.latest.as_ref().is_some_and(|latest| {
                                     latest.name == summary.name
                                         && latest.revision == summary.revision
-                                }) {
-                                    editor.use_current(&summary);
-                                    view.error = None;
-                                    cx.notify();
-                                }
+                                })
+                            {
+                                editor.use_current(&summary);
+                                view.error = None;
+                                cx.notify();
                             }
                         }));
                     }
@@ -379,7 +384,7 @@ fn render_stale(
                 .label("Start as new").disabled(busy)
                 .on_click(move |_, _, app| {
                     if !context.is_cancelled() { drop(weak.update(app, |view, cx| {
-                        if let Some(editor) = &mut view.editor { if editor.stale && editor.reviewed && editor.latest.is_none() { editor.start_as_new(); view.error = None; cx.notify(); } }
+                        if let Some(editor) = &mut view.editor && editor.stale && editor.reviewed && editor.latest.is_none() { editor.start_as_new(); view.error = None; cx.notify(); }
                     })); }
                 }));
     } else {
