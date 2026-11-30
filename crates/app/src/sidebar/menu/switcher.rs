@@ -177,11 +177,20 @@ impl SwitcherMenu {
         self.root_choices()
     }
 
-    fn page_host_matches(
+    fn host_matches(
         &self,
         rendered: Option<&crate::runtime_data::RuntimeHostData>,
         cx: &App,
     ) -> bool {
+        if !self
+            .data
+            .host
+            .as_ref()
+            .zip(rendered)
+            .is_some_and(|(current, rendered)| current.same_host(rendered))
+        {
+            return false;
+        }
         self.sidebar.upgrade().is_some_and(|sidebar| {
             sidebar
                 .read(cx)
@@ -251,7 +260,7 @@ impl SwitcherMenu {
         }
         match choice {
             Choice::LoadMore(_) | Choice::Retry(_) => {
-                if !self.page_host_matches(self.data.host.as_ref(), cx) {
+                if !self.host_matches(self.data.host.as_ref(), cx) {
                     return;
                 }
                 let keyboard_owned = keyboard && self.focus.contains_focused(window, cx);
@@ -299,22 +308,23 @@ impl SwitcherMenu {
     }
 
     fn open_project(&self, id: ProjectId, cx: &mut Context<Self>) {
-        if let Some((_, name)) = self
-            .data
+        if !self.host_matches(self.data.host.as_ref(), cx) {
+            return;
+        }
+        let Some(sidebar) = self.sidebar.upgrade() else {
+            return;
+        };
+        let Some(name) = sidebar
+            .read(cx)
             .projects
             .iter()
-            .find(|(project, _)| *project == id)
-        {
-            Sidebar::send(
-                &self.sidebar,
-                SidebarEvent::OpenProject {
-                    id,
-                    name: name.clone(),
-                },
-                cx,
-            );
-            cx.emit(DismissEvent);
-        }
+            .find(|project| project.id == id && project.archived_at.is_none())
+            .map(|project| project.name.clone())
+        else {
+            return;
+        };
+        Sidebar::send(&self.sidebar, SidebarEvent::OpenProject { id, name }, cx);
+        cx.emit(DismissEvent);
     }
 }
 
@@ -332,6 +342,168 @@ mod tests {
         AppContext as _, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
         TestAppContext,
     };
+
+    #[gpui::test]
+    fn switcher_project_activation_uses_the_live_host_and_membership(cx: &mut TestAppContext) {
+        use std::{
+            cell::{Cell, RefCell},
+            rc::Rc,
+        };
+        cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.bind_keys(bindings());
+        });
+        let (_root_a, _runtime_a, _executor_a, data_a) =
+            crate::runtime_data::test_support::local_project_fixture();
+        let (_root_b, _runtime_b, _executor_b, data_b) =
+            crate::runtime_data::test_support::local_project_fixture();
+        let host_a = data_a.host_data();
+        let host_b = data_b.host_data();
+        let id = ProjectId::new();
+        let project = hull_core::ProjectListItem {
+            id,
+            name: "Current project".into(),
+            root: "/tmp/sample".into(),
+            created_at: hull_core::Timestamp::now(),
+            order: 0,
+            archived_at: None,
+        };
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
+        let initial_host = host_a.clone();
+        let initial_project = project.clone();
+        let (menu, window) = cx.add_window_view(move |_, cx| {
+            let sidebar = cx.new(|_| {
+                let mut sidebar = Sidebar::new(vec![initial_project]);
+                sidebar.data = Some(initial_host.clone());
+                sidebar
+            });
+            *capture.borrow_mut() = Some(sidebar.clone());
+            let data = SwitcherData {
+                projects: vec![(id, "Current project".into())],
+                selected: None,
+                status: ProjectStatus::Ready,
+                next_offset: None,
+                failed_offset: None,
+                host: Some(initial_host),
+                add: AddState::Ready,
+            };
+            SwitcherMenu::new(
+                data,
+                sidebar.downgrade(),
+                cx.focus_handle(),
+                (gpui::ScrollHandle::new(), Rc::default()),
+                cx,
+            )
+        });
+        let sidebar = holder.borrow().clone().unwrap();
+        let opens = Rc::new(Cell::new(0));
+        let dismissals = Rc::new(Cell::new(0));
+        window.update(|window, cx| {
+            let count = opens.clone();
+            window
+                .subscribe(&sidebar, cx, move |_, event: &SidebarEvent, _, _| {
+                    if matches!(event, SidebarEvent::OpenProject { .. }) {
+                        count.set(count.get() + 1);
+                    }
+                })
+                .detach();
+            let count = dismissals.clone();
+            window
+                .subscribe(&menu, cx, move |_, _: &DismissEvent, _, _| {
+                    count.set(count.get() + 1)
+                })
+                .detach();
+            menu.focus_handle(cx).focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        let row = window.update(|window, _| {
+            gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.label() == Some("Current project"))
+                .expect("project row")
+                .bounds()
+        });
+        window.update(|window, cx| {
+            window.dispatch_event(
+                MouseDownEvent {
+                    position: row.center(),
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            sidebar.update(cx, |sidebar, _| sidebar.data = Some(host_b.clone()));
+            menu.update(cx, |menu, cx| {
+                let mut data = menu.data.clone();
+                data.host = Some(host_b.clone());
+                menu.update_data(data, window, cx);
+            });
+            window.dispatch_event(
+                MouseUpEvent {
+                    position: row.center(),
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        window.update(|_, _| {
+            assert_eq!(
+                opens.get(),
+                0,
+                "retained row must not open a replacement host"
+            );
+            assert_eq!(dismissals.get(), 0, "retained row must not dismiss");
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|_, _| {
+            assert_eq!(opens.get(), 1, "redrawn current host opens by keyboard");
+            assert_eq!(dismissals.get(), 1, "fresh selection dismisses");
+        });
+        opens.set(0);
+        dismissals.set(0);
+        window.update(|window, cx| {
+            sidebar.update(cx, |sidebar, _| {
+                sidebar.data = Some(host_a.clone());
+            });
+            menu.update(cx, |menu, cx| {
+                let mut data = menu.data.clone();
+                data.host = Some(host_a.clone());
+                menu.update_data(data, window, cx);
+                menu.focus.focus(window, cx);
+            });
+            window.draw(cx).clear(cx);
+        });
+        window.update(|window, cx| {
+            sidebar.update(cx, |sidebar, _| sidebar.projects.clear());
+            assert!(sidebar.read(cx).projects.is_empty());
+            window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+        });
+        window.update(|_, _| {
+            assert_eq!(opens.get(), 0, "removed project must not open by keyboard");
+            assert_eq!(dismissals.get(), 0, "removed project must not dismiss");
+        });
+        window.update(|window, cx| {
+            sidebar.update(cx, |sidebar, _| sidebar.projects.push(project.clone()));
+            window.draw(cx).clear(cx);
+        });
+        window.simulate_keystrokes("enter");
+        window.update(|_, _| {
+            assert_eq!(opens.get(), 1, "current project opens by keyboard");
+            assert_eq!(dismissals.get(), 1, "current project dismisses");
+        });
+        window.simulate_click(row.center(), Modifiers::default());
+        window.update(|_, _| {
+            assert_eq!(opens.get(), 2, "current project opens by pointer");
+            assert_eq!(dismissals.get(), 2, "current pointer selection dismisses");
+        });
+    }
 
     #[gpui::test]
     fn stale_switcher_page_rows_do_not_target_a_new_offset_or_host(cx: &mut TestAppContext) {
