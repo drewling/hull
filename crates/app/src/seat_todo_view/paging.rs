@@ -3,11 +3,12 @@ use crate::runtime_data::ProjectLoadError;
 use gpui::{Context, Window};
 use hull_core::{TodoItem, TodoPlanCursor, TodoPlanPage};
 use hull_runtime::RuntimeStoreErrorKind;
+use std::rc::Rc;
 
 pub(super) enum TodoPlanLoadState {
     Loading,
     Ready(TodoPlanPages),
-    Failed,
+    Failed(Rc<()>),
 }
 
 pub(super) struct TodoPlanPages {
@@ -15,7 +16,7 @@ pub(super) struct TodoPlanPages {
     pub(super) total_items: u64,
     pub(super) next_cursor: Option<TodoPlanCursor>,
     pub(super) loading_more: bool,
-    pub(super) continuation_error: bool,
+    pub(super) continuation_error: Option<Rc<()>>,
 }
 
 impl SeatTodoView {
@@ -61,7 +62,7 @@ impl SeatTodoView {
         let target = self.target;
         if let TodoPlanLoadState::Ready(plan) = &mut self.state {
             plan.loading_more = true;
-            plan.continuation_error = false;
+            plan.continuation_error = None;
         }
         let data = self.data.clone();
         cx.notify();
@@ -81,7 +82,7 @@ impl SeatTodoView {
                             match more_remains {
                                 Some(true) => this.plan_scroll.scroll_to_bottom(),
                                 Some(false) => this.plan_scroll_focus.focus(window, cx),
-                                None if matches!(this.state, TodoPlanLoadState::Failed) => {
+                                None if matches!(this.state, TodoPlanLoadState::Failed(_)) => {
                                     this.close_focus.focus(window, cx);
                                     window.focus_next(cx);
                                 }
@@ -109,7 +110,7 @@ impl SeatTodoView {
     fn next_cursor(&self) -> Option<TodoPlanCursor> {
         match &self.state {
             TodoPlanLoadState::Ready(plan) => plan.next_cursor.clone(),
-            TodoPlanLoadState::Loading | TodoPlanLoadState::Failed => None,
+            TodoPlanLoadState::Loading | TodoPlanLoadState::Failed(_) => None,
         }
     }
 
@@ -122,13 +123,13 @@ impl SeatTodoView {
                     total_items: page.total_items,
                     next_cursor: page.next_cursor,
                     loading_more: false,
-                    continuation_error: false,
+                    continuation_error: None,
                 })
             }
             Err(error) => {
                 self.expanded = true;
                 tracing::warn!(%error, "failed to load work plan");
-                TodoPlanLoadState::Failed
+                TodoPlanLoadState::Failed(Rc::new(()))
             }
         };
     }
@@ -148,17 +149,17 @@ impl SeatTodoView {
                     plan.items.extend(page.items);
                     plan.next_cursor = page.next_cursor;
                     plan.loading_more = false;
-                    plan.continuation_error = false;
+                    plan.continuation_error = None;
                 }
             }
             Err(error) if is_stale_cursor_error(&error) => {
                 tracing::warn!(%error, "work plan changed during loading");
-                self.state = TodoPlanLoadState::Failed;
+                self.state = TodoPlanLoadState::Failed(Rc::new(()));
             }
             Err(_) => {
                 if let TodoPlanLoadState::Ready(plan) = &mut self.state {
                     plan.loading_more = false;
-                    plan.continuation_error = true;
+                    plan.continuation_error = Some(Rc::new(()));
                 }
             }
         }

@@ -38,7 +38,7 @@ fn focused_plan_continuation_keeps_room_for_its_outline(test_cx: &mut gpui::Test
                     offset: 8,
                 }),
                 loading_more: false,
-                continuation_error: false,
+                continuation_error: None,
             });
             cx.notify();
         });
@@ -76,7 +76,7 @@ fn focused_plan_continuation_keeps_room_for_its_outline(test_cx: &mut gpui::Test
     window.update(|window, cx| {
         view.update(cx, |view, cx| {
             if let TodoPlanLoadState::Ready(plan) = &mut view.state {
-                plan.continuation_error = true;
+                plan.continuation_error = Some(Rc::new(()));
             }
             cx.notify();
         });
@@ -111,7 +111,9 @@ fn focused_plan_continuation_keeps_room_for_its_outline(test_cx: &mut gpui::Test
 }
 
 #[gpui::test]
-fn stale_plan_continuation_cannot_load_a_new_target_or_cursor(test_cx: &mut gpui::TestAppContext) {
+fn stale_plan_continuation_cannot_load_a_new_target_cursor_or_failure(
+    test_cx: &mut gpui::TestAppContext,
+) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let (_root, _runtime, _executor, data) =
@@ -143,7 +145,7 @@ fn stale_plan_continuation_cannot_load_a_new_target_or_cursor(test_cx: &mut gpui
                     offset: 1,
                 }),
                 loading_more: false,
-                continuation_error: false,
+                continuation_error: None,
             });
             cx.notify();
         });
@@ -189,6 +191,45 @@ fn stale_plan_continuation_cannot_load_a_new_target_or_cursor(test_cx: &mut gpui
         assert!(
             matches!(&view.read(cx).state, TodoPlanLoadState::Ready(plan) if !plan.loading_more)
         );
+
+        view.update(cx, |view, cx| {
+            if let TodoPlanLoadState::Ready(plan) = &mut view.state {
+                plan.continuation_error = Some(Rc::new(()));
+            }
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        let retry = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry loading more saved steps"))
+            .unwrap()
+            .bounds()
+            .center();
+        window.dispatch_event(
+            gpui::InputEvent::to_platform_input(gpui::MouseDownEvent {
+                position: retry,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        view.update(cx, |view, _| {
+            if let TodoPlanLoadState::Ready(plan) = &mut view.state {
+                plan.continuation_error = Some(Rc::new(()));
+            }
+        });
+        window.dispatch_event(
+            gpui::InputEvent::to_platform_input(gpui::MouseUpEvent {
+                position: retry,
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+        assert!(view.read(cx).load_task.is_none());
     });
 }
 
@@ -289,7 +330,7 @@ async fn missing_seat_plan_does_not_claim_the_saved_plan_is_too_large(
     });
     window
         .condition(&view, |view, _| {
-            matches!(view.state, TodoPlanLoadState::Failed)
+            matches!(view.state, TodoPlanLoadState::Failed(_))
         })
         .await;
     let retry = window.update(|window, cx| {
@@ -304,13 +345,13 @@ async fn missing_seat_plan_does_not_claim_the_saved_plan_is_too_large(
     window.update(|_, cx| assert!(matches!(view.read(cx).state, TodoPlanLoadState::Loading)));
     window
         .condition(&view, |view, _| {
-            matches!(view.state, TodoPlanLoadState::Failed)
+            matches!(view.state, TodoPlanLoadState::Failed(_))
         })
         .await;
 }
 
 #[gpui::test]
-async fn stale_work_plan_retry_does_not_reload_a_changed_target(
+async fn stale_work_plan_retry_does_not_reload_a_changed_target_or_failure(
     test_cx: &mut gpui::TestAppContext,
 ) {
     test_cx.executor().allow_parking();
@@ -326,7 +367,7 @@ async fn stale_work_plan_retry_does_not_reload_a_changed_target(
     });
     window
         .condition(&view, |view, _| {
-            matches!(view.state, TodoPlanLoadState::Failed)
+            matches!(view.state, TodoPlanLoadState::Failed(_))
         })
         .await;
     let retry = window.update(|window, cx| {
@@ -363,7 +404,32 @@ async fn stale_work_plan_retry_does_not_reload_a_changed_target(
             cx,
         );
         assert_eq!(view.read(cx).target, other);
-        assert!(matches!(view.read(cx).state, TodoPlanLoadState::Failed));
+        assert!(matches!(view.read(cx).state, TodoPlanLoadState::Failed(_)));
+
+        view.update(cx, |view, _| view.target = target);
+        window.draw(cx).clear(cx);
+        window.dispatch_event(
+            gpui::InputEvent::to_platform_input(gpui::MouseDownEvent {
+                position: retry.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        let replacement = Rc::new(());
+        view.update(cx, |view, _| view.state = TodoPlanLoadState::Failed(replacement.clone()));
+        window.dispatch_event(
+            gpui::InputEvent::to_platform_input(gpui::MouseUpEvent {
+                position: retry.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+        assert!(matches!(&view.read(cx).state, TodoPlanLoadState::Failed(live) if Rc::ptr_eq(live, &replacement)));
     });
 }
 
@@ -746,7 +812,7 @@ async fn stale_todo_plan_cursor_clears_old_steps_until_refresh(test_cx: &mut gpu
     });
     window
         .condition(&view, |view, _| {
-            matches!(view.state, TodoPlanLoadState::Failed)
+            matches!(view.state, TodoPlanLoadState::Failed(_))
         })
         .await;
     window.update(|window, cx| {

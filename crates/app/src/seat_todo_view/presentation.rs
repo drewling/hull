@@ -6,6 +6,7 @@ use gpui::{
 };
 use gpui_component::ElementExt as _;
 use gpui_component::scroll::ScrollableElement;
+use std::rc::Rc;
 
 pub(super) fn render_expanded_plan(
     view: &SeatTodoView,
@@ -116,7 +117,7 @@ fn render_plan_continuation(
 ) -> Option<gpui::AnyElement> {
     let cursor = plan.next_cursor.clone()?;
     let target = view.target;
-    let was_error = plan.continuation_error;
+    let failure = plan.continuation_error.clone();
     let action = crate::components::action_button(
         "seat-todo-plan-continuation",
         crate::components::ActionVariant::Ghost,
@@ -128,7 +129,11 @@ fn render_plan_continuation(
                 &this.state,
                 TodoPlanLoadState::Ready(current)
                     if current.next_cursor.as_ref() == Some(&cursor)
-                        && current.continuation_error == was_error
+                        && match (&current.continuation_error, &failure) {
+                            (None, None) => true,
+                            (Some(current), Some(failure)) => Rc::ptr_eq(current, failure),
+                            _ => false,
+                        }
                         && !current.loading_more
             )
         {
@@ -136,7 +141,7 @@ fn render_plan_continuation(
         }
         this.load_more(window, cx);
     }));
-    if plan.continuation_error {
+    if plan.continuation_error.is_some() {
         let message = "Couldn't load more steps. Loaded steps are still shown.";
         let theme = cx.hull_theme();
         return Some(
