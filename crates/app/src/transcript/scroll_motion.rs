@@ -58,14 +58,7 @@ impl ScrollMotion {
     ) {
         self.cancel();
         if cx.reduce_motion() || start == target {
-            if let Some(index) = reveal_item {
-                view.list.scroll_to_reveal_item(index);
-            } else {
-                view.list
-                    .set_offset_from_scrollbar(point(Pixels::ZERO, target));
-                view.list.scroll_to_end();
-                view.list.set_follow_mode(FollowMode::Tail);
-            }
+            finish_scroll(view, reveal_item, Some(target));
             cx.notify();
             return;
         }
@@ -92,15 +85,25 @@ impl ScrollMotion {
         if let Err(error) = window.update(cx, move |_, window, _| schedule_frame(frame, window)) {
             tracing::warn!(?error, "Could not animate transcript scroll");
             self.cancel();
-            if let Some(index) = reveal_item {
-                view.list.scroll_to_reveal_item(index);
-            } else {
-                view.list
-                    .set_offset_from_scrollbar(point(Pixels::ZERO, target));
-                view.list.scroll_to_end();
-                view.list.set_follow_mode(FollowMode::Tail);
-            }
+            finish_scroll(view, reveal_item, Some(target));
         }
+    }
+}
+
+fn finish_scroll(
+    view: &mut TranscriptView,
+    reveal_item: Option<usize>,
+    tail_offset: Option<Pixels>,
+) {
+    if let Some(index) = reveal_item {
+        view.list.scroll_to_reveal_item(index);
+    } else {
+        if let Some(offset) = tail_offset {
+            view.list
+                .set_offset_from_scrollbar(point(Pixels::ZERO, offset));
+        }
+        view.list.scroll_to_end();
+        view.list.set_follow_mode(FollowMode::Tail);
     }
 }
 
@@ -129,12 +132,7 @@ fn schedule_frame(mut frame: ScrollFrame, window: &mut Window) {
             view.list
                 .set_offset_from_scrollbar(point(Pixels::ZERO, scroll));
             if finished {
-                if let Some(index) = frame.reveal_item {
-                    view.list.scroll_to_reveal_item(index);
-                } else {
-                    view.list.scroll_to_end();
-                    view.list.set_follow_mode(FollowMode::Tail);
-                }
+                finish_scroll(view, frame.reveal_item, None);
             }
             cx.notify();
         });
