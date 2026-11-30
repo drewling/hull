@@ -84,44 +84,6 @@ pub struct McpServerFailure {
     pub reason: String,
 }
 
-/// Safe server metadata observed during the last successful project-context registration.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectMcpStartupSnapshot {
-    /// Configured server entries observed during registration.
-    pub servers: Vec<ProjectMcpStartupServer>,
-}
-
-/// One configured server and the outcome observed during project-context registration.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectMcpStartupServer {
-    /// The server name, or `None` when the config key is empty or whitespace.
-    pub name: Option<String>,
-    /// A supported transport, or `None` when the config value does not identify one.
-    pub transport: Option<ProjectMcpTransportKind>,
-    /// The registration outcome observed at project open.
-    pub outcome: ProjectMcpStartupOutcome,
-}
-
-/// A supported transport kind without endpoint or process configuration.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProjectMcpTransportKind {
-    /// A local stdio server.
-    Stdio,
-    /// A Streamable HTTP server.
-    StreamableHttp,
-}
-
-/// The outcome observed for one server during project-context registration.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProjectMcpStartupOutcome {
-    /// The server connected, exposed a valid catalog, and its tools were registered.
-    Registered,
-    /// The server was omitted because config, startup, discovery, or registration failed.
-    Skipped,
-    /// No registration outcome was observed for this entry.
-    Unknown,
-}
-
 /// A connected server and the tools it listed.
 pub(crate) struct ConnectedMcpServer {
     pub(crate) session: Arc<McpSession>,

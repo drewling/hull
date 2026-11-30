@@ -26,14 +26,23 @@ impl SecretField {
         window: &mut Window,
         cx: &mut Context<McpSettingsView>,
         context: tokio_util::sync::CancellationToken,
+        new_entry: bool,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).masked(true));
         cx.subscribe(&input, move |view, _, event, cx| {
-            if !context.is_cancelled() && matches!(event, InputEvent::Change) {
+            if context.is_cancelled() {
+                return;
+            }
+            if matches!(event, InputEvent::Change) {
                 if let Some(editor) = &mut view.editor {
                     editor.intent = Rc::new(());
                 }
                 view.error = None;
+            }
+            if matches!(
+                event,
+                InputEvent::Change | InputEvent::Focus | InputEvent::Blur
+            ) {
                 cx.notify();
             }
         })
@@ -41,7 +50,11 @@ impl SecretField {
         Self {
             input,
             configured,
-            mode: FieldMode::Preserve,
+            mode: if new_entry {
+                FieldMode::Replace
+            } else {
+                FieldMode::Preserve
+            },
         }
     }
 
@@ -60,10 +73,14 @@ impl SecretField {
     fn parsed<T: serde::de::DeserializeOwned>(
         &self,
         cx: &gpui::App,
+        blank_is_clear: bool,
     ) -> Result<McpFieldChange<T>, ()> {
         match self.value(cx) {
             McpFieldChange::Preserve => Ok(McpFieldChange::Preserve),
             McpFieldChange::Clear => Ok(McpFieldChange::Clear),
+            McpFieldChange::Replace(value) if blank_is_clear && value.trim().is_empty() => {
+                Ok(McpFieldChange::Clear)
+            }
             McpFieldChange::Replace(value) => serde_json::from_str(&value)
                 .map(McpFieldChange::Replace)
                 .map_err(|_| ()),
@@ -74,6 +91,7 @@ impl SecretField {
 pub(super) struct McpEditor {
     pub name: Entity<InputState>,
     pub original: Option<(String, String)>,
+    pub direct_new: bool,
     pub intent: Rc<()>,
     pub stale: bool,
     pub latest: Option<HostMcpSummary>,
@@ -114,21 +132,23 @@ impl McpEditor {
         })
         .detach();
         let fields = summary.map_or(HostMcpFieldPresence::default(), |item| item.fields);
+        let new_entry = summary.is_none();
         Self {
             name,
             original: summary.map(|item| (item.name.clone(), item.revision.clone())),
+            direct_new: new_entry,
             intent: Rc::new(()),
             stale: false,
             latest: None,
             reviewed: false,
             transport: summary.map_or(HostMcpTransport::Stdio, |item| item.transport),
             enabled: summary.is_some_and(|item| item.enabled),
-            command: SecretField::new(fields.command, window, cx, context.clone()),
-            args: SecretField::new(fields.args, window, cx, context.clone()),
-            cwd: SecretField::new(fields.cwd, window, cx, context.clone()),
-            endpoint: SecretField::new(fields.endpoint, window, cx, context.clone()),
-            env: SecretField::new(fields.env, window, cx, context.clone()),
-            headers: SecretField::new(fields.headers, window, cx, context),
+            command: SecretField::new(fields.command, window, cx, context.clone(), new_entry),
+            args: SecretField::new(fields.args, window, cx, context.clone(), new_entry),
+            cwd: SecretField::new(fields.cwd, window, cx, context.clone(), new_entry),
+            endpoint: SecretField::new(fields.endpoint, window, cx, context.clone(), new_entry),
+            env: SecretField::new(fields.env, window, cx, context.clone(), new_entry),
+            headers: SecretField::new(fields.headers, window, cx, context, new_entry),
         }
     }
 
@@ -155,6 +175,7 @@ impl McpEditor {
         self.endpoint.configured = false;
         self.env.configured = false;
         self.headers.configured = false;
+        self.direct_new = false;
         self.stale = false;
         self.latest = None;
         self.reviewed = false;
@@ -175,8 +196,9 @@ impl McpEditor {
             McpFieldChange::Replace(value) if !value.trim().is_empty() => {}
             _ => return Err(()),
         }
+        let new_entry = self.original.is_none();
         if self.transport == HostMcpTransport::Stdio {
-            if !self.endpoint.is_absent() || !self.headers.is_absent() {
+            if !new_entry && (!self.endpoint.is_absent() || !self.headers.is_absent()) {
                 return Err(());
             }
             match self.cwd.value(cx) {
@@ -184,10 +206,11 @@ impl McpEditor {
                 McpFieldChange::Replace(value) if std::path::Path::new(&value).is_absolute() => {}
                 _ => return Err(()),
             }
-        } else if !self.command.is_absent()
-            || !self.args.is_absent()
-            || !self.cwd.is_absent()
-            || !self.env.is_absent()
+        } else if !new_entry
+            && (!self.command.is_absent()
+                || !self.args.is_absent()
+                || !self.cwd.is_absent()
+                || !self.env.is_absent())
         {
             return Err(());
         }
@@ -195,12 +218,37 @@ impl McpEditor {
             name,
             HostMcpEdit {
                 transport: self.transport,
-                command: self.command.value(cx),
-                args: self.args.parsed::<Vec<String>>(cx)?,
-                cwd: self.cwd.value(cx),
-                endpoint: self.endpoint.value(cx),
-                env: self.env.parsed::<BTreeMap<String, String>>(cx)?,
-                headers: self.headers.parsed::<BTreeMap<String, String>>(cx)?,
+                command: if new_entry && self.transport == HostMcpTransport::Http {
+                    McpFieldChange::Clear
+                } else {
+                    self.command.value(cx)
+                },
+                args: if new_entry && self.transport == HostMcpTransport::Http {
+                    McpFieldChange::Clear
+                } else {
+                    self.args.parsed::<Vec<String>>(cx, new_entry)?
+                },
+                cwd: if new_entry && self.transport == HostMcpTransport::Http {
+                    McpFieldChange::Clear
+                } else {
+                    self.cwd.value(cx)
+                },
+                endpoint: if new_entry && self.transport == HostMcpTransport::Stdio {
+                    McpFieldChange::Clear
+                } else {
+                    self.endpoint.value(cx)
+                },
+                env: if new_entry && self.transport == HostMcpTransport::Http {
+                    McpFieldChange::Clear
+                } else {
+                    self.env.parsed::<BTreeMap<String, String>>(cx, new_entry)?
+                },
+                headers: if new_entry && self.transport == HostMcpTransport::Stdio {
+                    McpFieldChange::Clear
+                } else {
+                    self.headers
+                        .parsed::<BTreeMap<String, String>>(cx, new_entry)?
+                },
                 enabled: self.enabled,
             },
         ))

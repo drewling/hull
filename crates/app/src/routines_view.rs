@@ -33,7 +33,6 @@ use hull_core::{
 use hull_core::{CreateRoutineInput, DeleteRoutineInput, EditRoutineInput, SetRoutinePausedInput};
 
 use crate::components::{empty_state, error_state, loading_status};
-use crate::runtime_data::ProjectLoadError;
 use crate::runtime_data::routines::{RoutinePagingState, RoutinesViewState};
 use crate::runtime_data::{ProjectCommandError, ProjectSelection, RuntimeProjectData};
 use crate::theme::{BODY_SIZE, META_SIZE, TITLE_SIZE, spacing};
@@ -64,6 +63,7 @@ pub(crate) struct RoutinesView {
     roster_availability: crate::view_model::RosterAvailability,
     load_task: Option<Task<()>>,
     instruction_load_task: Option<Task<()>>,
+    instruction_failure: Option<Rc<()>>,
     instruction_loaded: bool,
     instruction_editable: bool,
     declared_result: Option<DeclaredResultDetail>,
@@ -74,6 +74,7 @@ pub(crate) struct RoutinesView {
     pending_author: Option<PendingAuthor>,
     mutation_busy: bool,
     mutation_error: Option<&'static str>,
+    save_failure: Option<Rc<()>>,
     revision_conflict: Option<RevisionConflictNotice>,
     conflict_draft: Option<ConflictDraft>,
     edit_base_state: EditBaseState,
@@ -175,7 +176,7 @@ struct DeclaredResultDetail {
 
 enum DeclaredResultLoad {
     Loading,
-    Loaded(Result<DeclaredResultPages, ProjectLoadError>),
+    Loaded(Result<DeclaredResultPages, Rc<DeclaredResultPageError>>),
 }
 
 struct DeclaredResultPages {
@@ -186,7 +187,7 @@ struct DeclaredResultPages {
     evidence: Vec<hull_core::ArtifactRef>,
     total_evidence: u64,
     loading_more: bool,
-    error: Option<DeclaredResultPageError>,
+    error: Option<Rc<DeclaredResultPageError>>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -202,7 +203,7 @@ impl DeclaredResultPages {
         if self.loading_more {
             return None;
         }
-        match self.error {
+        match self.error.as_deref() {
             Some(DeclaredResultPageError::Changed) => Some(DeclaredResultAction::Reload),
             Some(DeclaredResultPageError::Request) => self
                 .next_cursor
@@ -466,6 +467,7 @@ impl RoutinesView {
             roster_availability,
             load_task: None,
             instruction_load_task: None,
+            instruction_failure: None,
             instruction_loaded: true,
             instruction_editable: true,
             declared_result: None,
@@ -476,6 +478,7 @@ impl RoutinesView {
             pending_author: None,
             mutation_busy: false,
             mutation_error: None,
+            save_failure: None,
             revision_conflict: None,
             conflict_draft: None,
             edit_base_state: EditBaseState::Current,
@@ -531,6 +534,7 @@ impl RoutinesView {
             self.editor_open = false;
             self.editing = None;
             self.instruction_load_task = None;
+            self.instruction_failure = None;
             self.selection = ProjectSelection::new(self.data.project(), CommandId::new());
             self.state = RoutinesViewState::default();
             self.pending_command = None;
@@ -539,6 +543,7 @@ impl RoutinesView {
             self.confirm_delete = None;
             self.mutation_busy = false;
             self.mutation_error = None;
+            self.save_failure = None;
             self.revision_conflict = None;
             self.conflict_draft = None;
             self.edit_base_state = EditBaseState::Current;

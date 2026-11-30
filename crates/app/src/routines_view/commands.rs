@@ -4,22 +4,23 @@ use crate::toast_stack::ToastWindowExt as _;
 fn show_save_error(
     view: gpui::WeakEntity<RoutinesView>,
     selection: ProjectSelection,
-    (retry, command, author): (bool, Option<PendingCommand>, Option<CommandId>),
+    (failure, command, author): (Option<Rc<()>>, Option<PendingCommand>, Option<CommandId>),
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
     let notification = crate::toast_stack::Notice::error()
         .id::<RoutinesView>()
         .message("Couldn’t save routine.");
-    let notification = if retry {
+    let notification = if let Some(failure) = failure {
         notification.action(move |_, cx| {
             let view = view.clone();
             let notification = cx.weak_entity();
             let command = command.clone();
+            let failure = failure.clone();
             crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
                 let admitted = view
                     .update(cx, |view, cx| {
-                        view.retry_save(selection, (&command, author), cx)
+                        view.retry_save(selection, (&failure, &command, author), cx)
                     })
                     .unwrap_or(false);
                 if admitted {
@@ -236,6 +237,7 @@ impl RoutinesView {
         let project = self.data.project();
         self.mutation_busy = true;
         self.editor_error = None;
+        self.save_failure = None;
         let window_handle = self.window_handle;
         cx.spawn(async move |this, cx| {
             let artifact = data
@@ -256,9 +258,10 @@ impl RoutinesView {
                         if !retry {
                             view.pending_author = None;
                         }
+                        view.save_failure = retry.then(|| Rc::new(()));
                         cx.notify();
                         return Some((
-                            retry,
+                            view.save_failure.clone(),
                             view.pending_command.clone(),
                             view.pending_author.as_ref().map(|author| author.request),
                         ));
@@ -341,12 +344,16 @@ impl RoutinesView {
     pub(super) fn retry_save(
         &mut self,
         selection: ProjectSelection,
-        (command, author): (&Option<PendingCommand>, Option<CommandId>),
+        (failure, command, author): (&Rc<()>, &Option<PendingCommand>, Option<CommandId>),
         cx: &mut Context<Self>,
     ) -> bool {
         if self.selection != selection
             || !self.editor_open
             || self.mutation_busy
+            || !self
+                .save_failure
+                .as_ref()
+                .is_some_and(|live| Rc::ptr_eq(live, failure))
             || &self.pending_command != command
             || self.pending_author.as_ref().map(|author| author.request) != author
             || !self.editor_retry_matches(cx)
@@ -382,6 +389,7 @@ impl RoutinesView {
         self.pending_command = Some(command.clone());
         self.mutation_busy = true;
         self.mutation_error = None;
+        self.save_failure = None;
         if self.conflict_draft.is_none() {
             self.revision_conflict = None;
         }
@@ -457,9 +465,10 @@ impl RoutinesView {
                                 view.pending_command = None;
                                 view.pending_author = None;
                             }
+                            view.save_failure = retry.then(|| Rc::new(()));
                             cx.notify();
                             return Some((
-                                retry,
+                                view.save_failure.clone(),
                                 view.pending_command.clone(),
                                 view.pending_author.as_ref().map(|author| author.request),
                             ));

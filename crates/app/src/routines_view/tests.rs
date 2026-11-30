@@ -1844,6 +1844,52 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         });
         window.draw(cx).clear(cx);
     });
+    let (selection, failure, command, author) = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.selection,
+            view.save_failure.clone().expect("first failed edit"),
+            view.pending_command.clone(),
+            view.pending_author.as_ref().map(|author| author.request),
+        )
+    });
+    let retained_retry = |cx: &mut gpui::App| {
+        view.update(cx, |view, cx| {
+            view.retry_save(selection, (&failure, &command, author), cx)
+        })
+    };
+    window.update(|_, cx| assert!(retained_retry(cx), "first Retry is admitted"));
+    window.condition(&view, |view, _| !view.mutation_busy).await;
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).pending_command == command,
+            "second failure must retain the exact submitted edit"
+        );
+        assert_eq!(
+            view.read(cx)
+                .pending_author
+                .as_ref()
+                .map(|author| author.request),
+            author
+        );
+        assert!(
+            !retained_retry(cx),
+            "first failure's retained Retry must not submit for a second equal failure"
+        );
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t save routine."))
+        },
+    )
+    .await;
+    window.executor().advance_clock(Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
     connection.execute_batch("DROP TRIGGER edit_fail").unwrap();
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window
@@ -2700,6 +2746,47 @@ async fn editing_existing_routine_reads_verified_instruction_and_preserves_it_on
                 .any(|item| item.label() == Some("Retry") && item.focused() == Some(true)),
             "Retry must be focused after one Tab"
         );
+        use gpui::InputEvent as _;
+        let position = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Retry") && item.focused() == Some(true))
+            .unwrap()
+            .bounds()
+            .center();
+        let modifiers = gpui::Modifiers::default();
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let replacement = Rc::new(());
+        view.update(cx, |view, _| {
+            view.instruction_failure = Some(replacement.clone())
+        });
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(view.read(cx).instruction_load_task.is_none());
+        assert!(
+            view.read(cx)
+                .instruction_failure
+                .as_ref()
+                .is_some_and(|live| Rc::ptr_eq(live, &replacement))
+        );
+        window.draw(cx).clear(cx);
     });
     let keystroke = gpui::Keystroke::parse("enter").unwrap();
     window.simulate_event(gpui::KeyDownEvent {

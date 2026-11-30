@@ -276,7 +276,7 @@ pub(crate) enum RoutinePagingState {
     #[default]
     Idle,
     Loading,
-    Error,
+    Error(std::rc::Rc<()>),
 }
 
 impl RoutinesViewState {
@@ -348,7 +348,7 @@ impl RoutinesViewState {
             }
             Err(error) => {
                 log_routine_load_error(&error);
-                self.paging_state = RoutinePagingState::Error;
+                self.paging_state = RoutinePagingState::Error(std::rc::Rc::new(()));
             }
         }
         true
