@@ -73,7 +73,7 @@ pub(crate) struct RoutinesView {
     accepted_runs: HashMap<RoutineId, AcceptedRoutineRun>,
     pending_author: Option<PendingAuthor>,
     mutation_busy: bool,
-    mutation_error: Option<&'static str>,
+    mutation_error: Option<Rc<str>>,
     save_failure: Option<Rc<()>>,
     revision_conflict: Option<RevisionConflictNotice>,
     conflict_draft: Option<ConflictDraft>,
