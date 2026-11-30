@@ -359,6 +359,7 @@ impl SeatView {
             list = list.child(
                 crate::hull_row::HullRow::new(format!("project-file-{}", path.display()))
                     .selected(selected)
+                    .interaction_feedback(focus.is_some())
                     .filled_focus()
                     .items_center()
                     .w_auto()
