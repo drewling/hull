@@ -571,6 +571,174 @@ fn project_context_menu_does_not_return_after_its_row_is_clipped_by_resize(
 }
 
 #[gpui::test]
+fn stale_sidebar_load_more_cannot_page_a_new_host_or_offset(test_cx: &mut gpui::TestAppContext) {
+    use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
+    use crate::decisions::InboxCountState;
+    use crate::sidebar::{Active, SeatList, SidebarProps, WideFocus};
+    use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, px, size};
+    use std::{cell::RefCell, rc::Rc};
+    crate::theme::prepare_test_app_context(test_cx);
+    let (_root_a, _runtime_a, _executor_a, data_a) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let (_root_b, _runtime_b, _executor_b, data_b) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let host_a = data_a.host_data();
+    let host_b = data_b.host_data();
+    let id = ProjectId::new();
+    let project = hull_core::ProjectListItem {
+        id,
+        name: "Target".into(),
+        root: "/tmp/sample".into(),
+        created_at: hull_core::Timestamp::now(),
+        order: 0,
+        archived_at: None,
+    };
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let initial_host = host_a.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let sidebar = cx.new(|cx| {
+            let mut sidebar = Sidebar::new(vec![project]);
+            sidebar.data = Some(initial_host);
+            sidebar.next_offset = Some(4);
+            sidebar.set_props(SidebarProps {
+                project_name: String::new(),
+                selected_project: None,
+                active: Active::HullChat,
+                selected_seat: None,
+                rail_index: 0,
+                keyboard_navigation: false,
+                narrow_detail_focus: false,
+                overlay: false,
+                collapsed: false,
+                wide_focus: WideFocus::Other,
+                roster_focus: cx.focus_handle(),
+                seats: SeatList::Ready(Vec::new()),
+                no_seats: true,
+                screen_loading: false,
+                root_issue: None,
+                needs_you: None,
+                inbox: InboxCountState::Ready(0),
+                chat_unread: false,
+                away: AwayFooterState {
+                    status: AwayFooterStatus::Present,
+                    busy: false,
+                    briefing: AwayBriefingState::Hidden,
+                },
+                command_busy: false,
+                notice: None,
+                switcher_active: false,
+            });
+            sidebar
+        });
+        *capture.borrow_mut() = Some(sidebar.clone());
+        gpui_kit::base::Root::new(sidebar, window, cx)
+    });
+    let sidebar = holder.borrow().clone().unwrap();
+    window.simulate_resize(size(px(1200.), px(600.)));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let row = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Load more projects"))
+            .expect("Load more")
+            .bounds()
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        sidebar.update(cx, |sidebar, _| sidebar.next_offset = Some(8));
+        window.dispatch_event(
+            MouseUpEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(
+            sidebar.read(cx).loading_offset.is_none(),
+            "retained Load more must not request a replacement offset"
+        );
+    });
+    window.update(|window, cx| {
+        sidebar.update(cx, |sidebar, _| sidebar.next_offset = Some(4));
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        sidebar.update(cx, |sidebar, _| sidebar.data = Some(host_b.clone()));
+        window.dispatch_event(
+            MouseUpEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(
+            sidebar.read(cx).loading_offset.is_none(),
+            "retained Load more must not request a replacement host"
+        );
+    });
+    window.update(|window, cx| {
+        sidebar.update(cx, |sidebar, _| sidebar.data = Some(host_a.clone()));
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert_eq!(
+            sidebar.read(cx).loading_offset,
+            Some(4),
+            "fresh Load more requests its displayed page"
+        );
+    });
+}
+
+#[gpui::test]
 fn empty_project_sidebar_has_one_empty_state_and_a_named_add_control(
     test_cx: &mut gpui::TestAppContext,
 ) {
