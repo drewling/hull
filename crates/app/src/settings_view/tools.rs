@@ -152,7 +152,11 @@ impl SettingsView {
                     div()
                         .id("builtin-tools-error")
                         .role(gpui::Role::Status)
-                        .aria_label("Couldn’t load built-in tools.")
+                        .aria_label(if loading {
+                            "Checking built-in tools…"
+                        } else {
+                            "Couldn’t load built-in tools."
+                        })
                         .text_size(px(META_SIZE))
                         .text_color(theme.status_error)
                         .child("Couldn’t load built-in tools.")
