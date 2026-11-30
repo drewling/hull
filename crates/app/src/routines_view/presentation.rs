@@ -197,9 +197,17 @@ impl RoutinesView {
         let result_handler = Rc::new(cx.listener(move |this, _, _, cx| {
             this.toggle_declared_result(routine_id, last_run, cx);
         }));
-        let pause_handler = Rc::new(
-            cx.listener(move |this, _, _, cx| this.pause_or_resume(&routine_for_pause, cx)),
-        );
+        let pause_handler = Rc::new(cx.listener(move |this, _, _, cx| {
+            if this.selection == delete_selection
+                && this.state.rows.iter().any(|routine| {
+                    routine.id == routine_for_pause.id
+                        && routine.revision == routine_for_pause.revision
+                        && routine.enabled == routine_for_pause.enabled
+                })
+            {
+                this.pause_or_resume(&routine_for_pause, cx);
+            }
+        }));
         let edit_handler = Rc::new(cx.listener(move |this, _, window, cx| {
             this.open_editor(Some(&routine_for_edit), window, cx);
         }));
