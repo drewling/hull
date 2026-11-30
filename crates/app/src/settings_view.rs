@@ -448,64 +448,59 @@ fn render_voice_preference(cx: &mut Context<SettingsView>) -> impl IntoElement {
         .try_global::<crate::voice_preferences::VoicePreferences>()
         .is_none_or(|preferences| preferences.hold_to_talk);
     let weak = cx.entity().downgrade();
-    theme
-        .list_row(
+    div()
+        .id("hold-to-talk-setting")
+        .w_full()
+        .p(px(spacing::MD + spacing::XXS))
+        .min_h(px(102.))
+        .border_1()
+        .border_color(theme.border)
+        .flex()
+        .items_start()
+        .gap(px(spacing::MD))
+        .child(
             div()
-                .id("hold-to-talk-setting")
-                .p(px(spacing::MD + spacing::XXS))
-                .min_h(px(102.))
-                .border_1()
-                .border_color(theme.border)
+                .flex_1()
                 .flex()
-                .items_start()
-                .gap(px(spacing::MD))
+                .flex_col()
+                .gap(px(spacing::XXS))
+                .line_height(px(crate::theme::BODY_LINE_HEIGHT))
                 .child(
                     div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::XXS))
-                        .line_height(px(crate::theme::BODY_LINE_HEIGHT))
-                        .child(
-                            div()
-                                .text_size(px(BODY_SIZE))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .child("Hold to talk"),
-                        )
-                        .child(
-                            div()
-                                .mt(px(spacing::XXS))
-                                .text_size(px(BODY_SIZE))
-                                .text_color(theme.text_muted)
-                                .child(
-                                    "Hold the Dictate key or button to talk, release to insert.",
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(BODY_SIZE))
-                                .text_color(theme.text_muted)
-                                .child("Tap still toggles dictation."),
-                        ),
+                        .text_size(px(BODY_SIZE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child("Hold to talk"),
                 )
                 .child(
-                    crate::components::toggle("hold-to-talk-switch", enabled, false, cx)
-                        .accessibility_label("Hold to talk")
-                        .on_change(move |checked, _, _, cx| {
-                            // The view or window may already be closed.
-                            weak.update(cx, |view, cx| {
-                                let result = cx
-                                    .global_mut::<crate::voice_preferences::VoicePreferences>()
-                                    .set_hold_to_talk(checked);
-                                view.notice = result.err().map(|error| {
-                                    (None, format!("Could not save Hold to talk: {error}"))
-                                });
-                                cx.notify();
-                            })
-                            .ok();
-                        }),
+                    div()
+                        .mt(px(spacing::XXS))
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Hold the Dictate key or button to talk, release to insert."),
+                )
+                .child(
+                    div()
+                        .text_size(px(BODY_SIZE))
+                        .text_color(theme.text_muted)
+                        .child("Tap still toggles dictation."),
                 ),
-            false,
+        )
+        .child(
+            crate::components::toggle("hold-to-talk-switch", enabled, false, cx)
+                .accessibility_label("Hold to talk")
+                .on_change(move |checked, _, _, cx| {
+                    // The view or window may already be closed.
+                    weak.update(cx, |view, cx| {
+                        let result = cx
+                            .global_mut::<crate::voice_preferences::VoicePreferences>()
+                            .set_hold_to_talk(checked);
+                        view.notice = result
+                            .err()
+                            .map(|error| (None, format!("Could not save Hold to talk: {error}")));
+                        cx.notify();
+                    })
+                    .ok();
+                }),
         )
         .rounded(px(crate::theme::CONTROL_RADIUS))
 }
