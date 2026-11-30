@@ -14,6 +14,7 @@ impl RoutinesView {
         self.editor_return = window.focused(cx).map(EditorReturnTarget::Focus);
         self.editing.clone_from(&routine.cloned());
         self.editor_error = None;
+        self.save_failure = None;
         self.time_edited = false;
         self.time_error_visible = false;
         self.frequency = routine
@@ -109,6 +110,7 @@ impl RoutinesView {
         if self.mutation_busy {
             return;
         }
+        self.save_failure = None;
         let pending_save = self.pending_command.as_ref().is_some_and(|command| {
             matches!(command, PendingCommand::Create(_) | PendingCommand::Edit(_))
         });

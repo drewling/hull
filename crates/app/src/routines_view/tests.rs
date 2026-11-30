@@ -1844,6 +1844,52 @@ async fn retrying_a_failed_routine_save_reloads_the_list(test_cx: &mut gpui::Tes
         });
         window.draw(cx).clear(cx);
     });
+    let (selection, failure, command, author) = window.update(|_, cx| {
+        let view = view.read(cx);
+        (
+            view.selection,
+            view.save_failure.clone().expect("first failed edit"),
+            view.pending_command.clone(),
+            view.pending_author.as_ref().map(|author| author.request),
+        )
+    });
+    let retained_retry = |cx: &mut gpui::App| {
+        view.update(cx, |view, cx| {
+            view.retry_save(selection, (&failure, &command, author), cx)
+        })
+    };
+    window.update(|_, cx| assert!(retained_retry(cx), "first Retry is admitted"));
+    window.condition(&view, |view, _| !view.mutation_busy).await;
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).pending_command == command,
+            "second failure must retain the exact submitted edit"
+        );
+        assert_eq!(
+            view.read(cx)
+                .pending_author
+                .as_ref()
+                .map(|author| author.request),
+            author
+        );
+        assert!(
+            !retained_retry(cx),
+            "first failure's retained Retry must not submit for a second equal failure"
+        );
+    });
+    crate::notification_test_support::wait_for_rendered_view(
+        window,
+        Duration::from_secs(5),
+        |items| {
+            items
+                .iter()
+                .any(|item| item.label() == Some("Couldn’t save routine."))
+        },
+    )
+    .await;
+    window.executor().advance_clock(Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| window.draw(cx).clear(cx));
     connection.execute_batch("DROP TRIGGER edit_fail").unwrap();
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window
