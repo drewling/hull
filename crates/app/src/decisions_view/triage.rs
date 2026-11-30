@@ -11,7 +11,9 @@ use crate::{
 };
 use gpui::{div, prelude::*, px};
 use gpui_component::Disableable;
-use hull_core::{Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, MessageId};
+use hull_core::{
+    Actor, AwayTriage, AwayTriageExpectation, AwayTriageRetry, DecisionRevision, MessageId,
+};
 
 const TRIAGE_ERROR: &str = "Couldn’t ask Hull.";
 const TRIAGE_WARNING: &str = "An earlier attempt may still be running or may already have acted.";
@@ -52,6 +54,8 @@ impl DecisionsView {
         {
             return None;
         }
+        let decision = snapshot.request.id;
+        let revision = snapshot.request.revision;
         let label = if self.triage_retry_task.is_some() {
             "Asking Hull…"
         } else {
@@ -75,20 +79,29 @@ impl DecisionsView {
                 )
                 .when(!toast_visible, |content| {
                     content.child(
-                        action_button("ask-hull-again", ActionVariant::Outline, ActionSize::Small)
-                            .label(label)
-                            .accessibility_label(format!("{label}. {TRIAGE_WARNING}"))
-                            .disabled(
-                                self.triage_retry_task.is_some() || self.state.answer_in_flight,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.retry_selected_triage(cx))),
+                        action_button(
+                            format!("ask-hull-again-{decision}-{}", revision.get()),
+                            ActionVariant::Outline,
+                            ActionSize::Small,
+                        )
+                        .label(label)
+                        .accessibility_label(format!("{label}. {TRIAGE_WARNING}"))
+                        .disabled(self.triage_retry_task.is_some() || self.state.answer_in_flight)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.retry_selected_triage(decision, revision, cx);
+                        })),
                     )
                 })
                 .into_any_element(),
         )
     }
 
-    fn retry_selected_triage(&mut self, cx: &mut Context<Self>) {
+    fn retry_selected_triage(
+        &mut self,
+        decision: DecisionId,
+        revision: DecisionRevision,
+        cx: &mut Context<Self>,
+    ) {
         if self.triage_retry_task.is_some()
             || !self.state.can_answer()
             || self.state.answer_in_flight
@@ -98,7 +111,10 @@ impl DecisionsView {
         let Some(snapshot) = self.state.selected().cloned() else {
             return;
         };
-        if snapshot.request.current_holder() != Some(Actor::User) {
+        if snapshot.request.id != decision
+            || snapshot.request.revision != revision
+            || snapshot.request.current_holder() != Some(Actor::User)
+        {
             return;
         }
         let expected = match snapshot.away_triage {
@@ -106,12 +122,10 @@ impl DecisionsView {
             Some(AwayTriage::Claimed { message, .. }) => AwayTriageExpectation::Claimed { message },
             Some(AwayTriage::Ready) => return,
         };
-        let decision = snapshot.request.id;
         self.triage_retry_error = None;
         self.triage_toast_invalidating = false;
         let project = snapshot.request.scope.project();
         let projects = self.state.authorized_projects.clone();
-        let revision = snapshot.request.revision;
         let retry = AwayTriageRetry {
             command: CommandId::new(),
             expected_revision: revision,
@@ -136,14 +150,7 @@ impl DecisionsView {
                         cx,
                         this.clone(),
                         TRIAGE_ERROR,
-                        move |view, _, cx| {
-                            if view.state.selected().is_some_and(|snapshot| {
-                                snapshot.request.id == decision
-                                    && snapshot.request.revision == revision
-                            }) {
-                                view.retry_selected_triage(cx);
-                            }
-                        },
+                        move |view, _, cx| view.retry_selected_triage(decision, revision, cx),
                     );
                 })
                 .ok();
@@ -155,7 +162,7 @@ impl DecisionsView {
     fn finish_triage_retry(
         &mut self,
         decision: DecisionId,
-        revision: hull_core::DecisionRevision,
+        revision: DecisionRevision,
         result: Result<MessageId, ProjectLoadError>,
         cx: &mut Context<Self>,
     ) {
