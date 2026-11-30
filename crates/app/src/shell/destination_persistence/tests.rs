@@ -181,7 +181,7 @@ async fn failed_last_screen_write_stays_recoverable_until_retry_succeeds(
         shell.update(cx, |shell, cx| shell.open_settings(window, cx));
     });
     window
-        .condition(&shell, |shell, _| shell.destination_write_failed)
+        .condition(&shell, |shell, _| shell.destination_write_failed.is_some())
         .await;
     window
         .executor()
@@ -205,7 +205,7 @@ async fn failed_last_screen_write_stays_recoverable_until_retry_succeeds(
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window
         .condition(&shell, |shell, _| {
-            !shell.destination_write_failed && saved_path.is_file()
+            shell.destination_write_failed.is_none() && saved_path.is_file()
         })
         .await;
     let saved: SavedDestination =
