@@ -21,6 +21,8 @@ impl Render for SkillsView {
         } else {
             self.render_list(cx)
         };
+        let host = self.data.clone();
+        let project = self.project;
         let retry = self
             .toggle_retry
             .clone()
@@ -36,7 +38,16 @@ impl Render for SkillsView {
                     "Couldn’t save the skill setting.",
                     self.busy,
                     cx.listener(move |view, _, window, cx| {
-                        view.set_enabled(target.clone(), enabled, window, cx);
+                        if view.project == project
+                            && view
+                                .data
+                                .as_ref()
+                                .zip(host.as_ref())
+                                .is_some_and(|(current, rendered)| current.same_host(rendered))
+                            && view.toggle_retry.as_ref() == Some(&(target.clone(), enabled))
+                        {
+                            view.set_enabled(target.clone(), enabled, window, cx);
+                        }
                     }),
                     cx,
                 )
