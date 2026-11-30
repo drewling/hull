@@ -40,10 +40,8 @@ impl SkillsView {
             .child(self.render_detail_actions(reveal_enabled, cx))
             .when(detail.mode == SkillDetailMode::Expanded, |page| {
                 page.child(
-                    div()
+                    crate::components::outlined_surface(div(), theme)
                         .w_full()
-                        .border_1()
-                        .border_color(theme.border)
                         .rounded(px(crate::theme::CONTROL_RADIUS))
                         .p(px(spacing::MD))
                         .child(detail.body.clone()),
