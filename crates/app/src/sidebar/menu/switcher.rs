@@ -229,9 +229,7 @@ impl SwitcherMenu {
         }
         match choice {
             Choice::LoadMore | Choice::Retry => {
-                let pending = keyboard
-                    && choice == Choice::LoadMore
-                    && self.focus.contains_focused(window, cx);
+                let keyboard_owned = keyboard && self.focus.contains_focused(window, cx);
                 let count = self.data.projects.len();
                 let started = self
                     .sidebar
@@ -244,7 +242,7 @@ impl SwitcherMenu {
                         sidebar.loading_offset.is_some_and(|offset| offset > 0)
                     })
                     .unwrap_or(false);
-                self.pending_page = (pending && started)
+                self.pending_page = (keyboard_owned && started)
                     .then(|| (count, self.scroll.offset(), self.fallback_scroll.0.offset()));
             }
             Choice::Project(id) => self.open_project(id, cx),
