@@ -353,15 +353,13 @@ impl SeatView {
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .when(
                         self.file_tree.as_ref().is_some_and(|tree| tree.visible),
-                        |body| {
-                            body.child(self.render_file_tree(window, cx))
-                                .child(self.file_resize_handle(FileDivider::Tree, window, cx))
-                        },
+                        |body| body.child(self.render_file_tree(window, cx)),
                     )
                     .child(
                         div()
@@ -375,13 +373,7 @@ impl SeatView {
                                     !narrow
                                         && self.file_browser_visible()
                                         && matches!(viewer.content, FileContent::Markdown(_)),
-                                    |body| {
-                                        // The resize hit area already contributes to the leading inset.
-                                        body.pl(px(
-                                            spacing::MD - crate::theme::FILE_DIVIDER_HIT_WIDTH
-                                        ))
-                                        .pr(px(spacing::MD))
-                                    },
+                                    |body| body.px(px(spacing::MD)),
                                 )
                             })
                             .when(
@@ -397,6 +389,10 @@ impl SeatView {
                                 |body| body.flex().flex_col(),
                             )
                             .child(self.render_file_content(viewer, cx)),
+                    )
+                    .when(
+                        self.file_tree.as_ref().is_some_and(|tree| tree.visible),
+                        |body| body.child(self.file_resize_handle(FileDivider::Tree, window, cx)),
                     ),
             )
             .into_any_element()
