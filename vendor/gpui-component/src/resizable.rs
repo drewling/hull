@@ -1,15 +1,15 @@
 //! What this design system paints inside a resize handle.
 //!
 //! Base owns the band, the cursor and the drag; everything here is appearance.
-//! A divider rests as a quiet hairline and uses the accent when engaged.
+//! A divider rests as a quiet hairline with a muted grip when engaged.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Axis, ElementId, IntoElement, Render, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Axis, ElementId, IntoElement, ParentElement as _, Render, Styled as _, Window,
+    deferred, div, prelude::FluentBuilder as _, px,
 };
-use gpui_base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState};
+use gpui_base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState, Transition, transition};
 
 pub use gpui_base::{
     HandleEdge, ResizablePanel, ResizablePanelEvent, ResizablePanelGroup, ResizableState,
@@ -42,22 +42,49 @@ pub fn resize_handle<T: 'static, E: 'static + Render>(
 /// This design system's divider appearance, for a handle that base does not
 /// already hand it — a dock edge, or a hand-rolled handle in an application.
 pub fn resize_handle_appearance() -> ResizeHandleRenderer {
-    Rc::new(|handle, _, cx| Some(render_resize_handle(handle, cx)))
+    Rc::new(|handle, window, cx| Some(render_resize_handle(handle, window, cx)))
 }
 
-/// The shared divider hairline.
-pub(crate) fn render_resize_handle(handle: &ResizeHandleContext, cx: &mut App) -> AnyElement {
-    let color = if handle.state() == ResizeHandleState::Idle {
-        cx.theme().border
-    } else {
-        cx.theme().primary
+/// The shared divider hairline and its engagement grip.
+pub(crate) fn render_resize_handle(
+    handle: &ResizeHandleContext,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (length, opacity) = match handle.state() {
+        ResizeHandleState::Idle => (px(0.), 0.),
+        ResizeHandleState::Hovered => (px(20.), 0.35),
+        ResizeHandleState::Pressed => (px(28.), 0.6),
+        ResizeHandleState::Dragging => (px(44.), 0.9),
     };
+    let motion = cx.theme().motion_tokens();
+    let policy = Transition::new(motion.duration_fast).easing(motion.easing_move.clone());
+    let length = transition("resizable-handle-indicator-length", length, policy.clone(), window, cx);
+    let opacity = transition("resizable-handle-indicator-opacity", opacity, policy, window, cx)
+        .clamp(0., 1.);
     div()
         .flex_none()
-        .bg(color)
+        .flex()
+        .bg(cx.theme().border)
         .map(|line| match handle.axis() {
-            Axis::Horizontal => line.w(px(1.)).h_full(),
-            _ => line.h(px(1.)).w_full(),
+            Axis::Horizontal => line.w(px(1.)).h_full().items_center(),
+            _ => line.h(px(1.)).w_full().items_start().justify_center(),
+        })
+        .when(length > px(0.5), |line| {
+            let grip = div()
+                .flex_none()
+                .rounded(cx.theme().radius_full())
+                .bg(cx.theme().muted_foreground)
+                .opacity(opacity)
+                .map(|grip| match handle.axis() {
+                    Axis::Horizontal => grip.w(px(3.)).h(length).ml(px(-1.)),
+                    _ => grip.h(px(3.)).w(length).mt(px(-1.)),
+                });
+            line.child(if handle.edge().is_some() {
+                deferred(grip).into_any_element()
+            } else {
+                grip.into_any_element()
+            })
         })
         .into_any_element()
 }
