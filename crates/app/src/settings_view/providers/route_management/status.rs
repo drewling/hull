@@ -28,12 +28,23 @@ pub(in crate::settings_view::providers) fn render_status(
         );
     }
     if route_management.has_load_error() {
+        let host = route_management.data.clone();
         status = status.child(error_state(
             "settings-provider-routes-retry",
             "Configured providers could not be loaded.",
             false,
-            cx.listener(|view, _, _, cx| {
-                view.provider_profiles.route_management.retry_load(cx);
+            cx.listener(move |view, _, _, cx| {
+                let routes = &mut view.provider_profiles.route_management;
+                if routes.has_load_error()
+                    && host.as_ref().is_some_and(|host| {
+                        routes
+                            .data
+                            .as_ref()
+                            .is_some_and(|data| data.same_host(host))
+                    })
+                {
+                    routes.retry_load(cx);
+                }
             }),
             cx,
         ));
