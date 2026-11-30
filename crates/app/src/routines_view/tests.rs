@@ -383,13 +383,17 @@ fn date_picker_keeps_time_and_presets_reachable_when_dates_scroll(cx: &mut gpui:
             _: &mut gpui::Window,
             _: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
-            let preset = gpui_component::date_picker::DateRangePreset::date_time(
-                "Clear",
-                gpui_component::date_picker::DateTime::Single(None),
-            );
+            let presets = (0..6)
+                .map(|index| {
+                    gpui_component::date_picker::DateRangePreset::date_time(
+                        format!("Clear {index}"),
+                        gpui_component::date_picker::DateTime::Single(None),
+                    )
+                })
+                .collect();
             div()
                 .size_full()
-                .child(gpui_component::date_picker::DatePicker::new(&self.0).presets(vec![preset]))
+                .child(gpui_component::date_picker::DatePicker::new(&self.0).presets(presets))
         }
     }
     cx.update(crate::theme::init_test_app);
@@ -428,9 +432,13 @@ fn date_picker_keeps_time_and_presets_reachable_when_dates_scroll(cx: &mut gpui:
             .bounds();
         let preset = items
             .iter()
-            .find(|item| item.label() == Some("Clear"))
+            .find(|item| item.label() == Some("Clear 5"))
             .unwrap()
             .bounds();
+        assert!(
+            preset.top() >= gpui::px(0.) && preset.bottom() <= window.viewport_size().height,
+            "last preset is visible"
+        );
         let last = items
             .iter()
             .filter(|item| {
@@ -478,7 +486,7 @@ fn date_picker_keeps_time_and_presets_reachable_when_dates_scroll(cx: &mut gpui:
             .bounds();
         let preset_after = items
             .iter()
-            .find(|item| item.label() == Some("Clear"))
+            .find(|item| item.label() == Some("Clear 5"))
             .unwrap()
             .bounds();
         let date_after = items
