@@ -13,28 +13,25 @@ impl AppShell {
         retry_still_owns_focus: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::FocusHandle> {
-        let same_selection = self
-            .project_home
-            .as_ref()
-            .is_some_and(|home| home.project == project && home.selection == selection)
-            && self
-                .runtime_data
-                .as_ref()
-                .is_some_and(|data| data.project() == project);
-        if !same_selection {
-            return None;
-        }
         self.project_root_recovery_task.take();
-
-        if let Some(home) = self.project_home.as_mut() {
-            home.finish_root_recovery(outcome);
-        }
+        let home = self.project_home.as_mut().filter(|home| {
+            home.project == project
+                && home.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking
+                && self
+                    .runtime_data
+                    .as_ref()
+                    .is_some_and(|data| data.project() == project)
+        })?;
+        // Reselecting the same project carries its running check, but not the old focus intent.
+        let same_selection = home.selection == selection;
+        home.finish_root_recovery(outcome);
         if matches!(
             outcome,
             crate::runtime_data::ProjectRootRecoveryOutcome::Recovered
         ) {
-            let should_restore_focus =
-                retry_still_owns_focus && self.destination == AppDestination::ProjectHome;
+            let should_restore_focus = same_selection
+                && retry_still_owns_focus
+                && self.destination == AppDestination::ProjectHome;
             let title_focus = self.project_home_title_focus.clone();
             self.request_project_home_load(cx);
             should_restore_focus.then_some(title_focus)
