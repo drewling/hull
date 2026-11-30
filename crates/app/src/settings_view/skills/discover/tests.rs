@@ -867,7 +867,7 @@ fn github_source_link_encodes_candidate_path_under_fixed_host() {
     };
     let mut candidate = preview_candidate(repository);
     candidate.skill_path = "skills/skill name".to_owned();
-    let Some(url) = super::install::candidate_source_url(&candidate) else {
+    let Some(url) = super::source::candidate_source_url(&candidate) else {
         panic!("a validated candidate has a source URL");
     };
     assert_eq!(url.scheme(), "https");
@@ -880,7 +880,7 @@ fn github_source_link_encodes_candidate_path_under_fixed_host() {
         )
     );
     candidate.skill_path = "skills/../private".to_owned();
-    assert!(super::install::candidate_source_url(&candidate).is_none());
+    assert!(super::source::candidate_source_url(&candidate).is_none());
 }
 
 #[test]
