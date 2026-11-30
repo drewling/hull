@@ -2,7 +2,7 @@ use super::{AppDestination, AppShell, WideFocusTarget};
 use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
 use crate::runtime_data::ProjectRecoveryIssue;
 use crate::sidebar::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps, WideFocus};
-use gpui::{Context, Entity, Window};
+use gpui::{AppContext as _, Context, Entity, Window};
 use hull_core::ProjectId;
 
 impl AppShell {
