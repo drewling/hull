@@ -51,6 +51,7 @@ pub(super) struct SkillsView {
     definition_task: Option<gpui::Task<()>>,
     delete_task: Option<gpui::Task<()>>,
     unregister_task: Option<gpui::Task<()>>,
+    register_task: Option<(SkillSourceScope, gpui::Task<()>)>,
     library_context: tokio_util::sync::CancellationToken,
     toggle_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
@@ -104,6 +105,7 @@ impl SkillsView {
             definition_task: None,
             delete_task: None,
             unregister_task: None,
+            register_task: None,
             library_context: tokio_util::sync::CancellationToken::new(),
             toggle_task: None,
             detail: None,
@@ -165,7 +167,7 @@ impl SkillsView {
             self.project = project;
         }
         if project_changed || !same_host {
-            self.clear_library_reads();
+            self.clear_library_reads(!same_host);
         }
         if project_changed || disconnected {
             self.toggle_retry = None;
@@ -181,7 +183,7 @@ impl SkillsView {
     pub(super) fn set_project(&mut self, project: Option<ProjectId>, cx: &mut Context<Self>) {
         if self.project != project {
             self.project = project;
-            self.clear_library_reads();
+            self.clear_library_reads(false);
             self.toggle_retry = None;
             if let Some(discover) = &self.discover {
                 discover.update(cx, |view, cx| {
@@ -193,13 +195,19 @@ impl SkillsView {
         }
     }
 
-    fn clear_library_reads(&mut self) {
+    fn clear_library_reads(&mut self, host_changed: bool) {
         self.library_context.cancel();
         self.library_context = tokio_util::sync::CancellationToken::new();
         let reading = self.definition_task.take().is_some();
         let deleting = self.delete_task.take().is_some();
         let unregistering = self.unregister_task.take().is_some();
-        if reading || deleting || unregistering {
+        let register_stale = self.register_task.as_ref().is_some_and(|(scope, _)| {
+            host_changed || matches!(scope, SkillSourceScope::Project(project) if self.project != Some(*project))
+        });
+        if register_stale {
+            self.register_task.take();
+        }
+        if reading || deleting || unregistering || register_stale {
             self.busy = false;
         }
         self.snapshot = None;
@@ -583,7 +591,7 @@ impl SkillsView {
         let weak = cx.entity().downgrade();
         let host = data.clone();
         self.busy = true;
-        cx.spawn(async move |_, cx| {
+        let task = cx.spawn(async move |_, cx| {
             let current = |view: &SkillsView| {
                 view.data.as_ref().is_some_and(|data| data.same_host(&host))
                     && !matches!(scope, SkillSourceScope::Project(project) if view.project != Some(project))
@@ -597,6 +605,7 @@ impl SkillsView {
                         Err(error) => view.error = Some(error),
                     }
                 }
+                view.register_task = None;
                 view.busy = false;
                 cx.notify();
                 None
@@ -610,6 +619,7 @@ impl SkillsView {
                 })
                 .await;
             weak.update(cx, |view, cx| {
+                view.register_task = None;
                 view.busy = false;
                 if current(view) {
                     view.error = result.err().map(|error| error.to_string());
@@ -618,7 +628,8 @@ impl SkillsView {
                     cx.notify();
                 }
             }).ok();
-        }).detach();
+        });
+        self.register_task = Some((scope, task));
         cx.notify();
     }
 
