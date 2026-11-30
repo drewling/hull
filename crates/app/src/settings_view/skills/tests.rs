@@ -719,6 +719,149 @@ async fn project_switch_clears_old_sources_before_refresh_and_rejects_stale_remo
 }
 
 #[gpui::test]
+async fn folder_picker_discards_a_project_selection_after_context_changes(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let fixture = skills_test_fixture();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let data = fixture.data.clone();
+    let project = fixture.project_a;
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| SkillsView::new(Some(data.clone()), Some(project), window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.register_folder(SkillSourceScope::Project(fixture.project_b), cx);
+        })
+    });
+    assert!(
+        !window.did_prompt_for_paths(),
+        "a stale project cannot open the picker"
+    );
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.register_folder(SkillSourceScope::Project(fixture.project_a), cx);
+            assert!(view.busy);
+        })
+    });
+    assert!(window.did_prompt_for_paths());
+    window
+        .update(|_, cx| view.update(cx, |view, cx| view.set_project(Some(fixture.project_b), cx)));
+    let selected = fixture._root.path().join("stale-selection");
+    std::fs::create_dir(&selected).unwrap();
+    let selected = selected.canonicalize().unwrap();
+    window.simulate_path_prompt_response(|_| Some(vec![selected.clone()]));
+    window
+        .real_condition(&view, "stale folder picker drains", |view, _| !view.busy)
+        .await;
+    let snapshot = fixture
+        .executor
+        .block_on(
+            fixture
+                .runtime
+                .skill_management_snapshot(Some(fixture.project_a)),
+        )
+        .unwrap();
+    assert!(
+        !snapshot
+            .sources
+            .iter()
+            .any(|source| source.path.as_deref() == Some(selected.as_path()))
+    );
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.register_folder(SkillSourceScope::User, cx)
+        })
+    });
+    assert!(window.did_prompt_for_paths());
+    window
+        .update(|_, cx| view.update(cx, |view, cx| view.set_project(Some(fixture.project_a), cx)));
+    let user_folder = fixture._root.path().join("user-selection");
+    std::fs::create_dir(&user_folder).unwrap();
+    let user_folder = user_folder.canonicalize().unwrap();
+    window.simulate_path_prompt_response(|_| Some(vec![user_folder.clone()]));
+    window
+        .real_condition(&view, "user folder picker completes", |view, _| !view.busy)
+        .await;
+    let snapshot = fixture
+        .executor
+        .block_on(fixture.runtime.skill_management_snapshot(None))
+        .unwrap();
+    assert!(
+        snapshot
+            .sources
+            .iter()
+            .any(|source| source.path.as_deref() == Some(user_folder.as_path()))
+    );
+    fixture
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("scratch runtime shuts down");
+}
+
+#[gpui::test]
+async fn user_folder_picker_does_not_write_to_a_replaced_host(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let original = skills_test_fixture();
+    let replacement = skills_test_fixture();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let data = original.data.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| SkillsView::new(Some(data.clone()), None, window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.register_folder(SkillSourceScope::User, cx)
+        })
+    });
+    assert!(window.did_prompt_for_paths());
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_context(Some(replacement.data.clone()), None, cx)
+        })
+    });
+    let selected = original._root.path().join("stale-user-selection");
+    std::fs::create_dir(&selected).unwrap();
+    let selected = selected.canonicalize().unwrap();
+    window.simulate_path_prompt_response(|_| Some(vec![selected.clone()]));
+    window
+        .real_condition(&view, "stale host picker drains", |view, _| !view.busy)
+        .await;
+    let snapshot = original
+        .executor
+        .block_on(original.runtime.skill_management_snapshot(None))
+        .unwrap();
+    assert!(
+        !snapshot
+            .sources
+            .iter()
+            .any(|source| source.path.as_deref() == Some(selected.as_path()))
+    );
+    original
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("original scratch runtime shuts down");
+    replacement
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .expect("replacement scratch runtime shuts down");
+}
+
+#[gpui::test]
 async fn failed_project_refresh_keeps_the_old_project_snapshot_cleared(
     cx: &mut gpui::TestAppContext,
 ) {
