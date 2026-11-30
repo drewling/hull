@@ -303,7 +303,9 @@ impl Render for SeatTodoView {
         let theme = cx.hull_theme();
         let mut panel = div()
             .id("seat-work-plan-panel")
+            .debug_selector(|| "seat-work-plan-panel".into())
             .w(px(WORK_PLAN_POPOVER_WIDTH))
+            .max_w_full()
             .min_h_0()
             .when(self.fallback_scroll.1.get(), |panel| {
                 panel
