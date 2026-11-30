@@ -54,10 +54,7 @@ impl Render for ModelMenu {
             &query,
         );
         crate::components::composer_menu_shell("model-menu", cx)
-            .when(fallback, |menu| {
-                menu.overflow_y_scroll()
-                    .track_scroll(&self.fallback_scroll.0)
-            })
+            .map(|menu| crate::components::popup_fallback_scroll(menu, &self.fallback_scroll))
             .when(no_search, |menu| {
                 menu.track_focus(&self.menu_focus).focusable()
             })
@@ -71,12 +68,12 @@ impl Render for ModelMenu {
                     if !this.initial_reveal_pending {
                         return;
                     }
-                    let scroll = if this.fallback_scroll.1.get() {
-                        &this.fallback_scroll.0
-                    } else {
-                        &this.scroll
-                    };
-                    if crate::components::wheel_moved_scroll(scroll, event, window) {
+                    if crate::components::wheel_moved_scroll(
+                        &this.scroll,
+                        &this.fallback_scroll,
+                        event,
+                        window,
+                    ) {
                         this.initial_reveal_pending = false;
                     }
                 }),
