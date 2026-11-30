@@ -48,6 +48,7 @@ pub(crate) const SHORTCUT_ROW_HEIGHT: f32 = 44.0;
 
 mod appearance;
 mod mcp;
+pub(crate) use mcp::safe_server_name;
 mod navigation;
 mod pages;
 mod providers;

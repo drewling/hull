@@ -56,7 +56,8 @@ pub(super) fn project_home_view(
                     model.host_mcp_failures.iter().enumerate().map(|(index, failure)| {
                         let message = format!(
                             "App-wide MCP server {}: {} (last recorded)",
-                            failure.server, failure.reason
+                            crate::settings_view::safe_server_name(Some(&failure.server)),
+                            failure.reason
                         );
                         div()
                             .id(("project-home-mcp-warning", index))

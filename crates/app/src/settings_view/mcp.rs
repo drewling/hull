@@ -353,7 +353,7 @@ impl Render for McpSettingsView {
     }
 }
 
-fn safe_server_name(name: Option<&str>) -> String {
+pub(crate) fn safe_server_name(name: Option<&str>) -> String {
     let cleaned = name.unwrap_or_default().chars().filter(|character| {
         !character.is_control() && !matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
     }).collect::<String>();
