@@ -423,6 +423,7 @@ fn render_field(
             }
         )),
     );
+    let mut controls = div().flex().gap(px(spacing::XS));
     for (text, mode) in [
         ("Keep", FieldMode::Preserve),
         ("Replace", FieldMode::Replace),
@@ -434,7 +435,7 @@ fn render_field(
         let weak = weak.clone();
         let context = context.clone();
         let intent = intent.clone();
-        row = row.child(
+        controls = controls.child(
             action_button(
                 format!("mcp-{label}-{text}"),
                 ActionVariant::Outline,
@@ -464,6 +465,7 @@ fn render_field(
             }),
         );
     }
+    row = row.child(controls);
     if value.mode == FieldMode::Replace {
         row = row.child(crate::components::text_input_state(
             Input::new(&value.input)
