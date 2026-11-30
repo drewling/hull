@@ -85,12 +85,11 @@ impl Render for UserModelView {
             } else {
                 "Loading profile…"
             };
-            content = content.child(
-                crate::components::loading_state(label, cx)
-                    .id("learned-profile-status")
-                    .role(gpui::Role::Status)
-                    .aria_label(label),
-            );
+            content = content.child(crate::components::loading_status(
+                "learned-profile-status",
+                label,
+                cx,
+            ));
         }
         if let Some(profile) = &self.profile {
             content = content.child(self.render_profile(profile, window, cx));
