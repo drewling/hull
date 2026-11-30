@@ -329,12 +329,12 @@ impl SettingsView {
             self.learned.as_ref().map_or_else(
                 || {
                     if self.runtime_starting {
-                        let label = "Loading profile…";
-                        crate::components::loading_state(label, cx)
-                            .id("learned-profile-starting")
-                            .role(gpui::Role::Status)
-                            .aria_label(label)
-                            .into_any_element()
+                        crate::components::loading_status(
+                            "learned-profile-starting",
+                            "Loading profile…",
+                            cx,
+                        )
+                        .into_any_element()
                     } else {
                         div()
                             .child("Connect Hull to see what it has learned.")
