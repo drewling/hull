@@ -131,7 +131,7 @@ impl RuntimeHostData {
         let runtime = self.runtime.clone();
         Ok(self
             .executor
-            .spawn(async move {
+            .spawn_blocking(move || {
                 let _guard = guard;
                 runtime.refresh_host_provider_routes(&data_dir)
             })

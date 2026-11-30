@@ -236,6 +236,8 @@ pub enum HostProviderConfigError {
     AuthMetadata(#[source] auth::AuthError),
     #[error("Provider settings are invalid.")]
     OAuthSession(#[source] OAuthError),
+    #[error("Models were saved, but provider settings could not be refreshed.")]
+    ModelsSavedRefreshFailed,
     #[error("Provider settings could not be refreshed.")]
     Runtime(#[source] RuntimeError),
 }
