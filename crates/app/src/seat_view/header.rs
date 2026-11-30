@@ -33,8 +33,9 @@ impl SeatView {
         }
     }
 
-    fn render_seat_overflow(&self, window: &Window, cx: &gpui::App) -> impl IntoElement {
-        let seat_id = self.target.seat.to_string();
+    fn render_seat_overflow(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let target = self.target;
+        let seat = cx.weak_entity();
         let overflow = crate::components::action_button(
             "seat-overflow",
             crate::components::ActionVariant::IconSquare,
@@ -49,9 +50,15 @@ impl SeatView {
                 PopupMenuItem::new("Copy seat ID")
                     .icon(IconName::Copy)
                     .on_click({
-                        let seat_id = seat_id.clone();
+                        let seat = seat.clone();
                         move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(seat_id.clone()));
+                            let Some(seat) = seat.upgrade() else { return };
+                            let seat = seat.read(cx);
+                            if seat.active && seat.target == target {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    target.seat.to_string(),
+                                ));
+                            }
                         }
                     }),
             )
@@ -308,6 +315,111 @@ fn breadcrumb_parts(
 #[cfg(test)]
 mod tests {
     use super::breadcrumb_parts;
+
+    #[gpui::test]
+    async fn copy_seat_id_does_not_write_after_the_displayed_seat_deactivates(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::seat_view::{
+            SeatView,
+            tests::{SeatViewFocusHarness, catalog::scripted_model_fixture},
+        };
+        use gpui::{
+            ClipboardItem, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+            px, size,
+        };
+
+        cx.executor().allow_parking();
+        cx.update(crate::theme::init_test_app);
+        let root = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        let provider = std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![]));
+        let (runtime, data, target, seat, _) =
+            scripted_model_fixture(root.path(), &executor, provider);
+        let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+            view: SeatView::new(
+                data.host_data(),
+                target,
+                Some((data.clone(), seat)),
+                window,
+                cx,
+            )
+            .unwrap(),
+        });
+        window.simulate_resize(size(px(1000.), px(700.)));
+        for active in [true, false] {
+            let trigger = window.update(|window, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string("scratch sentinel".into()));
+                window.draw(cx).clear(cx);
+                gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|item| item.visible() && item.label() == Some("Seat actions"))
+                    .expect("mounted Seat actions")
+                    .bounds()
+                    .center()
+            });
+            window.simulate_click(trigger, Modifiers::default());
+            let items = crate::notification_test_support::wait_for_rendered_view(
+                window,
+                std::time::Duration::from_secs(5),
+                |items| {
+                    items
+                        .iter()
+                        .any(|item| item.visible() && item.label() == Some("Copy seat ID"))
+                },
+            )
+            .await;
+            let position = items
+                .into_iter()
+                .find(|item| item.visible() && item.label() == Some("Copy seat ID"))
+                .unwrap()
+                .bounds()
+                .center();
+            window.update(|window, cx| {
+                window.dispatch_event(
+                    MouseDownEvent {
+                        position,
+                        modifiers: Modifiers::default(),
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                if !active {
+                    // The shell deactivates the previous SeatView when it mounts the next one.
+                    harness
+                        .read(cx)
+                        .view
+                        .clone()
+                        .update(cx, |view, cx| view.set_active(false, cx));
+                }
+                window.dispatch_event(
+                    MouseUpEvent {
+                        position,
+                        modifiers: Modifiers::default(),
+                        button: MouseButton::Left,
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                let expected = if active {
+                    target.seat.to_string()
+                } else {
+                    "scratch sentinel".into()
+                };
+                assert_eq!(
+                    cx.read_from_clipboard().and_then(|item| item.text()),
+                    Some(expected)
+                );
+            });
+        }
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
+    }
 
     #[test]
     fn seat_breadcrumb_keeps_pod_and_seat_separate_from_long_project_context() {
