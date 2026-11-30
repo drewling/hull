@@ -6,7 +6,7 @@ pub(super) fn project_rename_overlay(
     input: &Entity<InputState>,
     shell: gpui::WeakEntity<AppShell>,
     error: Option<&str>,
-    saving: bool,
+    (project, saving): (ProjectId, bool),
     cx: &gpui::App,
 ) -> impl IntoElement + use<> {
     let empty = input.read(cx).value().trim().is_empty();
@@ -19,6 +19,9 @@ pub(super) fn project_rename_overlay(
     let title = "Rename project";
     let weak = shell.clone();
     let cancel_shell = shell;
+    let owns_rename = move |shell: &AppShell| {
+        !saving && shell.rename_project == Some(project) && shell.project_command_task.is_none()
+    };
     crate::components::view_dialog_scrim(theme).child(
         crate::components::raised_surface(theme)
             .id("project-rename-dialog")
@@ -70,7 +73,7 @@ pub(super) fn project_rename_overlay(
                     .gap(px(spacing::XS))
                     .child(
                         crate::components::action_button(
-                            "cancel-project-rename",
+                            format!("cancel-project-rename-{project}"),
                             crate::components::ActionVariant::Outline,
                             crate::components::ActionSize::Default,
                         )
@@ -81,16 +84,18 @@ pub(super) fn project_rename_overlay(
                             // The view or window may already be closed.
                             cancel_shell
                                 .update(cx, |shell, cx| {
-                                    shell.rename_project = None;
-                                    shell.project_notice = None;
-                                    cx.notify();
+                                    if owns_rename(shell) {
+                                        shell.rename_project = None;
+                                        shell.project_notice = None;
+                                        cx.notify();
+                                    }
                                 })
                                 .ok();
                         }),
                     )
                     .child(
                         crate::components::action_button(
-                            "save-project-rename",
+                            format!("save-project-rename-{project}"),
                             crate::components::ActionVariant::Primary,
                             crate::components::ActionSize::Default,
                         )
@@ -103,7 +108,12 @@ pub(super) fn project_rename_overlay(
                         .disabled(saving || empty)
                         .on_click(move |_, _, cx| {
                             // The view or window may already be closed.
-                            weak.update(cx, AppShell::commit_project_rename).ok();
+                            weak.update(cx, |shell, cx| {
+                                if !empty && owns_rename(shell) {
+                                    shell.commit_project_rename(cx);
+                                }
+                            })
+                            .ok();
                         }),
                     ),
             ),
