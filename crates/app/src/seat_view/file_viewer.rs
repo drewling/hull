@@ -382,6 +382,9 @@ impl SeatView {
                 .child("Select a file to preview")
                 .into_any_element(),
             FileContent::Loading => div()
+                .id("file-viewer-loading")
+                .role(gpui::Role::Status)
+                .aria_label("Opening file…")
                 .debug_selector(|| "file-viewer-loading".into())
                 .my_auto()
                 .flex_shrink_0()
