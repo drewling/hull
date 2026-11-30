@@ -433,15 +433,20 @@ impl SeatView {
                 .into_any_element(),
             FileContent::Error | FileContent::ResolutionError => file_viewer_error(
                 crate::components::action_button(
-                    "retry-file-viewer",
+                    if matches!(viewer.content, FileContent::ResolutionError) {
+                        "retry-file-resolution"
+                    } else {
+                        "retry-file-viewer"
+                    },
                     crate::components::ActionVariant::Outline,
                     crate::components::ActionSize::Default,
                 )
                 .on_click(cx.listener({
                     let path = viewer.path.clone();
                     let target = self.target;
+                    let resolve = matches!(viewer.content, FileContent::ResolutionError);
                     move |this, _, window, cx| {
-                        if this.target != target {
+                        if !this.active || this.target != target {
                             return;
                         }
                         match this
@@ -452,13 +457,13 @@ impl SeatView {
                             Some(FileViewer {
                                 content: FileContent::ResolutionError,
                                 ..
-                            }) => {
+                            }) if resolve => {
                                 this.request_file(path.clone(), window, cx);
                             }
                             Some(FileViewer {
                                 content: FileContent::Error,
                                 ..
-                            }) => {
+                            }) if !resolve => {
                                 this.open_confirmed_file(path.clone(), window, cx);
                             }
                             _ => {}
