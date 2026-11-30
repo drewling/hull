@@ -6,6 +6,13 @@ use crate::team_definition_file::ProjectTeamDefinitionWritePolicy;
 use hull_core::SeatId;
 use std::{fs, path::PathBuf};
 
+/// Result of applying a project lifecycle change to the displayed state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ArchiveProjectOutcome {
+    Applied,
+    Stale,
+}
+
 impl Runtime {
     /// Atomically records a decision answer and its eligible profile evidence.
     ///
@@ -228,6 +235,45 @@ impl Runtime {
         let _operation = self.begin_public_operation()?;
         self.store_change(None, None, move |store| {
             store.set_project_archived(project, archived)
+        })
+        .await
+    }
+
+    /// Changes a project's archived state only if it still matches the observed value.
+    ///
+    /// An active-to-archived-to-active transition is not distinguished when `expected` is None.
+    ///
+    /// # Errors
+    /// Returns an error if the Store cannot apply the change.
+    pub async fn archive_project_if(
+        &self,
+        project: ProjectId,
+        expected: Option<hull_core::Timestamp>,
+        archived: bool,
+    ) -> Result<ArchiveProjectOutcome, RuntimeError> {
+        let _operation = self.begin_public_operation()?;
+        let changes = self.inner.changes.clone();
+        let scheduler = self.inner.routine_scheduler_changed.clone();
+        self.store_call(move |store| {
+            let applied = match store.set_project_archived_if(project, expected, archived) {
+                Ok(applied) => applied,
+                Err(hull_store::StoreError::Project(hull_store::ProjectErrorKind::NotFound)) => {
+                    false
+                }
+                Err(error) => return Err(error),
+            };
+            if applied {
+                drop(changes.send(crate::RuntimeChange::Data {
+                    project: None,
+                    decision: None,
+                }));
+                scheduler.notify_one();
+            }
+            Ok(if applied {
+                ArchiveProjectOutcome::Applied
+            } else {
+                ArchiveProjectOutcome::Stale
+            })
         })
         .await
     }
