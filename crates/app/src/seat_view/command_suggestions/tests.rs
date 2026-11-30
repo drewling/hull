@@ -343,7 +343,7 @@ async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext)
             view.command_registry.as_ref().is_some_and(Result::is_ok)
         })
         .await;
-    assert_status(window, "No commands or skills match ‘definitely-no-match’");
+    assert_status(window, "No commands or skills match “definitely-no-match”");
     window.simulate_keystrokes("enter");
     window.run_until_parked();
     window.update(|_, cx| {
@@ -356,7 +356,7 @@ async fn command_no_matches_are_exposed_as_status(cx: &mut gpui::TestAppContext)
         admitted.try_recv(),
         Err(tokio::sync::broadcast::error::TryRecvError::Empty)
     ));
-    assert_status(window, "No commands or skills match ‘definitely-no-match’");
+    assert_status(window, "No commands or skills match “definitely-no-match”");
     window.simulate_keystrokes("escape");
     window.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -470,7 +470,7 @@ async fn returning_to_chat_discovers_a_new_skill_without_replacing_the_draft(
             view.command_registry.as_ref().is_some_and(Result::is_ok)
         })
         .await;
-    assert_status(window, "No commands or skills match ‘new’");
+    assert_status(window, "No commands or skills match “new”");
     window.update(|_, cx| view.update(cx, |view, cx| view.set_active(false, cx)));
     let installed = root.path().join(".agents/skills/new-skill");
     std::fs::create_dir_all(&installed).unwrap();

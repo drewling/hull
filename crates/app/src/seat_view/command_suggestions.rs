@@ -231,7 +231,7 @@ impl SeatView {
                     }
                 }
                 if !found {
-                    let message = format!("No commands or skills match ‘{query}’");
+                    let message = format!("No commands or skills match “{query}”");
                     panel = panel.child(
                         crate::components::composer_menu_row(false, cx)
                             .id("command-no-matches")
