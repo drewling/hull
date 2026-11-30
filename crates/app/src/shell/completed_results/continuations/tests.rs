@@ -151,7 +151,7 @@ fn title_pages_append_exact_text_and_reject_revision_changes() {
         0,
     );
     assert!(state.text.is_empty());
-    assert_eq!(state.error, Some(ContinuationError::Changed));
+    assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
 }
 
 #[test]
@@ -212,7 +212,7 @@ fn outcome_pages_append_exact_text_and_reject_wrong_sources() {
         0,
     );
     assert!(state.text.is_empty());
-    assert_eq!(state.error, Some(ContinuationError::Changed));
+    assert_eq!(state.error.as_deref(), Some(&ContinuationError::Changed));
 }
 
 #[test]
@@ -282,11 +282,11 @@ fn revision_conflicts_discard_partial_pages_but_other_errors_preserve_them() {
     let (project, task) = (hull_core::ProjectId::new(), hull_core::TaskId::new());
     let mut title = partial_title(project, task);
     apply_title_error(&mut title, &title_conflict);
-    assert_eq!(title.error, Some(ContinuationError::Changed));
+    assert_eq!(title.error.as_deref(), Some(&ContinuationError::Changed));
     assert!(title.text.is_empty() && title.next.is_none() && !title.loaded);
     let mut title = partial_title(project, task);
     apply_title_error(&mut title, &crate::runtime_data::ProjectLoadError::Busy);
-    assert_eq!(title.error, Some(ContinuationError::Request));
+    assert_eq!(title.error.as_deref(), Some(&ContinuationError::Request));
     assert_eq!(title.text, "partial title");
     assert!(title.next.is_some() && title.loaded);
 
@@ -298,13 +298,13 @@ fn revision_conflicts_discard_partial_pages_but_other_errors_preserve_them() {
     };
     let mut outcome = partial_outcome(project, task, evidence.clone());
     apply_outcome_error(&mut outcome, &outcome_conflict);
-    assert_eq!(outcome.error, Some(ContinuationError::Changed));
+    assert_eq!(outcome.error.as_deref(), Some(&ContinuationError::Changed));
     assert!(outcome.text.is_empty() && outcome.evidence.is_empty());
     assert!(outcome.next.is_none());
     assert_eq!(outcome.content, OutcomeContentState::NotLoaded);
     let mut outcome = partial_outcome(project, task, evidence.clone());
     apply_outcome_error(&mut outcome, &crate::runtime_data::ProjectLoadError::Busy);
-    assert_eq!(outcome.error, Some(ContinuationError::Request));
+    assert_eq!(outcome.error.as_deref(), Some(&ContinuationError::Request));
     assert_eq!(outcome.text, "partial outcome");
     assert_eq!(outcome.evidence, vec![evidence]);
     assert!(outcome.next.is_some());

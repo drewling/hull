@@ -4,6 +4,7 @@ use super::{
 };
 use crate::runtime_data::ProjectLoadError;
 use hull_core::{ProjectCompletedWorkItem, WorkOutcomeKind};
+use std::rc::Rc;
 
 #[derive(Clone, Copy)]
 struct ContinuationBinding {
@@ -37,7 +38,7 @@ impl CompletedResults {
             .title
             .get_or_insert_with(TitleContinuation::default);
         if state.loading
-            || state.error == Some(ContinuationError::Changed)
+            || state.error.as_deref() == Some(&ContinuationError::Changed)
             || (state.loaded && state.next.is_none())
         {
             return;
@@ -94,7 +95,7 @@ impl CompletedResults {
             .outcome
             .get_or_insert_with(OutcomeContinuation::default);
         if state.loading
-            || state.error == Some(ContinuationError::Changed)
+            || state.error.as_deref() == Some(&ContinuationError::Changed)
             || (state.content != OutcomeContentState::NotLoaded && state.next.is_none())
         {
             return;
@@ -135,6 +136,21 @@ impl CompletedResults {
             .ok();
         }));
         cx.notify();
+    }
+
+    pub(in crate::shell) fn can_continue_item(
+        &self,
+        selection: super::super::ProjectSelection,
+        item: &ProjectCompletedWorkItem,
+    ) -> bool {
+        self.task.is_none()
+            && self.accepting.is_none()
+            && self.has_current_item(
+                selection,
+                item.task,
+                item.task_revision,
+                item.outcome_revision,
+            )
     }
 
     pub(in crate::shell) fn has_current_item(
@@ -201,7 +217,7 @@ fn apply_title_error(state: &mut TitleContinuation, error: &ProjectLoadError) {
     if error.is_revision_conflict() {
         clear_title_state(state, ContinuationError::Changed);
     } else {
-        state.error = Some(ContinuationError::Request);
+        state.error = Some(Rc::new(ContinuationError::Request));
     }
 }
 
@@ -210,7 +226,7 @@ fn clear_title_state(state: &mut TitleContinuation, error: ContinuationError) {
     state.total_bytes = None;
     state.next = None;
     state.loaded = false;
-    state.error = Some(error);
+    state.error = Some(Rc::new(error));
 }
 
 fn apply_outcome_page(
@@ -284,7 +300,7 @@ fn apply_outcome_error(state: &mut OutcomeContinuation, error: &ProjectLoadError
     if error.is_revision_conflict() {
         clear_outcome_state(state, ContinuationError::Changed);
     } else {
-        state.error = Some(ContinuationError::Request);
+        state.error = Some(Rc::new(ContinuationError::Request));
     }
 }
 
@@ -295,7 +311,7 @@ fn clear_outcome_state(state: &mut OutcomeContinuation, error: ContinuationError
     state.total_evidence = None;
     state.next = None;
     state.content = OutcomeContentState::NotLoaded;
-    state.error = Some(error);
+    state.error = Some(Rc::new(error));
 }
 
 #[cfg(test)]

@@ -40,7 +40,7 @@ pub(super) struct TitleContinuation {
     pub(super) next: Option<hull_core::ProjectTaskTitleCursor>,
     pub(super) loading: bool,
     pub(super) loaded: bool,
-    pub(super) error: Option<ContinuationError>,
+    pub(super) error: Option<Rc<ContinuationError>>,
     task: Option<Task<()>>,
 }
 
@@ -61,7 +61,7 @@ pub(super) struct OutcomeContinuation {
     pub(super) next: Option<hull_core::WorkOutcomeCursor>,
     pub(super) loading: bool,
     pub(super) content: OutcomeContentState,
-    pub(super) error: Option<ContinuationError>,
+    pub(super) error: Option<Rc<ContinuationError>>,
     task: Option<Task<()>>,
 }
 
