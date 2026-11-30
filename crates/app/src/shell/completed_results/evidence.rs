@@ -229,6 +229,7 @@ impl CompletedResults {
             .as_ref()
             .filter(|state| state.selection == Some(selection));
         let selected = state.is_some();
+        let loading = state.is_some_and(|state| state.loading);
         let glyph_color = cx.hull_theme().text_muted;
         let task_item = item.clone();
         let weak = cx.weak_entity();
@@ -241,7 +242,7 @@ impl CompletedResults {
             .h(px(RESULT_EVIDENCE_HEIGHT))
             .px(px(crate::theme::spacing::COMPACT))
             .rounded(px(crate::theme::CONTROL_RADIUS))
-            .disabled(state.is_some_and(|state| state.loading))
+            .disabled(loading)
             .child(
                 div()
                     .w_full()
@@ -308,6 +309,15 @@ impl CompletedResults {
                 crate::theme::spacing::SM
             }))
             .child(row);
+        if loading {
+            let label = "Loading evidence…";
+            content = content.child(
+                crate::components::loading_state(label, cx)
+                    .id("completed-result-evidence-loading")
+                    .role(gpui::Role::Status)
+                    .aria_label(label),
+            );
+        }
         if let Some(error) = state.and_then(|state| state.error)
             && !window.has_toast::<EvidenceErrorToast>(cx)
         {
