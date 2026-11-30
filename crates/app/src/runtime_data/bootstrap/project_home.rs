@@ -133,6 +133,34 @@ impl RuntimeProjectData {
         Ok(roster.project)
     }
 
+    pub async fn load_project_home_seats(
+        &self,
+    ) -> Result<(SeatViewSnapshot, ProjectRoster), ProjectLoadError> {
+        let runtime = self.runtime.clone();
+        let project = self.project;
+        let (snapshot, roster) = self
+            .tracker
+            .run_read(&self.executor, async move {
+                let snapshot = runtime
+                    .seat_view_snapshot(project, super::PROJECT_SEAT_LIMIT)
+                    .await?;
+                let roster = runtime
+                    .project_roster(project, super::PROJECT_SEAT_LIMIT)
+                    .await?;
+                Ok::<_, hull_runtime::RuntimeError>((snapshot, roster))
+            })
+            .await
+            .map_err(ProjectLoadError::from)?
+            .map_err(ProjectLoadError::from)?;
+        if snapshot.project != project
+            || roster.project.id != project
+            || snapshot.seats.iter().any(|seat| seat.project != project)
+        {
+            return Err(ProjectLoadError::Busy);
+        }
+        Ok((snapshot, roster))
+    }
+
     /// Loads metadata, seat usage/status, and actionable decisions independently through the
     /// existing Runtime facade. Each source preserves its own failure state for partial rendering.
     pub async fn load_project_home(

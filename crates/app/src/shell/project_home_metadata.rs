@@ -99,7 +99,28 @@ pub(super) fn project_home_metadata(
             }
             ProjectHomeSection::Loading => properties = properties.child("Loading seats"),
             ProjectHomeSection::Failed(_) => {
-                properties = properties.child("Seat count unavailable");
+                let selection = model.selection;
+                let read = model.seats_read;
+                let weak = shell.clone();
+                properties = properties.child("Seat count unavailable").when(
+                    !root_recovery_visible,
+                    |properties| {
+                        properties.child(
+                            action_button(
+                                "retry-project-home-seats",
+                                ActionVariant::Ghost,
+                                ActionSize::Small,
+                            )
+                            .label("Retry")
+                            .on_click(move |_, _, cx| {
+                                weak.update(cx, |shell, cx| {
+                                    shell.retry_project_seats(selection, read, cx)
+                                })
+                                .ok();
+                            }),
+                        )
+                    },
+                );
             }
         }
         let no_active_work = matches!(
