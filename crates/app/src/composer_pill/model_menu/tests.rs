@@ -872,6 +872,11 @@ fn model_settings_and_previous_choice_remain_visible_during_navigation(cx: &mut 
                 && settings.bounds().bottom() <= window.viewport_size().height,
             "Manage providers stays pinned below results"
         );
+        assert!(
+            settings.bounds().bottom() - search.bounds().top()
+                > window.viewport_size().height * 0.6,
+            "model picker should use available side rather than an arbitrary viewport fraction"
+        );
         assert!(!view.read(cx).provider_settings_opened);
         assert_eq!(view.read(cx).sends, 0);
     });
