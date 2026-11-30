@@ -53,7 +53,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P8-01 · Runtime:** Voice model download, progress, installed and cancel states match page 12 (12).
   - **P8-06 · Cleanup:** shared components match the page 00 component sheet (00).
   - **P8-07 · Design:** Composer and skill command states on pages 04 and 05 render as designed (04, 05).
-  - **P8-09 · FigCraft:** Skills install preview source matches the live frame without installing or calling the network (10).
   - **P8-10 · Visual audit:** Project home and lifecycle frames match source composition (01a, 01b).
   - **P8-11 · QA:** Seat header and work plan frames match source composition (03).
   - **P8-12 · Store:** transcript states on page 02 match source (02).
