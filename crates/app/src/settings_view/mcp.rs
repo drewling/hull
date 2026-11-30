@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-const SERVER_ROW_MIN_HEIGHT: f32 = 58.0;
+const SERVER_ROW_MIN_HEIGHT: f32 = 72.0;
 
 pub(super) struct McpSettingsView {
     data: Option<RuntimeHostData>,
@@ -219,6 +219,8 @@ impl McpSettingsView {
                     )
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .text_size(px(META_SIZE))
                             .line_height(px(SETTINGS_ROW_META_LINE_HEIGHT))
                             .text_color(theme.text_muted)
@@ -246,6 +248,7 @@ impl McpSettingsView {
                     ActionSize::Small,
                 )
                 .label("Edit")
+                .flex_shrink_0()
                 .accessibility_label(format!("Edit {name}"))
                 .disabled(self.busy)
                 .on_click(cx.listener(move |view, _, window, cx| {
@@ -261,6 +264,7 @@ impl McpSettingsView {
                     ActionSize::Small,
                 )
                 .label("Remove")
+                .flex_shrink_0()
                 .accessibility_label(format!("Remove {name}"))
                 .disabled(self.busy || self.restart_required)
                 .on_click(cx.listener(move |view, _, window, cx| {
