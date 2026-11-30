@@ -203,7 +203,7 @@ fn stale_unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn retained_retry_does_not_switch_viewer_failure_operations(cx: &mut gpui::TestAppContext) {
+fn retained_retry_requires_the_displayed_viewer_failure(cx: &mut gpui::TestAppContext) {
     use gpui::InputEvent as _;
 
     cx.executor().allow_parking();
@@ -224,21 +224,23 @@ fn retained_retry_does_not_switch_viewer_failure_operations(cx: &mut gpui::TestA
         .unwrap(),
     });
     window.simulate_resize(gpui::size(px(760.), px(480.)));
-    for (painted_resolution, live_resolution, active) in [
-        (false, true, true),
-        (true, false, true),
-        (false, false, false),
-        (true, true, true),
-        (false, false, true),
+    for (painted_resolution, live_resolution, active, replace) in [
+        (false, true, true, true),
+        (true, false, true, true),
+        (false, false, false, false),
+        (true, true, true, true),
+        (false, false, true, true),
+        (true, true, true, false),
+        (false, false, true, false),
     ] {
         window.update(|window, cx| {
             let view = harness.read(cx).view.clone();
             let failure = |resolution| FileViewer {
                 path: path.clone(),
                 content: if resolution {
-                    FileContent::ResolutionError
+                    FileContent::ResolutionError(Arc::new(()))
                 } else {
-                    FileContent::Error
+                    FileContent::Error(Arc::new(()))
                 },
             };
             view.update(cx, |view, cx| {
@@ -266,7 +268,7 @@ fn retained_retry_does_not_switch_viewer_failure_operations(cx: &mut gpui::TestA
             );
             view.update(cx, |view, cx| {
                 view.set_active(active, cx);
-                if painted_resolution != live_resolution {
+                if replace {
                     view.file_viewer = Some(failure(live_resolution));
                     cx.notify();
                 }
@@ -283,7 +285,7 @@ fn retained_retry_does_not_switch_viewer_failure_operations(cx: &mut gpui::TestA
                 cx,
             );
             view.update(cx, |view, cx| {
-                let admitted = active && painted_resolution == live_resolution;
+                let admitted = active && !replace;
                 assert_eq!(
                     view.file_request_task.is_some(),
                     admitted && live_resolution,
@@ -697,7 +699,7 @@ async fn file_viewer_retries_and_restores_the_draft_after_narrow_close(
             "missing file shown",
             |view, _| {
                 view.file_viewer.as_ref().is_some_and(|viewer| {
-                    viewer.path == path && matches!(viewer.content, FileContent::Error)
+                    viewer.path == path && matches!(viewer.content, FileContent::Error(_))
                 })
             },
         )
