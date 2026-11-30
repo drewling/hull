@@ -2621,7 +2621,7 @@ async fn keyboard_load_more_reveals_newly_loaded_selected_project(cx: &mut gpui:
             mount_seat_project(shell, data, seat, window, cx)
         });
         let sidebar = shell.read(cx).sidebar.clone();
-        sidebar.update(cx, |sidebar, cx| sidebar.reload(host, cx));
+        sidebar.update(cx, |sidebar, cx| sidebar.reload(host.clone(), cx));
         sidebar
     });
     window
@@ -2657,7 +2657,26 @@ async fn keyboard_load_more_reveals_newly_loaded_selected_project(cx: &mut gpui:
             footer.bounds()
         );
     });
-    window.simulate_keystrokes("enter");
+    let held = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    window.simulate_keystrokes("enter enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(size(px(760.), px(380.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    drop(held);
     window
         .condition(&sidebar, |sidebar, _| {
             sidebar.projects().len() == PROJECT_PAGE_SIZE + 1
