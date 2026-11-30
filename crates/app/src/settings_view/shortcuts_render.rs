@@ -248,6 +248,9 @@ pub(super) fn render_restore_defaults(cx: &mut Context<SettingsView>) -> impl In
     )
     .label("Restore defaults")
     .on_click(cx.listener(move |this, _, _, cx| {
+        if this.page != super::SettingsPage::Shortcuts {
+            return;
+        }
         let result = cx.global_mut::<KeymapState>().restore_defaults();
         this.set_save_error(None, result);
         cx.notify();
