@@ -152,6 +152,7 @@ pub(crate) struct SeatView {
     file_viewer_resize_focus: FocusHandle,
     _file_viewer_bounds: Subscription,
     file_tree_resize_focus: FocusHandle,
+    file_viewer_resize_owner: std::rc::Rc<()>,
     file_viewer_width: f32,
     file_tree_width: f32,
     _transcript_subscription: Subscription,
@@ -489,6 +490,7 @@ impl SeatView {
                 }
             }),
             file_tree_resize_focus: cx.focus_handle().tab_stop(true),
+            file_viewer_resize_owner: std::rc::Rc::new(()),
             file_viewer_width: FILE_VIEWER_WIDTH,
             file_tree_width: FILE_TREE_WIDTH,
             _transcript_subscription: transcript_subscription,
@@ -582,6 +584,7 @@ impl SeatView {
             self.file_tree_task = None;
             self.file_tree = None;
             self.file_viewer = None;
+            self.file_viewer_resize_owner = std::rc::Rc::new(());
             self.file_viewer_focus = None;
             window.remove_toast1::<Self>(("attachment", cx.entity_id()), cx);
             self.attachment_retry = false;

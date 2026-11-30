@@ -67,6 +67,60 @@ async fn file_dividers_resize_their_panels_at_wide_and_narrow_widths(
 }
 
 #[gpui::test]
+fn retained_file_divider_drag_does_not_resize_a_reopened_panel(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px, size};
+
+    let clock = cx.executor().clone();
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = TempDir::new().unwrap();
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let (runtime, data, target, seat, _) = catalog::scripted_model_fixture(
+        root.path(),
+        &executor,
+        Arc::new(ScriptedProvider::new(vec![])),
+    );
+    let (view, window) = catalog::mount_catalog_view(cx, data, target, seat);
+    window.simulate_resize(size(px(1280.), px(800.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_project_files(window, cx));
+        window.draw(cx).clear(cx);
+    });
+    clock.advance_clock(crate::interaction_motion::smooth().0);
+    window.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let edge = window.debug_bounds("resize-file-viewer").unwrap().center();
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    window.simulate_mouse_down(edge, button, modifiers);
+    window.simulate_mouse_move(point(edge.x - px(18.), edge.y), Some(button), modifiers);
+    let before = window.update(|window, cx| {
+        assert!(cx.has_active_drag(), "mounted divider drag is active");
+        view.update(cx, |view, cx| {
+            view.close_file_viewer(window, cx);
+            view.open_project_files(window, cx);
+            view.file_viewer_width
+        })
+    });
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let end = point(edge.x - px(36.), edge.y);
+    window.simulate_mouse_move(end, Some(button), modifiers);
+    window.simulate_mouse_up(end, button, modifiers);
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).file_viewer_width,
+            before,
+            "old drag cannot resize the reopened panel"
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn file_dividers_receive_tab_focus_and_resize_with_arrow_keys(cx: &mut gpui::TestAppContext) {
     use gpui::{px, size};
 
