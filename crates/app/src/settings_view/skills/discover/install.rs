@@ -97,6 +97,11 @@ fn open_install_dialog(
     candidate: GitHubSkillCandidate,
     candidate_key: String,
 ) {
+    let Some(opening_view) = weak.upgrade() else {
+        return;
+    };
+    let host = opening_view.read(app).data.clone();
+    let project = opening_view.read(app).project;
     let scroll = gpui::ScrollHandle::new();
     let focus = [
         (app.focus_handle(), Rc::new(Cell::new(false))),
@@ -116,6 +121,8 @@ fn open_install_dialog(
         let content_candidate = candidate.clone();
         let action_weak = weak.clone();
         let action_candidate = candidate.clone();
+        let content_host = host.clone();
+        let action_host = host.clone();
         dialog
             .title("Add skill")
             .width(px(crate::components::DIALOG_WIDTH))
@@ -124,7 +131,13 @@ fn open_install_dialog(
                     content,
                     &display,
                     &content_candidate,
-                    (content_weak.clone(), &scroll, &focus),
+                    (
+                        content_weak.clone(),
+                        &scroll,
+                        &focus,
+                        content_host.clone(),
+                        project,
+                    ),
                     app,
                 )
             })
@@ -132,6 +145,13 @@ fn open_install_dialog(
             .on_ok(move |_, _, app| {
                 action_weak
                     .update(app, |view, cx| {
+                        if view.project != project
+                            || !action_host.as_ref().is_some_and(|host| {
+                                view.data.as_ref().is_some_and(|data| data.same_host(host))
+                            })
+                        {
+                            return;
+                        }
                         let display = install_dialog_display(view, &action_candidate);
                         let Some(destination) = action_destination.clone() else {
                             return;
@@ -234,10 +254,12 @@ fn render_install_content(
     content: DialogContent,
     display: &InstallDialogDisplay,
     candidate: &GitHubSkillCandidate,
-    (weak, scroll, focus): (
+    (weak, scroll, focus, host, project): (
         WeakEntity<DiscoverSkillsView>,
         &gpui::ScrollHandle,
         &PreviewFocusRegions,
+        Option<super::RuntimeHostData>,
+        Option<hull_core::ProjectId>,
     ),
     cx: &mut gpui::App,
 ) -> DialogContent {
@@ -271,7 +293,7 @@ fn render_install_content(
                         display.sources.clone(),
                         display.selected.as_ref().map(|source| &source.id),
                         candidate.clone(),
-                        weak,
+                        (weak, host, project),
                         display.busy,
                     )),
             )
@@ -435,7 +457,11 @@ fn render_destination_picker(
     sources: Vec<SkillSourceView>,
     selected_id: Option<&hull_runtime::skills::SkillSourceId>,
     candidate: GitHubSkillCandidate,
-    weak: WeakEntity<DiscoverSkillsView>,
+    (weak, host, project): (
+        WeakEntity<DiscoverSkillsView>,
+        Option<super::RuntimeHostData>,
+        Option<hull_core::ProjectId>,
+    ),
     busy: bool,
 ) -> AnyElement {
     let selected = sources
@@ -463,6 +489,7 @@ fn render_destination_picker(
                     |menu, source| {
                         let candidate = candidate.clone();
                         let weak = weak.clone();
+                        let host = host.clone();
                         let checked = selected_id.as_ref() == Some(&source.id);
                         menu.item(
                             PopupMenuItem::new(destination_label(&source))
@@ -470,7 +497,19 @@ fn render_destination_picker(
                                 .disabled(busy)
                                 .on_click(move |_, _, app| {
                                     weak.update(app, |view, cx| {
-                                        view.preview_install(candidate.clone(), source.clone(), cx)
+                                        if view.project == project
+                                            && host.as_ref().is_some_and(|host| {
+                                                view.data
+                                                    .as_ref()
+                                                    .is_some_and(|data| data.same_host(host))
+                                            })
+                                        {
+                                            view.preview_install(
+                                                candidate.clone(),
+                                                source.clone(),
+                                                cx,
+                                            );
+                                        }
                                     })
                                     .ok();
                                 }),
