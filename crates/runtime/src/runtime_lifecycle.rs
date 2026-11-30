@@ -159,13 +159,6 @@ impl Runtime {
             sessions.extend(host_mcp.sessions.iter().cloned());
             sessions.extend(host_mcp.retired.iter().cloned());
         }
-        if let Ok(contexts) = self.inner.project_host_contexts.read() {
-            sessions.extend(
-                contexts
-                    .values()
-                    .flat_map(|context| context.mcp_sessions.iter().cloned()),
-            );
-        }
         close_mcp_sessions(&sessions)
             .await
             .map_err(|_| RuntimeError::McpShutdown)
