@@ -345,6 +345,8 @@ impl DecisionsView {
             })
             .collect();
         use crate::toast_stack::ToastWindowExt as _;
+        let scope = self.project_scope;
+        let cursor = self.state.handling_next;
         if self.state.handling_load.error
             && !window.has_toast1::<DecisionsView>("Couldn’t load more questions.", cx)
         {
@@ -353,7 +355,15 @@ impl DecisionsView {
                     "retry-more-handling",
                     "Couldn’t load more questions.",
                     self.state.handling_load.loading,
-                    cx.listener(|this, _, _, cx| this.load_more_handling(cx)),
+                    cx.listener(move |this, _, _, cx| {
+                        if this.project_scope == scope
+                            && this.state.handling_expanded
+                            && this.state.handling_next == cursor
+                            && this.state.handling_load.error
+                        {
+                            this.load_more_handling(cx);
+                        }
+                    }),
                     cx,
                 )
                 .into_any_element(),
@@ -367,7 +377,15 @@ impl DecisionsView {
                 )
                 .label("Load more")
                 .disabled(self.state.handling_load.loading)
-                .on_click(cx.listener(|this, _, _, cx| this.load_more_handling(cx)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.project_scope == scope
+                        && this.state.handling_expanded
+                        && this.state.handling_next == cursor
+                        && !this.state.handling_load.error
+                    {
+                        this.load_more_handling(cx);
+                    }
+                }))
                 .into_any_element(),
             );
         }
