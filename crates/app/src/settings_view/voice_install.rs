@@ -328,6 +328,7 @@ impl VoiceInstall {
                 div()
                     .id("voice-model-status")
                     .role(gpui::Role::Status)
+                    .aria_label(status)
                     .line_height(px(DETAIL_LINE))
                     .text_size(px(META_SIZE))
                     .text_color(theme.text_muted)
