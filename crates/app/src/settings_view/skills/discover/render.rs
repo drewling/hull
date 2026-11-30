@@ -349,18 +349,7 @@ fn render_candidate(
         .py(px(spacing::SM))
         .border_b_1()
         .border_color(theme.border)
-        .child(
-            div()
-                .size(px(crate::theme::CONTROL_HEIGHT + spacing::SM))
-                .flex_shrink_0()
-                .rounded(px(crate::theme::CONTROL_RADIUS))
-                .bg(theme.surface)
-                .items_center()
-                .justify_center()
-                .child(gpui_component::Icon::new(
-                    gpui_kit::assets::IconName::Sparkles,
-                )),
-        )
+        .child(super::super::render::skill_icon(theme))
         .child(
             div()
                 .flex_1()
