@@ -142,7 +142,7 @@ fn render_toolbar(
                 .max_w_full()
                 .flex_wrap()
                 .gap(px(spacing::SM))
-                .child(render_manage_button(can_manage, cx))
+                .child(render_manage_button(view, can_manage, cx))
                 .child(render_add_dialog(can_add, cx)),
         )
 }
@@ -495,8 +495,13 @@ impl DiscoverSkillsView {
     }
 }
 
-fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl IntoElement {
+fn render_manage_button(
+    view: &DiscoverSkillsView,
+    enabled: bool,
+    cx: &Context<DiscoverSkillsView>,
+) -> impl IntoElement {
     let weak = cx.weak_entity();
+    let context = view.install_context.clone();
     action_button(
         "manage-github-repositories",
         ActionVariant::Outline,
@@ -505,17 +510,30 @@ fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl
     .label("Manage repositories")
     .disabled(!enabled)
     .on_click(move |_, window, cx| {
+        if context.is_cancelled()
+            || !weak.upgrade().is_some_and(|view| {
+                let view = view.read(cx);
+                view.data.is_some() && !view.loading && view.repositories.is_some()
+            })
+        {
+            return;
+        }
         let weak = weak.clone();
+        let context = context.clone();
         window.open_dialog(cx, move |dialog, _, cx| {
             let theme = cx.hull_theme();
-            let rows = weak.upgrade().map_or_else(Vec::new, |view| {
-                let view = view.read(cx);
-                view.repositories
-                    .iter()
-                    .flat_map(|repositories| &repositories.sources)
-                    .map(|source| render_repository_row(source, view, weak.clone(), theme))
-                    .collect::<Vec<_>>()
-            });
+            let current = !context.is_cancelled();
+            let rows = weak
+                .upgrade()
+                .filter(|_| current)
+                .map_or_else(Vec::new, |view| {
+                    let view = view.read(cx);
+                    view.repositories
+                        .iter()
+                        .flat_map(|repositories| &repositories.sources)
+                        .map(|source| render_repository_row(source, view, weak.clone(), theme))
+                        .collect::<Vec<_>>()
+                });
             let empty = rows.is_empty();
             dialog
                 .title("Repositories")
@@ -526,7 +544,12 @@ fn render_manage_button(enabled: bool, cx: &Context<DiscoverSkillsView>) -> impl
                         .text_color(theme.text_muted)
                         .child("Skills are discovered from repositories you add."),
                 )
-                .when(empty, |dialog| dialog.child("No repositories added yet."))
+                .when(current && empty, |dialog| {
+                    dialog.child("No repositories added yet.")
+                })
+                .when(!current, |dialog| {
+                    dialog.child("Reopen repositories for the current project.")
+                })
                 .children(rows)
                 .child(
                     div()
