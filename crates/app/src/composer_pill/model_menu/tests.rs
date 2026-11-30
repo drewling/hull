@@ -1010,6 +1010,66 @@ fn retained_model_row_rejects_disabled_or_filtered_target(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn retained_manage_providers_opens_settings_after_catalog_growth(cx: &mut TestAppContext) {
+    use gpui::InputEvent as _;
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    open_model_menu(&view, window);
+    let footer = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Manage providers…"))
+            .expect("Manage providers")
+            .bounds()
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position: footer.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let menu = view.read(cx).props.model_menu.borrow().clone().unwrap();
+        menu.update(cx, |menu, cx| {
+            let mut choices = menu.choices.clone();
+            choices.push(ModelPickerChoice {
+                label: "New catalog model".into(),
+                target: Some(explicit_target()),
+                ..Default::default()
+            });
+            menu.update_contents(choices, menu.status.clone(), cx);
+        });
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: footer.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    window.update(|_, cx| {
+        assert!(
+            view.read(cx).provider_settings_opened,
+            "painted Manage providers must open Settings; selected {:?}",
+            view.read(cx).selected
+        );
+        assert!(
+            view.read(cx).selected.is_none(),
+            "painted footer must not select a model"
+        );
+    });
+}
+
+#[gpui::test]
 fn reordered_model_refresh_reveals_preserved_keyboard_target(cx: &mut TestAppContext) {
     let (view, window) = long_model_menu(cx);
     for _ in 0..16 {
