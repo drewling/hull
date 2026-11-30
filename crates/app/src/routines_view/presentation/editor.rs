@@ -3,7 +3,6 @@ use super::labels::weekday_label;
 use super::*;
 use crate::components::{ActionSize, ActionVariant, action_button};
 use gpui_component::ElementExt as _;
-use gpui_component::Sizable as _;
 use gpui_component::button::Button;
 use gpui_kit::TestSupportExt as _;
 
@@ -268,12 +267,8 @@ impl RoutinesView {
             cx,
         )
         .accessibility_label("Seat")
-        .dropdown_caret(true)
-        .small()
-        .outline()
         .w(px(SEAT_SELECT_WIDTH))
         .max_w_full()
-        .h(px(crate::theme::CONTROL_HEIGHT))
         .disabled(targets.is_empty())
         .child(content.min_w_0().child(target_name.to_owned()));
         div()
@@ -447,12 +442,8 @@ impl RoutinesView {
                             cx,
                         )
                         .label(self.frequency.label())
-                        .dropdown_caret(true)
-                        .small()
-                        .outline()
                         .w(px(SCHEDULE_SELECT_WIDTH))
                         .max_w_full()
-                        .h(px(crate::theme::CONTROL_HEIGHT))
                         .dropdown_menu(move |menu, window, _| {
                             choices.into_iter().fold(
                                 routine_choice_menu(menu, window),
@@ -559,10 +550,6 @@ impl RoutinesView {
         crate::components::select_trigger(Button::new("routine-recurrence-day"), false, cx)
             .label(label)
             .accessibility_label(field)
-            .dropdown_caret(true)
-            .small()
-            .outline()
-            .h(px(crate::theme::CONTROL_HEIGHT))
             .dropdown_menu(move |menu, window, _| {
                 choices
                     .iter()

@@ -186,14 +186,17 @@ pub(crate) fn search_input(input: Input, cx: &gpui::App) -> Input {
 
 pub(crate) fn select_trigger(button: Button, disabled: bool, cx: &gpui::App) -> Button {
     let theme = cx.hull_theme();
-    button.focus_ring(false).when(!disabled, |button| {
-        button
-            .bg(theme.bg)
-            .pointer_border(theme.border_strong, theme.text_muted, theme.bg)
-            .focus_visible(move |style| {
-                style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
-            })
-    })
+    apply_action_variant(button.dropdown_caret(true).small(), ActionVariant::Outline)
+        .h(px(crate::theme::CONTROL_HEIGHT))
+        .focus_ring(false)
+        .when(!disabled, |button| {
+            button
+                .bg(theme.bg)
+                .pointer_border(theme.border_strong, theme.text_muted, theme.bg)
+                .focus_visible(move |style| {
+                    style.shadow(crate::theme::outer_focus_shadow(theme.focus, theme.bg))
+                })
+        })
 }
 
 #[derive(Clone, Copy)]
