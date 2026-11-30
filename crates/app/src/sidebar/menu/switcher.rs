@@ -221,11 +221,15 @@ impl SwitcherMenu {
                             Choice::Retry(offset) => {
                                 sidebar.error
                                     && sidebar.failed_offset == Some(offset)
+                                    && !sidebar.loading
+                                    && !sidebar.refreshing
                                     && sidebar.loading_offset.is_none()
                             }
                             Choice::LoadMore(offset) => {
                                 !sidebar.error
                                     && sidebar.next_offset == Some(offset)
+                                    && !sidebar.loading
+                                    && !sidebar.refreshing
                                     && sidebar.loading_offset.is_none()
                             }
                             _ => false,
