@@ -1,5 +1,5 @@
 use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement,
+    AnyElement, App, Focusable as _, InteractiveElement as _, IntoElement, ParentElement,
     StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px,
 };
 use gpui_component::{
@@ -375,7 +375,11 @@ fn render_fields(
             {
                 body = body.child(
                     div()
-                        .id(("mcp-json-error", label))
+                        .id(if matches!(field, Field::Env) {
+                            "mcp-env-json-error"
+                        } else {
+                            "mcp-headers-json-error"
+                        })
                         .role(gpui::Role::Status)
                         .aria_label("Enter a JSON object with string values.")
                         .text_color(app.hull_theme().status_error)
