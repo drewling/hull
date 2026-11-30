@@ -955,6 +955,190 @@ fn old_switcher_dismissal_does_not_close_reopened_menu(test_cx: &mut gpui::TestA
 }
 
 #[gpui::test]
+fn stale_project_row_does_not_dispatch(test_cx: &mut gpui::TestAppContext) {
+    use crate::away::footer::{AwayBriefingState, AwayFooterState, AwayFooterStatus};
+    use crate::decisions::InboxCountState;
+    use crate::sidebar::{Active, SeatList, SidebarEvent, SidebarProps, WideFocus};
+    use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, px, size};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+    crate::theme::prepare_test_app_context(test_cx);
+    let (_root_a, _runtime_a, _executor_a, data_a) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let (_root_b, _runtime_b, _executor_b, data_b) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let host_a = data_a.host_data();
+    let host_b = data_b.host_data();
+    let id = ProjectId::new();
+    let project = hull_core::ProjectListItem {
+        id,
+        name: "Target".into(),
+        root: "/tmp/sample".into(),
+        created_at: hull_core::Timestamp::now(),
+        order: 0,
+        archived_at: None,
+    };
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let initial_host = host_a.clone();
+    let original_project = project.clone();
+    let (_root, window) = test_cx.add_window_view(move |window, cx| {
+        let sidebar = cx.new(|cx| {
+            let mut sidebar = Sidebar::new(vec![project]);
+            sidebar.data = Some(initial_host);
+            sidebar.set_props(SidebarProps {
+                project_name: String::new(),
+                selected_project: None,
+                active: Active::HullChat,
+                selected_seat: None,
+                rail_index: 0,
+                keyboard_navigation: false,
+                narrow_detail_focus: false,
+                overlay: false,
+                collapsed: false,
+                wide_focus: WideFocus::Other,
+                roster_focus: cx.focus_handle(),
+                seats: SeatList::Ready(Vec::new()),
+                no_seats: true,
+                screen_loading: false,
+                root_issue: None,
+                needs_you: None,
+                inbox: InboxCountState::Ready(0),
+                chat_unread: false,
+                away: AwayFooterState {
+                    status: AwayFooterStatus::Present,
+                    busy: false,
+                    briefing: AwayBriefingState::Hidden,
+                },
+                command_busy: false,
+                notice: None,
+                switcher_active: false,
+            });
+            sidebar
+        });
+        *capture.borrow_mut() = Some(sidebar.clone());
+        gpui_kit::base::Root::new(sidebar, window, cx)
+    });
+    let sidebar = holder.borrow().clone().unwrap();
+    let opens = Rc::new(Cell::new(0));
+    let renames = Rc::new(Cell::new(0));
+    window.simulate_resize(size(px(1200.), px(600.)));
+    window.update(|window, cx| {
+        let open_count = opens.clone();
+        let rename_count = renames.clone();
+        window
+            .subscribe(
+                &sidebar,
+                cx,
+                move |_, event: &SidebarEvent, _, _| match event {
+                    SidebarEvent::OpenProject { .. } => open_count.set(open_count.get() + 1),
+                    SidebarEvent::RenameProject(_) => rename_count.set(rename_count.get() + 1),
+                    _ => {}
+                },
+            )
+            .detach();
+        window.draw(cx).clear(cx);
+    });
+    let row = window
+        .debug_bounds("project-context-Target")
+        .expect("target row");
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        sidebar.update(cx, |sidebar, _| sidebar.data = Some(host_b.clone()));
+        window.dispatch_event(
+            MouseUpEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    window.update(|_, _| {
+        assert_eq!(
+            opens.get(),
+            0,
+            "stale row must not open on a replacement host"
+        )
+    });
+    window.update(|window, cx| {
+        sidebar.update(cx, |sidebar, _| sidebar.data = Some(host_a.clone()));
+        window.draw(cx).clear(cx);
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        sidebar.update(cx, |sidebar, _| sidebar.projects.clear());
+        window.dispatch_event(
+            MouseUpEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    window.update(|_, _| assert_eq!(renames.get(), 0, "removed row must not rename"));
+    window.update(|window, cx| {
+        sidebar.update(cx, |sidebar, _| {
+            sidebar.projects.push(original_project.clone())
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_click(row.center(), Modifiers::default());
+    window.update(|_, _| assert_eq!(opens.get(), 1, "current row opens"));
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 2,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    window.update(|_, _| assert_eq!(renames.get(), 1, "current row double click renames"));
+}
+
+#[gpui::test]
 async fn reloading_projects_replaces_an_in_flight_page_from_the_previous_host(
     test_cx: &mut gpui::TestAppContext,
 ) {
