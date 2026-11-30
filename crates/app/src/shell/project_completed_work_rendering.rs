@@ -244,6 +244,9 @@ fn render_title_action(
         return div().into_any_element();
     };
     let task_item = item.clone();
+    let selection = model.selection;
+    let action_context = model.action_context.clone();
+    let cursor = detail.and_then(|detail| detail.next.clone());
     let refresh = detail.is_some_and(|detail| detail.error == Some(ContinuationError::Changed));
     let weak = shell.clone();
     let loading = detail.is_some_and(|detail| detail.loading);
@@ -257,8 +260,29 @@ fn render_title_action(
     .when(loading, |action| action.role(gpui::Role::Status))
     .disabled(model.task.is_some() || model.accepting.is_some() || loading)
     .on_click(move |_, window, cx| {
-        let task_item = task_item.clone();
-        weak.update(cx, move |results, cx| {
+        weak.update(cx, |results, cx| {
+            if action_context.is_cancelled()
+                || loading
+                || results.task.is_some()
+                || results.accepting.is_some()
+                || !results.has_current_item(
+                    selection,
+                    task_item.task,
+                    task_item.task_revision,
+                    task_item.outcome_revision,
+                )
+            {
+                return;
+            }
+            let current = results
+                .details
+                .get(&task_item.task)
+                .and_then(|detail| detail.title.as_ref());
+            if title_action_label(current) != Some(label)
+                || current.and_then(|detail| detail.next.as_ref()) != cursor.as_ref()
+            {
+                return;
+            }
             results.focus.focus(window, cx);
             if refresh {
                 results.refresh(cx);
