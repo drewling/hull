@@ -275,15 +275,6 @@ pub(crate) fn style_action_button(
     }
 }
 
-pub(crate) fn pill_button(button: Button) -> Button {
-    use crate::theme::{CONTROL_HEIGHT, spacing};
-
-    button
-        .h(px(CONTROL_HEIGHT))
-        .rounded(px(CONTROL_HEIGHT / 2.))
-        .px(px(spacing::SM))
-}
-
 pub(crate) fn inset_focus_control(
     child: impl IntoElement,
     focus: &gpui::FocusHandle,
