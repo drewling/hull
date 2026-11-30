@@ -151,6 +151,53 @@ fn write_model(directory: &Path, names: &[&str], content: &[u8]) {
 }
 
 #[test]
+fn linked_model_directory_or_required_file_is_not_installed_or_replaced() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().expect("temporary directory");
+    let target = root.path().join("target");
+    write_model(&target, &MODEL_FILES, b"keep");
+
+    let linked_root = root.path().join("linked-root");
+    let linked_directory = model_directory(&linked_root);
+    fs::create_dir_all(linked_directory.parent().expect("model parent")).expect("create parent");
+    symlink(&target, &linked_directory).expect("link model directory");
+    assert!(!model_installed(&linked_root));
+    assert_eq!(model_state(&linked_root), Some(ModelState::Foreign));
+    assert!(matches!(
+        model_already_installed(&linked_directory),
+        Err(VoiceError::IncompleteInstallation)
+    ));
+
+    let file_root = root.path().join("file-root");
+    let directory = model_directory(&file_root);
+    write_model(&directory, &MODEL_FILES[1..], b"keep");
+    symlink(target.join(MODEL_FILES[0]), directory.join(MODEL_FILES[0])).expect("link model file");
+    assert!(!model_installed(&file_root));
+    assert_eq!(model_state(&file_root), Some(ModelState::Foreign));
+    assert!(matches!(
+        model_already_installed(&directory),
+        Err(VoiceError::IncompleteInstallation)
+    ));
+    assert!(
+        fs::symlink_metadata(&linked_directory)
+            .expect("directory link retained")
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        fs::symlink_metadata(directory.join(MODEL_FILES[0]))
+            .expect("file link retained")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read(target.join(MODEL_FILES[0])).expect("target unchanged"),
+        b"keep"
+    );
+}
+
+#[test]
 fn verified_model_replaces_an_incomplete_managed_one() {
     let root = tempfile::tempdir().expect("temporary directory");
     let (staging, destination) = (root.path().join("staging"), root.path().join("model"));
