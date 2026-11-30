@@ -10,7 +10,7 @@ use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
-use crate::theme::{ActiveHullTheme as _, BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
+use crate::theme::{ActiveHullTheme as _, LARGE_BODY_SIZE, META_SIZE, SURFACE_RADIUS, spacing};
 
 /// The action button's id. Its focus handle is the button's own, found again under this id.
 const ACTION_ID: &str = "voice-model-action";
@@ -370,7 +370,7 @@ impl VoiceInstall {
             .child(
                 div()
                     .line_height(px(TITLE_LINE))
-                    .text_size(px(BODY_SIZE))
+                    .text_size(px(LARGE_BODY_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Parakeet v3"),
             )
