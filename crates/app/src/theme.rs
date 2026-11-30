@@ -31,8 +31,17 @@ pub(crate) fn focus_ring(
     window: &Window,
     cx: &gpui::App,
 ) -> gpui::Div {
+    focus_ring_on(div(), focus, window, cx).child(child)
+}
+
+pub(crate) fn focus_ring_on<T: gpui::InteractiveElement + Styled>(
+    element: T,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &gpui::App,
+) -> T {
     let theme = cx.hull_theme();
-    div()
+    element
         .track_focus(&focus.clone().tab_stop(true))
         .tab_stop(true)
         .rounded(px(CONTROL_RADIUS))
@@ -42,7 +51,6 @@ pub(crate) fn focus_ring(
         } else {
             rgba(0x0000_0000)
         })
-        .child(child)
 }
 
 /// Inset keyboard-focus ring for circular composer controls.
