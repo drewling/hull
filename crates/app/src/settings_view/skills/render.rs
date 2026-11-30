@@ -273,6 +273,9 @@ fn render_agent_install_check_button(
     view: &SkillsView,
     cx: &mut Context<SkillsView>,
 ) -> AnyElement {
+    let host = view.data.clone();
+    let error = view.agent_install_error.clone();
+    let retry = view.agent_install_retry;
     action_button(
         "github-skill-agent-install-check",
         ActionVariant::Outline,
@@ -280,8 +283,21 @@ fn render_agent_install_check_button(
     )
     .label("Retry")
     .disabled(view.agent_install_busy)
-    .on_click(cx.listener(|view, _, _, cx| {
-        if let Some(enabled) = view.agent_install_retry {
+    .on_click(cx.listener(move |view, _, _, cx| {
+        if view.agent_install_busy
+            || view.agent_install_read_task.is_some()
+            || error.is_none()
+            || view.agent_install_error != error
+            || view.agent_install_retry != retry
+            || !view
+                .data
+                .as_ref()
+                .zip(host.as_ref())
+                .is_some_and(|(current, rendered)| current.same_host(rendered))
+        {
+            return;
+        }
+        if let Some(enabled) = retry {
             view.set_agent_install_enabled(enabled, cx);
         } else {
             view.refresh_agent_install_setting(cx);
