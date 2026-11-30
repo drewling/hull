@@ -102,7 +102,6 @@ struct RuntimeHostGlobal(Arc<RuntimeHost>);
 
 impl gpui::Global for RuntimeHostGlobal {}
 
-#[derive(Clone)]
 struct PortableImportNotice {
     message: String,
     choose_folder: bool,
@@ -172,7 +171,7 @@ pub struct AppShell {
     rename_input: Entity<InputState>,
     _rename_subscription: Subscription,
     project_notice: Option<String>,
-    portable_import_notice: Option<PortableImportNotice>,
+    portable_import_notice: Option<std::rc::Rc<PortableImportNotice>>,
     started_seat_to_select: Option<hull_core::SeatId>,
     seat_view: Option<gpui::Entity<SeatViewEntity>>,
     runtime_bootstrap_task: Option<Task<()>>,
@@ -473,10 +472,10 @@ impl AppShell {
             .try_global::<crate::offscreen_capture::CaptureScenario>()
             .is_some_and(|scenario| scenario.project_open_busy)
         {
-            shell.portable_import_notice = Some(PortableImportNotice {
+            shell.portable_import_notice = Some(std::rc::Rc::new(PortableImportNotice {
                 message: "A project change is still in progress. Try opening this folder again when it finishes.".to_owned(),
                 choose_folder: false,
-            });
+            }));
         }
         #[cfg(feature = "offscreen-capture")]
         if cx
