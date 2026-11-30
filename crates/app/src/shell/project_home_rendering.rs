@@ -66,11 +66,7 @@ pub(super) fn project_home_view(
                 cx,
             ));
     } else {
-        content = content.child(super::widgets::loading_section_placeholder(
-            "Active work",
-            3,
-            cx,
-        ));
+        content = content.child(super::widgets::loading_active_work(cx));
     }
     div()
         .id("project-home-scroll")
@@ -211,11 +207,7 @@ pub(super) fn project_scope_view(
                     });
                 }
                 ProjectHomeSection::Loading => {
-                    content = content.child(super::widgets::loading_section_placeholder(
-                        "Active work",
-                        3,
-                        cx,
-                    ))
+                    content = content.child(super::widgets::loading_active_work(cx))
                 }
                 ProjectHomeSection::Failed(_) => {
                     content = content.child(project_home_error_section("Active work", shell, cx))

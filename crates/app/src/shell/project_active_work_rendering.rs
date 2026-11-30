@@ -19,9 +19,7 @@ pub(super) fn project_home_active_work(
     cx: &mut gpui::App,
 ) -> gpui::AnyElement {
     match &model.active_work {
-        ProjectHomeSection::Loading => {
-            super::widgets::loading_section_placeholder("Active work", 3, cx).into_any_element()
-        }
+        ProjectHomeSection::Loading => super::widgets::loading_active_work(cx).into_any_element(),
         ProjectHomeSection::Failed(_) => {
             project_home_error_section("Active work", shell, cx).into_any_element()
         }
