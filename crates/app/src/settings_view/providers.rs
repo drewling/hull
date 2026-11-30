@@ -1,6 +1,9 @@
 use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui::{
     AppContext, Context, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
@@ -41,7 +44,7 @@ pub(super) struct ProviderProfiles {
     active_actions: HashSet<String>,
     load_error: bool,
     route_management: RouteManagement,
-    default_retry: Option<hull_runtime::RouteId>,
+    default_retry: Option<Rc<hull_runtime::RouteId>>,
     default_saving: bool,
     default_task: Option<Task<()>>,
     model_page: Option<hull_runtime::RouteId>,
@@ -248,7 +251,7 @@ impl ProviderProfiles {
             .data
             .as_ref()
             .and_then(|data| data.current_route_settings().ok());
-        let selected = self.default_retry.clone().or_else(|| {
+        let selected = self.default_retry.as_deref().cloned().or_else(|| {
             settings
                 .as_ref()
                 .and_then(|settings| settings.default_route.clone())
@@ -476,12 +479,17 @@ impl ProviderProfiles {
 
     fn retry_default_save(
         &mut self,
-        route: &hull_runtime::RouteId,
+        failure: &Rc<hull_runtime::RouteId>,
         window: &mut Window,
         cx: &mut Context<SettingsView>,
     ) {
-        if !self.default_saving && self.default_retry.as_ref() == Some(route) {
-            self.save_default(route.clone(), window, cx);
+        if !self.default_saving
+            && self
+                .default_retry
+                .as_ref()
+                .is_some_and(|live| Rc::ptr_eq(live, failure))
+        {
+            self.save_default(failure.as_ref().clone(), window, cx);
         }
     }
 
@@ -506,8 +514,9 @@ impl ProviderProfiles {
                     let profiles = &mut view.provider_profiles;
                     profiles.default_saving = false;
                     if result.is_err() {
-                        profiles.default_retry = Some(route.clone());
-                        Self::show_default_error(route, window, cx);
+                        let failure = Rc::new(route);
+                        profiles.default_retry = Some(failure.clone());
+                        Self::show_default_error(failure, window, cx);
                     } else {
                         profiles.route_management.load_snapshot(data.clone(), cx);
                         cx.emit(SettingsEvent::ProviderChanged);
@@ -522,7 +531,7 @@ impl ProviderProfiles {
     }
 
     fn show_default_error(
-        route: hull_runtime::RouteId,
+        failure: Rc<hull_runtime::RouteId>,
         window: &mut Window,
         cx: &mut Context<SettingsView>,
     ) {
@@ -545,12 +554,12 @@ impl ProviderProfiles {
                 })
                 .action(move |_, _| {
                     let weak = weak.clone();
-                    let route = route.clone();
+                    let failure = failure.clone();
                     crate::theme::toast_retry("settings-default-model-retry").on_click(
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
                                 view.provider_profiles
-                                    .retry_default_save(&route, window, cx);
+                                    .retry_default_save(&failure, window, cx);
                             })
                             .ok();
                         },
