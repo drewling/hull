@@ -1,4 +1,7 @@
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
 
 use crate::{
     components::{error_state, loading_state},
@@ -17,7 +20,12 @@ pub(in crate::settings_view::providers) fn render_status(
     let theme = cx.hull_theme();
     let mut status = div().w_full().flex().flex_col().gap(px(spacing::XS));
     if route_management.is_loading() {
-        status = status.child(loading_state("Loading configured providers…", cx));
+        status = status.child(
+            loading_state("Loading configured providers…", cx)
+                .id("configured-providers-loading")
+                .role(gpui::Role::Status)
+                .aria_label("Loading configured providers…"),
+        );
     }
     if route_management.has_load_error() {
         status = status.child(error_state(
