@@ -5,8 +5,8 @@ use crate::components::{
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Render, Styled, WeakEntity, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{Disableable, Icon, IconName, button::Button, h_flex, input::Input};
 use hull_runtime::SkillDefinitionView;
@@ -429,33 +429,46 @@ pub(super) fn render_skill_toggle(
     busy: bool,
     weak: WeakEntity<SkillsView>,
     cx: &gpui::App,
-) -> impl IntoElement {
+) -> AnyElement {
     let source_id = &definition.source_id.0;
     let name = &definition.name;
-    let enabled = definition.status != SkillDefinitionStatus::Disabled;
-    let can_toggle = definition.can_disable
-        && definition.status != SkillDefinitionStatus::Indeterminate
-        && !busy;
+    let id = format!("skill-enabled-{source_id}-{name}");
+    let enabled = match definition.status {
+        SkillDefinitionStatus::Active | SkillDefinitionStatus::Shadowed => true,
+        SkillDefinitionStatus::Disabled => false,
+        SkillDefinitionStatus::Indeterminate => return skill_enabled_unavailable(id, cx),
+    };
+    let can_toggle = definition.can_disable && !busy;
     let identity = definition.identity.clone();
     let revision = definition.revision.clone();
-    crate::components::toggle(
-        format!("skill-enabled-{source_id}-{name}"),
-        enabled,
-        !can_toggle,
-        cx,
-    )
-    .accessibility_label(format!(
-        "{} {name}",
-        if enabled { "Disable" } else { "Enable" }
-    ))
-    .on_change(move |_, _, window, cx| {
-        let identity = identity.clone();
-        let revision = revision.clone();
-        weak.update(cx, |view, cx| {
-            view.set_enabled((identity, revision), !enabled, window, cx)
+    crate::components::toggle(id, enabled, !can_toggle, cx)
+        .accessibility_label(format!(
+            "{} {name}",
+            if enabled { "Disable" } else { "Enable" }
+        ))
+        .on_change(move |_, _, window, cx| {
+            let identity = identity.clone();
+            let revision = revision.clone();
+            weak.update(cx, |view, cx| {
+                view.set_enabled((identity, revision), !enabled, window, cx)
+            })
+            .ok();
         })
-        .ok();
-    })
+        .into_any_element()
+}
+
+pub(super) fn skill_enabled_unavailable(
+    id: impl Into<gpui::ElementId>,
+    cx: &gpui::App,
+) -> AnyElement {
+    div()
+        .id(id)
+        .role(gpui::Role::Label)
+        .aria_label("Enabled status unavailable")
+        .text_size(px(META_SIZE))
+        .text_color(cx.hull_theme().text_muted)
+        .child("Unavailable")
+        .into_any_element()
 }
 
 pub(super) fn skill_source_scope(view: &SkillsView, definition: &SkillDefinitionView) -> String {
