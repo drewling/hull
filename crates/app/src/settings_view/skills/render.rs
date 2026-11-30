@@ -379,7 +379,13 @@ fn render_skill_row(
     let scope = skill_source_scope(view, definition);
     let status_label = skill_definition_status(view, definition);
     let weak = cx.weak_entity();
-    let primary = render_skill_primary(definition, &scope, &status_label, theme, weak.clone());
+    let primary = render_skill_primary(
+        definition,
+        &scope,
+        &status_label,
+        theme,
+        (weak.clone(), view.library_context.clone()),
+    );
     let toggle = render_skill_toggle(definition, view.busy, weak, cx);
     let row = h_flex()
         .w_full()
@@ -420,7 +426,7 @@ fn render_skill_primary(
     scope: &str,
     status_label: &str,
     theme: crate::theme::Theme,
-    weak: WeakEntity<SkillsView>,
+    (weak, context): (WeakEntity<SkillsView>, tokio_util::sync::CancellationToken),
 ) -> impl IntoElement {
     let name = definition.name.clone();
     let description = definition.description.clone();
@@ -455,8 +461,20 @@ fn render_skill_primary(
                     ),
                 )
                 .on_click(move |_, _, cx| {
-                    weak.update(cx, |view, cx| view.read_definition(request.clone(), cx))
-                        .ok();
+                    weak.update(cx, |view, cx| {
+                        if !context.is_cancelled()
+                            && view.detail.is_none()
+                            && view.snapshot.as_ref().is_some_and(|snapshot| {
+                                snapshot.definitions.iter().any(|definition| {
+                                    definition.identity == request.identity
+                                        && definition.revision == request.revision
+                                })
+                            })
+                        {
+                            view.read_definition(request.clone(), cx);
+                        }
+                    })
+                    .ok();
                 }),
         )
         .child(
