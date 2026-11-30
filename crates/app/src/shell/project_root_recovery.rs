@@ -312,6 +312,11 @@ fn project_root_recovery_retry_button(
     .when(unavailable, |button| {
         button.w(px(crate::theme::WIDE_RETRY_WIDTH))
     })
+    .when(checking, |button| {
+        button
+            .role(gpui::Role::Status)
+            .accessibility_label("Checking…")
+    })
     .tab_stop(true)
     .disabled(checking)
     .children(checking.then(|| {
