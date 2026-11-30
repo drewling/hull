@@ -135,7 +135,7 @@ fn project_root_recovery_issue_notice(
     if missing_path {
         return Some(project_root_missing_path_notice(notice, cx));
     }
-    let path = model.root_recovery_path.as_deref()?.display().to_string();
+    let path = model.root_recovery_path.as_deref()?;
     let checking = model.root_recovery_feedback == ProjectRootRecoveryFeedback::Checking;
     let copy = project_root_recovery_copy(issue)?;
     let result = project_root_recovery_result(model.root_recovery_feedback);
@@ -230,12 +230,13 @@ fn project_root_recovery_result(feedback: ProjectRootRecoveryFeedback) -> Option
 
 fn project_root_recovery_details(
     (heading, helper): (&'static str, &'static str),
-    path: String,
+    path: &Path,
     result: Option<&'static str>,
     unavailable: bool,
     cx: &gpui::App,
 ) -> AnyElement {
     let theme = cx.hull_theme();
+    let tooltip_path = path.display().to_string();
     div()
         .id("project-root-recovery-details")
         .role(gpui::Role::Status)
@@ -266,8 +267,10 @@ fn project_root_recovery_details(
                 .when(!unavailable, |path| path.font_family("monospace"))
                 .truncate()
                 .text_color(theme.text_muted)
-                .child(project_root_folder_name(&path))
-                .managed_tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx)),
+                .child(project_root_folder_name(path))
+                .managed_tooltip(move |window, cx| {
+                    Tooltip::new(tooltip_path.clone()).build(window, cx)
+                }),
         )
         .child(
             div()
@@ -348,12 +351,11 @@ fn project_root_missing_path_helper() -> &'static str {
     "Project files and seat tools are unavailable. Hull can’t add a folder to this project. To use another folder, choose “Add project…” in the project switcher. Hull will add or open it as a separate project, not reconnect this one. You can still review saved project details here."
 }
 
-fn project_root_folder_name(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
+pub(super) fn project_root_folder_name(path: &Path) -> String {
+    path.file_name()
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| path.to_owned())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 #[cfg(test)]
@@ -365,7 +367,22 @@ mod tests {
         let path = format!("/{}{}", "parent/".repeat(16), "recognizable-project");
 
         assert!(path.len() >= 120);
-        assert_eq!(project_root_folder_name(&path), "recognizable-project");
+        assert_eq!(
+            project_root_folder_name(Path::new(&path)),
+            "recognizable-project"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_folder_name_uses_lossy_basename_and_keeps_path_fallback() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+        let path = Path::new(OsStr::from_bytes(b"/parent/project-\xff"));
+        assert_eq!(project_root_folder_name(path), "project-�");
+        for path in [Path::new("/"), Path::new("")] {
+            assert_eq!(project_root_folder_name(path), path.display().to_string());
+        }
     }
 
     #[test]
