@@ -73,6 +73,28 @@ impl FileTree {
         }
         self.entries.insert(directory, entries);
     }
+
+    fn contains_visible_row(&self, path: &std::path::Path, is_directory: bool) -> bool {
+        let mut child = path;
+        let mut directory = is_directory;
+        while let Some(parent) = child.parent() {
+            if !self.expanded.contains(parent)
+                || !self.entries.get(parent).is_some_and(|entries| {
+                    entries
+                        .iter()
+                        .any(|(entry, kind)| entry == child && *kind == directory)
+                })
+            {
+                return false;
+            }
+            if parent == self.root {
+                return true;
+            }
+            child = parent;
+            directory = true;
+        }
+        false
+    }
 }
 
 fn append_rows(
@@ -338,6 +360,7 @@ impl SeatView {
             .find(|focus| focus.is_focused(window))
             .or_else(|| reachable.next())
             .cloned();
+        let target = self.target;
         for (path, is_directory, depth) in rows {
             let label = crate::transcript::without_control_and_bidi(
                 &path.file_name().unwrap_or_default().to_string_lossy(),
@@ -412,9 +435,20 @@ impl SeatView {
                     )
                     .tooltip(tooltip)
                     .when_some(focus, |row, focus| {
+                        let row_focus = focus.clone();
                         let focus = focus.clone().tab_stop(tab_stop.as_ref() == Some(focus));
                         row.track_focus(&focus)
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                let Some(tree) = this.file_tree.as_ref().filter(|tree| {
+                                    this.active && this.target == target && tree.visible
+                                }) else {
+                                    return;
+                                };
+                                if tree.row_focus.get(&clicked) != Some(&row_focus)
+                                    || !tree.contains_visible_row(&clicked, is_directory)
+                                {
+                                    return;
+                                }
                                 if is_directory {
                                     this.toggle_directory(clicked.clone(), window, cx);
                                 } else {
@@ -485,5 +519,103 @@ impl SeatView {
         }
         body = body.child(list);
         body.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::InputEvent as _;
+
+    #[gpui::test]
+    fn collapsed_tree_child_cannot_activate_from_previous_frame(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::theme::init_test_app);
+        let scratch = tempfile::tempdir().unwrap();
+        let executor = tokio::runtime::Runtime::new().unwrap();
+        let (runtime, data, target, seat, _) = super::super::tests::catalog::scripted_model_fixture(
+            scratch.path(),
+            &executor,
+            std::sync::Arc::new(hull_runtime::testing::ScriptedProvider::new(vec![])),
+        );
+        let (harness, window) =
+            cx.add_window_view(|window, cx| super::super::tests::SeatViewFocusHarness {
+                view: SeatView::new(
+                    data.host_data(),
+                    target,
+                    Some((data.clone(), seat)),
+                    window,
+                    cx,
+                )
+                .unwrap(),
+            });
+        let view = window.update(|_, cx| harness.read(cx).view.clone());
+        window.simulate_resize(gpui::size(px(760.), px(480.)));
+        let root = scratch.path().canonicalize().unwrap();
+        let branch = root.join("branch");
+        let child = branch.join("child");
+        window.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let mut tree = FileTree {
+                    root: root.clone(),
+                    expanded: BTreeSet::from([root.clone(), branch.clone()]),
+                    entries: BTreeMap::new(),
+                    row_focus: BTreeMap::new(),
+                    scroll: ScrollHandle::new(),
+                    loading: None,
+                    error: None,
+                    visible: true,
+                };
+                tree.insert_entries(root.clone(), vec![(branch.clone(), true)], cx);
+                tree.insert_entries(branch.clone(), vec![(child.clone(), true)], cx);
+                tree.insert_entries(child.clone(), vec![], cx);
+                view.file_tree = Some(tree);
+                view.file_viewer = Some(FileViewer {
+                    path: root.clone(),
+                    content: FileContent::Browse,
+                });
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            let position = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .find(|item| item.visible() && item.label() == child.to_str())
+                .expect("child row mounted")
+                .bounds()
+                .center();
+            window.dispatch_event(
+                gpui::MouseDownEvent {
+                    position,
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                    modifiers: gpui::Modifiers::default(),
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            view.update(cx, |view, cx| {
+                view.toggle_directory(branch.clone(), window, cx)
+            });
+            window.dispatch_event(
+                gpui::MouseUpEvent {
+                    position,
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                    modifiers: gpui::Modifiers::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            let tree = view.read(cx).file_tree.as_ref().unwrap();
+            assert!(!tree.expanded.contains(&branch));
+            assert!(
+                !tree.expanded.contains(&child),
+                "hidden child activated from the previous frame"
+            );
+        });
+        executor
+            .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+            .unwrap();
     }
 }
