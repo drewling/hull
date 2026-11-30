@@ -356,6 +356,7 @@ fn render_outcome_action(
     };
     let task_item = item.clone();
     let selection = model.selection;
+    let action_context = model.action_context.clone();
     let weak = shell.clone();
     let loading = action == OutcomeAction::Loading;
     action_button(
@@ -369,7 +370,8 @@ fn render_outcome_action(
     .disabled(model.task.is_some() || model.accepting.is_some() || loading)
     .on_click(move |_, window, cx| {
         weak.update(cx, |results, cx| {
-            if loading
+            if action_context.is_cancelled()
+                || loading
                 || results.task.is_some()
                 || results.accepting.is_some()
                 || !results.has_current_item(
