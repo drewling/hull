@@ -75,10 +75,16 @@ impl SeatTodoView {
                         if this.target != target || !this.is_page_request_active(&cursor) {
                             return false;
                         }
-                        let more_remains = result.as_ref().is_ok_and(|page| page.next_cursor.is_some());
+                        let more_remains = result.as_ref().ok().map(|page| page.next_cursor.is_some());
                         this.apply_continuation_page(result);
-                        if more_remains && this.continuation_focus.contains_focused(window, cx) {
-                            this.plan_scroll.scroll_to_bottom();
+                        if let Some(more_remains) = more_remains
+                            && this.continuation_focus.contains_focused(window, cx)
+                        {
+                            if more_remains {
+                                this.plan_scroll.scroll_to_bottom();
+                            } else {
+                                this.plan_scroll_focus.focus(window, cx);
+                            }
                         }
                         this.load_task.take();
                         cx.notify();
