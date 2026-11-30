@@ -732,6 +732,48 @@ async fn plain_enter_sends_when_command_suggestions_are_not_open(cx: &mut gpui::
         })
         .await;
     assert!(admitted.try_recv().is_ok(), "plain Enter sends");
+    window
+        .condition(&view, |view, cx| {
+            !view.transcript.read(cx).is_empty_hull_chat()
+        })
+        .await;
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| view.update(cx, |view, cx| view.focus_composer(window, cx)));
+    window.simulate_input("/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    let before = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| {
+                item.role() == Some(gpui::Role::MultilineTextInput) && item.focused() == Some(true)
+            })
+            .unwrap()
+            .bounds()
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let after = gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| {
+                item.role() == Some(gpui::Role::MultilineTextInput) && item.focused() == Some(true)
+            })
+            .unwrap()
+            .bounds();
+        assert_eq!(
+            before, after,
+            "suggestion dismissal keeps the conversation composer in place"
+        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/hull-team");
+    });
+    assert!(
+        matches!(
+            admitted.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ),
+        "dismissal does not send"
+    );
     host.shutdown();
 }
 
@@ -853,6 +895,94 @@ async fn arrow_navigation_keeps_the_selected_command_in_the_scroll_view(
     let selected_before_up = assert_selected_command_visible(window, &view, None);
     window.simulate_keystrokes("up");
     assert_selected_command_visible(window, &view, Some(&selected_before_up));
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(45.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx).command_fallback.1.get(),
+            "tiny viewport uses the whole-menu fallback"
+        );
+    });
+    window.simulate_keystrokes("down");
+    let selected = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let item = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.ends_with(", selected"))
+            })
+            .unwrap()
+            .bounds();
+        assert!(
+            item.top() >= gpui::px(0.) && item.bottom() <= window.viewport_size().height,
+            "keyboard selection is revealed in tiny fallback: {item:?}"
+        );
+        item
+    });
+    let popup = window.update(|_, cx| view.read(cx).command_fallback.0.bounds());
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: popup.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(1000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let after = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.ends_with(", selected"))
+            })
+            .unwrap()
+            .bounds();
+        assert!(
+            after.top() > selected.top(),
+            "opposite wheel movement survives redraw"
+        );
+    });
+    window.simulate_input("-1");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let item = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label().is_some_and(|label| {
+                    label.contains("/scroll-10") && label.ends_with(", selected")
+                })
+            })
+            .expect("filtered selection")
+            .bounds();
+        assert!(
+            item.top() >= gpui::px(0.) && item.bottom() <= window.viewport_size().height,
+            "filtering reveals the new selection: {item:?}"
+        );
+    });
+    window.simulate_keystrokes("shift-tab");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let footer = gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Manage skills") && item.focused() == Some(true))
+            .expect("footer is focused")
+            .bounds();
+        assert!(
+            footer.top() >= gpui::px(0.) && footer.bottom() <= window.viewport_size().height,
+            "focused footer is revealed: {footer:?}"
+        );
+    });
     drop(view);
     drop(data);
     shutdown_test_host(&mut host);
