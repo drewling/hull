@@ -54,6 +54,54 @@ fn failed_login_launch(
 }
 
 #[gpui::test]
+fn dismissing_preserved_data_toast_clears_retained_notice(test_cx: &mut gpui::TestAppContext) {
+    use crate::toast_stack::ToastWindowExt as _;
+    use std::time::Duration;
+
+    let clock = test_cx.executor();
+    clock.allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let shell_path = controlled_shell(root.path(), "exec /bin/sh -c \"$3\"");
+    let launch = initialized_scratch_launch(test_cx, root.path(), &shell_path);
+    let (shell, window) = mount_shell_with_toasts(test_cx, launch);
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.pending_data_reset_notice = Some("Previous data is preserved as backup.".into());
+            shell.open_settings(window, cx);
+            shell.focus_handle.focus(window, cx);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    window.run_until_parked();
+    window.update(|window, cx| assert_eq!(window.toasts(cx).len(), 1));
+    assert!((0..32).any(|_| {
+        window.simulate_keystrokes("tab");
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item.label() == Some("Dismiss") && item.focused() == Some(true))
+        })
+    }));
+    let keystroke = gpui::Keystroke::parse("space").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke });
+    window.run_until_parked();
+    clock.advance_clock(Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(window.toasts(cx).is_empty());
+        assert!(shell.read(cx).data_reset_notice.is_none());
+    });
+}
+
+#[gpui::test]
 fn preserved_data_notice_survives_toast_expiry_until_keyboard_dismissed(
     test_cx: &mut gpui::TestAppContext,
 ) {
