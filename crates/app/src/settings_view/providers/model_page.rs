@@ -637,8 +637,6 @@ impl ModelPage {
         )
         .label("Save")
         .disabled(self.saving)
-        .bg(theme.accent)
-        .text_color(theme.on_accent)
         .w(px(PROVIDER_MODEL_SAVE_WIDTH))
         .on_click(
             cx.listener(|view, _, window, cx| view.provider_profiles.save_models(window, cx)),
