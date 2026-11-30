@@ -76,13 +76,13 @@ impl SeatView {
         if self.effort_task.is_some() || self.composer_sending {
             return;
         }
-        window.remove_toast1::<EffortSaveNotice>(route.as_str().to_owned(), cx);
         if !self
             .route_effort(cx)
             .is_some_and(|(current, saved)| current == route && saved != effort)
         {
             return;
         }
+        window.remove_toast1::<EffortSaveNotice>(route.as_str().to_owned(), cx);
         self.effort_retry = None;
         let data = self.data.clone();
         let target = self.target;
