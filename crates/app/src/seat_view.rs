@@ -13,7 +13,7 @@ mod header;
 mod presentation;
 mod provider_recovery;
 mod send;
-mod welcome;
+pub(crate) mod welcome;
 
 use std::{
     path::{Path, PathBuf},
@@ -64,7 +64,7 @@ fn load_seat_composer_draft(
     }
 }
 
-fn composer_config(show_model_chip: bool) -> ComposerConfig {
+pub(crate) fn composer_config(show_model_chip: bool) -> ComposerConfig {
     ComposerConfig {
         id_prefix: "seat-chat",
         send_label: "Send message",
