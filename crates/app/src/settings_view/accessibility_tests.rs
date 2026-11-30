@@ -339,6 +339,38 @@ async fn find_from_another_page_opens_the_shortcuts_filter(test_cx: &mut gpui::T
 }
 
 #[gpui::test]
+async fn deferred_shortcuts_find_preserves_newer_focus_and_page(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::default());
+    });
+    let (settings, window) = test_cx.add_window_view(SettingsView::new);
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        settings.update(cx, |view, cx| {
+            view.focus_filter(window, cx);
+            view.focus.focus(window, cx);
+        });
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(settings.read(cx).focus.is_focused(window));
+        assert!(!settings.read(cx).filter_has_focus(window, cx));
+    });
+    window.update(|window, cx| {
+        settings.update(cx, |view, cx| {
+            view.focus_filter(window, cx);
+            view.select_page(SettingsPage::Voice, cx);
+        });
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert_eq!(settings.read(cx).page, SettingsPage::Voice);
+        assert!(!settings.read(cx).filter_has_focus(window, cx));
+    });
+}
+
+#[gpui::test]
 async fn a_filter_with_no_match_says_so_to_assistive_technology(
     test_cx: &mut gpui::TestAppContext,
 ) {

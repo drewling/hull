@@ -23,10 +23,16 @@ impl SettingsView {
 
     /// Cmd-F: the filter only exists on the Shortcuts page, so open it first and focus once it has drawn.
     pub(crate) fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let previous_focus = window.focused(cx);
         self.select_page(SettingsPage::Shortcuts, cx);
-        cx.on_next_frame(window, |this, window, cx| {
-            this.filter
-                .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
+        cx.on_next_frame(window, move |this, window, cx| {
+            let focused = window.focused(cx);
+            if this.page == SettingsPage::Shortcuts
+                && (focused.is_none() || focused == previous_focus)
+            {
+                this.filter
+                    .update(cx, |input, cx| input.focus_handle(cx).focus(window, cx));
+            }
         });
     }
 
