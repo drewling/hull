@@ -292,10 +292,11 @@ fn with_progress<'a, B: AsRef<[u8]>, E: Into<VoiceError>>(
 }
 
 fn model_files_are_complete(directory: &Path) -> bool {
-    MODEL_FILES.iter().all(|name| {
-        fs::metadata(directory.join(name))
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
-    })
+    fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.is_dir())
+        && MODEL_FILES.iter().all(|name| {
+            fs::symlink_metadata(directory.join(name))
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+        })
 }
 
 async fn write_archive_stream<S, B, E>(
