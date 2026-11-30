@@ -5,6 +5,110 @@ use hull_runtime::testing::ScriptedProvider;
 use std::sync::Arc;
 
 #[gpui::test]
+async fn retained_image_retry_only_reopens_the_displayed_failed_image(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::InputEvent as _;
+
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap().join("broken.png");
+    let executor = tokio::runtime::Runtime::new().unwrap();
+    let provider = Arc::new(ScriptedProvider::new(vec![]));
+    let (runtime, data, target, seat, _) = scripted_model_fixture(root.path(), &executor, provider);
+    let (harness, window) = cx.add_window_view(|window, cx| SeatViewFocusHarness {
+        view: SeatView::new(
+            data.host_data(),
+            target,
+            Some((data.clone(), seat)),
+            window,
+            cx,
+        )
+        .unwrap(),
+    });
+    window.simulate_resize(gpui::size(px(760.), px(480.)));
+    for (active, replace) in [(true, true), (false, false), (true, false)] {
+        window.update(|window, cx| {
+            harness.read(cx).view.clone().update(cx, |view, cx| {
+                view.set_active(true, cx);
+                view.file_viewer = Some(FileViewer {
+                    path: path.clone(),
+                    content: file_content(&path, b"not a PNG".to_vec(), window, cx),
+                });
+                cx.notify();
+            });
+        });
+        let snapshots = crate::notification_test_support::wait_for_rendered_view(
+            window,
+            std::time::Duration::from_secs(5),
+            |items| {
+                items
+                    .iter()
+                    .any(|item| item.visible() && item.label() == Some("Retry"))
+            },
+        )
+        .await;
+        let position = snapshots
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .unwrap()
+            .bounds()
+            .center();
+        window.update(|window, cx| {
+            window.dispatch_event(
+                gpui::MouseDownEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            let view = harness.read(cx).view.clone();
+            view.update(cx, |view, cx| {
+                view.set_active(active, cx);
+                if replace {
+                    view.file_viewer = Some(FileViewer {
+                        path: path.clone(),
+                        content: file_content(&path, b"also not a PNG".to_vec(), window, cx),
+                    });
+                    cx.notify();
+                }
+            });
+            let focus = window.focused(cx);
+            window.dispatch_event(
+                gpui::MouseUpEvent {
+                    position,
+                    modifiers: Modifiers::default(),
+                    button: gpui::MouseButton::Left,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            view.update(cx, |view, cx| {
+                let admitted = active && !replace;
+                assert_eq!(
+                    view.file_viewer_task.is_some(),
+                    admitted,
+                    "only the live displayed image Retry may start a read"
+                );
+                if !admitted {
+                    assert_eq!(window.focused(cx), focus);
+                }
+                drop(view.file_viewer_task.take());
+            });
+        });
+    }
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 fn stale_unsupported_file_open_does_not_prompt(cx: &mut gpui::TestAppContext) {
     use gpui::InputEvent as _;
 
@@ -530,7 +634,8 @@ async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppCont
             && item.role() == Some(gpui::Role::Status)
             && item.label() == Some("Couldn’t open this file.")));
         assert!(snapshots.iter().any(|item| item.visible()
-            && item.path().last() == Some(&gpui::ElementId::from("retry-file-image"))));
+            && item.role() == Some(gpui::Role::Button)
+            && item.label() == Some("Retry")));
     });
     let body = window
         .debug_bounds("file-viewer-content")
