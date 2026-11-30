@@ -166,17 +166,23 @@ impl SeatView {
                 .open(open)
                 .content(move |_, window, cx| {
                     let popover = cx.entity().downgrade();
-                    window
-                        .subscribe(
-                            &open_content,
-                            cx,
-                            move |_, _: &gpui::DismissEvent, window, cx| {
-                                if let Some(popover) = popover.upgrade() {
-                                    popover.update(cx, |state, cx| state.dismiss(window, cx));
-                                }
-                            },
-                        )
-                        .detach();
+                    let todo = open_content.clone();
+                    // Dropping the popup or replacing its todo removes the subscription.
+                    window.use_keyed_state(
+                        format!("seat-work-plan-dismiss-{:?}", todo.entity_id()),
+                        cx,
+                        move |window, cx| {
+                            window.subscribe(
+                                &todo,
+                                cx,
+                                move |_, _: &gpui::DismissEvent, window, cx| {
+                                    if let Some(popover) = popover.upgrade() {
+                                        popover.update(cx, |state, cx| state.dismiss(window, cx));
+                                    }
+                                },
+                            )
+                        },
+                    );
                     div()
                         .min_h_0()
                         .flex()
