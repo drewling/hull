@@ -183,7 +183,6 @@ async fn failed_last_screen_write_stays_recoverable_until_retry_succeeds(
     window
         .condition(&shell, |shell, _| shell.destination_write_failed.is_some())
         .await;
-    window.update(|window, cx| window.draw(cx).clear(cx));
     window
         .executor()
         .advance_clock(std::time::Duration::from_secs(9));
