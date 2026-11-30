@@ -190,6 +190,69 @@ impl AwayView {
 mod tests {
     use super::*;
 
+    #[gpui::test]
+    fn briefing_sections_expose_only_populated_headings(cx: &mut gpui::TestAppContext) {
+        use hull_core::{AwayPolicyRevision, BriefingKind, Timestamp};
+        cx.update(crate::theme::init_test_app);
+        let item = |id: &str, kind| BriefingItem {
+            id: id.to_owned(),
+            occurred_at: Timestamp::now(),
+            project: None,
+            kind,
+            task: None,
+            decision: None,
+            run: None,
+            seat: None,
+            summary: Some(id.to_owned()),
+            detail: None,
+            reason: None,
+            evidence: Vec::new(),
+        };
+        let mut fixture = AwayView::default();
+        fixture.interval = Some(AwayInterval {
+            id: AwayIntervalId::new(),
+            policy_revision: AwayPolicyRevision::FIRST,
+            started_at: Timestamp::now(),
+            ended: None,
+        });
+        fixture.briefing_loaded = true;
+        fixture.items = vec![
+            item("waiting", BriefingKind::Waiting),
+            item("update", BriefingKind::WorkCompleted),
+        ];
+        let (view, window) = cx.add_window_view(move |_, _| fixture);
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let headings: Vec<_> = gpui_kit::base::test_support::snapshots(window)
+                .into_iter()
+                .filter(|item| item.role() == Some(gpui::Role::Heading))
+                .filter_map(|item| item.label().map(str::to_owned))
+                .collect();
+            assert!(
+                headings
+                    .windows(2)
+                    .any(|pair| pair == ["Waiting", "Updates"]),
+                "headings remain in section order: {headings:?}"
+            );
+            view.update(cx, |view, cx| {
+                view.items.retain(|item| item.kind == BriefingKind::Waiting);
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            let items = gpui_kit::base::test_support::snapshots(window);
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item.role() == Some(gpui::Role::Heading)
+                        && item.label() == Some("Waiting"))
+            );
+            assert!(
+                !items.iter().any(|item| item.label() == Some("Updates")),
+                "empty section has no heading"
+            );
+        });
+    }
+
     #[test]
     fn briefing_project_destination_requires_a_matching_list_entry() {
         let visible_project = ProjectId::new();
