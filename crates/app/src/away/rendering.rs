@@ -27,11 +27,9 @@ impl Render for AwayView {
                         .child(crate::components::error_state(
                             "away-briefing-content-retry",
                             "Couldn’t load the briefing.",
-                            false,
+                            !self.can_retry_briefing(),
                             cx.listener(|view, _, _, cx| {
-                                if view.briefing_failed {
-                                    view.retry(cx);
-                                }
+                                view.retry(cx);
                             }),
                             cx,
                         )),

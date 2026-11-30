@@ -103,13 +103,16 @@ impl AwayView {
         }
     }
 
+    pub(super) fn can_retry_briefing(&self) -> bool {
+        self.briefing_failed
+            && self.work == Work::Idle
+            && !self.briefing_loading
+            && self.returned != Returned::Loading
+            && self.data.is_some()
+    }
+
     pub(crate) fn retry(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.briefing_failed
-            || self.work != Work::Idle
-            || self.briefing_loading
-            || self.returned == Returned::Loading
-            || self.data.is_none()
-        {
+        if !self.can_retry_briefing() {
             return false;
         }
         self.load_briefing(cx);
