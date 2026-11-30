@@ -106,11 +106,7 @@ impl SeatView {
                     .flex()
                     .flex_col()
                     .gap(px(spacing::XS))
-                    .when_some(
-                        self.render_command_suggestions(window, cx),
-                        gpui::ParentElement::child,
-                    )
-                    .child(self.composer.clone())
+                    .child(self.composer_with_suggestions(true, window, cx))
                     .children(self.render_model_discovery_recovery(window, cx))
                     .children(self.render_attachment_recovery(window, cx))
                     .children(self.expired_provider_recovery(window, cx))
@@ -512,6 +508,25 @@ impl SeatView {
         )
     }
 
+    fn composer_with_suggestions(
+        &self,
+        show: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let suggestions = show
+            .then(|| self.render_command_suggestions(window, cx))
+            .flatten();
+        gpui_kit::base::Popup::new("seat-command-popup", self.composer.clone())
+            .anchor(gpui::Anchor::BottomLeft)
+            .offset(px(spacing::XS))
+            .constrain_height(true)
+            .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + spacing::XS))
+            .fallback_active(self.command_fallback.1.clone())
+            .w_full()
+            .when_some(suggestions, |popup, panel| popup.content(panel))
+    }
+
     /// The composer with its command suggestions above it, shared by every non-welcome layout.
     fn render_composer_area(
         &self,
@@ -529,24 +544,16 @@ impl SeatView {
                 .px(px(spacing::MD))
                 .py(px(spacing::SM))
                 .gap(px(spacing::XS))
-                .when_some(
-                    (!initial_history_pending)
-                        .then(|| self.render_command_suggestions(window, cx))
-                        .flatten(),
-                    |column, panel| {
-                        column.child(
-                            div()
-                                .w_full()
-                                .max_w(px(CHAT_COLUMN_MAX_WIDTH))
-                                .min_h_0()
-                                .flex()
-                                .flex_col()
-                                .items_start()
-                                .child(panel),
-                        )
-                    },
+                .child(
+                    div()
+                        .w_full()
+                        .flex_shrink_0()
+                        .child(self.composer_with_suggestions(
+                            !initial_history_pending,
+                            window,
+                            cx,
+                        )),
                 )
-                .child(div().w_full().flex_shrink_0().child(self.composer.clone()))
                 .children(
                     (!initial_history_pending)
                         .then(|| self.render_model_discovery_recovery(window, cx))
