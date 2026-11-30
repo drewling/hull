@@ -28,7 +28,7 @@ fn navigation(
         .on_action(move |_: &Activate, window, cx| {
             menu.update(cx, |menu, cx| {
                 if let Some(choice) = menu.highlighted {
-                    menu.activate(choice, window, cx);
+                    menu.activate(choice, true, window, cx);
                 }
             })
         })
@@ -77,11 +77,14 @@ impl SwitcherMenu {
             })
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.highlighted != Some(choice) && enabled {
+                    this.pending_page = None;
                     this.highlighted = Some(choice);
                     cx.notify();
                 }
             }))
-            .on_click(cx.listener(move |this, _, window, cx| this.activate(choice, window, cx)));
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.activate(choice, false, window, cx)),
+            );
         let (scroll, active) = self.fallback_scroll.clone();
         let pending = self.fallback_reveal_pending.clone();
         div()
