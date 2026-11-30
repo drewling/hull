@@ -208,7 +208,7 @@ impl RoutinesView {
                     .text_color(theme.text_muted)
                     .child("Name"),
             )
-            .child(Input::new(&self.outcome_input).w_full())
+            .child(Input::new(&self.outcome_input).aria_label("Name").w_full())
             .child(self.render_instruction(cx))
             .child(self.render_target_picker(target_name, cx))
             .child(self.render_editor_schedule(cx))
@@ -338,6 +338,7 @@ impl RoutinesView {
         } else {
             field.child(
                 Textarea::new(&self.instruction_input)
+                    .aria_label("Work instruction")
                     .w_full()
                     .h(px(ROUTINE_INSTRUCTION_HEIGHT)),
             )
