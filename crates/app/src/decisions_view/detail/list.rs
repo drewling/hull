@@ -255,17 +255,17 @@ impl DecisionsView {
             list = list.child(scroll_list);
         }
         use crate::toast_stack::ToastWindowExt as _;
-        if let Some(append) = self.failed_load_append
+        if let Some((request, _)) = self.failed_load
             && !window.has_toast1::<DecisionsView>("Couldn’t load the Inbox.", cx)
         {
             list = list.child(crate::components::error_state(
                 "retry-inbox-load",
                 "Couldn’t load the Inbox.",
                 self.state.status == InboxStatus::Loading,
-                cx.listener(move |this, _, _, cx| this.reload(append, cx)),
+                cx.listener(move |this, _, _, cx| this.retry_list_load(request, cx)),
                 cx,
             ));
-        } else if self.state.next.is_some() && self.failed_load_append.is_none() {
+        } else if self.state.next.is_some() && self.failed_load.is_none() {
             list = list.child(
                 action_button("more-decisions", ActionVariant::Ghost, ActionSize::Small)
                     .label("Load more")
