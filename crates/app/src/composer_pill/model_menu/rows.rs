@@ -164,23 +164,9 @@ impl ModelMenu {
         keyboard: bool,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        match choice.style {
-            ModelPickerChoiceStyle::InlineRetry => {
-                self.inline_retry_row(index, choice, keyboard, cx)
-            }
-            ModelPickerChoiceStyle::StandaloneAction | ModelPickerChoiceStyle::Standard => {
-                self.action_retry_row(index, choice, keyboard, cx)
-            }
+        if choice.style == ModelPickerChoiceStyle::InlineRetry {
+            return self.inline_retry_row(index, choice, keyboard, cx);
         }
-    }
-
-    fn action_retry_row(
-        &self,
-        index: usize,
-        choice: &ModelPickerChoice,
-        keyboard: bool,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
         let theme = cx.hull_theme();
         let highlighted = self.selected == index;
         let row = div()
@@ -194,35 +180,32 @@ impl ModelMenu {
             .text_size(px(META_SIZE))
             .text_color(theme.text)
             .map(|row| retry_row_paint(row, highlighted, keyboard, cx));
-        match choice.style {
-            ModelPickerChoiceStyle::StandaloneAction => row
-                .child(
-                    div()
-                        .id(("model-retry", index))
-                        .debug_selector(|| "model-selection-retry".to_owned())
-                        .when(
-                            matches!(
-                                self.status,
-                                Some(super::ModelMenuNotice::SelectionUnavailableNoRoutes)
-                            ),
-                            |pill| {
-                                pill.w(px(MODEL_LOOKUP_RETRY_WIDTH))
-                                    .h(px(CONTROL_HEIGHT_SM))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(CONTROL_HEIGHT / 2.))
-                                    .bg(theme.accent)
-                                    .text_color(theme.on_accent)
-                            },
-                        )
-                        .child(choice.label.clone()),
-                )
-                .into_any_element(),
-            ModelPickerChoiceStyle::Standard => row.child(choice.label.clone()).into_any_element(),
-            ModelPickerChoiceStyle::InlineRetry => {
-                self.inline_retry_row(index, choice, keyboard, cx)
-            }
+        if choice.style == ModelPickerChoiceStyle::StandaloneAction {
+            row.child(
+                div()
+                    .id(("model-retry", index))
+                    .debug_selector(|| "model-selection-retry".to_owned())
+                    .when(
+                        matches!(
+                            self.status,
+                            Some(super::ModelMenuNotice::SelectionUnavailableNoRoutes)
+                        ),
+                        |pill| {
+                            pill.w(px(MODEL_LOOKUP_RETRY_WIDTH))
+                                .h(px(CONTROL_HEIGHT_SM))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(CONTROL_HEIGHT / 2.))
+                                .bg(theme.accent)
+                                .text_color(theme.on_accent)
+                        },
+                    )
+                    .child(choice.label.clone()),
+            )
+            .into_any_element()
+        } else {
+            row.child(choice.label.clone()).into_any_element()
         }
     }
 
