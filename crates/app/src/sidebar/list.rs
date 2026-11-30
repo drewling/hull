@@ -305,7 +305,6 @@ impl Sidebar {
         let busy = props.command_busy;
         let menu = ProjectMenu {
             id,
-            active,
             expected: project.archived_at,
             busy,
             open: self.menu_project == Some(id),
