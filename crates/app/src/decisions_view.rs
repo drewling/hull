@@ -175,6 +175,8 @@ pub(crate) struct DecisionsView {
     choice_selection: Option<(DecisionId, usize)>,
     choice_focus: Option<(DecisionId, usize)>,
     focus_first_row_pending: bool,
+    initial_focus_request: Option<tokio_util::sync::CancellationToken>,
+    row_focus_request: Option<tokio_util::sync::CancellationToken>,
     state: InboxState,
     data: RuntimeHostData,
     project_scope: Option<ProjectId>,
@@ -229,6 +231,7 @@ impl DecisionsView {
             return;
         }
 
+        self.cancel_pending_focus();
         self.scope_reload_after_answer_pending |= self.state.answer_in_flight;
         self.clear_correction(cx);
         self.recorded_answer = None;
@@ -302,7 +305,19 @@ impl DecisionsView {
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self._clock = Some(Self::start_clock(cx));
         self.reload(false, cx);
-        cx.on_next_frame(window, Self::focus);
+        let previous_focus = window.focused(cx);
+        let request = tokio_util::sync::CancellationToken::new();
+        self.initial_focus_request = Some(request.clone());
+        cx.on_next_frame(window, move |view, window, cx| {
+            if request.is_cancelled() {
+                return;
+            }
+            view.initial_focus_request = None;
+            let focused = window.focused(cx);
+            if focused.is_none() || focused == previous_focus {
+                view.focus(window, cx);
+            }
+        });
     }
 
     pub(crate) fn inbox_count(&self, cx: &gpui::App) -> crate::decisions::InboxCountState {
@@ -414,6 +429,8 @@ impl DecisionsView {
             choice_selection: None,
             choice_focus: None,
             focus_first_row_pending: false,
+            initial_focus_request: None,
+            row_focus_request: None,
             list_scroll: gpui::ScrollHandle::new(),
             detail_scroll: gpui::ScrollHandle::new(),
             answer_was_focused: Rc::new(Cell::new(false)),
@@ -478,7 +495,18 @@ impl DecisionsView {
         })
     }
 
+    pub(crate) fn cancel_pending_focus(&mut self) {
+        if let Some(request) = self.initial_focus_request.take() {
+            request.cancel();
+        }
+        if let Some(request) = self.row_focus_request.take() {
+            request.cancel();
+        }
+        self.focus_first_row_pending = false;
+    }
+
     pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_pending_focus();
         self.state.handling_expanded = false;
         if self
             .state
@@ -631,6 +659,7 @@ impl DecisionsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_pending_focus();
         if self.state.rows.iter().any(|row| row.request.id == id) {
             self.direct_decision_task = None;
             self.direct_decision_target = None;
@@ -703,6 +732,7 @@ impl DecisionsView {
     pub(crate) fn set_inline_visibility(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.inline {
             if self.detail_visible && !visible {
+                self.cancel_pending_focus();
                 self.cancel_answer_recording(cx);
             }
             self.detail_visible = visible;
@@ -799,8 +829,25 @@ impl DecisionsView {
         }
         if first_visible_decision_id(&self.state).is_some() {
             self.focus_first_row_pending = false;
-            cx.on_next_frame(window, |view, window, cx| {
-                if view.focus_handle.contains_focused(window, cx) {
+            let previous_focus = window.focused(cx);
+            let selected = self.state.selected;
+            let scope = self.project_scope;
+            let request = tokio_util::sync::CancellationToken::new();
+            self.row_focus_request = Some(request.clone());
+            cx.on_next_frame(window, move |view, window, cx| {
+                if request.is_cancelled() {
+                    return;
+                }
+                view.row_focus_request = None;
+                if view.project_scope == scope
+                    && view.state.selected == selected
+                    && view
+                        .state
+                        .visible_rows()
+                        .any(|row| Some(row.request.id) == selected)
+                    && window.focused(cx) == previous_focus
+                    && view.focus_handle.contains_focused(window, cx)
+                {
                     view.row_focus_handle.focus(window, cx);
                 }
             });
