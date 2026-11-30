@@ -721,7 +721,7 @@ impl RenderOnce for DatePicker {
             .as_ref()
             .map_or(px(0.), |presets| rem * (2. * presets.len() as f32));
         let pin_calendar_header = self.number_of_months <= 1
-            && calendar_height >= padding + row_height * 3. + time_height
+            && calendar_height >= padding + row_height * 3. + rem * 0.125 + time_height
             && calendar_height >= padding + preset_height;
 
         BaseDatePicker::new(self.id, &state.focus_handle)
