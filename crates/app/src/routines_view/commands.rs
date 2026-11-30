@@ -4,7 +4,7 @@ use crate::toast_stack::ToastWindowExt as _;
 fn show_save_error(
     view: gpui::WeakEntity<RoutinesView>,
     selection: ProjectSelection,
-    retry: bool,
+    (retry, command, author): (bool, Option<PendingCommand>, Option<CommandId>),
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
@@ -15,16 +15,18 @@ fn show_save_error(
         notification.action(move |_, cx| {
             let view = view.clone();
             let notification = cx.weak_entity();
+            let command = command.clone();
             crate::theme::toast_retry("retry-routine-save").on_click(move |_, window, cx| {
-                notification
-                    .update(cx, |notice, cx| notice.dismiss(window, cx))
-                    .ok();
-                view.update(cx, |view, cx| {
-                    if view.selection == selection {
-                        view.retry_command(cx);
-                    }
-                })
-                .ok();
+                let admitted = view
+                    .update(cx, |view, cx| {
+                        view.retry_save(selection, (&command, author), cx)
+                    })
+                    .unwrap_or(false);
+                if admitted {
+                    notification
+                        .update(cx, |notice, cx| notice.dismiss(window, cx))
+                        .ok();
+                }
             })
         })
     } else {
@@ -255,7 +257,11 @@ impl RoutinesView {
                             view.pending_author = None;
                         }
                         cx.notify();
-                        return Some(retry);
+                        return Some((
+                            retry,
+                            view.pending_command.clone(),
+                            view.pending_author.as_ref().map(|author| author.request),
+                        ));
                     };
                     let command = if let Some(mut original) = author.editing {
                         let Some(revision) = original.revision.next() else {
@@ -330,6 +336,25 @@ impl RoutinesView {
                 .is_some_and(|author| self.matches_author_draft(author, cx)),
             _ => false,
         }
+    }
+
+    pub(super) fn retry_save(
+        &mut self,
+        selection: ProjectSelection,
+        (command, author): (&Option<PendingCommand>, Option<CommandId>),
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.selection != selection
+            || !self.editor_open
+            || self.mutation_busy
+            || &self.pending_command != command
+            || self.pending_author.as_ref().map(|author| author.request) != author
+            || !self.editor_retry_matches(cx)
+        {
+            return false;
+        }
+        self.retry_command(cx);
+        true
     }
 
     pub(super) fn retry_command(&mut self, cx: &mut Context<Self>) {
@@ -433,7 +458,11 @@ impl RoutinesView {
                                 view.pending_author = None;
                             }
                             cx.notify();
-                            return Some(retry);
+                            return Some((
+                                retry,
+                                view.pending_command.clone(),
+                                view.pending_author.as_ref().map(|author| author.request),
+                            ));
                         }
                         view.mutation_error =
                             Some("Routine change failed. Retry the same command.");
