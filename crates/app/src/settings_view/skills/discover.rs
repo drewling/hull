@@ -167,6 +167,7 @@ impl DiscoverSkillsView {
             return;
         }
         let id = cx.entity_id();
+        let context = self.install_context.clone();
         self.parent
             .update(cx, |view, cx| {
                 if view
@@ -174,6 +175,7 @@ impl DiscoverSkillsView {
                     .as_ref()
                     .is_some_and(|discover| discover.entity_id() == id)
                 {
+                    context.cancel();
                     view.discover = None;
                     cx.notify();
                 }
