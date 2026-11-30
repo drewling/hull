@@ -13,6 +13,15 @@ fn saved_refresh_failed(result: &Result<(), crate::runtime_data::ProjectCommandE
     )
 }
 
+fn refresh_unavailable(result: &Result<(), crate::runtime_data::ProjectCommandError>) -> bool {
+    matches!(
+        result,
+        Err(crate::runtime_data::ProjectCommandError::Runtime(
+            hull_runtime::RuntimeError::McpRefreshUnavailable
+        ))
+    )
+}
+
 fn registry_changed(result: &Result<(), crate::runtime_data::ProjectCommandError>) -> bool {
     matches!(
         result,
@@ -30,7 +39,7 @@ use super::{
     import_render,
 };
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum PendingAction {
     Enable(HostMcpSummary),
     Remove(HostMcpSummary),
@@ -84,7 +93,7 @@ impl McpSettingsView {
     }
 
     pub(super) fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || self.restart_required {
             return;
         }
         let Some(data) = self.data.clone() else {
@@ -126,13 +135,14 @@ impl McpSettingsView {
                         let refresh_failed = saved_refresh_failed(&result);
                         view.close_draft(cx);
                         if refresh_failed {
-                            view.notice = Some(
-                                "MCP server was saved, but its status could not be refreshed."
-                                    .into(),
-                            );
+                            view.restart_required = true;
+                            view.notice = Some("MCP server was saved, but refresh failed. Restart Hull before changing MCP settings.".into());
                         }
                         window.close_dialog(cx);
                         view.refresh(cx);
+                    } else if refresh_unavailable(&result) {
+                        view.restart_required = true;
+                        view.error = Some("MCP server was not saved. Restart Hull before changing MCP settings; your draft is retained here.".into());
                     } else if registry_changed(&result) {
                         if let Some(editor) = &mut view.editor {
                             editor.stale = true;
@@ -197,7 +207,7 @@ impl McpSettingsView {
     }
 
     pub(super) fn set_enabled(&mut self, item: HostMcpSummary, cx: &mut Context<Self>) {
-        if self.busy || !self.current(&item) {
+        if self.busy || self.restart_required || !self.current(&item) {
             return;
         }
         self.run_action(PendingAction::Enable(item), cx);
@@ -209,7 +219,7 @@ impl McpSettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy || !self.current(&item) {
+        if self.busy || self.restart_required || !self.current(&item) {
             return;
         }
         let context = self.context.clone();
@@ -241,7 +251,10 @@ impl McpSettingsView {
                                 }
                                 let accepted = weak
                                     .update(app, |view, cx| {
-                                        if view.busy || !view.current(&item) {
+                                        if view.busy
+                                            || view.restart_required
+                                            || !view.current(&item)
+                                        {
                                             return false;
                                         }
                                         view.run_action(PendingAction::Remove(item.clone()), cx);
@@ -265,7 +278,7 @@ impl McpSettingsView {
         let item = match &action {
             PendingAction::Enable(item) | PendingAction::Remove(item) => item.clone(),
         };
-        if self.busy || !self.current(&item) {
+        if self.busy || self.restart_required || !self.current(&item) {
             return;
         }
         self.busy = true;
@@ -298,11 +311,13 @@ impl McpSettingsView {
                 view.busy = false;
                 if result.is_ok() || saved_refresh_failed(&result) {
                     if saved_refresh_failed(&result) {
-                        view.notice = Some(
-                            "MCP settings were saved, but server status could not be refreshed."
-                                .into(),
-                        );
+                        view.restart_required = true;
+                        view.notice = Some("MCP settings were saved, but refresh failed. Restart Hull before changing MCP settings.".into());
                     }
+                    view.refresh(cx);
+                } else if refresh_unavailable(&result) {
+                    view.restart_required = true;
+                    view.notice = Some("MCP settings were not changed. Restart Hull before changing MCP settings.".into());
                     view.refresh(cx);
                 } else if registry_changed(&result) {
                     view.notice = Some(
@@ -453,7 +468,7 @@ impl McpSettingsView {
     }
 
     pub(super) fn confirm_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || self.restart_required {
             return;
         }
         let Some(data) = self.data.clone() else {
@@ -523,9 +538,13 @@ impl McpSettingsView {
                         let refresh_failed = saved_refresh_failed(&result);
                         view.close_draft(cx);
                         view.import_result = results;
-                        if refresh_failed { view.notice = Some("MCP servers were imported, but server status could not be refreshed.".into()); }
+                        if refresh_failed { view.restart_required = true; view.notice = Some("MCP servers were imported, but refresh failed. Restart Hull before changing MCP settings.".into()); }
                         window.close_dialog(cx);
                         view.refresh(cx);
+                    } else if refresh_unavailable(&result) {
+                        view.restart_required = true;
+                        if let Some(draft) = &mut view.import_draft { draft.preview_expired = true; draft.retry = None; }
+                        view.error = Some("MCP servers were not imported. Restart Hull before changing MCP settings; choices will need a new preview.".into());
                     } else {
                         if let Some(draft) = &mut view.import_draft {
                             draft.preview_expired = true;

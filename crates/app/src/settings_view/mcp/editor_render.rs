@@ -54,17 +54,22 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
         };
         let busy = view.busy;
         let context = view.dialog_context.clone();
-        let valid = editor.payload(app).is_ok() && !busy;
         let content = render(
             editor,
             view.busy,
-            view.error.as_deref(),
+            if view.restart_required {
+                Some("Restart Hull before saving MCP settings. This draft is not saved.")
+            } else {
+                view.error.as_deref()
+            },
             (weak.clone(), context.clone()),
             app,
         );
         let footer = render_footer(
-            (busy, valid, view.error.is_some()),
+            editor,
+            (busy, view.restart_required, view.error.is_some()),
             (weak.clone(), context.clone()),
+            app,
         );
         let close_weak = weak.clone();
         let close_context = context.clone();
@@ -86,12 +91,17 @@ pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSetti
 }
 
 fn render_footer(
-    (busy, valid, failed): (bool, bool, bool),
+    editor: &McpEditor,
+    (busy, restart_required, failed): (bool, bool, bool),
     (weak, context): (
         WeakEntity<McpSettingsView>,
         tokio_util::sync::CancellationToken,
     ),
+    app: &App,
 ) -> DialogFooter {
+    let rendered = editor.payload(app).ok();
+    let original = editor.original.clone();
+    let valid = rendered.is_some() && !busy && !restart_required;
     DialogFooter::new()
         .child(
             gpui_component::dialog::DialogClose::new().trigger(move |button| {
@@ -110,11 +120,22 @@ fn render_footer(
                 ActionVariant::Primary,
                 ActionSize::Default,
             )
-            .label(if failed { "Retry" } else { "Save" })
+            .label(if failed && !restart_required {
+                "Retry"
+            } else {
+                "Save"
+            })
             .disabled(!valid)
             .on_click(move |_, window, app| {
                 if !context.is_cancelled() {
-                    drop(weak.update(app, |view, cx| view.save_editor(window, cx)));
+                    drop(weak.update(app, |view, cx| {
+                        let same = view.editor.as_ref().is_some_and(|editor| {
+                            editor.original == original && editor.payload(cx).ok() == rendered
+                        });
+                        if same && !view.restart_required {
+                            view.save_editor(window, cx);
+                        }
+                    }));
                 }
             }),
         )
@@ -159,11 +180,17 @@ fn render(
         body = body.child(render_stale(editor, busy, weak.clone(), context.clone()));
     }
     let enabled = editor.enabled;
-    body = body.child(action_button("mcp-editor-enabled", ActionVariant::Outline, ActionSize::Small)
-        .label(if enabled { "Enabled" } else { "Disabled" })
-        .disabled(busy)
-        .on_click(move |_, _, app| {
-            if !context.is_cancelled() { drop(weak.update(app, |view, cx| { if let Some(editor) = &mut view.editor { editor.enabled = !enabled; view.error = None; cx.notify(); } })); }
+    body = body.child(
+        div()
+            .text_size(px(META_SIZE))
+            .child("Enable server for all seats"),
+    );
+    body = body.child(crate::components::toggle("mcp-editor-enabled", enabled, busy, app)
+        .accessibility_label("Enable server for all seats")
+        .on_change(move |_, _, _, app| {
+            if !context.is_cancelled() { drop(weak.update(app, |view, cx| {
+                if !view.busy { if let Some(editor) = &mut view.editor { if editor.enabled == enabled { editor.enabled = !enabled; view.error = None; cx.notify(); } } }
+            })); }
         }))
         .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted)
             .child("Saving an enabled server may start it and make its tools available to all seats."));
@@ -209,6 +236,9 @@ fn render_transport(
             .on_click(move |_, _, app| {
                 if !context.is_cancelled() {
                     drop(target.update(app, |view, cx| {
+                        if view.busy {
+                            return;
+                        }
                         if let Some(editor) = &mut view.editor {
                             editor.transport = transport;
                             view.error = None;
@@ -395,6 +425,9 @@ fn render_field(
             .on_click(move |_, _, app| {
                 if !context.is_cancelled() {
                     drop(weak.update(app, |view, cx| {
+                        if view.busy {
+                            return;
+                        }
                         if let Some(editor) = &mut view.editor {
                             editor.field_mut(field).mode = mode;
                             view.error = None;

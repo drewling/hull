@@ -7,7 +7,7 @@ use hull_runtime::{
 
 use super::McpSettingsView;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ImportRetry {
     Projects,
     Preview(ProjectId),
