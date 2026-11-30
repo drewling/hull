@@ -206,6 +206,8 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
             ))
             .into_any_element(),
         );
+    } else {
+        state.retry_focus.1.set(false);
     }
     if !state.connected && state.sources.is_none() {
         let unavailable = div().child("Connect Hull to manage skill folders.");
