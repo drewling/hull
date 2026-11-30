@@ -177,7 +177,7 @@ fn render(
                 .disabled(busy),
         )
         .child(render_transport(
-            editor.transport,
+            (editor.transport, editor.intent.clone()),
             busy,
             (weak.clone(), context.clone()),
         ));
@@ -193,6 +193,7 @@ fn render(
         body = body.child(render_stale(editor, busy, weak.clone(), context.clone()));
     }
     let enabled = editor.enabled;
+    let intent = editor.intent.clone();
     body = body.child(
         div()
             .text_size(px(META_SIZE))
@@ -202,7 +203,7 @@ fn render(
         .accessibility_label("Enable server for all seats")
         .on_change(move |_, _, _, app| {
             if !context.is_cancelled() { drop(weak.update(app, |view, cx| {
-                if !view.busy { if let Some(editor) = &mut view.editor { if editor.enabled == enabled { editor.intent = std::rc::Rc::new(()); editor.enabled = !enabled; view.error = None; cx.notify(); } } }
+                if !view.busy { if let Some(editor) = &mut view.editor { if std::rc::Rc::ptr_eq(&editor.intent, &intent) && editor.enabled == enabled { editor.intent = std::rc::Rc::new(()); editor.enabled = !enabled; view.error = None; cx.notify(); } } }
             })); }
         }))
         .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted)
@@ -220,7 +221,7 @@ fn render(
 }
 
 fn render_transport(
-    selected: HostMcpTransport,
+    (selected, intent): (HostMcpTransport, std::rc::Rc<()>),
     busy: bool,
     (weak, context): (
         WeakEntity<McpSettingsView>,
@@ -237,6 +238,7 @@ fn render_transport(
     ] {
         let target = weak.clone();
         let context = context.clone();
+        let intent = intent.clone();
         body = body.child(
             action_button(
                 format!("mcp-transport-{label}"),
@@ -253,6 +255,9 @@ fn render_transport(
                             return;
                         }
                         if let Some(editor) = &mut view.editor {
+                            if !std::rc::Rc::ptr_eq(&editor.intent, &intent) {
+                                return;
+                            }
                             editor.intent = std::rc::Rc::new(());
                             editor.transport = transport;
                             view.error = None;
@@ -307,7 +312,7 @@ fn render_fields(
         body = body.child(render_field(
             (field, label, value, optional),
             busy,
-            (weak.clone(), context.clone()),
+            (weak.clone(), context.clone(), editor.intent.clone()),
             app,
         ));
     }
@@ -401,9 +406,10 @@ fn render_stale(
 fn render_field(
     (field, label, value, optional): (Field, &'static str, &SecretField, bool),
     busy: bool,
-    (weak, context): (
+    (weak, context, intent): (
         WeakEntity<McpSettingsView>,
         tokio_util::sync::CancellationToken,
+        std::rc::Rc<()>,
     ),
     app: &App,
 ) -> AnyElement {
@@ -427,6 +433,7 @@ fn render_field(
         }
         let weak = weak.clone();
         let context = context.clone();
+        let intent = intent.clone();
         row = row.child(
             action_button(
                 format!("mcp-{label}-{text}"),
@@ -443,6 +450,9 @@ fn render_field(
                             return;
                         }
                         if let Some(editor) = &mut view.editor {
+                            if !std::rc::Rc::ptr_eq(&editor.intent, &intent) {
+                                return;
+                            }
                             editor.intent = std::rc::Rc::new(());
                             editor.field_mut(field).mode = mode;
                             view.error = None;
