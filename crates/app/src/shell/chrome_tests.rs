@@ -2215,10 +2215,30 @@ async fn project_switcher_keyboard_reveals_long_menu_without_activating(
         window.draw(cx).clear(cx);
     });
     let menu = window.debug_bounds("project-switcher-menu").unwrap();
+    assert_eq!(menu.size.width, px(259.), "normal switcher keeps its width");
     assert!(
         menu.size.height > px(480. * 0.8) && menu.bottom() <= px(480.),
         "long switcher should use the available side, not an arbitrary viewport fraction: {menu:?}"
     );
+    window.simulate_resize(size(px(180.), px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let narrow = window
+        .debug_bounds("project-switcher-menu")
+        .expect("switcher remains open");
+    assert!(
+        narrow.left() >= px(0.) && narrow.right() <= px(180.),
+        "switcher fits narrow viewport: {narrow:?}"
+    );
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     let quit_before = window.update(|window, _| {
         gpui_kit::base::test_support::snapshots(window)
             .iter()
