@@ -890,15 +890,10 @@ impl DecisionsView {
                 cx,
             ));
         }
-        if !self.state.can_retry_answer()
-            && ((self.state.error.is_some()
-                && (self.inline
-                    || !matches!(
-                        self.state.status,
-                        InboxStatus::Failed | InboxStatus::Disconnected
-                    )))
-                || self.notices.error.is_some())
-        {
+        if !self.state.can_retry_answer() && self.has_detail_read_failure() {
+            let scope = self.project_scope;
+            let selected = self.state.selected;
+            let direct_target = self.direct_decision_target;
             let tooltip = inbox_shortcut_label(
                 cx.try_global::<crate::keymap::KeymapState>(),
                 crate::keymap::ActionId::RetryInbox,
@@ -910,10 +905,28 @@ impl DecisionsView {
                     .label("Retry")
                     .tooltip(tooltip)
                     .disabled(self.state.answer_in_flight)
-                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.project_scope == scope
+                            && this.state.selected == selected
+                            && this.direct_decision_target == direct_target
+                            && this.has_detail_read_failure()
+                        {
+                            this.retry_read(cx);
+                        }
+                    })),
             );
         }
         content
+    }
+
+    fn has_detail_read_failure(&self) -> bool {
+        (self.state.error.is_some()
+            && (self.inline
+                || !matches!(
+                    self.state.status,
+                    InboxStatus::Failed | InboxStatus::Disconnected
+                )))
+            || self.notices.error.is_some()
     }
 }
 
