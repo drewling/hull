@@ -63,13 +63,13 @@ Put `hooks.json` in the data directory or project root. Hull also reads the `hoo
 
 ## Add MCP servers
 
-A project's `.mcp.json` holds an `mcpServers` object. Each entry is a local `stdio` process (the default) or a Streamable `http` server. HTTP entries may carry one `Bearer` authorization header. Hull does not expand `${VARS}` there, so keep credentials out of the file. A bad entry fails alone. After editing `.mcp.json` in the project folder, quit and reopen Hull, then open the project to register the new configuration; Settings shows each server's status as of that project open.
+Open Settings > MCP servers to manage servers available to all seats. Choose **Add server**, enter a name and select Stdio or Streamable HTTP. For Stdio, supply a command and an absolute existing working directory; arguments are a JSON array and environment variables a JSON object. For HTTP, supply an endpoint and, if needed, headers as a JSON object. Enable the server for all seats if it should run, then choose **Save**. Saving an enabled server may start it and make its tools available to all seats.
 
-```json
-{ "mcpServers": {
-  "local-tools": { "command": "my-mcp-server", "args": ["--stdio"], "env": { "MODE": "local" } },
-  "remote-tools": { "type": "http", "url": "https://mcp.example.com/tools" } } }
-```
+Use a server's switch to enable or disable it, **Edit** to change its configuration, or **Remove** and confirm to remove it. Existing configuration values are not shown in the editor. Keep, replace or clear fields deliberately; changing transport requires clearing incompatible fields.
+
+If Hull reports that a change was saved but refresh failed, restart Hull before changing MCP settings; do not repeat the saved change. If it reports that the change was not saved, restart before changing MCP settings. An import that was not saved needs a new preview.
+
+To bring in an existing project configuration, choose **Import from project** and select a registered project. Review the preview before choosing **Import selected**. New entries are selected for import; identical and invalid entries are skipped. Name conflicts default to Skip; choose Rename or Replace explicitly, and confirm replacements. If the preview expires, refresh it and review your choices again. Import does not modify the project's `.mcp.json`; Hull does not automatically import or run project configurations.
 
 ## Turn on web search
 

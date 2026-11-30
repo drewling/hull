@@ -505,7 +505,7 @@ async fn public_runtime_round_trips_tools_over_real_stdio_and_streamable_http() 
 }
 
 #[tokio::test]
-async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_shutdown() {
+async fn host_registry_reports_skipped_servers_and_closes_healthy_mcp_on_shutdown() {
     let root = tempfile::tempdir().unwrap();
     let project_root = root.path().join("project");
     let data_dir = root.path().join("data");
@@ -516,13 +516,15 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
     let exit_address = exit_notification.local_addr().unwrap().to_string();
     let config = serde_json::json!({
         "mcpServers": {
-            "broken": {"command": root.path().join("missing-server")},
+            "broken": {"command": root.path().join("missing-server"), "cwd": project_root},
             "invalid": 42,
             "z-collision": {
+                "cwd": project_root,
                 "command": "python3",
                 "args": [fixture().to_string_lossy(), "stdio"]
             },
             "fixture": {
+                "cwd": project_root,
                 "type": "stdio",
                 "command": "python3",
                 "args": [fixture().to_string_lossy(), "stdio"],
@@ -534,47 +536,40 @@ async fn project_registration_reports_skipped_servers_and_closes_healthy_mcp_on_
         }
     });
     fs::write(
-        project_root.join(".mcp.json"),
+        data_dir.join("mcp.json"),
         serde_json::to_vec(&config).unwrap(),
     )
     .unwrap();
 
     let project = ProjectId::new();
-    let runtime = Runtime::open_with_tools(
-        root.path(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Some(shell_environment(root.path()).await),
+    let opened = hull_runtime::open_project_free_host_runtime(
+        &data_dir,
+        shell_environment(root.path()).await,
     )
     .await
     .unwrap();
+    let runtime = opened.runtime;
     runtime
-        .create_project(
-            project,
-            "Project MCP count proof".into(),
-            project_root.clone(),
-        )
+        .create_project(project, "Host MCP count proof".into(), project_root.clone())
         .await
         .unwrap();
     runtime
         .register_host_project_context(&data_dir, project)
         .await
         .unwrap();
-    let failures = runtime.project_mcp_failures(project).unwrap();
-    assert_eq!(failures.len(), 3);
-    for server in ["broken", "invalid", "z-collision"] {
-        assert!(
-            failures
-                .iter()
-                .any(|failure| failure.server == server && !failure.reason.is_empty())
-        );
+    let servers = runtime.host_mcp_servers().await.unwrap();
+    assert_eq!(servers.len(), 4);
+    assert!(servers.iter().any(|server| server.name == "fixture"
+        && server.status == hull_runtime::HostMcpRecordedStatus::Registered));
+    for name in ["broken", "invalid", "z-collision"] {
+        assert!(servers.iter().any(|server| server.name == name
+            && server.status == hull_runtime::HostMcpRecordedStatus::Skipped));
     }
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
     tokio::time::timeout(Duration::from_secs(60), exit_notification.accept())
         .await
-        .expect("Runtime shutdown must close its owned project MCP session")
+        .expect("Runtime shutdown must close its owned host MCP session")
         .expect("fixture should connect its shutdown notification");
     assert!(
         exit_marker.exists(),
@@ -640,9 +635,9 @@ async fn public_runtime_keeps_healthy_mcp_tools_when_another_server_cannot_start
     let failures = runtime.project_mcp_failures(project).unwrap();
     assert_eq!(failures.len(), 2);
     assert_eq!(failures[0].server, "broken");
-    assert!(failures[0].reason.contains("failed to start"));
+    assert_eq!(failures[0].reason, "MCP server could not connect.");
     assert_eq!(failures[1].server, "invalid-tool");
-    assert!(failures[1].reason.contains("invalid tool schema"));
+    assert_eq!(failures[1].reason, "MCP server could not list valid tools.");
     assert!(root.path().join("invalid-exit").exists());
     let (task, owner) =
         create_project_and_task_at_root(&runtime, project, project_root.clone()).await;

@@ -1,0 +1,87 @@
+use super::*;
+use crate::test_wait::RealCondition as _;
+use hull_core::ProjectId;
+use hull_runtime::{HostProviderRouteSettings, open_project_free_host_runtime};
+use std::{cell::RefCell, rc::Rc};
+
+#[test]
+fn server_names_drop_control_and_bidi_characters() {
+    assert_eq!(safe_server_name(Some("MCP\u{202e}\nserver")), "MCPserver");
+    assert_eq!(safe_server_name(None), "Unnamed server");
+    assert_eq!(safe_server_name(Some(" \u{200e} ")), "Unnamed server");
+}
+
+#[gpui::test]
+async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let environment = executor.block_on(crate::runtime_data::test_support::test_shell_environment(
+        root.path(),
+    ));
+    let runtime = executor
+        .block_on(open_project_free_host_runtime(root.path(), environment))
+        .unwrap()
+        .runtime;
+    let data = RuntimeHostData::for_test(
+        runtime.clone(),
+        executor.handle().clone(),
+        ProjectId::new(),
+        HostProviderRouteSettings::default(),
+    );
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| McpSettingsView::new(Some(data), false, window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    window.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(1000.)));
+    let view = slot.borrow().clone().unwrap();
+    window
+        .real_condition(
+            &view,
+            "host MCP settings loaded without a project",
+            |view, _| view.servers.is_some(),
+        )
+        .await;
+    click(window, "Add server");
+    click(window, "Server name");
+    window.simulate_input("scratch-example");
+    click(window, "Replace Command");
+    click(window, "Command");
+    window.simulate_input("/bin/echo");
+    click(window, "Replace Working directory (absolute path)");
+    click(window, "Working directory (absolute path)");
+    window.simulate_input(root.path().to_str().unwrap());
+    click(window, "Save");
+    window
+        .real_condition(&view, "new disabled host server", |view, _| {
+            view.servers.as_ref().is_some_and(|servers| {
+                servers
+                    .iter()
+                    .any(|server| server.name == "scratch-example" && !server.enabled)
+            })
+        })
+        .await;
+    assert_eq!(
+        executor.block_on(runtime.host_mcp_servers()).unwrap().len(),
+        1
+    );
+}
+
+fn click(window: &mut gpui::VisualTestContext, label: &str) {
+    let bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some(label))
+            .unwrap_or_else(|| panic!("missing visible control {label}"))
+            .bounds()
+    });
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+}

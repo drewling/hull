@@ -1,9 +1,6 @@
 //! Store/provider startup, separate from opt-in project tools and MCP.
 
-use super::{
-    HostProviderRoutes, OpenHostRuntime, OpenHostRuntimeError, load_host_provider_routes,
-    load_project_mcp_startup_data,
-};
+use super::{HostProviderRoutes, OpenHostRuntime, OpenHostRuntimeError, load_host_provider_routes};
 use crate::{Runtime, RuntimeError, ToolRegistration};
 use hull_core::ProjectId;
 use hull_store::Store;
@@ -40,11 +37,18 @@ pub async fn open_project_free_host_runtime(
     let config_data_dir = data_dir.to_path_buf();
     // Started blocking work cannot be aborted. Cancellation can leave startup finishing in the
     // background until the blocking task returns, under the Store's existing coordinator lock.
-    let (store, host_routes, provider_config_unavailable) =
+    let (store, host_routes, provider_config_unavailable, mcp) =
         tokio::task::spawn_blocking(move || {
             let (routes, config_unavailable) = load_routes_for_startup(&config_data_dir);
             let store = Store::open(store_path).map_err(OpenHostRuntimeError::from_store_open)?;
-            Ok::<_, OpenHostRuntimeError>((store, routes, config_unavailable))
+            let registry = crate::host_mcp_registry::read_host_mcp_registry(&config_data_dir)
+                .map_err(|error| {
+                    OpenHostRuntimeError::McpConfig(
+                        crate::project_mcp_config::HostMcpConfigError::Read(error),
+                    )
+                })?;
+            let mcp = crate::project_mcp_config::load_host_mcp_servers(registry);
+            Ok::<_, OpenHostRuntimeError>((store, routes, config_unavailable, mcp))
         })
         .await
         .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
@@ -62,7 +66,7 @@ pub async fn open_project_free_host_runtime(
                 crate::web_search::registration(data_dir),
                 crate::web_fetch::registration(),
             ],
-            Vec::new(),
+            mcp.0,
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: host_cwd.clone(),
                 user_root: shell_environment.user_root.clone(),
@@ -72,6 +76,14 @@ pub async fn open_project_free_host_runtime(
         )
         .await
         .map_err(OpenHostRuntimeError::Runtime)?;
+        runtime
+            .inner
+            .mcp_failures
+            .write()
+            .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
+            .entry(None)
+            .or_default()
+            .extend(mcp.1);
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;
@@ -156,20 +168,27 @@ pub async fn open_host_runtime(
             shell_environment.user_root.clone(),
             [None, None],
         );
-        let mcp_project_root = project_root.clone();
+        let mcp_data_dir = runtime_data_dir.clone();
         let loaded = tokio::task::spawn_blocking(move || {
-            load_project_mcp_startup_data(project, &mcp_project_root)
+            let registry = crate::host_mcp_registry::read_host_mcp_registry(&mcp_data_dir)
+                .map_err(|error| {
+                    OpenHostRuntimeError::McpConfig(
+                        crate::project_mcp_config::HostMcpConfigError::Read(error),
+                    )
+                })?;
+            Ok::<_, OpenHostRuntimeError>(crate::project_mcp_config::load_host_mcp_servers(
+                registry,
+            ))
         })
         .await
-        .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
-        .map_err(OpenHostRuntimeError::McpConfig)?;
+        .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))??;
         let runtime = Runtime::new_with_mcp_servers_and_hooks(
             store,
             runtime_data_dir.join("artifacts"),
             host_routes.routes,
             host_routes.providers,
             tools,
-            loaded.registrations,
+            loaded.0,
             Some(crate::hooks::HookConfigPaths {
                 user_data_dir: runtime_data_dir,
                 user_root: shell_environment.user_root.clone(),
@@ -184,9 +203,9 @@ pub async fn open_host_runtime(
             .mcp_failures
             .write()
             .map_err(|_| OpenHostRuntimeError::Runtime(RuntimeError::StoreWorkerFailed))?
-            .entry(project)
+            .entry(None)
             .or_default()
-            .extend(loaded.failures);
+            .extend(loaded.1);
         runtime
             .set_initial_host_provider_route_settings(route_settings.clone())
             .map_err(OpenHostRuntimeError::Runtime)?;

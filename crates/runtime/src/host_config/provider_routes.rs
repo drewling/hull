@@ -26,7 +26,6 @@ use thiserror::Error;
 
 use crate::auth::{self, AuthProvider};
 pub use crate::project_mcp_config::HostMcpConfigError;
-use crate::project_mcp_config::load_project_mcp_startup_data;
 pub use crate::tools::host_tool_registrations;
 use crate::{ProviderRegistration, Runtime, RuntimeError};
 

@@ -175,7 +175,7 @@ fn empty_host_exposes_shared_hull_seat_without_creating_a_project() {
 }
 
 #[test]
-fn broken_project_mcp_leaves_host_chat_available() {
+fn malformed_legacy_mcp_does_not_block_host_or_project_but_import_fails() {
     let root = tempfile::tempdir().expect("isolated host directory");
     let mut first = crate::runtime_data::test_support::start_test_host(root.path().to_path_buf())
         .expect("host starts");
@@ -191,17 +191,37 @@ fn broken_project_mcp_leaves_host_chat_available() {
         .expect("saved project selection remains available");
     assert_eq!(selected.project(), project);
     assert!(
-        block_on_without_tokio(selected.ensure_project_context()).is_err(),
-        "project context fails closed"
+        block_on_without_tokio(selected.ensure_project_context()).is_ok(),
+        "legacy MCP is not read during project entry"
+    );
+    assert!(
+        block_on_without_tokio(
+            host.data()
+                .submit_project_command(|runtime| async move { runtime.host_mcp_servers().await })
+        )
+        .unwrap()
+        .is_empty(),
+        "legacy MCP is not registered automatically"
+    );
+    assert!(
+        block_on_without_tokio(
+            host.data()
+                .submit_project_command(move |runtime| async move {
+                    runtime.preview_project_mcp_import(project).await
+                })
+        )
+        .is_err(),
+        "explicit import preview rejects malformed legacy configuration"
+    );
+    assert_eq!(
+        fs::read(root.path().join("test-project/.mcp.json")).unwrap(),
+        b"{"
     );
     let outcome = block_on_without_tokio(
         selected.load_project_home(ProjectSelection::new(project, CommandId::new())),
     );
     assert!(outcome.roster.is_ok(), "Project Home remains readable");
-    assert_eq!(
-        outcome.recovery_issue,
-        Some(super::super::ProjectRecoveryIssue::ContextUnavailable)
-    );
+    assert_eq!(outcome.recovery_issue, None);
 
     let target = crate::seat_view::SeatViewTarget {
         project: None,

@@ -548,7 +548,7 @@ async fn project_free_host_reopens_without_creating_a_project() {
 }
 
 #[tokio::test]
-async fn broken_project_mcp_does_not_block_host_but_explicit_entry_fails() {
+async fn broken_project_mcp_does_not_block_host_and_explicit_import_fails() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     let project_root = directory.path().join("project");
@@ -570,13 +570,19 @@ async fn broken_project_mcp_does_not_block_host_but_explicit_entry_fails() {
     let reopened = open_project_free_host_runtime(&data_dir, environment(directory.path()).await)
         .await
         .unwrap();
-    assert!(matches!(
+    reopened
+        .runtime
+        .register_host_project_context(&data_dir, project)
+        .await
+        .unwrap();
+    assert!(
         reopened
             .runtime
-            .register_host_project_context(&data_dir, project)
-            .await,
-        Err(OpenHostRuntimeError::McpConfig(_))
-    ));
+            .preview_project_mcp_import(project)
+            .await
+            .is_err()
+    );
+    assert_eq!(fs::read(project_root.join(".mcp.json")).unwrap(), b"{");
     assert!(
         reopened
             .runtime
@@ -591,14 +597,17 @@ async fn broken_project_mcp_does_not_block_host_but_explicit_entry_fails() {
         .await
         .unwrap();
     drop(reopened);
-    assert!(matches!(
-        open_host_runtime(
-            &data_dir,
-            project,
-            &project_root,
-            environment(directory.path()).await
-        )
-        .await,
-        Err(OpenHostRuntimeError::McpConfig(_))
-    ));
+    let project_host = open_host_runtime(
+        &data_dir,
+        project,
+        &project_root,
+        environment(directory.path()).await,
+    )
+    .await
+    .unwrap();
+    project_host
+        .runtime
+        .shutdown(ShutdownMode::Drain)
+        .await
+        .unwrap();
 }

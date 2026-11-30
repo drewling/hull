@@ -177,7 +177,7 @@ impl SettingsView {
                 view.scroll = scroll.clone();
                 view
             })),
-            mcp: cx.new(|cx| mcp::McpSettingsView::new(None, None, false, window, cx)),
+            mcp: cx.new(|cx| mcp::McpSettingsView::new(None, false, window, cx)),
             selected_project: None,
             builtin_tools: None,
             builtin_tools_failed: false,
@@ -222,9 +222,8 @@ impl SettingsView {
         self.runtime_data = data.clone();
         self.load_builtin_tools(cx);
         let mcp_data = data.clone();
-        let project = self.selected_project;
         self.mcp.update(cx, |view, cx| {
-            view.set_context(mcp_data, project, runtime_starting, cx)
+            view.set_context(mcp_data, runtime_starting, cx)
         });
         self.provider_profiles.set_data(data.clone(), cx);
         #[cfg(feature = "voice")]
@@ -304,11 +303,6 @@ impl SettingsView {
             if let Some(skills) = &self.skills {
                 skills.update(cx, |skills, cx| skills.set_project(project, cx));
             }
-            let data = self.runtime_data.clone();
-            let runtime_starting = self.runtime_starting;
-            self.mcp.update(cx, |view, cx| {
-                view.set_context(data, project, runtime_starting, cx)
-            });
         }
     }
 }

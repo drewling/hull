@@ -40,9 +40,20 @@ mod project_output_pages;
 mod provider_dispatch;
 mod wake_backoff;
 pub use project_file_read::open_project_file;
+mod host_mcp_api;
+mod host_mcp_import;
+mod host_mcp_import_management;
+mod host_mcp_lifecycle;
+mod host_mcp_management;
+mod host_mcp_registry;
 mod project_lead;
 mod project_list_dir;
 mod project_mcp_config;
+pub use host_mcp_api::{
+    HostMcpEdit, HostMcpFieldPresence, HostMcpImportAction, HostMcpImportClassification,
+    HostMcpImportDecision, HostMcpImportEntry, HostMcpImportPreview, HostMcpRecordedStatus,
+    HostMcpSummary, HostMcpTransport, McpFieldChange,
+};
 mod project_mutation;
 mod project_root;
 mod project_search;
@@ -386,6 +397,14 @@ struct ProjectHostContext {
     hooks: hooks::HookConfigPaths,
     mcp_sessions: Vec<Arc<McpSession>>,
     mcp_startup_snapshot: ProjectMcpStartupSnapshot,
+}
+
+#[derive(Default)]
+struct HostMcpContext {
+    tools: HashMap<String, ToolRegistration>,
+    sessions: Vec<Arc<McpSession>>,
+    retired: Vec<Arc<McpSession>>,
+    refresh_failed: bool,
 }
 
 struct PreToolUseSpec<'a> {
