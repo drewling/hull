@@ -171,7 +171,6 @@ impl Sidebar {
 #[derive(Clone)]
 pub(super) struct ProjectMenu {
     pub(super) id: ProjectId,
-    pub(super) active: bool,
     pub(super) expected: Option<hull_core::Timestamp>,
     pub(super) busy: bool,
     pub(super) open: bool,
@@ -244,12 +243,12 @@ pub(super) fn project_actions_menu(
 ) -> PopupMenu {
     let ProjectMenu {
         id,
-        active,
         expected,
         busy,
         host,
         ..
     } = menu;
+    let active = expected.is_none();
     let item = |label: &'static str,
                 event: fn(
         ProjectId,
