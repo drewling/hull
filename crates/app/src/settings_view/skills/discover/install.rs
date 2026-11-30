@@ -11,7 +11,7 @@ use gpui::{
 use gpui_component::{
     Disableable, Icon, IconName, Sizable, WindowExt,
     button::Button,
-    dialog::{DialogAction, DialogClose, DialogContent, DialogFooter},
+    dialog::{DialogAction, DialogContent, DialogFooter},
     menu::{DropdownMenu, PopupMenuItem},
     scroll::ScrollableElement as _,
 };
@@ -404,14 +404,7 @@ fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) ->
         )
         && !display.sources.is_empty();
     DialogFooter::new()
-        .child(DialogClose::new().trigger(|button| {
-            crate::components::style_action_button(
-                button.label("Cancel"),
-                crate::components::ActionVariant::Outline,
-                crate::components::ActionSize::Default,
-            )
-            .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
-        }))
+        .child(crate::components::dialog_close_action("Cancel"))
         .child(
             DialogAction::new().child(
                 Button::new(format!("confirm-add-github-skill-{candidate_key}"))
