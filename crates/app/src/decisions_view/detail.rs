@@ -112,13 +112,11 @@ impl DecisionsView {
                 ));
             }
         } else if self.direct_decision_loading.is_some() {
-            let label = "Loading question…";
-            content = content.child(
-                loading_state(label, cx)
-                    .id("inline-question-loading")
-                    .role(gpui::Role::Status)
-                    .aria_label(label),
-            );
+            content = content.child(crate::components::loading_status(
+                "inline-question-loading",
+                "Loading question…",
+                cx,
+            ));
         }
         if self.answer_entry_visible() {
             content = content.child(self.render_answer_footer(cx));
