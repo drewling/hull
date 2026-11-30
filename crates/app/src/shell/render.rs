@@ -2,7 +2,7 @@ use super::chrome::{render_titlebar, sidebar_resize_handle};
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{detail_header, empty_state, main_region, sidebar_overlay};
 use super::*;
-use crate::components::{loading_state, page_title};
+use crate::components::{loading_state, loading_status, page_title};
 use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
@@ -828,12 +828,11 @@ impl AppShell {
             .px(px(spacing::XL))
             .pt(px(spacing::XL))
             .child(page_title("Inbox"))
-            .child(
-                loading_state("Connecting to Hull…", cx)
-                    .id("inbox-runtime-connecting")
-                    .role(gpui::Role::Status)
-                    .aria_label("Connecting to Hull…"),
-            )
+            .child(loading_status(
+                "inbox-runtime-connecting",
+                "Connecting to Hull…",
+                cx,
+            ))
             .child(
                 div().flex().child(
                     crate::components::action_button(
