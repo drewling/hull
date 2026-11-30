@@ -97,6 +97,7 @@ impl Runtime {
                 .acquire()
                 .await
                 .map_err(|_| RuntimeError::ShuttingDown)?;
+            runtime.ensure_host_mcp_refresh_available()?;
             let pending = {
                 let mut preview = runtime
                     .inner

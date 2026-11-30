@@ -166,6 +166,7 @@ impl Runtime {
                 .acquire()
                 .await
                 .map_err(|_| RuntimeError::ShuttingDown)?;
+            runtime.ensure_host_mcp_refresh_available()?;
             runtime
                 .blocking_call(move || {
                     let registry = read_registry(&directory)?;

@@ -149,11 +149,11 @@ pub(crate) async fn connect_mcp_servers(
         };
         match result {
             Ok(entry) => connected.push(entry),
-            Err(error) => failures.push((
+            Err(_) => failures.push((
                 project,
                 McpServerFailure {
                     server,
-                    reason: error.to_string(),
+                    reason: "MCP server could not connect or list tools.".into(),
                 },
             )),
         }
