@@ -36,6 +36,17 @@ impl Runtime {
         project: ProjectId,
     ) -> Result<HostMcpImportPreview, RuntimeError> {
         let _operation = self.begin_public_operation()?;
+        let _permit = self
+            .inner
+            .host_mcp_mutation_gate
+            .acquire()
+            .await
+            .map_err(|_| RuntimeError::ShuttingDown)?;
+        *self
+            .inner
+            .host_mcp_import_preview
+            .lock()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)? = None;
         let root = self.pin_registered_project_root(project).await?;
         self.verify_import_project(project, &root).await?;
         let directory = self.host_mcp_directory()?;
