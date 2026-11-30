@@ -5,6 +5,75 @@ use super::{
 use hull_core::{Recurrence, Timestamp};
 
 #[gpui::test]
+async fn long_routine_delete_confirmation_keeps_actions_in_short_window(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use hull_core::{
+        MissedRunPolicy, PinnedRoutineWork, RoutineDefinition, RoutineId, RoutineRevision, Scope,
+        SeatId, ValidatedZone,
+    };
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let (_root, runtime, executor, data) =
+        crate::runtime_data::test_support::local_project_fixture();
+    let project = data.project();
+    let payload = executor
+        .block_on(runtime.author_routine_input(project, "Do the work".to_owned()))
+        .unwrap();
+    let routine = RoutineDefinition {
+        id: RoutineId::new(),
+        revision: RoutineRevision::FIRST,
+        scope: Scope::new(project, None, None).unwrap(),
+        target: SeatId::new(),
+        work: PinnedRoutineWork {
+            outcome: "A long routine name ".repeat(100),
+            done_condition: "Done".into(),
+            payload,
+        },
+        recurrence: Recurrence::Daily {
+            at_local: jiff::civil::time(9, 0, 0, 0),
+            zone: ValidatedZone::parse("Etc/UTC").unwrap(),
+        },
+        enabled: true,
+        missed_policy: MissedRunPolicy::CoalesceLatestWithin24Hours,
+        paused_ranges: Vec::new(),
+        next_due: None,
+    };
+    routine.validate().unwrap();
+    let slot = Rc::new(RefCell::new(None));
+    let capture = slot.clone();
+    let (_, window) = test_cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| super::RoutinesView::new(data, HashMap::new(), window, cx));
+        *capture.borrow_mut() = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = slot.borrow().clone().unwrap();
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.confirm_delete = Some(routine);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        for label in ["Cancel", "Delete routine"] {
+            let action = snapshots
+                .iter()
+                .find(|item| item.label() == Some(label))
+                .unwrap();
+            assert!(
+                action.bounds().top() >= gpui::px(0.)
+                    && action.bounds().bottom() <= window.bounds().size.height,
+                "{label} outside window: {:?}",
+                action.bounds()
+            );
+        }
+    });
+}
+
+#[gpui::test]
 async fn invalid_time_disables_save_and_shows_feedback_after_blur(
     test_cx: &mut gpui::TestAppContext,
 ) {
