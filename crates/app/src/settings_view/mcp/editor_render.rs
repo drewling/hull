@@ -106,6 +106,7 @@ fn render_footer(
 ) -> DialogFooter {
     let rendered = editor.payload(app).ok();
     let original = editor.original.clone();
+    let intent = editor.intent.clone();
     let valid = rendered.is_some() && !busy && !restart_required;
     DialogFooter::new()
         .child(
@@ -135,8 +136,11 @@ fn render_footer(
                 if !context.is_cancelled() {
                     drop(weak.update(app, |view, cx| {
                         let same = std::rc::Rc::ptr_eq(&view.error_id, &error_id)
+                            && view.error.is_some() == failed
                             && view.editor.as_ref().is_some_and(|editor| {
-                                editor.original == original && editor.payload(cx).ok() == rendered
+                                std::rc::Rc::ptr_eq(&editor.intent, &intent)
+                                    && editor.original == original
+                                    && editor.payload(cx).ok() == rendered
                             });
                         if same && !view.restart_required {
                             view.save_editor(window, cx);
@@ -195,7 +199,7 @@ fn render(
         .accessibility_label("Enable server for all seats")
         .on_change(move |_, _, _, app| {
             if !context.is_cancelled() { drop(weak.update(app, |view, cx| {
-                if !view.busy { if let Some(editor) = &mut view.editor { if editor.enabled == enabled { editor.enabled = !enabled; view.error = None; cx.notify(); } } }
+                if !view.busy { if let Some(editor) = &mut view.editor { if editor.enabled == enabled { editor.intent = std::rc::Rc::new(()); editor.enabled = !enabled; view.error = None; cx.notify(); } } }
             })); }
         }))
         .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted)
@@ -246,6 +250,7 @@ fn render_transport(
                             return;
                         }
                         if let Some(editor) = &mut view.editor {
+                            editor.intent = std::rc::Rc::new(());
                             editor.transport = transport;
                             view.error = None;
                             cx.notify();
@@ -435,6 +440,7 @@ fn render_field(
                             return;
                         }
                         if let Some(editor) = &mut view.editor {
+                            editor.intent = std::rc::Rc::new(());
                             editor.field_mut(field).mode = mode;
                             view.error = None;
                             cx.notify();
