@@ -784,29 +784,39 @@ async fn arrow_navigation_keeps_the_selected_command_in_the_scroll_view(
     let data = host.data();
     let (view, window) = mount_chat(cx, &data);
     window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.simulate_input("/scroll");
+    wait_for_matching_suggestions(&view, window, "/scroll-15").await;
     let composer = window.update(|window, cx| {
         window.draw(cx).clear(cx);
         gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.role() == Some(gpui::Role::TextInput) && item.focused() == Some(true))
-            .expect("focused composer")
+            .find(|item| {
+                item.role() == Some(gpui::Role::MultilineTextInput) && item.focused() == Some(true)
+            })
+            .unwrap()
             .bounds()
     });
-    window.simulate_input("/scroll");
-    wait_for_matching_suggestions(&view, window, "/scroll-15").await;
-    let footer = window.update(|window, cx| {
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
         window.draw(cx).clear(cx);
-        let items = gpui_kit::base::test_support::snapshots(window);
-        let after = items
+        let after = gpui_kit::base::test_support::snapshots(window)
             .iter()
-            .find(|item| item.role() == Some(gpui::Role::TextInput) && item.focused() == Some(true))
+            .find(|item| {
+                item.role() == Some(gpui::Role::MultilineTextInput) && item.focused() == Some(true)
+            })
             .unwrap()
             .bounds();
         assert_eq!(
             composer, after,
-            "opening suggestions must not reposition the composer"
+            "closing suggestions must not reposition the unchanged draft"
         );
-        items
+    });
+    window.simulate_input("x");
+    window.simulate_keystrokes("backspace");
+    wait_for_matching_suggestions(&view, window, "/scroll-15").await;
+    let footer = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
             .iter()
             .find(|item| item.label() == Some("Manage skills"))
             .unwrap()
