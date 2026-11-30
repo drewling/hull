@@ -231,6 +231,18 @@ impl Render for VoiceInstall {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let theme = cx.hull_theme();
         let action = self.copy().2;
+        if action.is_none()
+            && !self.focus_anchor.is_focused(window)
+            && self.focus_anchor.contains_focused(window, cx)
+            && let Some(focused) = window.focused(cx)
+        {
+            let anchor = self.focus_anchor.clone();
+            cx.on_next_frame(window, move |this, window, cx| {
+                if this.copy().2.is_none() && window.focused(cx).as_ref() == Some(&focused) {
+                    anchor.focus(window, cx);
+                }
+            });
+        }
         if action.is_some() && std::mem::take(&mut self.restore_focus) {
             let anchor = self.focus_anchor.clone();
             cx.on_next_frame(window, move |_, window, cx| {
