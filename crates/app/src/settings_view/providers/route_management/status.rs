@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use crate::{
-    components::{error_state, loading_state},
+    components::{error_state, loading_status},
     settings_view::SettingsView,
     theme::{ActiveHullTheme as _, META_SIZE, spacing},
     toast_stack::ToastWindowExt as _,
@@ -20,12 +20,11 @@ pub(in crate::settings_view::providers) fn render_status(
     let theme = cx.hull_theme();
     let mut status = div().w_full().flex().flex_col().gap(px(spacing::XS));
     if route_management.is_loading() {
-        status = status.child(
-            loading_state("Loading configured providers…", cx)
-                .id("configured-providers-loading")
-                .role(gpui::Role::Status)
-                .aria_label("Loading configured providers…"),
-        );
+        status = status.child(loading_status(
+            "configured-providers-loading",
+            "Loading configured providers…",
+            cx,
+        ));
     }
     if route_management.has_load_error() {
         let host = route_management.data.clone();

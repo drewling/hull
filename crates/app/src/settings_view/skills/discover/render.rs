@@ -43,12 +43,11 @@ impl Render for DiscoverSkillsView {
                 ))
             })
             .when(self.loading && self.repositories.is_none(), |page| {
-                page.child(
-                    crate::components::loading_state("Loading repositories…", cx)
-                        .id("discover-repositories-loading")
-                        .role(gpui::Role::Status)
-                        .aria_label("Loading repositories…"),
-                )
+                page.child(crate::components::loading_status(
+                    "discover-repositories-loading",
+                    "Loading repositories…",
+                    cx,
+                ))
             })
             .when(!self.loading && self.repositories.is_none(), |page| {
                 page.child("Connect Hull to discover skills.")
