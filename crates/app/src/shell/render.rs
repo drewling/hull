@@ -708,11 +708,6 @@ impl AppShell {
     ) -> gpui::AnyElement {
         self.prepare_no_project_open_folder_focus(window, cx);
         if self.destination == AppDestination::HullConversation {
-            if self.runtime_bootstrap_task.is_none()
-                && let Some(error) = self.runtime_startup_error.clone()
-            {
-                return self.render_runtime_startup_details(error, window, cx);
-            }
             if self.hull_conversation.is_none() && self.runtime_bootstrap_task.is_some() {
                 return div()
                     .id("hull-runtime-starting")
@@ -735,7 +730,7 @@ impl AppShell {
                     view.set_open_folder_prompt(no_projects, project_count, cx)
                 });
             }
-            return self.hull_conversation.as_ref().map_or_else(
+            let content = self.hull_conversation.as_ref().map_or_else(
                 || {
                     empty_state(
                         "Hull conversation unavailable",
@@ -744,15 +739,24 @@ impl AppShell {
                     )
                     .into_any_element()
                 },
-                |view| {
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .min_h_0()
-                        .child(view.clone())
-                        .into_any_element()
-                },
+                |view| view.clone().into_any_element(),
             );
+            return div()
+                .flex_1()
+                .h_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(content)
+                .when_some(
+                    self.runtime_startup_error
+                        .clone()
+                        .filter(|_| self.runtime_bootstrap_task.is_none()),
+                    |content, error| {
+                        content.child(self.render_runtime_startup_details(error, window, cx))
+                    },
+                )
+                .into_any_element();
         }
         if self.destination.is_inbox() {
             return self.render_inbox_main_content(window, cx);
@@ -822,17 +826,21 @@ impl AppShell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        if self.runtime_bootstrap_task.is_none()
-            && let Some(error) = self.runtime_startup_error.clone()
-        {
-            return self.render_runtime_startup_details(error, window, cx);
-        }
+        let failure = self
+            .runtime_startup_error
+            .clone()
+            .filter(|_| self.runtime_bootstrap_task.is_none());
         if let Some(inbox) = &self.inbox {
             return div()
                 .flex_1()
                 .h_full()
                 .min_h_0()
+                .flex()
+                .flex_col()
                 .child(inbox.clone())
+                .when_some(failure, |content, error| {
+                    content.child(self.render_runtime_startup_details(error, window, cx))
+                })
                 .into_any_element();
         }
         div()
@@ -840,11 +848,16 @@ impl AppShell {
             .px(px(spacing::XL))
             .pt(px(spacing::XL))
             .child(page_title("Inbox"))
-            .child(loading_status(
-                "inbox-runtime-connecting",
-                "Connecting to Hull…",
-                cx,
-            ))
+            .when(failure.is_none(), |content| {
+                content.child(loading_status(
+                    "inbox-runtime-connecting",
+                    "Connecting to Hull…",
+                    cx,
+                ))
+            })
+            .when(failure.is_some(), |content| {
+                content.child("Inbox is unavailable until Hull connects.")
+            })
             .child(
                 div().flex().child(
                     crate::components::action_button(
@@ -858,6 +871,9 @@ impl AppShell {
                     })),
                 ),
             )
+            .when_some(failure, |content, error| {
+                content.child(self.render_runtime_startup_details(error, window, cx))
+            })
             .into_any_element()
     }
 
@@ -946,10 +962,7 @@ impl AppShell {
         let destination = self.destination;
         let displayed_error = error.clone();
         div()
-            .flex_1()
-            .h_full()
             .px(px(spacing::LG))
-            .pt(px(crate::theme::CONTROL_HEIGHT))
             .flex()
             .flex_col()
             .items_start()
