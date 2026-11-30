@@ -189,6 +189,30 @@ struct DeclaredResultPages {
     error: Option<DeclaredResultPageError>,
 }
 
+#[derive(Debug, Eq, PartialEq)]
+enum DeclaredResultAction {
+    RetryFirstPage,
+    LoadNext(hull_core::WorkOutcomeCursor),
+    RetryNext(hull_core::WorkOutcomeCursor),
+    Reload,
+}
+
+impl DeclaredResultPages {
+    fn action(&self) -> Option<DeclaredResultAction> {
+        if self.loading_more {
+            return None;
+        }
+        match self.error {
+            Some(DeclaredResultPageError::Changed) => Some(DeclaredResultAction::Reload),
+            Some(DeclaredResultPageError::Request) => self
+                .next_cursor
+                .clone()
+                .map(DeclaredResultAction::RetryNext),
+            None => self.next_cursor.clone().map(DeclaredResultAction::LoadNext),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DeclaredResultPageError {
     Request,

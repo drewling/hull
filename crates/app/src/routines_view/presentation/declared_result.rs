@@ -5,11 +5,10 @@ use gpui::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
-use gpui_component::Disableable;
 
 use super::super::{
-    DeclaredResultDetail, DeclaredResultLoad, DeclaredResultPageError, DeclaredResultPages,
-    DeclaredResultValue, RoutinesView,
+    DeclaredResultAction, DeclaredResultDetail, DeclaredResultLoad, DeclaredResultPageError,
+    DeclaredResultPages, DeclaredResultValue, RoutinesView,
 };
 
 pub(super) fn render_declared_result_detail(
@@ -64,8 +63,12 @@ fn render_declared_result_body(
                     .on_click(cx.listener(move |this, event, window, cx| {
                         let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
                             && this.declared_result_focus.contains_focused(window, cx);
-                        if this.retry_declared_result(routine, last_run, cx)
-                            && keyboard_owned
+                        if this.activate_declared_result_action(
+                            routine,
+                            last_run,
+                            &DeclaredResultAction::RetryFirstPage,
+                            cx,
+                        ) && keyboard_owned
                             && this.declared_result.as_ref().is_some_and(|detail| {
                                 detail.routine == routine
                                     && detail.last_run == last_run
@@ -121,22 +124,16 @@ fn render_declared_result_pages(
             cx,
         ));
     }
-    let action = declared_result_action(pages);
-    if let Some((label, retry)) = action {
+    if let Some(action) = pages.action() {
         content = content.child(
             action_button(
                 format!("routine-result-page-{routine}"),
                 ActionVariant::Ghost,
                 ActionSize::Small,
             )
-            .label(label)
-            .disabled(pages.loading_more)
+            .label(action.label())
             .on_click(cx.listener(move |this, _, _, cx| {
-                if retry {
-                    this.retry_declared_result(routine, last_run, cx);
-                } else {
-                    this.load_more_declared_result(routine, last_run, cx);
-                }
+                this.activate_declared_result_action(routine, last_run, &action, cx);
             })),
         );
     }
@@ -175,15 +172,13 @@ fn render_declared_result_value(
     content
 }
 
-fn declared_result_action(pages: &DeclaredResultPages) -> Option<(&'static str, bool)> {
-    if pages.loading_more {
-        None
-    } else {
-        match pages.error {
-            Some(DeclaredResultPageError::Request) => Some(("Retry next page", true)),
-            Some(DeclaredResultPageError::Changed) => Some(("Reload result", true)),
-            None if pages.next_cursor.is_some() => Some(("Load next result page", false)),
-            None => None,
+impl DeclaredResultAction {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::LoadNext(_) => "Load next result page",
+            Self::RetryNext(_) => "Retry next page",
+            Self::Reload => "Reload result",
+            Self::RetryFirstPage => "Retry",
         }
     }
 }
@@ -219,9 +214,8 @@ mod tests {
             loading_more: false,
             error: Some(DeclaredResultPageError::Changed),
         };
-        assert_eq!(
-            declared_result_action(&pages),
-            Some(("Reload result", true))
-        );
+        let action = pages.action().unwrap();
+        assert_eq!(action, DeclaredResultAction::Reload);
+        assert_eq!(action.label(), "Reload result");
     }
 }
