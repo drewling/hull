@@ -323,12 +323,20 @@ impl DecisionsView {
         }
         if let Some(input) = self.state.retry_answer() {
             self.submit(input, true, cx);
-        } else if let Some((project, decision)) =
-            self.direct_decision_target.filter(|(_, decision)| {
-                self.state.selected == Some(*decision)
-                    && self.state.direct_detail_id() == Some(*decision)
-            })
-        {
+            cx.notify();
+        } else {
+            self.retry_read(cx);
+        }
+    }
+
+    pub(super) fn retry_read(&mut self, cx: &mut Context<Self>) {
+        if self.state.answer_in_flight || self.state.can_retry_answer() {
+            return;
+        }
+        if let Some((project, decision)) = self.direct_decision_target.filter(|(_, decision)| {
+            self.state.selected == Some(*decision)
+                && self.state.direct_detail_id() == Some(*decision)
+        }) {
             self.load_direct_decision(project, decision, cx);
         } else {
             self.reload(false, cx);
