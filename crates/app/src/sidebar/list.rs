@@ -327,10 +327,16 @@ impl Sidebar {
                     .child(project_actions_button(menu, &group, weak, cx)),
             );
         let context = weak.clone();
-        div()
+        let wrapper = div()
             .id(format!("project-row-context-menu-{id:?}"))
             .w(px(width))
-            .h(px(PROJECT_LIST_ROW_HEIGHT))
+            .h(px(PROJECT_LIST_ROW_HEIGHT));
+        #[cfg(test)]
+        let wrapper = wrapper.debug_selector({
+            let name = project.name.clone();
+            move || format!("project-context-{name}")
+        });
+        wrapper
             .child(row)
             .context_menu(move |popup, _, _| project_actions_menu(popup, menu, &context))
             .into_any_element()
