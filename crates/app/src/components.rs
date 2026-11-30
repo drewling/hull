@@ -423,7 +423,6 @@ pub(crate) fn section_heading(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::AppContext as _;
 
     #[gpui::test]
     fn vertical_focus_reveal_never_moves_the_horizontal_offset(cx: &mut gpui::TestAppContext) {
