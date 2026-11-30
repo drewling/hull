@@ -48,7 +48,7 @@ impl RoutinesView {
                 this.handle_editor_key_down(event, window, cx);
             }))
             .child(
-                crate::components::outlined_surface(div(), theme)
+                crate::components::view_dialog_panel(theme)
                     .id("routine-editor-dialog")
                     .role(gpui::Role::Dialog)
                     .aria_label(title)
@@ -60,11 +60,8 @@ impl RoutinesView {
                     .max_w(px(ROUTINES_EDITOR_MAX_WIDTH))
                     .max_h_full()
                     .mx(px(spacing::LG))
-                    .flex()
-                    .flex_col()
                     .gap(px(spacing::SM))
                     .bg(theme.surface)
-                    .text_color(theme.text)
                     .shadow_lg()
                     .child(
                         div()
@@ -142,7 +139,8 @@ impl RoutinesView {
         let cancel_current = current;
         crate::components::view_dialog_scrim(theme)
             .child(
-                crate::components::raised_surface(theme)
+                crate::components::view_dialog_panel(theme)
+                    .bg(theme.raised)
                     .id("routine-delete-dialog")
                     .role(gpui::Role::AlertDialog)
                     .aria_label("Delete routine?")
@@ -150,9 +148,6 @@ impl RoutinesView {
                     .max_w(px(crate::components::STANDARD_DIALOG_WIDTH))
                     .max_h_full()
                     .mx(px(spacing::LG))
-                    .flex()
-                    .flex_col()
-                    .text_color(theme.text)
                     .shadow_lg()
                     .child(
                         div()
