@@ -190,12 +190,7 @@ impl SeatView {
                 let mut found = false;
                 for source in COMMAND_SOURCES {
                     let mut heading = false;
-                    for (index, entry) in
-                        registry.entries().iter().enumerate().filter(|(_, entry)| {
-                            command_source(entry) == source
-                                && entry.name.to_lowercase().starts_with(&query)
-                        })
-                    {
+                    for (index, entry) in matching_commands(registry, &query, source) {
                         if !heading {
                             panel = panel.child(
                                 div()
@@ -564,20 +559,24 @@ impl SeatView {
     }
 }
 
+fn matching_commands<'a>(
+    registry: &'a CommandRegistry,
+    query: &'a str,
+    source: &'static str,
+) -> impl Iterator<Item = (usize, &'a CommandEntry)> + 'a {
+    registry
+        .entries()
+        .iter()
+        .enumerate()
+        .filter(move |(_, entry)| {
+            command_source(entry) == source && entry.name.to_lowercase().starts_with(query)
+        })
+}
+
 fn command_suggestion_indices(registry: &CommandRegistry, query: &str) -> Vec<usize> {
     COMMAND_SOURCES
-        .iter()
-        .flat_map(|source| {
-            registry
-                .entries()
-                .iter()
-                .enumerate()
-                .filter_map(move |(index, entry)| {
-                    (command_source(entry) == *source
-                        && entry.name.to_lowercase().starts_with(query))
-                    .then_some(index)
-                })
-        })
+        .into_iter()
+        .flat_map(|source| matching_commands(registry, query, source).map(|(index, _)| index))
         .collect()
 }
 
@@ -589,9 +588,7 @@ fn command_suggestion_scroll_index(
     let mut item_index = 0;
     for source in COMMAND_SOURCES {
         let mut has_heading = false;
-        for (index, _) in registry.entries().iter().enumerate().filter(|(_, entry)| {
-            command_source(entry) == source && entry.name.to_lowercase().starts_with(query)
-        }) {
+        for (index, _) in matching_commands(registry, query, source) {
             if !has_heading {
                 item_index += 1;
                 has_heading = true;
