@@ -112,17 +112,23 @@ impl AwayView {
         {
             return false;
         }
+        self.load_briefing(cx);
+        true
+    }
+
+    pub(super) fn load_briefing(&mut self, cx: &mut Context<Self>) {
         self.focus_done_pending = true;
-        self.briefing_failed = false;
-        if let Some(interval) = self.interval.as_ref().map(|interval| interval.id) {
-            self.start(Stage::Briefing(interval), cx);
-            self.briefing_loading = true;
-        } else {
-            self.returned = Returned::Loading;
-            self.start(Stage::Interval, cx);
+        self.briefing_failed = self.data.is_none();
+        if self.data.is_some() {
+            if let Some(interval) = self.interval.as_ref().map(|interval| interval.id) {
+                self.start(Stage::Briefing(interval), cx);
+                self.briefing_loading = true;
+            } else {
+                self.returned = Returned::Loading;
+                self.start(Stage::Interval, cx);
+            }
         }
         cx.notify();
-        true
     }
 
     /// Runs one stage at a time on the view; a stale host, or a dropped view, ends the chain.
