@@ -706,6 +706,11 @@ impl RenderOnce for DatePicker {
             state.sync_children(window, cx);
         });
         let month_count = self.number_of_months.max(1) as f32;
+        let calendar_width = px(match self.size {
+            Size::Small => 196.,
+            Size::Large => 280.,
+            _ => 224.,
+        }) * month_count;
 
         // This for keep focus border style, when click on the popup.
         let is_focused = self.focus_handle(cx).contains_focused(window, cx);
@@ -870,6 +875,7 @@ impl RenderOnce for DatePicker {
                             .child(
                                 h_flex()
                                     .gap_3()
+                                    .min_w(calendar_width)
                                     .flex_none()
                                     .items_start()
                                     .when_some(self.presets.clone(), |this, presets| {
@@ -904,15 +910,7 @@ impl RenderOnce for DatePicker {
                                                     })
                                                     .rounded_none()
                                                     .p_0()
-                                                    .map(|this| match self.size {
-                                                        Size::Small => {
-                                                            this.w(px(196.) * month_count)
-                                                        }
-                                                        Size::Large => {
-                                                            this.w(px(280.) * month_count)
-                                                        }
-                                                        _ => this.w(px(224.) * month_count),
-                                                    })
+                                                    .w(calendar_width)
                                                     .with_size(self.size),
                                             )
                                             .when_some(state.edited_time_precision(), |this, _| {
