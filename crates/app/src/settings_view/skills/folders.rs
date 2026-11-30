@@ -3,8 +3,8 @@ use crate::components::{ActionSize, ActionVariant, action_button};
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{META_SIZE, spacing};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Styled, WeakEntity,
-    div, prelude::FluentBuilder, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable, h_flex,
@@ -146,9 +146,11 @@ fn folder_dialog_content(
 fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyElement> {
     let mut status = Vec::new();
     if state.loading {
-        status.push(
-            crate::components::loading_state("Loading skill folders…", cx).into_any_element(),
-        );
+        let loading = crate::components::loading_state("Loading skill folders…", cx)
+            .id("skill-folders-loading")
+            .role(gpui::Role::Status)
+            .aria_label("Loading skill folders…");
+        status.push(loading.into_any_element());
     }
     if state.connected
         && (!state.loading || state.sources.is_some())
@@ -195,11 +197,8 @@ fn render_folder_status(state: &FolderDialogState, cx: &mut App) -> Vec<AnyEleme
         );
     }
     if !state.connected && state.sources.is_none() {
-        status.push(
-            div()
-                .child("Connect Hull to manage skill folders.")
-                .into_any_element(),
-        );
+        let unavailable = div().child("Connect Hull to manage skill folders.");
+        status.push(unavailable.into_any_element());
     }
     status
 }
