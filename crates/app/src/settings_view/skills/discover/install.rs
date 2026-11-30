@@ -413,7 +413,12 @@ fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) ->
                             )
                             .w(px(READY_INSTALL_ACTION_WIDTH))
                         } else {
-                            crate::components::pill_button(button)
+                            crate::components::style_action_button(
+                                button,
+                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionSize::Default,
+                            )
+                            .with_size(gpui_component::Size::Medium)
                         }
                     })
                     .disabled(!action_enabled),
