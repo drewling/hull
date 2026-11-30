@@ -557,11 +557,13 @@ async fn host_registry_reports_skipped_servers_and_closes_healthy_mcp_on_shutdow
         .register_host_project_context(&data_dir, project)
         .await
         .unwrap();
-    let failures = runtime.host_mcp_servers().await.unwrap();
-    assert_eq!(failures.len(), 3);
-    for server in ["broken", "invalid", "z-collision"] {
-        assert!(failures.iter().any(|failure| failure.name == server
-            && failure.status == hull_runtime::HostMcpRecordedStatus::Skipped));
+    let servers = runtime.host_mcp_servers().await.unwrap();
+    assert_eq!(servers.len(), 4);
+    assert!(servers.iter().any(|server| server.name == "fixture"
+        && server.status == hull_runtime::HostMcpRecordedStatus::Registered));
+    for name in ["broken", "invalid", "z-collision"] {
+        assert!(servers.iter().any(|server| server.name == name
+            && server.status == hull_runtime::HostMcpRecordedStatus::Skipped));
     }
 
     runtime.shutdown(ShutdownMode::Drain).await.unwrap();
