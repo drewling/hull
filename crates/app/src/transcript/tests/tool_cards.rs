@@ -51,6 +51,122 @@ fn mount_tool_history<'a>(
 }
 
 #[gpui::test]
+fn stale_tool_row_does_not_pause_new_transcript(test_cx: &mut gpui::TestAppContext) {
+    use crate::seat_view::SeatViewTarget;
+    use gpui::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    use hull_core::{ProjectId, SeatId};
+    test_cx.executor().allow_parking();
+    test_cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let call = ToolCall::new(ToolCallId::new(), "run_checks", serde_json::json!({})).unwrap();
+    let message = Message::new(
+        MessageId::new(),
+        Role::Assistant,
+        vec![ContentBlock::ToolCall(call)],
+    );
+    let (executor, view, window) = mount_tool_history(test_cx, root.path(), vec![message]);
+    let host = window.update(|_, cx| view.read(cx).data.clone());
+    let project = ProjectId::new();
+    let seat_id = SeatId::new();
+    executor
+        .block_on(
+            host.runtime
+                .create_project(project, "Next".into(), root.path().to_path_buf()),
+        )
+        .unwrap();
+    executor
+        .block_on(
+            host.runtime
+                .create_seat(project, seat_id, "Seat".into(), "builder".into()),
+        )
+        .unwrap();
+    let seat = executor
+        .block_on(host.runtime.seat_view_snapshot(project, 10))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|seat| seat.seat == seat_id)
+        .unwrap();
+    assert_eq!(
+        seat.current_run,
+        Ok(None),
+        "scratch seat has no current run"
+    );
+    let target = SeatViewTarget {
+        project: Some(project),
+        seat: seat_id,
+    };
+    window.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let rows = view.rows.clone();
+            let previous_run = rows.first().unwrap().run;
+            view.set_target(host.clone(), target, "Seat".into(), Some(&seat), cx);
+            view.load_task = None;
+            view.history_lookup_allowed = false;
+            view.rows = rows;
+            view.list.reset(view.rows.len());
+            view.run = Some(previous_run);
+        });
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    let row = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("Show details for"))
+            })
+            .expect("tool row")
+            .bounds()
+    });
+    window.update(|window, cx| {
+        window.dispatch_event(
+            MouseDownEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        view.update(cx, |view, cx| {
+            view.set_target(host.clone(), target, "Seat".into(), Some(&seat), cx)
+        });
+        assert!(
+            view.read(cx).rows.is_empty(),
+            "target change replaces the transcript"
+        );
+        assert!(
+            view.read(cx).list.is_following_tail(),
+            "replacement follows latest"
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                position: row.center(),
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(
+            view.read(cx).expanded_tool_calls.is_empty(),
+            "stale row must not add an expansion"
+        );
+        assert!(
+            view.read(cx).list.is_following_tail(),
+            "stale row must not pause the new transcript"
+        );
+    });
+}
+
+#[gpui::test]
 fn tab_reveals_a_clipped_transcript_copy_action(test_cx: &mut gpui::TestAppContext) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
