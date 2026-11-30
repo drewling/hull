@@ -239,6 +239,7 @@ fn render_title_action(
     let task_item = item.clone();
     let refresh = detail.is_some_and(|detail| detail.error == Some(ContinuationError::Changed));
     let weak = shell.clone();
+    let loading = detail.is_some_and(|detail| detail.loading);
     action_button(
         format!("completed-result-title-more-{}", item.task),
         ActionVariant::Ghost,
@@ -246,9 +247,8 @@ fn render_title_action(
     )
     .debug_selector(|| "completed-result-title-more".to_owned())
     .label(label)
-    .disabled(
-        model.task.is_some() || model.accepting.is_some() || detail.is_some_and(|s| s.loading),
-    )
+    .when(loading, |action| action.role(gpui::Role::Status))
+    .disabled(model.task.is_some() || model.accepting.is_some() || loading)
     .on_click(move |_, window, cx| {
         let task_item = task_item.clone();
         weak.update(cx, move |results, cx| {
@@ -350,6 +350,7 @@ fn render_outcome_action(
     let task_item = item.clone();
     let refresh = detail.is_some_and(|detail| detail.error == Some(ContinuationError::Changed));
     let weak = shell.clone();
+    let loading = detail.is_some_and(|detail| detail.loading);
     action_button(
         format!("completed-result-outcome-more-{}", item.task),
         ActionVariant::Ghost,
@@ -357,9 +358,8 @@ fn render_outcome_action(
     )
     .debug_selector(|| "completed-result-outcome-more".to_owned())
     .label(label)
-    .disabled(
-        model.task.is_some() || model.accepting.is_some() || detail.is_some_and(|s| s.loading),
-    )
+    .when(loading, |action| action.role(gpui::Role::Status))
+    .disabled(model.task.is_some() || model.accepting.is_some() || loading)
     .on_click(move |_, window, cx| {
         let task_item = task_item.clone();
         weak.update(cx, move |results, cx| {
