@@ -43,6 +43,9 @@ pub(super) fn project_home_view(
             .when(model.team_file_rejected, |content| {
                 content.child(
                     div()
+                        .id("project-home-team-file-warning")
+                        .role(gpui::Role::Status)
+                        .aria_label(".hull/team.toml is invalid. Hull is using the saved team. Fix the file to update it.")
                         .text_size(px(META_SIZE))
                         .text_color(theme.text_muted)
                         .child(".hull/team.toml is invalid. Hull is using the saved team. Fix the file to update it."),
@@ -50,11 +53,15 @@ pub(super) fn project_home_view(
             })
             .when(!model.mcp_failures.is_empty(), |content| {
                 content.child(div().flex().flex_col().gap(px(spacing::XXS)).children(
-                    model.mcp_failures.iter().map(|failure| {
+                    model.mcp_failures.iter().enumerate().map(|(index, failure)| {
+                        let message = format!("MCP server {}: {}", failure.server, failure.reason);
                         div()
+                            .id(("project-home-mcp-warning", index))
+                            .role(gpui::Role::Status)
+                            .aria_label(message.clone())
                             .text_size(px(META_SIZE))
                             .text_color(theme.status_waiting)
-                            .child(format!("MCP server {}: {}", failure.server, failure.reason))
+                            .child(message)
                     }),
                 ))
             })
