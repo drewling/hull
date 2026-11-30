@@ -32,7 +32,7 @@ impl Render for SkillsView {
             .flex()
             .flex_col()
             .child(content)
-            .children(retry.map(|(target, enabled)| {
+            .children(retry.map(|failure| {
                 crate::components::error_state(
                     "retry-skill-setting",
                     "Couldn’t save the skill setting.",
@@ -44,9 +44,12 @@ impl Render for SkillsView {
                                 .as_ref()
                                 .zip(host.as_ref())
                                 .is_some_and(|(current, rendered)| current.same_host(rendered))
-                            && view.toggle_retry.as_ref() == Some(&(target.clone(), enabled))
+                            && view
+                                .toggle_retry
+                                .as_ref()
+                                .is_some_and(|current| Rc::ptr_eq(current, &failure))
                         {
-                            view.set_enabled(target.clone(), enabled, window, cx);
+                            view.set_enabled(failure.0.clone(), failure.1, window, cx);
                         }
                     }),
                     cx,
