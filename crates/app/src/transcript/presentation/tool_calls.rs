@@ -11,11 +11,6 @@ use crate::theme::ActiveHullTheme as _;
 use gpui::prelude::*;
 use gpui_component::ActiveTheme as _;
 
-/// FigCraft bounds for a collapsed-success transcript tool row.
-const COLLAPSED_TOOL_ROW_MAX_WIDTH: f32 = 672.0;
-const NARROW_TOOL_ROW_MAX_WIDTH: f32 = 464.0;
-const TOOL_ROW_NARROW_BREAKPOINT: f32 = 960.0;
-
 pub(super) fn render_tool_call_row(
     message: &Message,
     key: TranscriptMessageKey,
@@ -151,47 +146,17 @@ fn render_tool_call_card(
                     cx.notify();
                 });
             });
-    let button = if collapsed_success || message_success {
-        button
-            .w_full()
-            .min_w_0()
-            .max_w(px(COLLAPSED_TOOL_ROW_MAX_WIDTH))
-            .h(px(crate::theme::LIST_ROW_HEIGHT))
-            .px(px(crate::theme::spacing::XS))
-    } else {
-        button
-            .w_full()
-            .min_w_0()
-            .when(failed_or_denied, |this| {
-                this.h(px(crate::theme::LIST_ROW_HEIGHT))
-            })
-            .when(!expanded && failed_or_denied, |this| {
-                this.pr(px(crate::theme::spacing::XS))
-            })
-    };
-    let mut card = div().w_full().py(px(crate::theme::spacing::XS));
-    card = if collapsed_success || message_success {
-        card.px(px(crate::theme::spacing::XS))
-            .flex()
-            .flex_col()
-            .items_center()
-    } else {
-        card.px(px(crate::theme::spacing::MD))
-            .max_w(px(
-                COLLAPSED_TOOL_ROW_MAX_WIDTH + 2.0 * crate::theme::spacing::MD
-            ))
-            .mx_auto()
-    };
-    if failed_or_denied {
-        let row_width =
-            if render_context.window.bounds().size.width < px(TOOL_ROW_NARROW_BREAKPOINT) {
-                NARROW_TOOL_ROW_MAX_WIDTH
-            } else {
-                COLLAPSED_TOOL_ROW_MAX_WIDTH
-            };
-        card = card.max_w(px(row_width + 2.0 * crate::theme::spacing::MD));
-    }
-    card = card.child(button);
+    let button = button
+        .w_full()
+        .min_w_0()
+        .h(px(crate::theme::LIST_ROW_HEIGHT))
+        .px(px(crate::theme::spacing::XS));
+    let mut card = div()
+        .w_full()
+        .min_w_0()
+        .px(px(crate::theme::spacing::MD))
+        .py(px(crate::theme::spacing::XS))
+        .child(button);
     if expanded {
         let mut details = tool_result_details_text(result);
         if message_success
@@ -207,21 +172,12 @@ fn render_tool_call_card(
         }
         if !details.is_empty() {
             let result_block = render_tool_result_block(&details, result, message_success, cx);
-            let result_card = if denied {
-                div()
-                    .w_full()
-                    .mt(px(crate::theme::spacing::XS))
-                    .pb(px(crate::theme::spacing::XS))
-                    .child(result_block)
-            } else {
-                div()
-                    .w_full()
-                    .when(message_success, |this| {
-                        this.max_w(px(COLLAPSED_TOOL_ROW_MAX_WIDTH))
-                    })
-                    .pb(px(crate::theme::spacing::XS))
-                    .child(result_block)
-            };
+            let result_card = div()
+                .w_full()
+                .min_w_0()
+                .when(denied, |body| body.mt(px(crate::theme::spacing::XS)))
+                .pb(px(crate::theme::spacing::XS))
+                .child(result_block);
             card = card.child(result_card);
         }
     }
