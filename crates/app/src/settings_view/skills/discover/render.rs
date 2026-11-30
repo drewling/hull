@@ -158,9 +158,15 @@ fn render_empty_repositories(
         .map_or_else(Vec::new, |repositories| repositories.suggestions.clone());
     let can_add = view.data.is_some() && !view.busy;
     let has_suggestions = !suggestions.is_empty();
-    let rows = suggestions
-        .iter()
-        .map(|suggestion| render_suggestion(&suggestion.id, cx.weak_entity(), can_add, theme));
+    let rows = suggestions.iter().map(|suggestion| {
+        render_suggestion(
+            &suggestion.id,
+            cx.weak_entity(),
+            view.install_context.clone(),
+            can_add,
+            theme,
+        )
+    });
     div()
         .w_full()
         .flex()
@@ -199,6 +205,7 @@ fn render_empty_repositories(
 fn render_suggestion(
     id: &GitHubSkillRepositoryId,
     weak: WeakEntity<DiscoverSkillsView>,
+    context: tokio_util::sync::CancellationToken,
     enabled: bool,
     theme: crate::theme::Theme,
 ) -> AnyElement {
@@ -222,8 +229,23 @@ fn render_suggestion(
             .label("Add and scan")
             .disabled(!enabled)
             .on_click(move |_, window, cx| {
-                weak.update(cx, |view, cx| view.add_suggestion(&click_id, window, cx))
-                    .ok();
+                weak.update(cx, |view, cx| {
+                    if enabled
+                        && !context.is_cancelled()
+                        && view.data.is_some()
+                        && !view.busy
+                        && view.repositories.as_ref().is_some_and(|repositories| {
+                            repositories.sources.is_empty()
+                                && repositories
+                                    .suggestions
+                                    .iter()
+                                    .any(|item| item.id == click_id)
+                        })
+                    {
+                        view.add_suggestion(&click_id, window, cx);
+                    }
+                })
+                .ok();
             }),
         )
         .into_any_element()
