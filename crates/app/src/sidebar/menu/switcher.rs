@@ -351,6 +351,55 @@ mod tests {
     };
 
     #[gpui::test]
+    fn switcher_loading_announces_one_named_status(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+
+        cx.update(crate::theme::init_test_app);
+        let sidebar = Rc::new(RefCell::new(None));
+        let holder = sidebar.clone();
+        let (menu, window) = cx.add_window_view(move |_, cx| {
+            let view = cx.new(|_| Sidebar::new(Vec::new()));
+            *holder.borrow_mut() = Some(view.clone());
+            SwitcherMenu::new(
+                SwitcherData {
+                    projects: Vec::new(),
+                    selected: None,
+                    status: ProjectStatus::Loading,
+                    next_offset: None,
+                    failed_offset: None,
+                    host: None,
+                    add: AddState::Ready,
+                },
+                view.downgrade(),
+                cx.focus_handle(),
+                (gpui::ScrollHandle::new(), Rc::default()),
+                cx,
+            )
+        });
+        for (status, label) in [
+            (ProjectStatus::Loading, "Loading projects…"),
+            (ProjectStatus::LoadingMore, "Loading more…"),
+        ] {
+            window.update(|window, cx| {
+                menu.update(cx, |menu, cx| {
+                    menu.data.status = status;
+                    if status == ProjectStatus::LoadingMore {
+                        menu.data.projects = vec![(ProjectId::new(), "Project".into())];
+                    }
+                    cx.notify();
+                });
+                window.draw(cx).clear(cx);
+                let statuses = gpui_kit::base::test_support::snapshots(window)
+                    .into_iter()
+                    .filter(|item| item.role() == Some(gpui::Role::Status))
+                    .collect::<Vec<_>>();
+                assert_eq!(statuses.len(), 1);
+                assert_eq!(statuses[0].label(), Some(label));
+            });
+        }
+    }
+
+    #[gpui::test]
     fn switcher_project_activation_uses_the_live_host_and_membership(cx: &mut TestAppContext) {
         use std::{
             cell::{Cell, RefCell},
