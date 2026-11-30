@@ -79,10 +79,18 @@ impl Render for UserModelView {
                 ));
             }
         }
-        if self.busy {
-            content = content.child(crate::components::loading_state("Updating profile…", cx));
-        } else if self.loading {
-            content = content.child(crate::components::loading_state("Loading profile…", cx));
+        if self.busy || self.loading {
+            let label = if self.busy {
+                "Updating profile…"
+            } else {
+                "Loading profile…"
+            };
+            content = content.child(
+                crate::components::loading_state(label, cx)
+                    .id("learned-profile-status")
+                    .role(gpui::Role::Status)
+                    .aria_label(label),
+            );
         }
         if let Some(profile) = &self.profile {
             content = content.child(self.render_profile(profile, window, cx));
