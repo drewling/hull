@@ -2575,6 +2575,234 @@ async fn project_switcher_actions_remain_reachable_when_chrome_exceeds_side_room
 }
 
 #[gpui::test]
+async fn keyboard_load_more_reveals_newly_loaded_selected_project(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.bind_keys(crate::sidebar::switcher_bindings());
+        cx.set_global(KeymapState::default());
+    });
+    let root = tempfile::tempdir().unwrap();
+    let executor = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let runtime = executor
+        .block_on(hull_runtime::Runtime::open_local(root.path()))
+        .unwrap();
+    seed_switcher_projects(root.path(), &executor, &runtime);
+    let page = executor
+        .block_on(runtime.list_projects(PROJECT_PAGE_SIZE, 1))
+        .unwrap();
+    let project = page.projects.first().unwrap().id;
+    let seat = hull_core::SeatId::new();
+    executor
+        .block_on(runtime.create_seat(project, seat, "Lead".into(), "lead".into()))
+        .unwrap();
+    let seat = executor
+        .block_on(runtime.seat_view_snapshot(project, 20))
+        .unwrap()
+        .seats
+        .into_iter()
+        .find(|view| view.seat == seat)
+        .unwrap();
+    let data = crate::runtime_data::RuntimeProjectData::for_test_with_data_dir(
+        runtime.clone(),
+        executor.handle().clone(),
+        project,
+        "Beta project",
+        root.path().canonicalize().unwrap(),
+    );
+    let host = data.host_data();
+    let (shell, window, _shell_root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(760.), px(480.)));
+    let sidebar = window.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            mount_seat_project(shell, data, seat, window, cx)
+        });
+        let sidebar = shell.read(cx).sidebar.clone();
+        sidebar.update(cx, |sidebar, cx| sidebar.reload(host.clone(), cx));
+        sidebar
+    });
+    window
+        .condition(&sidebar, |sidebar, _| {
+            sidebar.projects().len() == PROJECT_PAGE_SIZE
+        })
+        .await;
+    let switcher = project_switcher_bounds(window)[0];
+    window.simulate_click(switcher.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("up up up up");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let load = items
+            .iter()
+            .find(|item| item.label() == Some("Load more projects"))
+            .expect("keyboard reveals load more");
+        let footer = items
+            .iter()
+            .find(|item| item.label() == Some("Add project…"))
+            .expect("pinned footer");
+        assert!(
+            load.bounds().bottom() <= footer.bounds().top(),
+            "Load more is revealed above pinned footer: {:?}, {:?}",
+            load.bounds(),
+            footer.bounds()
+        );
+    });
+    let held = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    window.simulate_keystrokes("enter enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(size(px(760.), px(380.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_resize(size(px(760.), px(480.)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    drop(held);
+    window
+        .condition(&sidebar, |sidebar, _| {
+            sidebar.projects().len() == PROJECT_PAGE_SIZE + 1
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Appearance"))
+        );
+        let selected = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Beta project"))
+            .expect("second page selected project");
+        let footer = snapshots
+            .iter()
+            .find(|item| item.label() == Some("Add project…"))
+            .expect("pinned footer");
+        assert_eq!(
+            selected.checked(),
+            Some(true),
+            "newly loaded project stays selected"
+        );
+        assert!(
+            selected.bounds().top() >= px(0.)
+                && selected.bounds().bottom() <= footer.bounds().top(),
+            "selected project is revealed after page load: {:?}, footer {:?}",
+            selected.bounds(),
+            footer.bounds()
+        );
+    });
+    window.simulate_keystrokes("down");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx); window.simulate_next_frame(cx); window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let selected = items.iter().find(|item| item.label() == Some("Beta project")).expect("selected project");
+        let footer = items.iter().find(|item| item.label() == Some("Add project…")).expect("pinned footer");
+        assert!(selected.bounds().top() >= px(0.) && selected.bounds().bottom() <= footer.bounds().top(), "keyboard continues at page transition instead of jumping away from selected row: {:?}, {:?}", selected.bounds(), footer.bounds());
+    });
+    window.update(|_, cx| sidebar.update(cx, |sidebar, cx| sidebar.reload(host.clone(), cx)));
+    window
+        .condition(&sidebar, |sidebar, _| {
+            sidebar.projects().len() == PROJECT_PAGE_SIZE
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("up");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let held = crate::runtime_data::test_support::occupy_host_read_slots(&host, window).await;
+    window.simulate_keystrokes("enter");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    let list_point = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.role() == Some(gpui::Role::MenuItemRadio) && item.visible())
+            .expect("visible project")
+            .bounds()
+            .center()
+    });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: list_point,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(20_000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    drop(held);
+    window
+        .condition(&sidebar, |sidebar, _| {
+            sidebar.projects().len() == PROJECT_PAGE_SIZE + 1
+        })
+        .await;
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let first = items
+            .iter()
+            .find(|item| item.label() == Some("Project"))
+            .expect("first project");
+        let selected = items
+            .iter()
+            .find(|item| item.label() == Some("Beta project"))
+            .expect("selected project");
+        let footer = items
+            .iter()
+            .find(|item| item.label() == Some("Add project…"))
+            .expect("pinned footer");
+        assert!(
+            first.visible()
+                && first.bounds().top() >= px(0.)
+                && first.bounds().bottom() <= footer.bounds().top(),
+            "manual wheel position survives page completion: {:?}",
+            first.bounds()
+        );
+        assert_eq!(
+            selected.checked(),
+            Some(true),
+            "manual scrolling does not change the selection"
+        );
+    });
+    executor
+        .block_on(runtime.shutdown(hull_runtime::ShutdownMode::Drain))
+        .unwrap();
+}
+
+#[gpui::test]
 async fn project_switcher_loads_more_without_closing(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(|cx| {

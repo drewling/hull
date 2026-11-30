@@ -59,6 +59,7 @@ pub(in crate::sidebar) struct SwitcherMenu {
     focus: FocusHandle,
     return_focus: FocusHandle,
     highlighted: Option<Choice>,
+    pending_page: Option<usize>,
     scroll: gpui::ScrollHandle,
     pub(super) fallback_scroll: (gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
     fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
@@ -91,6 +92,7 @@ impl SwitcherMenu {
             focus: cx.focus_handle(),
             return_focus,
             highlighted,
+            pending_page: None,
             scroll,
             fallback_scroll,
             fallback_reveal_pending: std::rc::Rc::new(std::cell::Cell::new(false)),
@@ -98,11 +100,52 @@ impl SwitcherMenu {
         }
     }
 
-    pub(super) fn update_data(&mut self, data: SwitcherData, cx: &mut Context<Self>) {
+    pub(super) fn update_data(
+        &mut self,
+        data: SwitcherData,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.data == data {
             return;
         }
+        if self.pending_page.is_some() && !self.focus.contains_focused(window, cx) {
+            self.pending_page = None;
+        }
         self.data = data;
+        if let Some(previous_count) = self.pending_page {
+            match self.data.status {
+                ProjectStatus::LoadingMore => {
+                    cx.notify();
+                    return;
+                }
+                ProjectStatus::Ready => {
+                    self.pending_page = None;
+                    let index = if previous_count < self.data.projects.len() {
+                        Some(previous_count)
+                    } else if self.data.has_more {
+                        None
+                    } else {
+                        self.data.projects.len().checked_sub(1)
+                    };
+                    self.highlighted = index
+                        .and_then(|index| self.data.projects.get(index))
+                        .map(|(id, _)| Choice::Project(*id))
+                        .or(Some(Choice::LoadMore));
+                    if let Some(index) = index {
+                        self.scroll.scroll_to_item(index + 3);
+                    }
+                    self.fallback_reveal_pending.set(true);
+                }
+                ProjectStatus::Failed(_) => {
+                    self.pending_page = None;
+                    self.highlighted = Some(Choice::Retry);
+                    self.scroll.scroll_to_item(self.data.projects.len() + 3);
+                    self.fallback_reveal_pending.set(true);
+                }
+                ProjectStatus::Loading => self.pending_page = None,
+            }
+        }
         if self
             .highlighted
             .is_some_and(|choice| !self.choices().contains(&choice))
@@ -136,6 +179,7 @@ impl SwitcherMenu {
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.pending_page = None;
         let choices = self.choices();
         let current = self
             .highlighted
@@ -162,19 +206,37 @@ impl SwitcherMenu {
         cx.notify();
     }
 
-    fn activate(&mut self, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+    fn activate(
+        &mut self,
+        choice: Choice,
+        keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.choices().contains(&choice) {
             return;
         }
         match choice {
             Choice::LoadMore | Choice::Retry => {
-                drop(self.sidebar.update(cx, |sidebar, cx| {
-                    if choice == Choice::LoadMore {
-                        sidebar.load_more(cx);
-                    } else {
-                        sidebar.retry(cx);
-                    }
-                }));
+                let keyboard_owned = keyboard && self.focus.contains_focused(window, cx);
+                let count = self.data.projects.len();
+                let started = self
+                    .sidebar
+                    .update(cx, |sidebar, cx| {
+                        let was_loading = sidebar.loading_offset.is_some();
+                        if choice == Choice::LoadMore {
+                            sidebar.load_more(cx);
+                        } else {
+                            sidebar.retry(cx);
+                        }
+                        !was_loading && sidebar.loading_offset.is_some_and(|offset| offset > 0)
+                    })
+                    .unwrap_or(false);
+                if keyboard_owned && started {
+                    self.pending_page = Some(count);
+                } else if !keyboard_owned {
+                    self.pending_page = None;
+                }
             }
             Choice::Project(id) => self.open_project(id, cx),
             Choice::Add => {

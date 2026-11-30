@@ -92,7 +92,7 @@ impl Sidebar {
             .open(menu_open)
             .content(move |_, window, cx| {
                 if let Some(menu) = content_menu.borrow().clone() {
-                    menu.update(cx, |menu, cx| menu.update_data(data.clone(), cx));
+                    menu.update(cx, |menu, cx| menu.update_data(data.clone(), window, cx));
                     return menu;
                 }
                 let menu = cx.new(|cx| {
