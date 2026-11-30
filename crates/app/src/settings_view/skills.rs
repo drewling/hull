@@ -10,6 +10,11 @@ use std::{cell::Cell, collections::HashMap, fmt::Display, rc::Rc};
 
 struct SkillToggleToast;
 
+struct SkillToggleFailure {
+    target: (SkillDefinitionIdentity, Option<hull_core::ContentHash>),
+    enabled: bool,
+}
+
 #[derive(Clone)]
 struct SkillDetail {
     identity: SkillDefinitionIdentity,
@@ -55,12 +60,7 @@ pub(super) struct SkillsView {
     library_context: tokio_util::sync::CancellationToken,
     toggle_task: Option<gpui::Task<()>>,
     detail: Option<SkillDetail>,
-    toggle_retry: Option<
-        Rc<(
-            (SkillDefinitionIdentity, Option<hull_core::ContentHash>),
-            bool,
-        )>,
-    >,
+    toggle_retry: Option<Rc<SkillToggleFailure>>,
     discover: Option<Entity<discover::DiscoverSkillsView>>,
     agent_install_enabled: Option<bool>,
     agent_install_error: Option<String>,
@@ -400,7 +400,10 @@ impl SkillsView {
                         return;
                     }
                     if result.is_err() {
-                        let failure = Rc::new((retry, enabled));
+                        let failure = Rc::new(SkillToggleFailure {
+                            target: retry,
+                            enabled,
+                        });
                         view.toggle_retry = Some(failure.clone());
                         view.show_toggle_error(failure, window, cx);
                     }
@@ -416,10 +419,7 @@ impl SkillsView {
 
     fn show_toggle_error(
         &self,
-        failure: Rc<(
-            (SkillDefinitionIdentity, Option<hull_core::ContentHash>),
-            bool,
-        )>,
+        failure: Rc<SkillToggleFailure>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -447,7 +447,12 @@ impl SkillsView {
                                         .as_ref()
                                         .is_some_and(|current| Rc::ptr_eq(current, &failure))
                                 {
-                                    view.set_enabled(failure.0.clone(), failure.1, window, cx);
+                                    view.set_enabled(
+                                        failure.target.clone(),
+                                        failure.enabled,
+                                        window,
+                                        cx,
+                                    );
                                 }
                             })
                             .ok();
