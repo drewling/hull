@@ -221,6 +221,32 @@ async fn default_model_menu_reveals_saved_route_and_dismisses_when_anchor_scroll
             "menu dismissed after scrolling trigger out"
         );
     });
+    window.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(px(700.), px(400.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(10000.))),
+        ..Default::default()
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let trigger = items
+            .iter()
+            .find(|item| item.role() == Some(gpui::Role::Button) && item.label() == Some("Model L"))
+            .expect("model trigger")
+            .bounds();
+        assert!(
+            trigger.top() >= px(0.),
+            "trigger returned to viewport: {trigger:?}"
+        );
+        assert!(
+            !items
+                .iter()
+                .any(|item| item.role() == Some(gpui::Role::MenuItemRadio)),
+            "returning trigger does not reopen the dismissed menu"
+        );
+    });
     let saved: serde_json::Value = serde_json::from_slice(
         &std::fs::read(hull_runtime::host_provider_routes_path(root.path())).unwrap(),
     )
