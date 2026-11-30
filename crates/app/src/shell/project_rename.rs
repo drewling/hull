@@ -36,10 +36,9 @@ pub(super) fn project_rename_overlay(
                     .flex()
                     .flex_col()
                     .child(
-                        div()
+                        gpui_component::dialog::DialogTitle::new()
                             .text_size(px(TITLE_SIZE))
                             .line_height(px(18.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .mb(px(spacing::SM + spacing::XXXS))
                             .child(title),
                     )
