@@ -1,0 +1,419 @@
+use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, WeakEntity, Window, div, px};
+use gpui_component::{
+    Disableable as _, Selectable as _,
+    dialog::DialogFooter,
+    input::{Input, InputContentType},
+};
+use hull_runtime::HostMcpTransport;
+
+use super::{
+    McpSettingsView,
+    editor::{FieldMode, McpEditor, SecretField},
+};
+use crate::{
+    components::{ActionSize, ActionVariant, action_button},
+    theme::{ActiveHullTheme as _, META_SIZE, spacing},
+};
+
+#[derive(Clone, Copy)]
+enum Field {
+    Command,
+    Args,
+    Cwd,
+    Endpoint,
+    Env,
+    Headers,
+}
+
+impl McpEditor {
+    fn field_mut(&mut self, field: Field) -> &mut SecretField {
+        match field {
+            Field::Command => &mut self.command,
+            Field::Args => &mut self.args,
+            Field::Cwd => &mut self.cwd,
+            Field::Endpoint => &mut self.endpoint,
+            Field::Env => &mut self.env,
+            Field::Headers => &mut self.headers,
+        }
+    }
+}
+
+pub(super) fn open(window: &mut Window, app: &mut App, weak: WeakEntity<McpSettingsView>) {
+    gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
+        let Some(entity) = weak.upgrade() else {
+            return dialog;
+        };
+        let view = entity.read(app);
+        let Some(editor) = view.editor.as_ref() else {
+            return dialog;
+        };
+        let title = if editor.original.is_some() {
+            "Edit server"
+        } else {
+            "Add server"
+        };
+        let busy = view.busy;
+        let context = view.dialog_context.clone();
+        let valid = editor.payload(app).is_ok() && !busy;
+        let content = render(
+            editor,
+            view.busy,
+            view.error.as_deref(),
+            (weak.clone(), context.clone()),
+            app,
+        );
+        let footer = render_footer(
+            (busy, valid, view.error.is_some()),
+            (weak.clone(), context.clone()),
+        );
+        let close_weak = weak.clone();
+        let close_context = context.clone();
+        dialog
+            .title(title)
+            .overlay_closable(!busy)
+            .keyboard(!busy)
+            .close_button(!busy)
+            .width(px(crate::components::STANDARD_DIALOG_WIDTH))
+            .child(content)
+            .footer(footer)
+            .on_ok(|_, _, _| false)
+            .on_close(move |_, _, app| {
+                if !close_context.is_cancelled() {
+                    drop(close_weak.update(app, |view, cx| view.close_draft(cx)));
+                }
+            })
+    });
+}
+
+fn render_footer(
+    (busy, valid, failed): (bool, bool, bool),
+    (weak, context): (
+        WeakEntity<McpSettingsView>,
+        tokio_util::sync::CancellationToken,
+    ),
+) -> DialogFooter {
+    DialogFooter::new()
+        .child(
+            gpui_component::dialog::DialogClose::new().trigger(move |button| {
+                crate::components::style_action_button(
+                    button.label("Cancel"),
+                    ActionVariant::Outline,
+                    ActionSize::Default,
+                )
+                .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
+                .disabled(busy)
+            }),
+        )
+        .child(
+            action_button(
+                "mcp-editor-save",
+                ActionVariant::Primary,
+                ActionSize::Default,
+            )
+            .label(if failed { "Retry" } else { "Save" })
+            .disabled(!valid)
+            .on_click(move |_, window, app| {
+                if !context.is_cancelled() {
+                    drop(weak.update(app, |view, cx| view.save_editor(window, cx)));
+                }
+            }),
+        )
+}
+
+fn render(
+    editor: &McpEditor,
+    busy: bool,
+    error: Option<&str>,
+    (weak, context): (
+        WeakEntity<McpSettingsView>,
+        tokio_util::sync::CancellationToken,
+    ),
+    app: &App,
+) -> AnyElement {
+    let theme = app.hull_theme();
+    let mut body = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::MD))
+        .child(div().text_size(px(META_SIZE)).child("Name"))
+        .child(
+            Input::new(&editor.name)
+                .aria_label("Server name")
+                .disabled(busy),
+        )
+        .child(render_transport(
+            editor.transport,
+            busy,
+            (weak.clone(), context.clone()),
+        ));
+    body = body.child(div().text_size(px(META_SIZE)).text_color(theme.text_muted)
+        .child("Existing values are never shown. Replace or clear only the fields you intend to change. Changing transport requires clearing incompatible fields."));
+    body = body.child(render_fields(
+        editor,
+        busy,
+        (weak.clone(), context.clone()),
+        app,
+    ));
+    if editor.stale {
+        body = body.child(render_stale(editor, busy, weak.clone(), context.clone()));
+    }
+    let enabled = editor.enabled;
+    body = body.child(action_button("mcp-editor-enabled", ActionVariant::Outline, ActionSize::Small)
+        .label(if enabled { "Enabled" } else { "Disabled" })
+        .disabled(busy)
+        .on_click(move |_, _, app| {
+            if !context.is_cancelled() { drop(weak.update(app, |view, cx| { if let Some(editor) = &mut view.editor { editor.enabled = !enabled; view.error = None; cx.notify(); } })); }
+        }))
+        .child(div().text_size(px(META_SIZE)).text_color(theme.text_muted)
+            .child("Saving an enabled server may start it and make its tools available to all seats."));
+    if let Some(error) = error {
+        body = body.child(
+            div()
+                .id("mcp-editor-error")
+                .role(gpui::Role::Status)
+                .aria_label(error.to_owned())
+                .child(error.to_owned()),
+        );
+    }
+    body.into_any_element()
+}
+
+fn render_transport(
+    selected: HostMcpTransport,
+    busy: bool,
+    (weak, context): (
+        WeakEntity<McpSettingsView>,
+        tokio_util::sync::CancellationToken,
+    ),
+) -> AnyElement {
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .child(div().text_size(px(META_SIZE)).child("Transport"));
+    for (label, transport) in [
+        ("Stdio", HostMcpTransport::Stdio),
+        ("Streamable HTTP", HostMcpTransport::Http),
+    ] {
+        let target = weak.clone();
+        let context = context.clone();
+        body = body.child(
+            action_button(
+                format!("mcp-transport-{label}"),
+                ActionVariant::Outline,
+                ActionSize::Small,
+            )
+            .label(label)
+            .selected(selected == transport)
+            .disabled(busy)
+            .on_click(move |_, _, app| {
+                if !context.is_cancelled() {
+                    drop(target.update(app, |view, cx| {
+                        if let Some(editor) = &mut view.editor {
+                            editor.transport = transport;
+                            view.error = None;
+                            cx.notify();
+                        }
+                    }));
+                }
+            }),
+        );
+    }
+    body.into_any_element()
+}
+
+fn render_fields(
+    editor: &McpEditor,
+    busy: bool,
+    (weak, context): (
+        WeakEntity<McpSettingsView>,
+        tokio_util::sync::CancellationToken,
+    ),
+    app: &App,
+) -> AnyElement {
+    let mut body = div().w_full().flex().flex_col().gap(px(spacing::SM));
+    for (field, label, value, optional) in [
+        (
+            Field::Command,
+            "Command",
+            &editor.command,
+            editor.transport != HostMcpTransport::Stdio,
+        ),
+        (Field::Args, "Arguments (JSON array)", &editor.args, true),
+        (
+            Field::Cwd,
+            "Working directory (absolute path)",
+            &editor.cwd,
+            editor.transport != HostMcpTransport::Stdio,
+        ),
+        (
+            Field::Endpoint,
+            "Endpoint URL",
+            &editor.endpoint,
+            editor.transport != HostMcpTransport::Http,
+        ),
+        (Field::Env, "Environment (JSON object)", &editor.env, true),
+        (
+            Field::Headers,
+            "Headers (JSON object)",
+            &editor.headers,
+            true,
+        ),
+    ] {
+        body = body.child(render_field(
+            (field, label, value, optional),
+            busy,
+            (weak.clone(), context.clone()),
+            app,
+        ));
+    }
+    body.into_any_element()
+}
+
+fn render_stale(
+    editor: &McpEditor,
+    busy: bool,
+    weak: WeakEntity<McpSettingsView>,
+    context: tokio_util::sync::CancellationToken,
+) -> AnyElement {
+    let mut body = div().flex().flex_col().gap(px(spacing::XS));
+    if editor.original.is_none() {
+        return body
+            .child("This name is already in use. Choose a different name; your draft is unchanged.")
+            .into_any_element();
+    }
+    if let Some(latest) = &editor.latest {
+        let summary = latest.clone();
+        let transport = match latest.transport {
+            HostMcpTransport::Stdio => "stdio",
+            HostMcpTransport::Http => "Streamable HTTP",
+            HostMcpTransport::Unknown => "Unknown transport",
+        };
+        body = body
+            .child(format!(
+                "Current: {} · {transport} · {}. Kept fields will use the current values.",
+                super::safe_server_name(Some(&latest.name)),
+                if latest.enabled {
+                    "Enabled"
+                } else {
+                    "Disabled"
+                }
+            ))
+            .child(
+                action_button(
+                    "mcp-editor-use-current",
+                    ActionVariant::Outline,
+                    ActionSize::Small,
+                )
+                .label("Use current version")
+                .disabled(busy)
+                .on_click(move |_, _, app| {
+                    if !context.is_cancelled() {
+                        drop(weak.update(app, |view, cx| {
+                            if let Some(editor) = &mut view.editor {
+                                if editor.latest.as_ref().is_some_and(|latest| {
+                                    latest.name == summary.name
+                                        && latest.revision == summary.revision
+                                }) {
+                                    editor.use_current(&summary);
+                                    view.error = None;
+                                    cx.notify();
+                                }
+                            }
+                        }));
+                    }
+                }),
+            );
+    } else if editor.reviewed {
+        body = body.child("The original server is gone. Start as new to keep your draft; previously kept values must be entered again.")
+            .child(action_button("mcp-editor-start-new", ActionVariant::Outline, ActionSize::Small)
+                .label("Start as new").disabled(busy)
+                .on_click(move |_, _, app| {
+                    if !context.is_cancelled() { drop(weak.update(app, |view, cx| {
+                        if let Some(editor) = &mut view.editor { if editor.stale && editor.reviewed && editor.latest.is_none() { editor.start_as_new(); view.error = None; cx.notify(); } }
+                    })); }
+                }));
+    } else {
+        body = body
+            .child("The server changed. Review its current settings; your draft is unchanged.")
+            .child(
+                action_button(
+                    "mcp-editor-review",
+                    ActionVariant::Outline,
+                    ActionSize::Small,
+                )
+                .label("Review current server")
+                .disabled(busy)
+                .on_click(move |_, _, app| {
+                    if !context.is_cancelled() {
+                        drop(weak.update(app, |view, cx| view.review_editor(cx)));
+                    }
+                }),
+            );
+    }
+    body.into_any_element()
+}
+
+fn render_field(
+    (field, label, value, optional): (Field, &'static str, &SecretField, bool),
+    busy: bool,
+    (weak, context): (
+        WeakEntity<McpSettingsView>,
+        tokio_util::sync::CancellationToken,
+    ),
+    app: &App,
+) -> AnyElement {
+    let mut row = div().w_full().flex().flex_col().gap(px(spacing::XS)).child(
+        div().text_size(px(META_SIZE)).child(format!(
+            "{label} · {}",
+            if value.configured {
+                "Configured"
+            } else {
+                "Not configured"
+            }
+        )),
+    );
+    for (text, mode) in [
+        ("Keep", FieldMode::Preserve),
+        ("Replace", FieldMode::Replace),
+        ("Clear", FieldMode::Clear),
+    ] {
+        if mode == FieldMode::Clear && !optional {
+            continue;
+        }
+        let weak = weak.clone();
+        let context = context.clone();
+        row = row.child(
+            action_button(
+                format!("mcp-{label}-{text}"),
+                ActionVariant::Outline,
+                ActionSize::Small,
+            )
+            .label(text)
+            .selected(value.mode == mode)
+            .disabled(busy)
+            .on_click(move |_, _, app| {
+                if !context.is_cancelled() {
+                    drop(weak.update(app, |view, cx| {
+                        if let Some(editor) = &mut view.editor {
+                            editor.field_mut(field).mode = mode;
+                            view.error = None;
+                            cx.notify();
+                        }
+                    }));
+                }
+            }),
+        );
+    }
+    if value.mode == FieldMode::Replace {
+        row = row.child(crate::components::text_input_state(
+            Input::new(&value.input)
+                .aria_label(label)
+                .content_type(InputContentType::Password),
+            busy,
+            false,
+            app,
+        ));
+    }
+    row.into_any_element()
+}
