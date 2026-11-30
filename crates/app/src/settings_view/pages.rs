@@ -75,6 +75,9 @@ impl SettingsView {
     /// Settings is no longer shown: whatever was pending for the page on screen is dropped, so it
     /// cannot act the next time Settings opens.
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
+        if let Some(request) = self.filter_focus_request.take() {
+            request.cancel();
+        }
         self.recording = None;
         self.provider_profiles.clear_add_retry(cx);
         #[cfg(feature = "voice")]
