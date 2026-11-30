@@ -1,4 +1,4 @@
-use crate::shell::ProjectSelection;
+use crate::shell::{ProjectSelection, completed_results::CompletedResultsPage};
 use crate::sidebar::PROJECT_PAGE_SIZE;
 use crate::test_wait::RealCondition as _;
 use gpui::{AppContext as _, IntoElement, ParentElement, Render, Styled};
@@ -96,7 +96,7 @@ async fn project_home_loading_capture_survives_event_refresh(test_cx: &mut gpui:
             ));
             assert!(matches!(
                 shell.completed_results.as_ref().unwrap().read(cx).items,
-                crate::project_home::ProjectHomeSection::Loading
+                CompletedResultsPage::Loading
             ));
         });
     });
@@ -688,7 +688,7 @@ async fn global_inbox_count_refreshes_full_membership_on_startup_and_navigation(
 fn completed_results_fixture(
     data: crate::runtime_data::RuntimeProjectData,
     selection: ProjectSelection,
-    items: crate::project_home::ProjectHomeSection<hull_runtime::ProjectCompletedWorkPage>,
+    items: CompletedResultsPage,
     offset: usize,
     cx: &mut gpui::App,
 ) -> gpui::Entity<super::super::completed_results::CompletedResults> {
@@ -726,17 +726,59 @@ async fn retry_failed_completed_page(
                 .unwrap()
                 .update(cx, |results, cx| {
                     results.offset = offset;
-                    results.items = crate::project_home::ProjectHomeSection::Failed(
-                        crate::runtime_data::ProjectLoadError::Busy,
-                    );
+                    results.items = CompletedResultsPage::Failed(std::rc::Rc::new(()));
                     cx.notify();
                 });
         });
         window.draw(cx).clear(cx);
     });
-    let project = window.update(|_, cx| shell.read(cx).project_home.as_ref().unwrap().project);
-    let (mut started, release) = hold_request(project, RequestKind::Page);
+    let (project, results) = window.update(|_, cx| {
+        let shell = shell.read(cx);
+        (
+            shell.project_home.as_ref().unwrap().project,
+            shell.completed_results.clone().unwrap(),
+        )
+    });
     let retry = window.debug_bounds("retry-completed-results").unwrap();
+    window.update(|window, cx| {
+        use gpui::InputEvent as _;
+        let position = retry.center();
+        let modifiers = gpui::Modifiers::default();
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let replacement = std::rc::Rc::new(());
+        results.update(cx, |results, _| {
+            results.items = CompletedResultsPage::Failed(replacement.clone());
+        });
+        let title_focus = shell.read(cx).project_home_title_focus.clone();
+        title_focus.focus(window, cx);
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        assert!(title_focus.is_focused(window));
+        assert!(
+            matches!(&results.read(cx).items, CompletedResultsPage::Failed(current)
+            if std::rc::Rc::ptr_eq(current, &replacement))
+        );
+        window.draw(cx).clear(cx);
+    });
+    let (mut started, release) = hold_request(project, RequestKind::Page);
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     receive_with_window(&mut started, window).await;
     window.update(|window, cx| {
@@ -744,10 +786,9 @@ async fn retry_failed_completed_page(
         assert_focused_result_status(window, "Loading results…");
     });
     release.send(()).unwrap();
-    let results = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
     window.condition(&results, |results, _| {
         results.offset == offset
-            && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.items.is_empty())
+            && matches!(&results.items, CompletedResultsPage::Ready(items) if items.items.is_empty())
     }).await;
     window.update(|_, cx| {
         assert!(matches!(
@@ -1042,9 +1083,7 @@ async fn completed_results_failure_names_only_that_section_and_retry_reloads_it(
             shell.completed_results = Some(completed_results_fixture(
                 shell.runtime_data.clone().unwrap(),
                 selection,
-                crate::project_home::ProjectHomeSection::Failed(
-                    crate::runtime_data::ProjectLoadError::Busy,
-                ),
+                CompletedResultsPage::Failed(std::rc::Rc::new(())),
                 5,
                 cx,
             ));
@@ -1228,7 +1267,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
             shell.completed_results = Some(completed_results_fixture(
                 data.clone(),
                 selection,
-                crate::project_home::ProjectHomeSection::Ready(result.clone()),
+                CompletedResultsPage::Ready(result.clone()),
                 0,
                 cx,
             ));
@@ -1261,7 +1300,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     let results = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
     window
         .condition(&results, |results, _| match &results.items {
-            crate::project_home::ProjectHomeSection::Ready(items) => items
+            CompletedResultsPage::Ready(items) => items
                 .items
                 .iter()
                 .any(|item| item.task == task && item.accepted_at.is_some()),
@@ -1312,12 +1351,11 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 .as_ref()
                 .unwrap()
                 .update(cx, |results, cx| {
-                    results.items = crate::project_home::ProjectHomeSection::Ready(
-                        hull_runtime::ProjectCompletedWorkPage {
+                    results.items =
+                        CompletedResultsPage::Ready(hull_runtime::ProjectCompletedWorkPage {
                             items: vec![rejected_result.clone()],
                             next_offset: None,
-                        },
-                    );
+                        });
                     results.error = None;
                     cx.notify();
                 });
@@ -1414,7 +1452,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 .as_ref()
                 .unwrap()
                 .update(cx, |results, cx| {
-                    results.items = crate::project_home::ProjectHomeSection::Ready(exactly_five);
+                    results.items = CompletedResultsPage::Ready(exactly_five);
                     cx.notify();
                 });
         });
@@ -1432,7 +1470,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
                 .unwrap()
                 .update(cx, |results, cx| {
                     results.accepting = None;
-                    results.items = crate::project_home::ProjectHomeSection::Ready(first_page);
+                    results.items = CompletedResultsPage::Ready(first_page);
                     cx.notify();
                 });
         });
@@ -1465,7 +1503,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     window.condition(&results, |results, _| {
-        results.offset == 5 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.items.len() == 3)
+        results.offset == 5 && matches!(&results.items, CompletedResultsPage::Ready(items) if items.items.len() == 3)
     }).await;
     assert!(window.update(|window, cx| { results.read(cx).focus.is_focused(window) }));
     window.update(|window, cx| {
@@ -1494,7 +1532,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     window
         .condition(&results, |results, _| {
             results.offset == 5
-                && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items)
+                && matches!(&results.items, CompletedResultsPage::Ready(items)
                     if !items.items.iter().any(|item| item.task == externally_accepted.task && item.accepted_at.is_none()))
         })
         .await;
@@ -1509,26 +1547,20 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
     window.condition(&results, |results, _| {
-        results.offset == 0 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.items.len() == 5 && items.next_offset == Some(5))
+        results.offset == 0 && matches!(&results.items, CompletedResultsPage::Ready(items) if items.items.len() == 5 && items.next_offset == Some(5))
     }).await;
     window.update(|_, cx| {
         results.update(cx, |results, cx| {
             results.refresh(cx);
             results.refresh(cx);
             assert!(results.refresh_pending);
-            assert!(matches!(
-                results.items,
-                crate::project_home::ProjectHomeSection::Ready(_)
-            ));
+            assert!(matches!(results.items, CompletedResultsPage::Ready(_)));
             results.load_page(0, cx);
             assert!(!results.refresh_pending);
             results.refresh(cx);
             assert!(results.refresh_pending);
             assert_eq!(results.loading_offset, Some(0));
-            assert!(matches!(
-                results.items,
-                crate::project_home::ProjectHomeSection::Ready(_)
-            ));
+            assert!(matches!(results.items, CompletedResultsPage::Ready(_)));
         });
         shell.update(cx, |shell, cx| {
             let selection = shell.project_home.as_ref().unwrap().selection;
@@ -1540,7 +1572,7 @@ async fn project_home_accept_button_persists_result_and_retries_runtime_failure(
     });
     let refreshed = window.update(|_, cx| shell.read(cx).completed_results.clone().unwrap());
     window.condition(&refreshed, |results, _| {
-        matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.items.len() == 5 && items.next_offset == Some(5))
+        matches!(&results.items, CompletedResultsPage::Ready(items) if items.items.len() == 5 && items.next_offset == Some(5))
     }).await;
     executor
         .block_on(runtime.shutdown(ShutdownMode::Drain))
@@ -1835,14 +1867,11 @@ async fn completed_work_requests_reject_stale_home_and_cancelled_pages(
     window
         .condition(&shell, |shell, _| shell.project_home_task.is_none())
         .await;
-    assert!(window.update(|_, cx| matches!(
-        results.read(cx).items,
-        crate::project_home::ProjectHomeSection::Loading
-    )));
+    assert!(window.update(|_, cx| matches!(results.read(cx).items, CompletedResultsPage::Loading)));
     page_release.send(()).unwrap();
     window
         .condition(&results, |results, _| {
-            matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items)
+            matches!(&results.items, CompletedResultsPage::Ready(items)
                 if items.items.iter().any(|item| item.task == task && item.accepted_at.is_some()))
         })
         .await;
@@ -1876,7 +1905,7 @@ async fn assert_cancelled_page_requests(
         "superseded page request is cancelled"
     );
     window.condition(&results, |results, _| {
-        results.offset == 5 && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items) if items.items.is_empty())
+        results.offset == 5 && matches!(&results.items, CompletedResultsPage::Ready(items) if items.items.is_empty())
     }).await;
 
     let (mut old_started, old_release) = hold_request(project, RequestKind::Page);
@@ -1895,7 +1924,7 @@ async fn assert_cancelled_page_requests(
         .condition(&refreshed, |results, _| {
             results.selection != old_selection
                 && results.offset == 0
-                && matches!(&results.items, crate::project_home::ProjectHomeSection::Ready(items)
+                && matches!(&results.items, CompletedResultsPage::Ready(items)
                     if items.items.iter().any(|item| item.task == task && item.accepted_at.is_some()))
         })
         .await;
@@ -1939,12 +1968,10 @@ async fn project_events_coalesce_result_reads_and_cancel_them_on_project_switch(
             shell.completed_results = Some(completed_results_fixture(
                 data.clone(),
                 selection,
-                crate::project_home::ProjectHomeSection::Ready(
-                    hull_runtime::ProjectCompletedWorkPage {
-                        items: Vec::new(),
-                        next_offset: None,
-                    },
-                ),
+                CompletedResultsPage::Ready(hull_runtime::ProjectCompletedWorkPage {
+                    items: Vec::new(),
+                    next_offset: None,
+                }),
                 0,
                 cx,
             ));
@@ -2005,11 +2032,7 @@ async fn assert_coalesced_reads(
     );
     assert!(window.update(|_, cx| {
         let results = results.read(cx);
-        results.refresh_pending
-            && matches!(
-                results.items,
-                crate::project_home::ProjectHomeSection::Ready(_)
-            )
+        results.refresh_pending && matches!(results.items, CompletedResultsPage::Ready(_))
     }));
     page_release.send(()).unwrap();
     receive_with_window(race.observed_a, window).await;
@@ -2056,10 +2079,7 @@ async fn assert_project_switch_cancels_read(
     window
         .condition(&next, |results, _| {
             results.selection.project() == project_b
-                && matches!(
-                    results.items,
-                    crate::project_home::ProjectHomeSection::Ready(_)
-                )
+                && matches!(results.items, CompletedResultsPage::Ready(_))
         })
         .await;
     window.run_until_parked();
