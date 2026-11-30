@@ -323,7 +323,6 @@ impl DecisionsView {
         }
         if let Some(input) = self.state.retry_answer() {
             self.submit(input, true, cx);
-            cx.notify();
         } else {
             self.retry_read(cx);
         }
