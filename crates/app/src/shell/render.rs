@@ -308,6 +308,17 @@ impl AppShell {
             .tab_group()
             .tab_stop(false)
             .children(crate::toast_stack::ToastLayer::flow_top(window, cx));
+        if let Some(message) = &self.destination_read_error {
+            main_panel = main_panel.child(
+                crate::components::empty_state_note(message.clone(), cx)
+                    .id("last-screen-read-error")
+                    .role(gpui::Role::Status)
+                    .aria_label(message.clone())
+                    .text_color(theme.status_error)
+                    .px(px(spacing::LG))
+                    .test_support(),
+            );
+        }
         if self.destination_write_failed {
             let retry_disabled = self
                 .destination_writer
