@@ -29,9 +29,8 @@ impl TranscriptView {
             .items_center()
             .gap_2()
             .px_4()
-            .when(has_content, |row| {
-                row.border_b_1().border_color(theme.border)
-            })
+            .border_b_1()
+            .border_color(theme.border)
             .child(div().flex_1());
         if let Some(label) = self.page_label() {
             toolbar = toolbar.child(
