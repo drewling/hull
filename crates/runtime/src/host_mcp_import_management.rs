@@ -51,16 +51,16 @@ impl Runtime {
         self.verify_import_project(project, &root).await?;
         let directory = self.host_mcp_directory()?;
         let source_root = root.clone();
-        let (source_bytes, source, registry) = self
+        let (source_bytes, source, registry, entries) = self
             .blocking_call(move || {
                 let (bytes, source) = read_project_mcp_import(&source_root)
                     .map_err(|_| RuntimeError::StoreWorkerFailed)?;
                 let registry = read_host_mcp_registry(&directory)
                     .map_err(|_| RuntimeError::StoreWorkerFailed)?;
-                Ok((bytes, source, registry))
+                let entries = import_entries(&source_root, &source, &registry);
+                Ok((bytes, source, registry, entries))
             })
             .await?;
-        let entries = import_entries(&root, &source, &registry);
         let token = hull_core::CommandId::new().to_string();
         let pending = PendingHostMcpImport {
             token: token.clone(),
@@ -162,7 +162,7 @@ fn import_entries(
             let prepared = prepare_project_mcp_server(root, value).ok();
             let valid = valid_name
                 && prepared.as_ref().is_some_and(|value| {
-                    crate::project_mcp_config::validate_host_mcp_structure(name, value)
+                    crate::project_mcp_config::validate_host_mcp_import(name, value)
                 });
             let transport = match value.get("type").and_then(Value::as_str) {
                 None | Some("stdio") => HostMcpTransport::Stdio,
