@@ -437,9 +437,7 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
     div()
         .id(format!("shortcut-feedback-{}", id.key()))
         .when(has_detail, |this| {
-            this.role(gpui::Role::Status)
-                .aria_label(status)
-                .test_support()
+            this.role(gpui::Role::Status).aria_label(status)
         })
         .flex_1()
         .flex()
@@ -474,6 +472,7 @@ fn render_row_description(row: &ShortcutRow<'_>, cx: &gpui::App) -> impl IntoEle
                     .child(recording),
             )
         })
+        .test_support()
 }
 
 struct ChipFocus<'a> {
