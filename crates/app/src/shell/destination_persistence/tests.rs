@@ -107,6 +107,64 @@ async fn rapid_navigation_persists_the_last_screen(test_cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+async fn failed_last_screen_write_stays_recoverable_until_retry_succeeds(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    let saved_path = root.path().join("last-destination.json");
+    window
+        .condition(&shell, |shell, _| {
+            shell.destination_restore_finished && saved_path.is_file()
+        })
+        .await;
+    std::fs::remove_file(&saved_path).unwrap();
+    std::fs::create_dir(&saved_path).unwrap();
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+    });
+    window
+        .condition(&shell, |shell, _| shell.destination_write_failed)
+        .await;
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    let retry = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| {
+            item.role() == Some(gpui::Role::Status)
+                && item.label() == Some(WRITE_ERROR)
+                && item.visible()
+        }));
+        snapshots
+            .iter()
+            .find(|item| item.label() == Some("Retry saving last screen") && item.visible())
+            .expect("last-screen Retry remains visible")
+            .bounds()
+    });
+    std::fs::remove_dir(&saved_path).unwrap();
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    window
+        .condition(&shell, |shell, _| {
+            !shell.destination_write_failed && saved_path.is_file()
+        })
+        .await;
+    let saved: SavedDestination =
+        serde_json::from_slice(&std::fs::read(saved_path).unwrap()).unwrap();
+    assert_eq!(saved.destination, AppDestination::Settings);
+}
+
+#[gpui::test]
 async fn stale_project_restores_hull_chat_and_preserves_no_project_state(
     test_cx: &mut gpui::TestAppContext,
 ) {
