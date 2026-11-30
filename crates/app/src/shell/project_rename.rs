@@ -16,10 +16,14 @@ pub(super) fn project_rename_overlay(
         error
     };
     let theme = cx.hull_theme();
+    let title = "Rename project";
     let weak = shell.clone();
     let cancel_shell = shell;
     crate::components::view_dialog_scrim(theme).child(
         crate::components::raised_surface(theme)
+            .id("project-rename-dialog")
+            .role(gpui::Role::Dialog)
+            .aria_label(title)
             .w(px(crate::components::STANDARD_DIALOG_WIDTH))
             .flex()
             .flex_col()
@@ -37,7 +41,7 @@ pub(super) fn project_rename_overlay(
                             .line_height(px(18.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .mb(px(spacing::SM + spacing::XXXS))
-                            .child("Rename project"),
+                            .child(title),
                     )
                     .child(crate::components::text_input_state(
                         gpui::Styled::h(
