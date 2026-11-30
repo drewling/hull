@@ -313,14 +313,7 @@ impl DecisionsView {
                         app,
                         this.clone(),
                         "Couldn’t load the Inbox.",
-                        move |view, _, cx| {
-                            if view.project_scope == project_scope
-                                && view.state.filter == filter
-                                && (!append || view.state.next == cursor)
-                            {
-                                view.retry_list_load(request, cx);
-                            }
-                        },
+                        move |view, _, cx| view.retry_list_load(request, cx),
                     );
                 }
                 applied
