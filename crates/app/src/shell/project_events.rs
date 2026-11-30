@@ -59,13 +59,25 @@ impl AppShell {
         }) else {
             return;
         };
+        let ProjectHomeSection::Failed(failure) = &home.metadata else {
+            return;
+        };
+        let failure = failure.clone();
         let read = ProjectSelection::new(selection.project(), CommandId::new());
         home.metadata_read = read;
         home.metadata = ProjectHomeSection::Loading;
         drop(self.project_metadata_task.take());
-        self.project_metadata_task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let result = data.load_project_metadata().await;
             this.update(cx, |shell, cx| {
+                if shell
+                    .project_metadata_task
+                    .as_ref()
+                    .is_none_or(|(current, _)| *current != read)
+                {
+                    return;
+                }
+                drop(shell.project_metadata_task.take());
                 let Some(home) = shell
                     .project_home
                     .as_mut()
@@ -73,15 +85,19 @@ impl AppShell {
                 else {
                     return;
                 };
-                home.metadata = match result {
-                    Ok(project) => ProjectHomeSection::Ready(project),
-                    Err(error) => ProjectHomeSection::Failed(error),
+                home.metadata = if shell.destination == AppDestination::ProjectHome {
+                    match result {
+                        Ok(project) => ProjectHomeSection::Ready(project),
+                        Err(error) => ProjectHomeSection::Failed(error),
+                    }
+                } else {
+                    ProjectHomeSection::Failed(failure)
                 };
-                shell.project_metadata_task.take();
                 cx.notify();
             })
             .ok();
-        }));
+        });
+        self.project_metadata_task = Some((read, task));
         cx.notify();
     }
 

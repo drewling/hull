@@ -183,7 +183,7 @@ pub struct AppShell {
     project_load_task: Option<Task<()>>,
     project_home: Option<ProjectHomeModel>,
     project_home_task: Option<Task<()>>,
-    project_metadata_task: Option<Task<()>>,
+    project_metadata_task: Option<(ProjectSelection, Task<()>)>,
     completed_results: Option<gpui::Entity<completed_results::CompletedResults>>,
     mission_usage_task: Option<Task<()>>,
     mission_usage_refresh: crate::project_home::MissionUsageRefresh,
