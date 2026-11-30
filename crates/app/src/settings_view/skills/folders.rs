@@ -12,7 +12,7 @@ use gpui_component::{
     scroll::ScrollableElement as _,
 };
 use hull_runtime::SkillSourceView;
-use std::path::Path;
+use std::{cell::RefCell, path::Path};
 
 const SKILL_FOLDER_BUTTON_WIDTH: f32 = 160.0;
 const ADD_SKILL_FOLDER_WIDTH: f32 = 120.0;
@@ -32,7 +32,10 @@ struct FolderDialogState {
     source_focus: HashMap<SkillSourceId, (gpui::FocusHandle, Rc<Cell<bool>>)>,
 }
 
-pub(super) fn render_folder_dialog(cx: &mut Context<SkillsView>) -> AnyElement {
+pub(super) fn render_folder_dialog(
+    context: tokio_util::sync::CancellationToken,
+    cx: &mut Context<SkillsView>,
+) -> AnyElement {
     let weak = cx.weak_entity();
     action_button(
         "manage-skill-folders",
@@ -41,16 +44,57 @@ pub(super) fn render_folder_dialog(cx: &mut Context<SkillsView>) -> AnyElement {
     )
     .label("Manage skill folders…")
     .w(px(SKILL_FOLDER_BUTTON_WIDTH))
-    .on_click(move |_, window, app| open_folder_dialog(window, app, weak.clone()))
+    .on_click(move |_, window, app| {
+        if !context.is_cancelled()
+            && weak.upgrade().is_some_and(|view| {
+                let view = view.read(app);
+                view.detail.is_none() && view.discover.is_none()
+            })
+        {
+            open_folder_dialog(window, app, weak.clone(), context.clone());
+        }
+    })
     .into_any_element()
 }
 
-fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<SkillsView>) {
+fn open_folder_dialog(
+    window: &mut Window,
+    app: &mut App,
+    weak: WeakEntity<SkillsView>,
+    context: tokio_util::sync::CancellationToken,
+) {
+    let bound = weak
+        .upgrade()
+        .is_some_and(|entity| entity.read(app).data.is_some());
+    let context = Rc::new(RefCell::new(bound.then_some(context)));
     gpui_component::WindowExt::open_dialog(window, app, move |dialog, _, app| {
         let Some(entity) = weak.upgrade() else {
             return dialog;
         };
         let view = entity.read(app);
+        if context.borrow().is_none() && view.data.is_some() {
+            *context.borrow_mut() = Some(view.library_context.clone());
+        }
+        let expired = context
+            .borrow()
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled());
+        let scroll = view.folder_scroll.clone();
+        let retry_was_focused = view.folder_retry_focus.1.clone();
+        let dialog = dialog.on_close(move |_, _, _| {
+            scroll.set_offset(gpui::point(px(0.), px(0.)));
+            retry_was_focused.set(false);
+        });
+        if expired {
+            return dialog
+                .title("Skill folders")
+                .width(px(crate::components::DIALOG_WIDTH))
+                .child("Reopen skill folders for the current project.")
+                .footer(
+                    gpui_component::dialog::DialogFooter::new()
+                        .child(crate::components::dialog_close_action("Done")),
+                );
+        }
         let state = FolderDialogState {
             sources: view.snapshot.as_ref().map(|snapshot| {
                 snapshot
@@ -71,8 +115,6 @@ fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<Skill
             retry_focus: view.folder_retry_focus.clone(),
             source_focus: view.folder_source_focus.clone(),
         };
-        let scroll = state.scroll.clone();
-        let retry_was_focused = state.retry_focus.1.clone();
         dialog
             .title("Skill folders")
             .width(px(crate::components::DIALOG_WIDTH))
@@ -81,10 +123,6 @@ fn open_folder_dialog(window: &mut Window, app: &mut App, weak: WeakEntity<Skill
                 gpui_component::dialog::DialogFooter::new()
                     .child(crate::components::dialog_close_action("Done")),
             )
-            .on_close(move |_, _, _| {
-                scroll.set_offset(gpui::point(px(0.), px(0.)));
-                retry_was_focused.set(false);
-            })
     });
 }
 
