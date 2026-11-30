@@ -121,7 +121,13 @@ impl DiscoverSkillsView {
             self.task.take();
             self.busy = false;
         }
-        if self.project != project {
+        let host_changed = match (&self.data, &data) {
+            (Some(old), Some(new)) => !old.same_host(new),
+            (None, None) => false,
+            _ => true,
+        };
+        if self.project != project || host_changed {
+            self.repositories = None;
             self.scans.clear();
             self.destinations.clear();
             self.error = None;
