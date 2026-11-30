@@ -139,14 +139,19 @@ pub(super) fn project_scope_view(
         .gap(px(PROJECT_HOME_SECTION_GAP))
         .child(
             action_button(
-                "project-scope-back",
+                format!("project-scope-back-{scope:?}"),
                 ActionVariant::Ghost,
                 ActionSize::Small,
             )
             .label("Back to project")
             .on_click(move |_, _, cx| {
                 // The view or window may already be closed.
-                weak.update(cx, AppShell::show_project_home).ok();
+                weak.update(cx, |shell, cx| {
+                    if shell.destination == AppDestination::ProjectScope(scope) {
+                        shell.show_project_home(cx);
+                    }
+                })
+                .ok();
             }),
         );
     content = if let Some((name, needs_you_count)) = resolved {
@@ -155,14 +160,16 @@ pub(super) fn project_scope_view(
         if needs_you_count > 0 {
             content = content.child(
                 action_button(
-                    "project-scope-inbox",
+                    format!("project-scope-inbox-{scope:?}"),
                     ActionVariant::Ghost,
                     ActionSize::Small,
                 )
                 .label(format!("{needs_you_count} waiting on you"))
                 .on_click(move |_, window, cx| {
                     weak.update(cx, |shell, cx| {
-                        shell.enter_project_inbox(scope.project(), window, cx)
+                        if shell.destination == AppDestination::ProjectScope(scope) {
+                            shell.enter_project_inbox(scope.project(), window, cx);
+                        }
                     })
                     .ok();
                 }),
