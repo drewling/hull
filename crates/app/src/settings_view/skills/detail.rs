@@ -113,8 +113,15 @@ impl SkillsView {
             })
         });
         let status = definition.map_or(SkillDefinitionStatus::Indeterminate, |item| item.status);
-        let enabled =
-            definition.map(|item| render_skill_toggle(item, self.busy, cx.weak_entity(), cx));
+        let enabled = definition.map(|item| {
+            render_skill_toggle(
+                item,
+                self.busy,
+                cx.weak_entity(),
+                self.library_context.clone(),
+                cx,
+            )
+        });
         div()
             .flex()
             .flex_col()

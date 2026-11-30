@@ -380,7 +380,13 @@ fn render_skill_row(
     let status_label = skill_definition_status(view, definition);
     let weak = cx.weak_entity();
     let primary = render_skill_primary(definition, &scope, &status_label, theme, weak.clone());
-    let toggle = render_skill_toggle(definition, view.busy, weak, cx);
+    let toggle = render_skill_toggle(
+        definition,
+        view.busy,
+        weak,
+        view.library_context.clone(),
+        cx,
+    );
     let row = h_flex()
         .w_full()
         .items_center()
@@ -477,6 +483,7 @@ pub(super) fn render_skill_toggle(
     definition: &SkillDefinitionView,
     busy: bool,
     weak: WeakEntity<SkillsView>,
+    context: tokio_util::sync::CancellationToken,
     cx: &gpui::App,
 ) -> AnyElement {
     let source_id = &definition.source_id.0;
@@ -490,6 +497,7 @@ pub(super) fn render_skill_toggle(
     let can_toggle = definition.can_disable && !busy;
     let identity = definition.identity.clone();
     let revision = definition.revision.clone();
+    let status = definition.status;
     crate::components::toggle(id, enabled, !can_toggle, cx)
         .accessibility_label(format!(
             "{} {name}",
@@ -499,7 +507,19 @@ pub(super) fn render_skill_toggle(
             let identity = identity.clone();
             let revision = revision.clone();
             weak.update(cx, |view, cx| {
-                view.set_enabled((identity, revision), !enabled, window, cx)
+                if !context.is_cancelled()
+                    && !view.busy
+                    && view.snapshot.as_ref().is_some_and(|snapshot| {
+                        snapshot.definitions.iter().any(|current| {
+                            current.identity == identity
+                                && current.revision == revision
+                                && current.status == status
+                                && current.can_disable
+                        })
+                    })
+                {
+                    view.set_enabled((identity, revision), !enabled, window, cx);
+                }
             })
             .ok();
         })
