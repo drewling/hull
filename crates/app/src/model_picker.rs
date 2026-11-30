@@ -168,6 +168,9 @@ impl ModelPicker {
     }
 
     pub(crate) fn retry_discovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving || self.loading || self.discovery_cancellation.is_some() {
+            return;
+        }
         if self.discovery_error.take().is_some() {
             window.remove_toast::<discovery::DiscoveryToast>(cx);
             self.set_open(false, window, cx);
