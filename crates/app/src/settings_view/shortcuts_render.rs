@@ -199,7 +199,11 @@ fn open_keymap_file_button(cx: &mut Context<SettingsView>) -> impl IntoElement {
     )
     .label("Show keymap file in Finder")
     .flex_shrink_0()
-    .on_click(cx.listener(|this, _, _, cx| this.reveal_keymap_file(cx)))
+    .on_click(cx.listener(|this, _, _, cx| {
+        if this.page == super::SettingsPage::Shortcuts {
+            this.reveal_keymap_file(cx);
+        }
+    }))
 }
 
 pub(super) fn render_no_shortcut_matches(
