@@ -58,6 +58,7 @@ pub(crate) struct SeatTodoView {
     plan_scroll_focus: FocusHandle,
     continuation_focus: FocusHandle,
     continuation_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
+    was_continuation_error: bool,
     load_task: Option<Task<()>>,
     attention: SeatAttention,
 }
@@ -88,6 +89,7 @@ impl SeatTodoView {
             plan_scroll_focus: cx.focus_handle().tab_stop(true),
             continuation_focus: cx.focus_handle(),
             continuation_was_focused: std::rc::Rc::default(),
+            was_continuation_error: false,
             load_task: None,
             attention,
         };
@@ -299,6 +301,12 @@ impl Render for SeatTodoView {
             self.continuation_was_focused.set(false);
             self.was_fallback = fallback;
             self.viewport = viewport;
+        }
+        let continuation_error =
+            matches!(&self.state, TodoPlanLoadState::Ready(plan) if plan.continuation_error);
+        if continuation_error != self.was_continuation_error {
+            self.continuation_was_focused.set(false);
+            self.was_continuation_error = continuation_error;
         }
         let theme = cx.hull_theme();
         let mut panel = div()
