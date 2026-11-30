@@ -304,7 +304,15 @@ fn mission_usage_header(
             .on_click(move |_, _, cx| {
                 // The view or window may already be closed.
                 weak.update(cx, |shell, cx| {
-                    shell.refresh_selected_mission_usage(cx);
+                    if shell.destination.scope() == Some(scope)
+                        && shell.project_home.as_ref().is_some_and(|model| {
+                            model.project == scope.project()
+                                && model.mission_usage_mission == scope.mission()
+                                && matches!(model.mission_usage, ProjectHomeSection::Failed(_))
+                        })
+                    {
+                        shell.refresh_selected_mission_usage(cx);
+                    }
                 })
                 .ok();
             }),
