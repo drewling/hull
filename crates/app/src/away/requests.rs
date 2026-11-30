@@ -5,6 +5,7 @@ use hull_core::{Actor, AwayBriefing, SetPresenceInput};
 /// Where a read chain starts; each stage hands the next one its input.
 pub(super) enum Stage {
     Policy,
+    RetryPolicy,
     Interval,
     Briefing(AwayIntervalId),
 }
@@ -72,8 +73,7 @@ impl AwayView {
             let next = Self::apply(&this, &data, cx, |view, _| {
                 if failed {
                     view.status_error = Some(
-                        "Away mode could not be changed. Current status is being refreshed."
-                            .to_owned(),
+                        "Couldn’t confirm the Away change. Checking current status…".to_owned(),
                     );
                 }
                 if view.returning {
@@ -86,7 +86,27 @@ impl AwayView {
         }));
     }
 
+    pub(super) fn can_retry_policy(&self) -> bool {
+        self.data.is_some()
+            && self.policy.is_none()
+            && self.work == Work::Idle
+            && self.returned != Returned::Loading
+            && !self.briefing_loading
+    }
+
+    pub(super) fn retry_policy(&mut self, cx: &mut Context<Self>) {
+        if self.can_retry_policy() {
+            self.work = Work::LoadingPolicy;
+            self.status_error = Some("Checking current Away status…".to_owned());
+            self.start(Stage::RetryPolicy, cx);
+            cx.notify();
+        }
+    }
+
     pub(crate) fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.work != Work::Idle {
+            return;
+        }
         self.focus_done_pending = true;
         self.briefing_failed = self.data.is_none();
         if self.data.is_some() {
@@ -110,13 +130,15 @@ impl AwayView {
     ) {
         while let Some(current) = stage {
             stage = match current {
-                Stage::Policy => {
+                Stage::Policy | Stage::RetryPolicy => {
                     let policy = data
                         .load_away_policy()
                         .await
                         .inspect_err(|error| tracing::warn!(%error, "could not load Away status"))
                         .ok();
-                    Self::apply(&this, &data, cx, |view, cx| view.apply_policy(policy, cx))
+                    Self::apply(&this, &data, cx, |view, cx| {
+                        view.apply_policy(policy, matches!(current, Stage::RetryPolicy), cx)
+                    })
                 }
                 Stage::Interval => {
                     let latest = data
@@ -162,18 +184,26 @@ impl AwayView {
     fn apply_policy(
         &mut self,
         policy: Option<AwayPolicy>,
+        retrying: bool,
         _cx: &mut Context<Self>,
     ) -> Option<Stage> {
         self.work = Work::Idle;
         let Some(policy) = policy else {
             self.cancel_return();
             self.policy = None;
-            self.status_error =
-                Some("Away status could not load. Try again in a moment.".to_owned());
+            if self.returned == Returned::Loading {
+                self.returned = Returned::Unchecked;
+            }
+            self.briefing_loading = false;
+            self.status_error = Some("Couldn’t load Away status.".to_owned());
             return None;
         };
         let present = policy.mode == PresenceMode::Present;
         self.policy = Some(policy);
+        self.status_error = None;
+        if retrying && (self.interval.is_some() || self.briefing_failed) {
+            return None;
+        }
         self.clear_loaded();
         #[cfg(feature = "offscreen-capture")]
         if crate::offscreen_capture::away::initialize(self, _cx) {
