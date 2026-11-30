@@ -4,7 +4,7 @@ use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
-use super::{SettingsEvent, SettingsView};
+use super::{SettingsEvent, SettingsPage, SettingsView};
 use crate::components::settings_section;
 use crate::theme::{ActiveHullTheme as _, BODY_SIZE, spacing};
 
@@ -39,9 +39,11 @@ impl SettingsView {
                                 .checked(selected == appearance)
                                 .on_click(move |_, _, cx| {
                                     weak.update(cx, |view, cx| {
-                                        view.appearance = appearance;
-                                        cx.emit(SettingsEvent::AppearanceChanged(appearance));
-                                        cx.notify();
+                                        if view.page == SettingsPage::Appearance {
+                                            view.appearance = appearance;
+                                            cx.emit(SettingsEvent::AppearanceChanged(appearance));
+                                            cx.notify();
+                                        }
                                     })
                                     .ok();
                                 }),
