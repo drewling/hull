@@ -52,9 +52,11 @@ pub(crate) enum SidebarEvent {
     ArchiveProject {
         id: ProjectId,
         archived: bool,
+        expected: Option<hull_core::Timestamp>,
         keyboard: bool,
         owner: FocusHandle,
     },
+    RetryArchive(std::rc::Rc<ArchiveRetry>),
     OpenRoutines(ProjectId),
     OpenSeat(hull_core::SeatId),
     OpenHullChat,
@@ -64,6 +66,13 @@ pub(crate) enum SidebarEvent {
     ProjectListLoaded,
     ProjectListFailed,
     ProjectsChanged(Vec<ProjectId>),
+}
+
+#[derive(Clone)]
+pub(crate) struct ArchiveRetry {
+    pub project: ProjectId,
+    pub archived: bool,
+    pub expected: Option<hull_core::Timestamp>,
 }
 
 /// The row that is highlighted as the open destination.
@@ -117,6 +126,7 @@ pub(crate) struct SidebarProps {
     pub away: AwayFooterState,
     pub command_busy: bool,
     pub notice: Option<String>,
+    pub archive_retry: Option<std::rc::Rc<ArchiveRetry>>,
     pub switcher_active: bool,
 }
 

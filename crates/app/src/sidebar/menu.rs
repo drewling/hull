@@ -248,48 +248,60 @@ pub(super) fn project_actions_menu(
         host,
         ..
     } = menu;
-    let item =
-        |label: &'static str,
-         event: fn(ProjectId, bool, bool, gpui::FocusHandle) -> SidebarEvent| {
-            let weak = weak.clone();
-            let owner = owner.clone();
-            let host = host.clone();
-            PopupMenuItem::new(label)
-                .disabled(busy)
-                .on_click(move |click, _, cx| {
-                    let keyboard = matches!(click, gpui::ClickEvent::Keyboard(_));
-                    // The view or window may already be closed.
-                    weak.update(cx, |sidebar, cx| {
-                        let current_host = sidebar.matches_rendered_host(host.as_ref());
-                        let current_project = sidebar.projects.iter().any(|project| {
-                            project.id == id && project.archived_at.is_none() == active
-                        });
-                        let ready = sidebar
-                            .props
-                            .as_ref()
-                            .is_some_and(|props| !props.command_busy);
-                        if !current_host || !current_project || !ready {
-                            return;
-                        }
-                        cx.emit(event(id, active, keyboard, owner.clone()));
-                    })
-                    .ok();
+    let item = |label: &'static str,
+                event: fn(
+        ProjectId,
+        bool,
+        bool,
+        gpui::FocusHandle,
+        Option<hull_core::Timestamp>,
+    ) -> SidebarEvent| {
+        let weak = weak.clone();
+        let owner = owner.clone();
+        let host = host.clone();
+        PopupMenuItem::new(label)
+            .disabled(busy)
+            .on_click(move |click, _, cx| {
+                let keyboard = matches!(click, gpui::ClickEvent::Keyboard(_));
+                // The view or window may already be closed.
+                weak.update(cx, |sidebar, cx| {
+                    let current_host = sidebar.matches_rendered_host(host.as_ref());
+                    let current_project = sidebar.projects.iter().find(|project| {
+                        project.id == id && project.archived_at.is_none() == active
+                    });
+                    let ready = sidebar
+                        .props
+                        .as_ref()
+                        .is_some_and(|props| !props.command_busy);
+                    let Some(project) = current_project.filter(|_| current_host && ready) else {
+                        return;
+                    };
+                    cx.emit(event(
+                        id,
+                        active,
+                        keyboard,
+                        owner.clone(),
+                        project.archived_at,
+                    ));
                 })
-        };
+                .ok();
+            })
+    };
     popup
         .item(
-            item("Routines", |id, _, _, _| SidebarEvent::OpenRoutines(id))
+            item("Routines", |id, _, _, _, _| SidebarEvent::OpenRoutines(id))
                 .disabled(busy || !active),
         )
-        .item(item("Rename", |id, _, _, _| {
+        .item(item("Rename", |id, _, _, _, _| {
             SidebarEvent::RenameProject(id)
         }))
         .item(PopupMenuItem::separator())
         .item(item(
             if active { "Archive" } else { "Restore" },
-            |id, active, keyboard, owner| SidebarEvent::ArchiveProject {
+            |id, active, keyboard, owner, expected| SidebarEvent::ArchiveProject {
                 id,
                 archived: active,
+                expected,
                 keyboard,
                 owner,
             },

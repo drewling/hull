@@ -1,4 +1,4 @@
-use super::{AppDestination, AppShell, ProjectCommandOutcome, WideFocusTarget};
+use super::{AppDestination, AppShell, WideFocusTarget};
 use crate::project_home::{ProjectHomeModel, ProjectHomeSection};
 use crate::runtime_data::ProjectRecoveryIssue;
 use crate::sidebar::{Active, SeatList, Sidebar, SidebarEvent, SidebarProps, WideFocus};
@@ -23,24 +23,30 @@ impl AppShell {
             SidebarEvent::ArchiveProject {
                 id,
                 archived,
+                expected,
                 keyboard,
                 owner,
             } => {
-                let (project, archived) = (*id, *archived);
+                let intent = std::rc::Rc::new(crate::sidebar::ArchiveRetry {
+                    project: *id,
+                    archived: *archived,
+                    expected: *expected,
+                });
                 let focus = (*keyboard && owner.contains_focused(window, cx))
                     .then(|| window.focused(cx))
                     .flatten();
-                self.submit_project_command(
-                    move |runtime| async move {
-                        runtime
-                            .archive_project(project, archived)
-                            .await
-                            .map(|()| ProjectCommandOutcome::Saved)
-                    },
-                    None,
-                    focus,
-                    cx,
-                );
+                self.submit_archive_project(intent, focus, cx);
+            }
+            SidebarEvent::RetryArchive(intent) => {
+                if self.archive_retry_visible
+                    && self
+                        .archive_retry
+                        .as_ref()
+                        .is_some_and(|current| std::rc::Rc::ptr_eq(current, intent))
+                    && self.project_command_task.is_none()
+                {
+                    self.submit_archive_project(intent.clone(), None, cx);
+                }
             }
             SidebarEvent::OpenRoutines(id) => {
                 let current = self.runtime_data.as_ref().map(|data| data.project());
@@ -75,6 +81,14 @@ impl AppShell {
                     .update(cx, |count, cx| count.fail(cx));
             }
             SidebarEvent::ProjectsChanged(projects) => {
+                if self
+                    .archive_retry
+                    .as_ref()
+                    .is_some_and(|intent| projects.contains(&intent.project))
+                {
+                    self.archive_retry = None;
+                    self.archive_retry_visible = false;
+                }
                 if let Some(inbox) = &self.inbox {
                     drop(inbox.update(cx, |inbox, cx| {
                         inbox.refresh_external_projects(Some(projects), cx)
@@ -83,6 +97,89 @@ impl AppShell {
                 self.refresh_inbox_count(cx);
             }
         }
+    }
+
+    fn submit_archive_project(
+        &mut self,
+        intent: std::rc::Rc<crate::sidebar::ArchiveRetry>,
+        focus: Option<gpui::FocusHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project_command_task.is_some() {
+            return;
+        }
+        let intent = std::rc::Rc::new((*intent).clone());
+        self.archive_retry = Some(intent.clone());
+        self.archive_retry_visible = false;
+        self.project_notice = None;
+        let Some(data) = self.host_runtime_data() else {
+            self.archive_retry_visible = true;
+            cx.notify();
+            return;
+        };
+        let project = intent.project;
+        let expected = intent.expected;
+        let archived = intent.archived;
+        let window_handle = self.window_handle;
+        let task = cx.spawn(async move |this, cx| {
+            let result = data
+                .submit_project_command(move |runtime| async move {
+                    runtime
+                        .archive_project_if(project, expected, archived)
+                        .await
+                })
+                .await;
+            if matches!(result, Ok(hull_runtime::ArchiveProjectOutcome::Applied))
+                && let Some(focus) = focus
+            {
+                cx.update_window(window_handle, |_, window, app| {
+                    if focus.is_focused(window) {
+                        this.update(app, |shell, cx| {
+                            shell.sidebar_toggle_focus.focus(window, cx)
+                        })
+                        .ok();
+                    }
+                })
+                .ok();
+            }
+            this.update(cx, |shell, cx| {
+                shell.finish_archive_project(&intent, result.ok(), cx);
+            })
+            .ok();
+        });
+        self.project_command_task = Some(task);
+        cx.notify();
+    }
+
+    fn finish_archive_project(
+        &mut self,
+        intent: &std::rc::Rc<crate::sidebar::ArchiveRetry>,
+        outcome: Option<hull_runtime::ArchiveProjectOutcome>,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_command_task = None;
+        if self
+            .archive_retry
+            .as_ref()
+            .is_some_and(|current| std::rc::Rc::ptr_eq(current, intent))
+        {
+            match outcome {
+                Some(hull_runtime::ArchiveProjectOutcome::Applied) => {
+                    self.archive_retry = None;
+                    self.archive_retry_visible = false;
+                    self.request_project_list(cx);
+                }
+                Some(hull_runtime::ArchiveProjectOutcome::Stale) => {
+                    self.archive_retry = None;
+                    self.archive_retry_visible = false;
+                    self.project_notice =
+                        Some("Project changed. Review it and try again.".to_owned());
+                    self.request_project_list(cx);
+                }
+                None => self.archive_retry_visible = true,
+            }
+        }
+        cx.notify();
     }
 
     pub(super) fn request_project_list(&mut self, cx: &mut Context<Self>) {
@@ -206,6 +303,10 @@ impl AppShell {
                 .project_notice
                 .clone()
                 .filter(|_| self.rename_project.is_none()),
+            archive_retry: self
+                .archive_retry
+                .clone()
+                .filter(|_| self.archive_retry_visible),
             switcher_active: destination == AppDestination::Seats && self.selected_index.is_none(),
         };
         self.sidebar

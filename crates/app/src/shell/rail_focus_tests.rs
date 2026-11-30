@@ -89,6 +89,7 @@ fn sidebar_props(
         },
         command_busy: false,
         notice: None,
+        archive_retry: None,
         switcher_active: false,
     }
 }
