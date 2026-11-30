@@ -227,6 +227,10 @@ impl ModelMenu {
         }
     }
 
+    fn shows_no_models_row(&self, has_visible_model: bool, cx: &App) -> bool {
+        !self.no_search_state() && !self.search.read(cx).value().is_empty() && !has_visible_model
+    }
+
     fn reveal_selected(&self, cx: &App) {
         if self.fallback_scroll.1.get() || self.selected >= self.choices.len() {
             return;
@@ -237,9 +241,8 @@ impl ModelMenu {
             .enumerate()
             .filter(|(_, choice)| self.visible(choice, cx))
             .collect();
-        let no_models = !self.no_search_state()
-            && !self.search.read(cx).value().is_empty()
-            && !visible.iter().any(|(_, choice)| is_model(choice));
+        let no_models =
+            self.shows_no_models_row(visible.iter().any(|(_, choice)| is_model(choice)), cx);
         let prefix = usize::from(self.no_provider_state())
             + usize::from(self.status.is_some() && self.status_has_row())
             + usize::from(no_models);
