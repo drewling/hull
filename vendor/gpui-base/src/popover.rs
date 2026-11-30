@@ -185,6 +185,7 @@ pub struct Popover {
     style: StyleRefinement,
     anchor: Anchor,
     offset: gpui::Pixels,
+    horizontal_offset: gpui::Pixels,
     match_trigger_width: bool,
     constrain_height: bool,
     minimum_chrome_height: gpui::Pixels,
@@ -207,6 +208,7 @@ impl Popover {
             style: StyleRefinement::default(),
             anchor: Anchor::TopLeft,
             offset: gpui::px(0.),
+            horizontal_offset: gpui::px(0.),
             match_trigger_width: false,
             constrain_height: false,
             minimum_chrome_height: gpui::px(0.),
@@ -231,6 +233,12 @@ impl Popover {
     /// Gap from the trigger along the anchor's outward direction, zero by default.
     pub fn offset(mut self, offset: gpui::Pixels) -> Self {
         self.offset = offset;
+        self
+    }
+
+    /// Moves the horizontal anchor before the popup is clamped to the window.
+    pub fn horizontal_offset(mut self, offset: gpui::Pixels) -> Self {
+        self.horizontal_offset = offset;
         self
     }
 
@@ -360,6 +368,7 @@ impl RenderOnce for Popover {
             .refine_style(&self.style)
             .anchor(self.anchor)
             .offset(self.offset)
+            .horizontal_offset(self.horizontal_offset)
             .match_trigger_width(self.match_trigger_width)
             .constrain_height(self.constrain_height)
             .minimum_chrome_height(self.minimum_chrome_height)
