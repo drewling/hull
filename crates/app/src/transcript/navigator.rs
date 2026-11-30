@@ -384,7 +384,10 @@ impl TranscriptView {
         let preview_key = if focus && window.last_input_was_keyboard() {
             focused_key
         } else {
-            self.navigator.hover.or(focused_key)
+            self.navigator
+                .hover
+                .filter(|hover| turns.iter().any(|turn| turn.key == *hover))
+                .or(focused_key)
         };
         let label = format!(
             "Loaded turns: selected {} of {}, current viewport turn {}. Use arrow keys and Enter to navigate.",
