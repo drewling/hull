@@ -191,14 +191,9 @@ impl SwitcherMenu {
         {
             return false;
         }
-        self.sidebar.upgrade().is_some_and(|sidebar| {
-            sidebar
-                .read(cx)
-                .data
-                .as_ref()
-                .zip(rendered)
-                .is_some_and(|(current, rendered)| current.same_host(rendered))
-        })
+        self.sidebar
+            .upgrade()
+            .is_some_and(|sidebar| sidebar.read(cx).matches_rendered_host(rendered))
     }
 
     fn root_choices(&self) -> Vec<Choice> {
