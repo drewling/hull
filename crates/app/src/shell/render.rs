@@ -308,6 +308,36 @@ impl AppShell {
             .tab_group()
             .tab_stop(false)
             .children(crate::toast_stack::ToastLayer::flow_top(window, cx));
+        if self.destination_write_failed {
+            let retry_disabled = self
+                .destination_writer
+                .as_ref()
+                .is_none_or(tokio::sync::watch::Sender::is_closed)
+                || self.current_saved_destination().is_none();
+            main_panel = main_panel.child(
+                crate::components::error_row(
+                    div()
+                        .id("last-screen-write-error")
+                        .role(gpui::Role::Status)
+                        .aria_label(super::destination_persistence::WRITE_ERROR)
+                        .text_color(theme.status_error)
+                        .child(super::destination_persistence::WRITE_ERROR)
+                        .test_support(),
+                    crate::components::action_button(
+                        "retry-last-screen-write",
+                        crate::components::ActionVariant::Outline,
+                        crate::components::ActionSize::Small,
+                    )
+                    .label("Retry")
+                    .accessibility_label("Retry saving last screen")
+                    .disabled(retry_disabled)
+                    .on_click(cx.listener(|shell, _, _, _| shell.persist_current_destination())),
+                )
+                .w_full()
+                .px(px(spacing::LG))
+                .py(px(spacing::SM)),
+            );
+        }
         let mut notices = self.new_work_notice.iter().cloned().collect::<Vec<_>>();
         if self.destination_restore_overridden
             && !self.destination_restore_finished

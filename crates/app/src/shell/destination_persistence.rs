@@ -16,7 +16,7 @@ use super::{AppShell, destination_navigation::AppDestination};
 struct ScreenBackupToast;
 struct ScreenPersistenceToast;
 
-const WRITE_ERROR: &str = "The last screen could not be saved.";
+pub(super) const WRITE_ERROR: &str = "The last screen could not be saved.";
 
 fn show_screen_persistence_error(window: &Window, cx: &mut gpui::App, message: String) {
     window.push_toast(
@@ -183,17 +183,20 @@ impl AppShell {
         self.destination_read = Some(read_receiver);
         let (write_failed, mut write_status) = watch::channel(false);
         let window = self.window_handle;
+        let status_shell = cx.entity().downgrade();
         // The quit drain waits on the writer, not on window updates.
         cx.spawn(async move |_, cx| {
             while write_status.changed().await.is_ok() {
                 let failed = *write_status.borrow_and_update();
                 if cx
-                    .update_window(window, |_, window, cx| {
-                        if failed {
-                            show_screen_persistence_error(window, cx, WRITE_ERROR.to_owned());
-                        } else {
-                            window.remove_toast::<ScreenPersistenceToast>(cx);
-                        }
+                    .update_window(window, |_, _, cx| {
+                        // A closed shell no longer needs the write status.
+                        status_shell
+                            .update(cx, |shell, cx| {
+                                shell.destination_write_failed = failed;
+                                cx.notify();
+                            })
+                            .ok();
                     })
                     .is_err()
                 {
@@ -227,31 +230,37 @@ impl AppShell {
         .detach();
     }
 
-    pub(super) fn persist_current_destination(&self) {
+    pub(super) fn current_saved_destination(&self) -> Option<SavedDestination> {
         if !self.destination_restore_finished && !self.destination_restore_overridden {
-            return;
+            return None;
         }
-        let Some(writer) = &self.destination_writer else {
-            return;
-        };
         let project = self.runtime_data.as_ref().map(|data| data.project());
         let seat = if self.destination == AppDestination::Seats {
-            self.selected_index
-                .and_then(|index| self.snapshot.seats.get(index))
-                .map(|seat| seat.seat)
+            Some(
+                self.selected_index
+                    .and_then(|index| self.snapshot.seats.get(index))?
+                    .seat,
+            )
         } else {
             None
         };
-        if self.destination == AppDestination::Seats && seat.is_none() {
-            return;
-        }
-        let saved = SavedDestination {
+        Some(SavedDestination {
             destination: self.destination,
             project,
             seat,
+        })
+    }
+
+    pub(super) fn persist_current_destination(&self) {
+        let (Some(writer), Some(saved)) =
+            (&self.destination_writer, self.current_saved_destination())
+        else {
+            return;
         };
-        // A queued value may have failed to reach disk; only the writer can deduplicate.
-        let _previous = writer.send_replace(Some(saved));
+        if !writer.is_closed() {
+            // A queued value may have failed to reach disk; only the writer can deduplicate.
+            let _previous = writer.send_replace(Some(saved));
+        }
     }
 
     fn apply_restored_destination(
