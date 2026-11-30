@@ -155,6 +155,10 @@ impl Runtime {
 
     async fn close_host_mcp_sessions(&self) -> Result<(), RuntimeError> {
         let mut sessions = self.inner.mcp_sessions.clone();
+        if let Ok(host_mcp) = self.inner.host_mcp.read() {
+            sessions.extend(host_mcp.sessions.iter().cloned());
+            sessions.extend(host_mcp.retired.iter().cloned());
+        }
         if let Ok(contexts) = self.inner.project_host_contexts.read() {
             sessions.extend(
                 contexts

@@ -51,11 +51,11 @@ impl ClientHandler for ToolListChanged {
 
 type Service = RunningService<RoleClient, ToolListChanged>;
 
-/// Identifies one server of one project at one revision of the config that declared it.
+/// Identifies a host or project server at one revision of the config that declared it.
 /// A session is never shared across different keys.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct SessionKey {
-    project: ProjectId,
+    project: Option<ProjectId>,
     server: String,
     config_revision: ContentHash,
 }
@@ -68,14 +68,23 @@ impl SessionKey {
         config_revision: ContentHash,
     ) -> Self {
         Self {
-            project,
+            project: Some(project),
             server: server.into(),
             config_revision,
         }
     }
 
     #[must_use]
-    pub const fn project(&self) -> ProjectId {
+    pub fn host(server: impl Into<String>, config_revision: ContentHash) -> Self {
+        Self {
+            project: None,
+            server: server.into(),
+            config_revision,
+        }
+    }
+
+    #[must_use]
+    pub const fn project(&self) -> Option<ProjectId> {
         self.project
     }
 
@@ -132,6 +141,8 @@ pub struct McpSession {
     catalog_dirty: Arc<AtomicBool>,
     catalog: RwLock<Catalog>,
     cancellation: CancellationToken,
+    retiring: std::sync::Mutex<bool>,
+    admitted: tokio_util::task::TaskTracker,
 }
 
 #[derive(Default)]
@@ -296,6 +307,8 @@ impl McpSession {
             catalog_dirty,
             catalog: RwLock::new(Catalog::default()),
             cancellation,
+            retiring: std::sync::Mutex::new(false),
+            admitted: tokio_util::task::TaskTracker::new(),
         })
     }
 
@@ -383,11 +396,20 @@ impl McpSession {
         F: FnOnce() -> G + Send,
         G: Send,
     {
+        let _admission = {
+            let retiring = self.retiring.lock().map_err(|_| McpError::Closed)?;
+            if *retiring {
+                return Err(McpError::Closed);
+            }
+            self.admitted.token()
+        };
         let timeout =
             std::time::Duration::try_from(call.deadline.as_utc() - Timestamp::now().as_utc())
                 .map_err(|source| McpError::caused(McpError::DeadlineBeforeDispatch, source))?;
         let deadline = tokio::time::Instant::now() + timeout;
-        if call.context.project() != Some(self.key.project) {
+        if let Some(project) = self.key.project
+            && call.context.project() != Some(project)
+        {
             return Err(McpError::ScopeMismatch);
         }
         if self.catalog_dirty.load(Ordering::SeqCst) {
@@ -477,6 +499,20 @@ impl McpSession {
         } else {
             None
         }
+    }
+
+    /// Stop new admissions while allowing admitted calls to finish.
+    pub fn retire(&self) -> Result<(), McpError> {
+        let mut retiring = self.retiring.lock().map_err(|_| McpError::Closed)?;
+        *retiring = true;
+        self.admitted.close();
+        Ok(())
+    }
+
+    /// Wait for admitted calls before closing the retired transport.
+    pub async fn drain_and_close(&self) -> Result<(), McpError> {
+        self.admitted.wait().await;
+        self.close().await
     }
 
     /// Close the transport and owned child process. The session cannot be reused.

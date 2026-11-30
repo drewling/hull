@@ -92,8 +92,6 @@ impl Runtime {
                 | "project.rename_pod"
                 | "project.set_seat_pod"
                 | "shell"
-                | "add_mcp_server"
-                | "remove_mcp_server"
         );
         let target_argument = targetable_tool
             .then(|| call.arguments().get("project_id").cloned())
@@ -133,6 +131,19 @@ impl Runtime {
         }
         if matches!(call.name(), "todo" | "github_skill_install" | "code_mode") {
             return dispatch_host_tool(self, execution_context, call, cancellation, native_search)
+                .await;
+        }
+        let host_mcp = self
+            .inner
+            .host_mcp
+            .read()
+            .map_err(|_| RuntimeError::StoreWorkerFailed)?
+            .tools
+            .get(call.name())
+            .cloned();
+        if let Some(registration) = host_mcp {
+            return self
+                .dispatch_host_mcp(execution_context, call, cancellation, &registration)
                 .await;
         }
         let project = match targeted_project.or_else(|| context.project()) {
@@ -220,8 +231,6 @@ impl Runtime {
                 | "project.create_mission"
                 | "project.create_slice"
                 | "project.rename_seat"
-                | "add_mcp_server"
-                | "remove_mcp_server"
         ) {
             return dispatch_host_tool(self, execution_context, call, cancellation, native_search)
                 .await;
@@ -361,7 +370,10 @@ impl Runtime {
                 Err(outcome) => return finish_tool_call(call, outcome),
             }
         }
-        if let ToolBackend::Mcp { project, .. } = &registration.backend
+        if let ToolBackend::Mcp {
+            project: Some(project),
+            ..
+        } = &registration.backend
             && Some(*project) != context.project()
         {
             return finish_tool_call(
@@ -455,6 +467,82 @@ impl Runtime {
             }
         };
         drop(activity_guard);
+        tracing::info!(
+            outcome = tool_outcome_class(&outcome),
+            "tool execution finished"
+        );
+        finish_tool_call(call, outcome)
+    }
+
+    async fn dispatch_host_mcp(
+        &self,
+        execution: ToolExecutionContext,
+        mut call: ToolCall,
+        cancellation: CancellationToken,
+        registration: &crate::ToolRegistration,
+    ) -> Result<(ToolCall, hull_core::ToolResult), RuntimeError> {
+        let context = &execution.run;
+        if call.provider_call_id().is_none() {
+            return finish_tool_call(call, invalid_tool_arguments());
+        }
+        if let Some(paths) = self.hook_paths_for_run(context.project()) {
+            let result = self
+                .run_pre_tool_use_hooks(PreToolUseSpec {
+                    paths: &paths,
+                    context,
+                    attempt: execution.attempt,
+                    schema: &registration.schema().schema,
+                    call: call.clone(),
+                    cancellation: cancellation.clone(),
+                })
+                .await;
+            match result {
+                Ok(Ok(transformed)) => call = transformed,
+                Ok(Err(outcome)) => return finish_tool_call(call, outcome),
+                Err(RuntimeError::Provider(ProviderError::Cancelled)) => {
+                    return finish_tool_call(call, ToolOutcome::Cancelled);
+                }
+                Err(RuntimeError::InvalidToolArguments) => {
+                    return finish_tool_call(call, invalid_tool_arguments());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if validate_tool_backend(&registration.backend, context, &call).is_err() {
+            return finish_tool_call(call, invalid_tool_arguments());
+        }
+        if cancellation.is_cancelled() {
+            return finish_tool_call(call, ToolOutcome::Cancelled);
+        }
+        let ToolBackend::Mcp {
+            session,
+            catalog_revision,
+            ..
+        } = &registration.backend
+        else {
+            return Err(RuntimeError::UnknownTool);
+        };
+        let deadline = Timestamp::now()
+            .as_utc()
+            .checked_add(jiff::SignedDuration::from_secs(30))
+            .ok()
+            .and_then(Timestamp::from_utc)
+            .ok_or(RuntimeError::McpCallRejected)?;
+        let request = McpCall::new(
+            context.clone(),
+            call.clone(),
+            catalog_revision.clone(),
+            registration.schema().schema_hash.clone(),
+            deadline,
+        );
+        let activity = self.inner.tool_activity.clone();
+        let run = context.run;
+        let attempt = execution.attempt;
+        let call_id = call.id();
+        let outcome = mcp::invoke_mcp_tool(&request, session, cancellation, move || {
+            activity.begin(run, attempt, call_id, None)
+        })
+        .await?;
         tracing::info!(
             outcome = tool_outcome_class(&outcome),
             "tool execution finished"

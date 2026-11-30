@@ -1330,7 +1330,7 @@ pub(crate) enum ToolBackend {
     Host(Arc<dyn RuntimeTool>),
     BuiltinWeb(Arc<dyn RuntimeTool>),
     Mcp {
-        project: ProjectId,
+        project: Option<ProjectId>,
         session: Arc<McpSession>,
         catalog_revision: ContentHash,
     },
@@ -1354,7 +1354,7 @@ impl ToolRegistration {
     pub(crate) fn project_scope(&self) -> Option<ProjectId> {
         match &self.backend {
             ToolBackend::Host(tool) | ToolBackend::BuiltinWeb(tool) => tool.project_scope(),
-            ToolBackend::Mcp { project, .. } => Some(*project),
+            ToolBackend::Mcp { project, .. } => *project,
         }
     }
 
@@ -1378,7 +1378,7 @@ impl ToolRegistration {
     }
 
     pub(crate) fn mcp(
-        project: ProjectId,
+        project: Option<ProjectId>,
         session: Arc<McpSession>,
         catalog_revision: ContentHash,
         schema: ToolSchema,
