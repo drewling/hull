@@ -144,6 +144,7 @@ impl RoutinesView {
                     .shadow_lg()
                     .child(
                         div()
+                            .id("routine-delete-body")
                             .min_h_0()
                             .overflow_y_scroll()
                             .px(px(spacing::LG))
