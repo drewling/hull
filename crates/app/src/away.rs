@@ -124,9 +124,11 @@ impl AwayView {
     }
 
     /// The briefing was asked for: focus Done and read it again if nothing usable is loaded.
-    pub(crate) fn show(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn show(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        use crate::toast_stack::ToastWindowExt as _;
+
         self.focus_done_pending = true;
-        if self.briefing_failed {
+        if self.briefing_failed && !window.has_toast::<Self>(cx) {
             cx.emit(AwayEvent::BriefingFailed);
         }
         let needs_load = self.work == Work::Idle

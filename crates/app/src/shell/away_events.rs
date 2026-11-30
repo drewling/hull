@@ -74,7 +74,7 @@ impl AppShell {
             self.away_return_focus = window.focused(cx);
         }
         self.set_destination(AppDestination::AwayBriefing, cx);
-        self.away.update(cx, |away, cx| away.show(cx));
+        self.away.update(cx, |away, cx| away.show(window, cx));
         cx.notify();
     }
 }
