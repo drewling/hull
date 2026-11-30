@@ -54,7 +54,8 @@ impl Render for ModelMenu {
             && !rows
                 .iter()
                 .any(|(index, _)| self.choices.get(*index).is_some_and(is_model));
-        crate::components::composer_menu_shell("model-menu", viewport.height * 0.6, cx)
+        crate::components::composer_menu_shell("model-menu", cx)
+            .max_h(viewport.height * 0.6)
             .when(fallback, |menu| {
                 menu.overflow_y_scroll()
                     .track_scroll(&self.fallback_scroll.0)
