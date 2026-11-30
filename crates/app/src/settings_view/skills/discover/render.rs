@@ -380,7 +380,7 @@ fn render_candidate(
                         .child(safe_text(&candidate.description)),
                 )
                 .child(super::install::render_candidate_metadata(
-                    candidate, 8, theme, false,
+                    candidate, theme, false,
                 )),
         )
         .child(super::install::render_candidate_install_dialog(
