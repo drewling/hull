@@ -226,6 +226,7 @@ pub(super) fn project_scope_view(
                 ProjectHomeSection::Failed(_) => {
                     content = content.child(project_home_active_work_error(
                         model.selection,
+                        model.active_work_read,
                         AppDestination::ProjectScope(scope),
                         shell,
                         cx,
@@ -654,6 +655,7 @@ pub(super) fn project_home_raised_group(
 
 pub(super) fn project_home_active_work_error(
     selection: ProjectSelection,
+    active_work_read: ProjectSelection,
     destination: AppDestination,
     shell: &gpui::WeakEntity<AppShell>,
     cx: &gpui::App,
@@ -675,6 +677,7 @@ pub(super) fn project_home_active_work_error(
                             if shell.destination == destination
                                 && shell.project_home.as_ref().is_some_and(|home| {
                                     home.selection == selection
+                                        && home.active_work_read == active_work_read
                                         && matches!(home.active_work, ProjectHomeSection::Failed(_))
                                 })
                                 && shell

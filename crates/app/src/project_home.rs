@@ -142,6 +142,7 @@ pub(crate) struct ProjectHomeModel {
     pub pods: ProjectHomeSection<Vec<PodRecord>>,
     pub mission_tree: ProjectHomeSection<ProjectMissionSnapshot>,
     pub active_work: ProjectHomeSection<ProjectActiveWorkSnapshot>,
+    pub active_work_read: ProjectSelection,
     pub folder_issue: Option<ProjectRecoveryIssue>,
     pub recovery_issue: Option<ProjectRecoveryIssue>,
     pub team_file_rejected: bool,
@@ -197,6 +198,7 @@ impl ProjectHomeModel {
             pods: ProjectHomeSection::Loading,
             mission_tree: ProjectHomeSection::Loading,
             active_work: ProjectHomeSection::Loading,
+            active_work_read: selection,
             folder_issue: None,
             recovery_issue: None,
             team_file_rejected: false,
@@ -370,6 +372,7 @@ impl ProjectHomeModel {
 
     fn apply_section_data(&mut self, outcome: ProjectHomeLoadOutcome) -> bool {
         root_recovery::apply(self, &outcome);
+        self.active_work_read = outcome.selection;
         let ProjectHomeLoadOutcome {
             roster,
             seat_view,
