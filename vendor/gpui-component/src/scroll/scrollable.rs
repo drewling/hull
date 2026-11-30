@@ -71,6 +71,7 @@ pub struct Scrollable<E: InteractiveElement + Styled + ParentElement + Element> 
     scroll_bounce: Option<bool>,
     scroll_handle: Option<ScrollHandle>,
     trailing_clearance: Option<gpui::Pixels>,
+    reveal_focused: bool,
 }
 
 impl<E> Scrollable<E>
@@ -86,6 +87,7 @@ where
             scroll_bounce: None,
             scroll_handle: None,
             trailing_clearance: None,
+            reveal_focused: false,
         }
     }
 
@@ -95,6 +97,12 @@ where
     /// otherwise share a single scroll position.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    /// Reveal a newly focused descendant vertically in this viewport.
+    pub fn reveal_focused_vertically(mut self) -> Self {
+        self.reveal_focused = true;
         self
     }
 
@@ -189,6 +197,10 @@ where
             .size_full()
             .flex()
             .track_scroll(&scroll_handle)
+            .when(
+                self.reveal_focused && self.axis == ScrollbarAxis::Vertical,
+                |this| this.reveal_focused_descendant_vertically(),
+            )
             .map(|this| match self.axis {
                 ScrollbarAxis::Vertical => this.flex_col().overflow_y_scroll(),
                 ScrollbarAxis::Horizontal => this.flex_row().overflow_x_scroll(),
@@ -199,12 +211,9 @@ where
             .lock_scroll_axis()
             .child(content);
 
-        let bounce = gpui_base::ScrollBounce::new(
-            (self.id.clone(), "bounce"),
-            &scroll_handle,
-            scroll_area,
-        )
-        .when_some(self.scroll_bounce, |bounce, on| bounce.enabled(on));
+        let bounce =
+            gpui_base::ScrollBounce::new((self.id.clone(), "bounce"), &scroll_handle, scroll_area)
+                .when_some(self.scroll_bounce, |bounce, on| bounce.enabled(on));
         let content = if let Some(clearance) = self.trailing_clearance {
             div()
                 .size_full()
