@@ -107,6 +107,55 @@ async fn rapid_navigation_persists_the_last_screen(test_cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+async fn unreadable_last_screen_stays_preserved_and_reports_saving_is_disabled(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    test_cx.executor().allow_parking();
+    let root = tempfile::tempdir().unwrap();
+    let saved_path = root.path().join("last-destination.json");
+    std::fs::create_dir(&saved_path).unwrap();
+    let sentinel = saved_path.join("keep");
+    std::fs::write(&sentinel, "preserve this").unwrap();
+    test_cx.update(|cx| {
+        crate::theme::init_test_app(cx);
+        cx.set_global(crate::keymap::KeymapState::load_from_path(
+            root.path().join("keymap.json"),
+        ));
+    });
+    let launch = scratch_launch(root.path());
+    let (shell, window) = test_cx.add_window_view(|window, cx| AppShell::new(window, cx, launch));
+    window
+        .condition(&shell, |shell, _| shell.destination_read_error.is_some())
+        .await;
+    window.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+    });
+    window
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(9));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        assert!(snapshots.iter().any(|item| {
+            item.role() == Some(gpui::Role::Status)
+                && item.label().is_some_and(|label| {
+                    label.contains("could not be read")
+                        && label.contains("will not save the current screen")
+                })
+                && item.visible()
+        }));
+        assert!(
+            !snapshots
+                .iter()
+                .any(|item| item.label() == Some("Retry saving last screen"))
+        );
+    });
+    assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "preserve this");
+    assert!(saved_path.is_dir());
+}
+
+#[gpui::test]
 async fn failed_last_screen_write_stays_recoverable_until_retry_succeeds(
     test_cx: &mut gpui::TestAppContext,
 ) {
