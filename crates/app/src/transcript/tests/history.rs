@@ -579,8 +579,39 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
                 view.error, error,
                 "automatic paging must keep Retry available"
             );
+            view.refresh_from_durable_event(cx);
         });
     });
+    window
+        .condition(&view, |view, _| {
+            view.history_load_state == TranscriptHistoryLoadState::NotLoaded && view.error.is_some()
+        })
+        .await;
+    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let retry = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.visible() && item.label() == Some("Retry"))
+            .expect("descriptor Retry")
+            .bounds()
+    });
+    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    observed.await.unwrap();
+    window.update(|_, cx| {
+        let view = view.read(cx);
+        assert_eq!(
+            view.history_load_state,
+            TranscriptHistoryLoadState::Loading,
+            "Retry must read the failed descriptors first"
+        );
+        assert_eq!(view.older_run_load_state, OlderRunLoadState::Retry);
+        assert!(
+            view.rows.iter().any(|row| row.run == newer),
+            "loaded transcript remains visible"
+        );
+    });
+    release.send(()).unwrap();
 }
 
 #[gpui::test]
