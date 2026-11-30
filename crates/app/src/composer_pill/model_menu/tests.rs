@@ -300,6 +300,69 @@ fn inline_selection_retry_dispatches_a_read_only_refresh(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn old_model_menu_dismissal_does_not_close_reopened_menu(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    let chip = window.debug_bounds("model-menu-trigger-button").unwrap();
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    let old = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        view.read(cx)
+            .props
+            .model_menu
+            .borrow()
+            .clone()
+            .expect("first menu")
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| window.draw(cx).clear(cx));
+    window.simulate_click(chip.center(), gpui::Modifiers::default());
+    let (new_id, newer_focus) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let new_id = view
+            .read(cx)
+            .props
+            .model_menu
+            .borrow()
+            .as_ref()
+            .expect("reopened menu")
+            .entity_id();
+        let composer = view.read(cx).composer.clone();
+        let editor = composer.read(cx).editor.clone();
+        let focus = editor.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        (new_id, focus)
+    });
+    assert_ne!(old.entity_id(), new_id);
+    window.update(|_, cx| old.update(cx, |_, cx| cx.emit(gpui::DismissEvent)));
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let view = view.read(cx);
+        assert!(
+            view.props.model_menu_open,
+            "old dismissal must not close reopened menu"
+        );
+        assert!(
+            newer_focus.is_focused(window),
+            "old dismissal must not steal newer focus"
+        );
+        assert_eq!(
+            view.props
+                .model_menu
+                .borrow()
+                .as_ref()
+                .map(|menu| menu.entity_id()),
+            Some(new_id)
+        );
+    });
+}
+
+#[gpui::test]
 fn keyboard_selection_retry_dispatches_a_read_only_refresh(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
