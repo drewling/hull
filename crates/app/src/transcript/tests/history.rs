@@ -71,7 +71,21 @@ async fn empty_transcript_loading_states_have_one_named_status(test_cx: &mut gpu
             .filter(|item| item.role() == Some(gpui::Role::Status))
             .filter_map(|item| item.label())
             .collect();
-        assert_eq!(statuses, ["Loading transcript entries…"]);
+        assert_eq!(statuses, ["Loading next page"]);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Loading transcript entries…")
+                    && item.role() != Some(gpui::Role::Status)
+                    && item.visible()),
+            "the existing entries row remains visible without a second status"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|item| item.label() == Some("Loading next page") && item.visible()),
+            "the continuation status remains visible"
+        );
     });
 }
 
