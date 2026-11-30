@@ -108,6 +108,7 @@ impl McpSettingsView {
     }
 
     fn set_error(&mut self, message: &'static str) {
+        self.pending_action = None;
         self.error = Some(message.into());
         self.error_id = Rc::new(());
     }
@@ -129,6 +130,7 @@ impl McpSettingsView {
                 match result {
                     Ok(servers) => {
                         view.servers = Some(servers);
+                        view.pending_action = None;
                         view.error = None;
                     }
                     Err(_) => view.set_error("Couldn’t load MCP servers."),

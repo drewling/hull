@@ -335,8 +335,8 @@ impl McpSettingsView {
                     );
                     view.refresh(cx);
                 } else {
-                    view.pending_action = Some(retry);
                     view.set_error("Couldn’t update MCP server.");
+                    view.pending_action = Some(retry);
                 }
                 cx.notify();
             }));
