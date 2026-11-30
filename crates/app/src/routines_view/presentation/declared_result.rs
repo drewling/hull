@@ -64,8 +64,8 @@ fn render_declared_result_body(
                     .on_click(cx.listener(move |this, event, window, cx| {
                         let keyboard_owned = matches!(event, gpui::ClickEvent::Keyboard(_))
                             && this.declared_result_focus.contains_focused(window, cx);
-                        this.retry_declared_result(routine, last_run, cx);
-                        if keyboard_owned
+                        if this.retry_declared_result(routine, last_run, cx)
+                            && keyboard_owned
                             && this.declared_result.as_ref().is_some_and(|detail| {
                                 detail.routine == routine
                                     && detail.last_run == last_run

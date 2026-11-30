@@ -372,7 +372,10 @@ impl RoutinesView {
         routine: RoutineId,
         last_run: hull_core::RoutineLastRun,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        if self.state.last_runs.get(&routine).copied().flatten() != Some(last_run) {
+            return false;
+        }
         let action = self.declared_result.as_ref().and_then(|detail| {
             if detail.selection != self.selection
                 || detail.routine != routine
@@ -393,8 +396,9 @@ impl RoutinesView {
             Some(DeclaredResultPageError::Changed) => {
                 self.load_declared_result(routine, last_run, cx);
             }
-            None => {}
+            None => return false,
         }
+        true
     }
 }
 
