@@ -546,6 +546,11 @@ fn render_model_choice(
 ) -> AnyElement {
     let selected = display.selected_model_id.as_deref() == Some(model);
     let model_id = model.to_owned();
+    let form = display.server_url.as_ref().map(|input| input.entity_id());
+    let row_focus = display
+        .model_focus
+        .get(index)
+        .map(|(focus, _)| focus.clone());
     let name = crate::model_display::name(model);
     let button = Button::new(format!("provider-model-{index}"));
     let button = apply_action_variant(button, crate::components::ActionVariant::Ghost)
@@ -572,9 +577,15 @@ fn render_model_choice(
         )
         .on_click(move |_, _, app| {
             weak.update(app, |view, cx| {
-                view.provider_profiles
-                    .route_management
-                    .select_model(model_id.clone(), cx);
+                let management = &mut view.provider_profiles.route_management;
+                if management.flow.as_ref().is_some_and(|flow| {
+                    !flow.previewing
+                        && Some(flow.server_url.entity_id()) == form
+                        && flow.model_focus.get(index).map(|(focus, _)| focus) == row_focus.as_ref()
+                }) && row_focus.is_some()
+                {
+                    management.select_model(model_id.clone(), cx);
+                }
             })
             .ok();
         })
