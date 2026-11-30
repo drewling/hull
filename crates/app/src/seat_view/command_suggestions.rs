@@ -548,13 +548,21 @@ impl SeatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let inserted = self.editor.update(cx, |editor, cx| {
+            let end = editor.value().len();
+            let label = value.trim_end();
+            let token = gpui_component::input::InlineToken::new(label.to_owned(), value.to_owned())
+                .with_label(label.to_owned());
+            editor
+                .replace_range_with_token(0..end, token, window, cx)
+                .is_ok()
+        });
+        if !inserted {
+            return;
+        }
         self.command_dismissed = Some(value.to_owned());
         self.command_selected_index = None;
         self.command_scroll.scroll_to_item(0);
-        self.editor.update(cx, |editor, cx| {
-            editor.replace_all(value, window, cx);
-            editor.set_selected_range(value.len()..value.len(), cx);
-        });
         self.focus_composer(window, cx);
         cx.notify();
     }

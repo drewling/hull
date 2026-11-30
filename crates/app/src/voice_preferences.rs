@@ -74,6 +74,26 @@ fn save_hold_to_talk(path: &Path, enabled: bool) -> Result<(), String> {
 pub(crate) struct SeatComposerDraft {
     pub text: String,
     pub schedule: bool,
+    pub token: Option<(usize, usize)>,
+}
+
+impl SeatComposerDraft {
+    pub fn content(&self) -> gpui_component::input::InputContent {
+        let content = gpui_component::input::InputContent::new(self.text.clone());
+        let Some((start, end)) = self.token else {
+            return content;
+        };
+        let Some(text) = self.text.get(start..end) else {
+            return content;
+        };
+        let label = text.trim_end();
+        let token = gpui_component::input::InlineToken::new(label.to_owned(), text.to_owned())
+            .with_label(label.to_owned());
+        content
+            .clone()
+            .with_token(start..end, token)
+            .unwrap_or(content)
+    }
 }
 
 pub(crate) fn load_seat_composer_draft(
@@ -118,9 +138,19 @@ pub(crate) fn load_seat_composer_draft(
             let text = draft
                 .as_str()
                 .ok_or_else(|| "Seat composer draft must be a string".to_owned())?;
+            let token = preferences
+                .get("seat_command_tokens")
+                .and_then(|tokens| tokens.get(&key))
+                .and_then(|range| {
+                    Some((
+                        usize::try_from(range.get(0)?.as_u64()?).ok()?,
+                        usize::try_from(range.get(1)?.as_u64()?).ok()?,
+                    ))
+                });
             Ok(SeatComposerDraft {
                 text: text.to_owned(),
                 schedule,
+                token,
             })
         })
         .transpose()
@@ -156,6 +186,23 @@ pub(crate) fn save_seat_composer_draft(
                 .as_object_mut()
                 .ok_or_else(|| "Seat composer drafts must contain a JSON object".to_owned())?;
             drafts.insert(key.clone(), serde_json::Value::String(draft.text.clone()));
+        }
+        if let Some((start, end)) = draft.token.filter(|_| !draft.text.is_empty()) {
+            let tokens = preferences
+                .entry("seat_command_tokens".to_owned())
+                .or_insert_with(|| serde_json::json!({}));
+            tokens
+                .as_object_mut()
+                .ok_or_else(|| "Seat command tokens must contain a JSON object".to_owned())?
+                .insert(key.clone(), serde_json::json!([start, end]));
+        } else if let Some(tokens) = preferences.get_mut("seat_command_tokens") {
+            let tokens = tokens
+                .as_object_mut()
+                .ok_or_else(|| "Seat command tokens must contain a JSON object".to_owned())?;
+            tokens.remove(&key);
+            if tokens.is_empty() {
+                preferences.remove("seat_command_tokens");
+            }
         }
         if draft.schedule && !draft.text.is_empty() {
             let schedules = preferences

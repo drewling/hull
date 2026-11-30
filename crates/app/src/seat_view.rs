@@ -368,7 +368,7 @@ impl SeatView {
                 .placeholder(format!("Message {seat_name}…"))
                 .submit_on_enter(true);
             if !initial_draft.text.is_empty() {
-                editor.set_value(initial_draft.text.clone(), window, cx);
+                editor.set_value(initial_draft.content(), window, cx);
             }
             editor
         });
@@ -622,7 +622,7 @@ impl SeatView {
             self.send_blocked_placeholder = false;
             self.editor.update(cx, |editor, cx| {
                 editor.set_placeholder(format!("Message {name}…"), window, cx);
-                editor.set_value(draft.text, window, cx);
+                editor.set_value(draft.content(), window, cx);
             });
             self.composer_error = error;
         }
@@ -813,6 +813,10 @@ impl SeatView {
         let draft = crate::voice_preferences::SeatComposerDraft {
             text: text.to_owned(),
             schedule: self.schedule_selected,
+            token: self.editor.read(cx).tokens().first().map(|token| {
+                let range = token.range();
+                (range.start, range.end)
+            }),
         };
         if let Err(error) = crate::voice_preferences::save_seat_composer_draft(
             &self.draft_preferences_path,
