@@ -128,11 +128,14 @@ impl AppShell {
         let window = self.window_handle;
         self.destination_restore_task = Some(cx.spawn(async move |this, cx| {
             let mut read_failed = false;
+            let mut validation_failed = false;
             let outcome = match read {
                 Some(read) => match read.await {
-                    Ok(Ok((Some(saved), notice))) => validate_destination(&host, saved)
-                        .await
-                        .map(|saved| (Some(saved), notice)),
+                    Ok(Ok((Some(saved), notice))) => {
+                        let result = validate_destination(&host, saved).await;
+                        validation_failed = result.is_err();
+                        result.map(|saved| (Some(saved), notice))
+                    }
                     Ok(Ok((None, notice))) => Ok((None, notice)),
                     Ok(Err(error)) => {
                         read_failed = true;
@@ -169,6 +172,13 @@ impl AppShell {
                             shell.destination_read_error = Some(format!(
                                 "{error} Hull will not save the current screen."
                             ));
+                        }
+                        Err(error) if validation_failed => {
+                            if !shell.destination_restore_overridden {
+                                shell.destination_restore_error = Some(format!(
+                                    "{error} Open the screen you want from the sidebar."
+                                ));
+                            }
                         }
                         Err(error) => {
                             show_screen_persistence_error(window, cx, error);

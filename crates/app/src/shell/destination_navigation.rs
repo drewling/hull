@@ -55,6 +55,7 @@ impl AppShell {
             }
         }
         if self.destination != destination {
+            self.destination_restore_error = None;
             self.pending_inbox_seat = None;
             self.pending_lead_chat = None;
             self.pending_lead_command = None;
