@@ -69,6 +69,7 @@ impl SkillsView {
             .as_ref()
             .is_some_and(|snapshot| snapshot.discovery_complete);
         let list = self.render_skill_list(&rows, cx);
+        let context = self.library_context.clone();
         div()
             .w_full()
             .flex()
@@ -94,9 +95,16 @@ impl SkillsView {
                         .w(px(140.0))
                         .disabled(self.data.is_none())
                         .tooltip("Browse skills from public GitHub repositories you add")
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.open_discover(window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                if !context.is_cancelled()
+                                    && view.data.is_some()
+                                    && view.detail.is_none()
+                                {
+                                    view.open_discover(window, cx);
+                                }
+                            },
+                        )),
                     ),
             )
             .child(render_skill_count(count, cx))
