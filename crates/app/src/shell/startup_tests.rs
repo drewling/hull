@@ -1678,7 +1678,8 @@ async fn retained_startup_details_does_not_expand_a_new_failure_or_pending_retry
 ) {
     use gpui::{InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent};
 
-    cx.executor().allow_parking();
+    let clock = cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell = controlled_shell(root.path(), "exit 7");
     let launch = failed_login_launch(cx, root.path(), &shell);
@@ -1688,6 +1689,11 @@ async fn retained_startup_details_does_not_expand_a_new_failure_or_pending_retry
             view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
         })
         .await;
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_secs(8));
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
     for retry in [false, true] {
         window.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -1827,7 +1833,8 @@ async fn retained_startup_retry_does_not_retry_a_replacement_failure(
 async fn failed_login_details_start_collapsed_and_expand_on_request(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    test_cx.executor().allow_parking();
+    let clock = test_cx.executor();
+    clock.allow_parking();
     let root = tempfile::tempdir().unwrap();
     let shell = controlled_shell(
         root.path(),
@@ -1850,6 +1857,15 @@ async fn failed_login_details_start_collapsed_and_expand_on_request(
         },
     )
     .await;
+    assert!(!snapshots.iter().any(|item| item.label() == Some("Details")));
+    clock.advance_clock(std::time::Duration::from_secs(8));
+    window.run_until_parked();
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    window.run_until_parked();
+    let snapshots = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+    });
     for target in ["Retry", "Details"] {
         assert!(
             (0..32).any(|_| {
@@ -1927,15 +1943,6 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
             view.runtime_startup_error.is_some() && view.runtime_bootstrap_task.is_none()
         })
         .await;
-    let details_bounds = window.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        gpui_kit::base::test_support::snapshots(window)
-            .iter()
-            .find(|item| item.label().is_some_and(|label| label == "Details"))
-            .expect("collapsed details action")
-            .bounds()
-    });
-    window.simulate_click(details_bounds.center(), Modifiers::default());
     let snapshots = crate::notification_test_support::wait_for_rendered_view(
         window,
         std::time::Duration::from_secs(5),
@@ -1957,6 +1964,15 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
     window.run_until_parked();
     clock.advance_clock(std::time::Duration::from_millis(300));
     window.run_until_parked();
+    let details_bounds = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label().is_some_and(|label| label == "Details"))
+            .expect("collapsed details action")
+            .bounds()
+    });
+    window.simulate_click(details_bounds.center(), Modifiers::default());
     let retry_bounds = window.update(|window, cx| {
         assert!(view.read(cx).runtime_startup_error.is_some());
         assert!(view.read(cx).runtime_bootstrap_task.is_none());
@@ -1983,7 +1999,7 @@ async fn failed_login_retry_survives_toast_expiry_and_collapses_details(
         window.draw(cx).clear(cx);
         let snapshots = gpui_kit::base::test_support::snapshots(window);
         assert!(
-            snapshots
+            !snapshots
                 .iter()
                 .any(|item| item.label().is_some_and(|label| label == "Details"))
         );
