@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
+    rc::Rc,
 };
 
 use gpui::{
@@ -40,6 +41,7 @@ pub(crate) fn file_tree_bindings() -> [gpui::KeyBinding; 4] {
 }
 
 pub(super) struct FileTree {
+    pub(super) identity: Rc<()>,
     root: PathBuf,
     expanded: BTreeSet<PathBuf>,
     entries: BTreeMap<PathBuf, Vec<(PathBuf, bool)>>,
@@ -157,6 +159,7 @@ impl SeatView {
             });
         }
         self.file_tree = Some(FileTree {
+            identity: Rc::new(()),
             root: PathBuf::new(),
             expanded: BTreeSet::new(),
             entries: BTreeMap::new(),
@@ -557,6 +560,7 @@ mod tests {
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 let mut tree = FileTree {
+                    identity: Rc::new(()),
                     root: root.clone(),
                     expanded: BTreeSet::from([root.clone(), branch.clone()]),
                     entries: BTreeMap::new(),
