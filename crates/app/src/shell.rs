@@ -150,6 +150,7 @@ pub struct AppShell {
     destination_restore_finished: bool,
     destination_restore_overridden: bool,
     destination_read_error: Option<String>,
+    destination_restore_error: Option<String>,
     destination_write_failed: bool,
     destination_writer:
         Option<tokio::sync::watch::Sender<Option<destination_persistence::SavedDestination>>>,
@@ -400,6 +401,7 @@ impl AppShell {
             destination_restore_finished: false,
             destination_restore_overridden: false,
             destination_read_error: None,
+            destination_restore_error: None,
             destination_write_failed: false,
             destination_writer: None,
             shell_path: launch.shell_path,
