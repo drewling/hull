@@ -427,6 +427,9 @@ impl SeatView {
         if tree.loading.is_some() {
             list = list.child(
                 div()
+                    .id("project-file-tree-loading")
+                    .role(gpui::Role::Status)
+                    .aria_label("Loading files…")
                     .px(px(spacing::SM))
                     .flex()
                     .items_center()
