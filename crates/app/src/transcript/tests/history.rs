@@ -365,7 +365,7 @@ fn admitted_host_run(
             .await
             .unwrap()
             .map(|()| hull_core::RunState::Completed);
-        let _ = sender.send(result);
+        drop(sender.send(result));
     }));
     crate::runtime_data::StartedRun {
         project: admitted.project,
