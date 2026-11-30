@@ -508,7 +508,14 @@ impl AppShell {
                 let active = shell.active_seat_view(cx) == Some(view);
                 view.update(cx, |view, cx| view.set_active(active, cx));
             }
-            shell.persist_current_destination();
+            let destination_changed = shell
+                .destination_writer
+                .as_ref()
+                .zip(shell.current_saved_destination().as_ref())
+                .is_some_and(|(writer, saved)| writer.borrow().as_ref() != Some(saved));
+            if destination_changed {
+                shell.persist_current_destination();
+            }
             let away = shell.away.read(cx).is_away();
             if let Some(chat) = &shell.hull_conversation {
                 chat.update(cx, |chat, cx| chat.set_away(away, cx));
