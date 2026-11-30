@@ -17,6 +17,7 @@ type RowMouseMoveHandler = dyn Fn(&MouseMoveEvent, &mut Window, &mut App) + 'sta
 pub(crate) struct HullRow {
     id: ElementId,
     selected: bool,
+    interaction_feedback: bool,
     radio_checked: Option<bool>,
     accessibility_label: Option<SharedString>,
     tooltip: Option<SharedString>,
@@ -37,6 +38,7 @@ impl HullRow {
         Self {
             id: id.into(),
             selected: false,
+            interaction_feedback: true,
             radio_checked: None,
             accessibility_label: None,
             tooltip: None,
@@ -55,6 +57,11 @@ impl HullRow {
 
     pub(crate) fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    pub(crate) fn interaction_feedback(mut self, enabled: bool) -> Self {
+        self.interaction_feedback = enabled;
         self
     }
 
@@ -138,7 +145,9 @@ impl RenderOnce for HullRow {
         let keyboard_activatable = button && (self.focusable || self.focus_handle.is_some());
         let theme = cx.hull_theme();
         let base = div().id(self.id).flex().items_start().test_support();
-        let mut row = if let Some(color) = self.hover_background {
+        let mut row = if !self.interaction_feedback {
+            base.w_full().rounded_none()
+        } else if let Some(color) = self.hover_background {
             base.w_full()
                 .rounded_none()
                 .hover(move |style| style.bg(color))
