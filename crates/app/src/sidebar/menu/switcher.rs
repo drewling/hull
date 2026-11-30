@@ -59,7 +59,7 @@ pub(in crate::sidebar) struct SwitcherMenu {
     focus: FocusHandle,
     return_focus: FocusHandle,
     highlighted: Option<Choice>,
-    pending_page: Option<(usize, gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>)>,
+    pending_page: Option<usize>,
     scroll: gpui::ScrollHandle,
     pub(super) fallback_scroll: (gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
     fallback_reveal_pending: std::rc::Rc<std::cell::Cell<bool>>,
@@ -109,15 +109,11 @@ impl SwitcherMenu {
         if self.data == data {
             return;
         }
-        if self.pending_page.is_some_and(|(_, list, fallback)| {
-            !self.focus.contains_focused(window, cx)
-                || self.scroll.offset() != list
-                || self.fallback_scroll.0.offset() != fallback
-        }) {
+        if self.pending_page.is_some() && !self.focus.contains_focused(window, cx) {
             self.pending_page = None;
         }
         self.data = data;
-        if let Some((previous_count, _, _)) = self.pending_page {
+        if let Some(previous_count) = self.pending_page {
             match self.data.status {
                 ProjectStatus::LoadingMore => {
                     cx.notify();
@@ -234,16 +230,20 @@ impl SwitcherMenu {
                 let started = self
                     .sidebar
                     .update(cx, |sidebar, cx| {
+                        let was_loading = sidebar.loading_offset.is_some();
                         if choice == Choice::LoadMore {
                             sidebar.load_more(cx);
                         } else {
                             sidebar.retry(cx);
                         }
-                        sidebar.loading_offset.is_some_and(|offset| offset > 0)
+                        !was_loading && sidebar.loading_offset.is_some_and(|offset| offset > 0)
                     })
                     .unwrap_or(false);
-                self.pending_page = (keyboard_owned && started)
-                    .then(|| (count, self.scroll.offset(), self.fallback_scroll.0.offset()));
+                if keyboard_owned && started {
+                    self.pending_page = Some(count);
+                } else if !keyboard_owned {
+                    self.pending_page = None;
+                }
             }
             Choice::Project(id) => self.open_project(id, cx),
             Choice::Add => {

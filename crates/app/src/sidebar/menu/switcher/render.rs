@@ -237,6 +237,14 @@ impl SwitcherMenu {
                     .track_scroll(&self.fallback_scroll.0)
             })
             .map(|panel| navigation(panel, cx.entity()))
+            .on_scroll_wheel(
+                cx.listener(|this, event: &gpui::ScrollWheelEvent, window, _| {
+                    let delta = event.delta.pixel_delta(window.line_height());
+                    if delta.x != px(0.) || delta.y != px(0.) {
+                        this.pending_page = None;
+                    }
+                }),
+            )
             .on_mouse_down_out(cx.listener(|_, _: &gpui::MouseDownEvent, _, cx| {
                 cx.emit(DismissEvent);
             }))
