@@ -21,7 +21,7 @@ pub(crate) fn option_button_label(option_label: &str, payload: &DecisionResponse
 }
 
 impl DecisionsView {
-    fn render_header() -> gpui::Div {
+    pub(crate) fn render_header() -> gpui::Div {
         div()
             .w_full()
             .h(px(PAGE_TITLE_LINE + spacing::MD))
@@ -52,25 +52,8 @@ impl DecisionsView {
 
     fn render_tabs(&self, _window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let theme = cx.hull_theme();
-        let tabs = div()
-            .h(px(LIST_ROW_HEIGHT + spacing::MD + spacing::XXXS))
-            .px(px(spacing::MD))
-            .flex()
-            .items_center()
-            .border_b_1()
-            .border_color(theme.border);
-        let track_height = CONTROL_HEIGHT_SM + spacing::XXS * 2.;
-        let mut segments = div()
-            .track_focus(&self.segment_group_focus)
-            .w_full()
-            .h(px(track_height))
-            .flex()
-            .items_center()
-            .gap(px(spacing::XXS))
-            .rounded(px(track_height / 2.))
-            .border_2()
-            .border_color(theme.border)
-            .bg(theme.surface);
+        let (tabs, track) = inbox_tab_shell(cx);
+        let mut segments = track.track_focus(&self.segment_group_focus);
         let count = self.inbox_count(cx);
         let waiting_label = waiting_tab_label(count);
         for (index, label, filter) in [
@@ -184,6 +167,44 @@ impl DecisionsView {
         }
         tabs.child(segments)
     }
+}
+
+fn inbox_tab_shell(cx: &gpui::App) -> (gpui::Div, gpui::Div) {
+    let theme = cx.hull_theme();
+    let height = CONTROL_HEIGHT_SM + spacing::XXS * 2.;
+    (
+        div()
+            .h(px(LIST_ROW_HEIGHT + spacing::MD + spacing::XXXS))
+            .px(px(spacing::MD))
+            .flex()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border),
+        div()
+            .w_full()
+            .h(px(height))
+            .flex()
+            .items_center()
+            .gap(px(spacing::XXS))
+            .rounded(px(height / 2.))
+            .border_2()
+            .border_color(theme.border)
+            .bg(theme.surface),
+    )
+}
+
+pub(crate) fn unavailable_inbox_header(cx: &gpui::App) -> gpui::Div {
+    let (tabs, track) = inbox_tab_shell(cx);
+    div()
+        .child(DecisionsView::render_header())
+        .child(
+            tabs.child(track.children(["Needs you", "Answered"].map(|label| {
+                action_button(label, ActionVariant::Ghost, ActionSize::Default)
+                    .label(label)
+                    .flex_1()
+                    .disabled(true)
+            }))),
+        )
 }
 
 fn waiting_tab_label(count: crate::decisions::InboxCountState) -> String {
