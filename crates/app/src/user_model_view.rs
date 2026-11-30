@@ -319,16 +319,26 @@ impl UserModelView {
                         )),
                 )
         });
-        cx.on_next_frame(window, |this, window, cx| {
-            this.cancel_focus.focus(window, cx)
+        let dialog_focus = window.focused(cx);
+        cx.on_next_frame(window, move |this, window, cx| {
+            if this.confirmation && dialog_focus.is_some() && window.focused(cx) == dialog_focus {
+                this.cancel_focus.focus(window, cx);
+            }
         });
     }
 
     fn cancel_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.confirmation = false;
-        cx.on_next_frame(window, |this, window, cx| {
-            this.reset_focus.focus(window, cx)
-        });
+        let owns_focus = self.cancel_focus.contains_focused(window, cx)
+            || self.confirm_focus.contains_focused(window, cx)
+            || self.reset_focus.is_focused(window);
+        if let Some(focused) = window.focused(cx).filter(|_| owns_focus) {
+            cx.on_next_frame(window, move |this, window, cx| {
+                if !this.confirmation && window.focused(cx).as_ref() == Some(&focused) {
+                    this.reset_focus.focus(window, cx);
+                }
+            });
+        }
         cx.notify();
     }
 
