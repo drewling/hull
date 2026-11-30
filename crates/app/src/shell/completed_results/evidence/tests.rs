@@ -264,7 +264,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
             results
                 .evidence_artifact
                 .as_ref()
-                .is_some_and(|state| state.error == Some(ContinuationError::Request))
+                .is_some_and(|state| state.error.as_deref() == Some(&ContinuationError::Request))
         })
         .await;
     std::fs::write(&path, &original).unwrap();
@@ -291,7 +291,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
                 .evidence_artifact
                 .as_ref()
                 .is_some_and(|state| {
-                    state.error == Some(ContinuationError::Request) && !state.loading
+                    state.error.as_deref() == Some(&ContinuationError::Request) && !state.loading
                 })
         );
         window.draw(cx).clear(cx);
@@ -306,6 +306,45 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
         );
         assert!(retries.next().is_none());
         retry.bounds()
+    });
+    window.update(|window, cx| {
+        use gpui::InputEvent as _;
+        let position = retry.center();
+        let modifiers = gpui::Modifiers::default();
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let replacement = Rc::new(ContinuationError::Request);
+        results.update(cx, |results, _| {
+            results.evidence_artifact.as_mut().unwrap().error = Some(replacement.clone());
+        });
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        let state = results.read(cx).evidence_artifact.as_ref().unwrap();
+        assert!(!state.loading);
+        assert!(
+            state
+                .error
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, &replacement))
+        );
+        window.draw(cx).clear(cx);
     });
     window.simulate_click(retry.center(), gpui::Modifiers::default());
     window
@@ -328,7 +367,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     window
         .condition(&results, |results, _| {
             results.evidence_artifact.as_ref().is_some_and(|state| {
-                state.error == Some(ContinuationError::Request) && !state.loading
+                state.error.as_deref() == Some(&ContinuationError::Request) && !state.loading
             })
         })
         .await;
@@ -360,7 +399,7 @@ async fn conversation_evidence_expands_once_and_retry_rejects_a_stale_outcome(
     window
         .condition(&results, |results, _| {
             results.evidence_artifact.as_ref().is_some_and(|state| {
-                state.error == Some(ContinuationError::Changed) && state.text.is_none()
+                state.error.as_deref() == Some(&ContinuationError::Changed) && state.text.is_none()
             })
         })
         .await;

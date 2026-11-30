@@ -120,12 +120,12 @@ impl CompletedResults {
                                 });
                             }
                             Err(error) => {
-                                let error = if error.is_revision_conflict() {
+                                let error = Rc::new(if error.is_revision_conflict() {
                                     ContinuationError::Changed
                                 } else {
                                     ContinuationError::Request
-                                };
-                                state.error = Some(error);
+                                });
+                                state.error = Some(error.clone());
                                 if !action_context.is_cancelled() {
                                     Self::show_evidence_error(
                                         retry_item,
@@ -149,7 +149,7 @@ impl CompletedResults {
 
     fn show_evidence_error(
         item: ProjectCompletedWorkItem,
-        (selection, error): (WorkEvidenceArtifactSelection, ContinuationError),
+        (selection, error): (WorkEvidenceArtifactSelection, Rc<ContinuationError>),
         action_context: tokio_util::sync::CancellationToken,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
@@ -167,13 +167,14 @@ impl CompletedResults {
                 .action(move |_, _| {
                     let weak = weak.clone();
                     let item = item.clone();
+                    let error = error.clone();
                     let action_context = action_context.clone();
                     crate::theme::toast_retry("evidence-retry").on_click(move |_, window, cx| {
                         if action_context.is_cancelled() {
                             return;
                         }
                         weak.update(cx, |view, cx| {
-                            view.retry_evidence(&item, selection, error, window, cx);
+                            view.retry_evidence(&item, selection, &error, window, cx);
                         })
                         .ok();
                     })
@@ -186,18 +187,20 @@ impl CompletedResults {
         &mut self,
         item: &ProjectCompletedWorkItem,
         selection: WorkEvidenceArtifactSelection,
-        error: ContinuationError,
+        error: &Rc<ContinuationError>,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self
-            .evidence_artifact
-            .as_ref()
-            .is_some_and(|state| state.selection == Some(selection) && state.error == Some(error))
-        {
+        if !self.evidence_artifact.as_ref().is_some_and(|state| {
+            state.selection == Some(selection)
+                && state
+                    .error
+                    .as_ref()
+                    .is_some_and(|current| Rc::ptr_eq(current, error))
+        }) {
             return;
         }
-        if error == ContinuationError::Changed {
+        if **error == ContinuationError::Changed {
             window.remove_toast::<EvidenceErrorToast>(cx);
             self.refresh(cx);
         } else {
@@ -368,7 +371,7 @@ impl CompletedResults {
                 cx,
             ));
         }
-        if let Some(error) = state.and_then(|state| state.error)
+        if let Some(error) = state.and_then(|state| state.error.clone())
             && !window.has_toast::<EvidenceErrorToast>(cx)
         {
             let item = item.clone();
@@ -379,7 +382,7 @@ impl CompletedResults {
                 false,
                 cx.listener(move |view, _, window, cx| {
                     if !action_context.is_cancelled() {
-                        view.retry_evidence(&item, selection, error, window, cx);
+                        view.retry_evidence(&item, selection, &error, window, cx);
                     }
                 }),
                 cx,
