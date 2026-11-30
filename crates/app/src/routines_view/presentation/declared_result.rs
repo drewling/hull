@@ -48,7 +48,11 @@ fn render_declared_result_body(
 ) -> gpui::AnyElement {
     let last_run = detail.last_run;
     match &detail.load {
-        DeclaredResultLoad::Loading => loading_state("Loading result…", cx).into_any_element(),
+        DeclaredResultLoad::Loading => loading_state("Loading result…", cx)
+            .id("routine-result-loading")
+            .role(gpui::Role::Status)
+            .aria_label("Loading result…")
+            .into_any_element(),
         DeclaredResultLoad::Loaded(Err(_)) => {
             let retry_id = gpui::ElementId::from(format!("routine-result-retry-{routine}"));
             error_state_with_button(
