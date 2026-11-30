@@ -1,7 +1,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use hull_core::{ContentHash, ProjectId};
-use hull_mcp::{HttpHeaders, McpError, McpSession, McpToolCatalog, SessionKey, StdioServer};
+use hull_mcp::{HttpHeaders, McpSession, McpToolCatalog, SessionKey, StdioServer};
 use tokio_util::sync::CancellationToken;
 
 /// Transport configuration for one Runtime-owned MCP session.
@@ -145,15 +145,15 @@ pub(crate) async fn connect_mcp_servers(
         let result = if seen.insert(registration.key.clone()) {
             connect_one(registration, shell_environment, cancellation.clone()).await
         } else {
-            Err(McpError::Connection("duplicate MCP server".into()))
+            Err("MCP server could not connect.")
         };
         match result {
             Ok(entry) => connected.push(entry),
-            Err(_) => failures.push((
+            Err(reason) => failures.push((
                 project,
                 McpServerFailure {
                     server,
-                    reason: "MCP server could not connect or list tools.".into(),
+                    reason: reason.into(),
                 },
             )),
         }
@@ -165,28 +165,27 @@ async fn connect_one(
     registration: McpServerRegistration,
     shell_environment: Option<&crate::ShellEnvironment>,
     cancellation: CancellationToken,
-) -> Result<ConnectedMcpServer, McpError> {
+) -> Result<ConnectedMcpServer, &'static str> {
     let session = match registration.transport {
-        McpTransportConfig::Stdio(server) => {
-            McpSession::connect_stdio(
-                registration.key,
-                server,
-                shell_environment
-                    .ok_or_else(|| {
-                        McpError::Connection("login shell environment unavailable".into())
-                    })?
-                    .values
-                    .clone(),
-                cancellation,
-            )
-            .await?
-        }
+        McpTransportConfig::Stdio(server) => McpSession::connect_stdio(
+            registration.key,
+            server,
+            shell_environment
+                .ok_or("MCP server could not connect.")?
+                .values
+                .clone(),
+            cancellation,
+        )
+        .await
+        .map_err(|_| "MCP server could not connect.")?,
         McpTransportConfig::StreamableHttp { endpoint, headers } => {
-            McpSession::connect_http(registration.key, endpoint, headers, cancellation).await?
+            McpSession::connect_http(registration.key, endpoint, headers, cancellation)
+                .await
+                .map_err(|_| "MCP server could not connect.")?
         }
     };
     let session = Arc::new(session);
-    let error = match session.discover_tools().await {
+    match session.discover_tools().await {
         Ok(catalog)
             if catalog.tools.iter().all(|schema| {
                 !schema.name.trim().is_empty() && schema.version > 0 && schema.schema.is_object()
@@ -194,11 +193,10 @@ async fn connect_one(
         {
             return Ok(ConnectedMcpServer { session, catalog });
         }
-        Ok(_) => McpError::Discovery("MCP server exposed an invalid tool schema".into()),
-        Err(error) => error,
-    };
+        _ => {}
+    }
     close_logged(std::slice::from_ref(&session)).await;
-    Err(error)
+    Err("MCP server could not list valid tools.")
 }
 
 /// Close sessions during cleanup, where the caller already has a more important error.
