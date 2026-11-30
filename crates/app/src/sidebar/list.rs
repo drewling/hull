@@ -279,6 +279,7 @@ impl Sidebar {
             busy,
             open: self.menu_project == Some(id),
             selected,
+            host: self.data.clone(),
         };
         let row = HullRow::new(format!("project-row-container-{id:?}"))
             .selected(selected)
@@ -348,7 +349,13 @@ impl Sidebar {
                 div()
                     .flex_none()
                     .mr(px(spacing::XXXS))
-                    .child(project_actions_button(menu, &group, &weak, focus, cx)),
+                    .child(project_actions_button(
+                        menu.clone(),
+                        &group,
+                        &weak,
+                        focus,
+                        cx,
+                    )),
             );
         let context = weak.clone();
         let owner = focus.clone();
@@ -365,7 +372,9 @@ impl Sidebar {
         });
         wrapper
             .child(row)
-            .context_menu(move |popup, _, _| project_actions_menu(popup, menu, &context, &owner))
+            .context_menu(move |popup, _, _| {
+                project_actions_menu(popup, menu.clone(), &context, &owner)
+            })
             .into_any_element()
     }
 }
