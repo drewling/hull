@@ -720,6 +720,14 @@ fn mid_transcript_details_toggles_keep_the_visible_anchor(cx: &mut gpui::TestApp
         window.simulate_click(expanded.center(), gpui::Modifiers::default());
         let closed = toggle(window, "Show details for");
         let closed_following = window.update(|_, cx| view.read(cx).list.is_following_tail());
+        if title == "Run Checks" {
+            let viewport = window.update(|_, cx| view.read(cx).list.viewport_bounds());
+            let gutter = gpui::px(crate::theme::spacing::MD);
+            assert_eq!(collapsed.left(), viewport.left() + gutter);
+            assert_eq!(collapsed.right(), viewport.right() - gutter);
+            assert_eq!(collapsed.size, expanded.size);
+            assert_eq!(collapsed.size, closed.size);
+        }
         observations.push((
             title,
             collapsed.top(),
