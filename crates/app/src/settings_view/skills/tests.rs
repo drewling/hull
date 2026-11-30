@@ -1044,13 +1044,34 @@ async fn stale_permission_read_retry_does_not_become_a_write(cx: &mut gpui::Test
             .expect("read Retry is visible")
             .bounds()
     });
-    window.update(|_, cx| {
+    window.update(|window, cx| {
+        use gpui::InputEvent as _;
         view.update(cx, |view, _| {
             view.agent_install_error = Some("Couldn’t save the setting.".into());
             view.agent_install_retry = Some(true);
         });
+        window.dispatch_event(
+            gpui::MouseDownEvent {
+                position: retry.center(),
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                first_mouse: false,
+                modifiers: gpui::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            gpui::MouseUpEvent {
+                position: retry.center(),
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                modifiers: gpui::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
     });
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
     window.update(|_, cx| {
         let view = view.read(cx);
         assert!(!view.agent_install_busy);
