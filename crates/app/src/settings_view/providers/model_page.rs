@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 use gpui::{
     AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
@@ -19,6 +19,12 @@ const PROVIDER_MODEL_ROW_HEIGHT: f32 = 48.0;
 const PROVIDER_MODEL_LIST_HEIGHT: f32 = 144.0;
 const PROVIDER_MODEL_SAVE_WIDTH: f32 = 144.0;
 const PROVIDER_MODEL_FIND_WIDTH: f32 = 126.0;
+
+#[derive(Clone)]
+enum FailedModelOperation {
+    Save(Vec<String>),
+    Discover(Rc<str>),
+}
 
 pub(super) fn render_connection_list(
     profiles: &ProviderProfiles,
@@ -139,7 +145,7 @@ pub(super) struct ModelPage {
     save_focus: gpui::FocusHandle,
     save_was_focused: std::rc::Rc<std::cell::Cell<bool>>,
     pub(super) loading: bool,
-    load_error: Option<String>,
+    load_error: Option<Rc<str>>,
     cancellation: CancellationToken,
     task: Option<Task<()>>,
 }
@@ -275,10 +281,11 @@ impl ProviderProfiles {
                             }
                         }
                         Ok(RouteModelDiscovery::Failed { reason }) => {
-                            page.load_error = Some(reason)
+                            page.load_error = Some(reason.into())
                         }
                         Err(_) => {
-                            page.load_error = Some(format!("Couldn’t load {} models.", page.name));
+                            page.load_error =
+                                Some(format!("Couldn’t load {} models.", page.name).into());
                         }
                     }
                     view.provider_profiles.refresh_model_toast(window, cx);
@@ -292,7 +299,7 @@ impl ProviderProfiles {
         cx.notify();
     }
 
-    fn failed_model_operation(&self) -> Option<(RouteId, String, Option<Vec<String>>)> {
+    fn failed_model_operation(&self) -> Option<(RouteId, String, FailedModelOperation)> {
         let failed = self
             .model_page
             .as_ref()
@@ -304,48 +311,51 @@ impl ProviderProfiles {
                     .filter(|(_, page)| page.failed_models.is_some())
                     .min_by_key(|(route, _)| route.as_str())
             });
-        let failed = failed.map(|(route, page)| (route, page, true)).or_else(|| {
-            self.model_page
-                .as_ref()
-                .and_then(|route| self.model_drafts.get_key_value(route))
-                .filter(|(_, page)| page.load_error.is_some())
-                .map(|(route, page)| (route, page, false))
-        });
-        let (route, page, save) = failed?;
-        let message = if save {
-            format!(
-                "Couldn’t save {} models. Retry saves the previous selection.",
-                page.name
-            )
-        } else {
-            page.load_error.clone()?
-        };
-        Some((route.clone(), message, page.failed_models.clone()))
+        if let Some((route, page)) = failed
+            && let Some(models) = &page.failed_models
+        {
+            return Some((
+                route.clone(),
+                format!(
+                    "Couldn’t save {} models. Retry saves the previous selection.",
+                    page.name
+                ),
+                FailedModelOperation::Save(models.clone()),
+            ));
+        }
+        let route = self.model_page.as_ref()?;
+        let error = self.model_drafts.get(route)?.load_error.as_ref()?;
+        Some((
+            route.clone(),
+            error.to_string(),
+            FailedModelOperation::Discover(error.clone()),
+        ))
     }
 
     fn retry_model_operation(
         &mut self,
         route: &RouteId,
-        failed_models: Option<&[String]>,
+        failure: &FailedModelOperation,
         window: &mut Window,
         cx: &mut Context<SettingsView>,
     ) {
-        if let Some(models) = failed_models {
-            if self
-                .model_drafts
-                .get(route)
-                .and_then(|page| page.failed_models.as_deref())
-                == Some(models)
-            {
-                self.submit_model_save(route.clone(), models.to_vec(), window, cx);
+        let Some(page) = self.model_drafts.get(route) else {
+            return;
+        };
+        match failure {
+            FailedModelOperation::Save(models) if page.failed_models.as_ref() == Some(models) => {
+                self.submit_model_save(route.clone(), models.clone(), window, cx);
             }
-        } else if self.model_page.as_ref() == Some(route)
-            && self
-                .model_drafts
-                .get(route)
-                .is_some_and(|page| page.load_error.is_some())
-        {
-            self.find_models(window, cx);
+            FailedModelOperation::Discover(error)
+                if self.model_page.as_ref() == Some(route)
+                    && page
+                        .load_error
+                        .as_ref()
+                        .is_some_and(|live| Rc::ptr_eq(live, error)) =>
+            {
+                self.find_models(window, cx);
+            }
+            _ => {}
         }
     }
 
@@ -358,18 +368,14 @@ impl ProviderProfiles {
         if window.has_toast::<Self>(cx) {
             return None;
         }
-        let (route, message, failed_models) = self.failed_model_operation()?;
+        let (route, message, failure) = self.failed_model_operation()?;
         Some(crate::components::error_state(
             "provider-model-content-retry",
             message,
             false,
             cx.listener(move |view, _, window, cx| {
-                view.provider_profiles.retry_model_operation(
-                    &route,
-                    failed_models.as_deref(),
-                    window,
-                    cx,
-                );
+                view.provider_profiles
+                    .retry_model_operation(&route, &failure, window, cx);
             }),
             cx,
         ))
@@ -377,7 +383,7 @@ impl ProviderProfiles {
 
     fn refresh_model_toast(&self, window: &mut Window, cx: &mut Context<SettingsView>) {
         use crate::toast_stack::ToastWindowExt as _;
-        let Some((route, message, failed_models)) = self.failed_model_operation() else {
+        let Some((route, message, failure)) = self.failed_model_operation() else {
             window.remove_toast::<Self>(cx);
             return;
         };
@@ -397,17 +403,13 @@ impl ProviderProfiles {
                 })
                 .action(move |_, _| {
                     let route = route.clone();
-                    let failed_models = failed_models.clone();
+                    let failure = failure.clone();
                     let weak = weak.clone();
                     crate::theme::toast_retry("provider-model-save-retry").on_click(
                         move |_, window, cx| {
                             weak.update(cx, |view, cx| {
-                                view.provider_profiles.retry_model_operation(
-                                    &route,
-                                    failed_models.as_deref(),
-                                    window,
-                                    cx,
-                                );
+                                view.provider_profiles
+                                    .retry_model_operation(&route, &failure, window, cx);
                             })
                             .ok();
                         },
