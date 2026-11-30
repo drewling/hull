@@ -126,11 +126,20 @@ impl VoiceInstall {
         cx.notify();
     }
 
-    /// The one action on the card: stop while installing, otherwise start (or try again).
-    fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.state, InstallState::Installing(_)) {
-            self.cancel(window, cx);
-        } else {
+    fn activate(
+        &mut self,
+        rendered_state: &InstallState,
+        cancellation: Option<&CancellationToken>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(rendered_state, InstallState::Installing(_)) {
+            if let Some(token) = cancellation.filter(|token| !token.is_cancelled())
+                && matches!(self.state, InstallState::Installing(_))
+            {
+                self.cancel(token, window, cx);
+            }
+        } else if &self.state == rendered_state {
             self.start(cx);
         }
     }
@@ -142,16 +151,19 @@ impl VoiceInstall {
         }
     }
 
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(cancellation) = &self.cancellation {
-            cancellation.cancel();
-            self.restore_focus = self.focus_anchor.contains_focused(window, cx);
-            if self.restore_focus {
-                self.focus_anchor.focus(window, cx);
-            }
-            self.state = InstallState::Cancelling;
-            cx.notify();
+    fn cancel(
+        &mut self,
+        cancellation: &CancellationToken,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cancellation.cancel();
+        self.restore_focus = self.focus_anchor.contains_focused(window, cx);
+        if self.restore_focus {
+            self.focus_anchor.focus(window, cx);
         }
+        self.state = InstallState::Cancelling;
+        cx.notify();
     }
 
     fn finish(
@@ -159,7 +171,9 @@ impl VoiceInstall {
         outcome: &Result<Result<bool, VoiceError>, tokio::task::JoinError>,
         cx: &mut Context<Self>,
     ) {
-        self.cancellation = None;
+        if let Some(cancellation) = self.cancellation.take() {
+            cancellation.cancel();
+        }
         self.state = match outcome {
             Ok(Ok(_)) => InstallState::Installed,
             // A stop is not an error: the card goes back to where it began, which is what is on disk
@@ -242,6 +256,8 @@ impl Render for VoiceInstall {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         let theme = cx.hull_theme();
         let action = self.copy().2;
+        let rendered_state = self.state.clone();
+        let cancellation = self.cancellation.clone();
         if action.is_none()
             && !self.focus_anchor.is_focused(window)
             && self.focus_anchor.contains_focused(window, cx)
@@ -300,7 +316,16 @@ impl Render for VoiceInstall {
                             })
                             .when(label == "Cancel", |button| button.w(px(100.0)).max_w_full())
                             .label(label)
-                            .on_click(cx.listener(|this, _, window, cx| this.activate(window, cx))),
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.activate(
+                                        &rendered_state,
+                                        cancellation.as_ref(),
+                                        window,
+                                        cx,
+                                    )
+                                },
+                            )),
                         )
                     }),
             )
