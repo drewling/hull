@@ -778,6 +778,130 @@ async fn plain_enter_sends_when_command_suggestions_are_not_open(cx: &mut gpui::
 }
 
 #[gpui::test]
+async fn outside_click_dismisses_suggestions_without_stealing_focus_or_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    struct Harness {
+        view: Entity<SeatView>,
+        outside: gpui::FocusHandle,
+    }
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let focus = self.outside.clone();
+            div().size_full().child(self.view.clone()).child(
+                div()
+                    .id("outside-control")
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .size(gpui::px(28.))
+                    .role(gpui::Role::Button)
+                    .aria_label("Outside control")
+                    .track_focus(&self.outside)
+                    .tab_stop(true)
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                        focus.focus(window, cx)
+                    })
+                    .test_support(),
+            )
+        }
+    }
+    cx.executor().allow_parking();
+    cx.update(crate::theme::init_test_app);
+    let root = tempfile::tempdir().unwrap();
+    let mut host = start_test_host(root.path().to_owned()).unwrap();
+    let data = host.data();
+    let target = SeatViewTarget {
+        project: None,
+        seat: data.hull_seat_id(),
+    };
+    let (harness, window) = cx.add_window_view(|window, cx| Harness {
+        view: SeatView::new(data.clone(), target, None, window, cx).unwrap(),
+        outside: cx.focus_handle(),
+    });
+    let view = window.update(|window, cx| {
+        let view = harness.read(cx).view.clone();
+        view.update(cx, |view, cx| view.focus_composer(window, cx));
+        view
+    });
+    window.simulate_resize(gpui::size(gpui::px(760.), gpui::px(480.)));
+    window.simulate_input("/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    let (composer, row) = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        let composer = items
+            .iter()
+            .find(|item| item.label() == Some("Message Hull"))
+            .unwrap()
+            .bounds()
+            .center();
+        let row = items
+            .iter()
+            .find(|item| {
+                item.label()
+                    .is_some_and(|label| label.starts_with("/hull-team"))
+            })
+            .unwrap()
+            .bounds()
+            .center();
+        (composer, row)
+    });
+    window.simulate_click(composer, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .any(|item| item
+                    .label()
+                    .is_some_and(|label| label.starts_with("/hull-team"))),
+            "clicking composer keeps suggestions"
+        );
+    });
+    window.simulate_click(row, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/hull-team ");
+        assert!(!view.read(cx).composer_sending);
+    });
+    replace_draft(window, &view, "/hull-team");
+    wait_for_matching_suggestions(&view, window, "/hull-team").await;
+    let outside = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Outside control"))
+            .unwrap()
+            .bounds()
+            .center()
+    });
+    window.simulate_click(outside, gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let items = gpui_kit::base::test_support::snapshots(window);
+        assert!(
+            !items.iter().any(|item| item
+                .label()
+                .is_some_and(|label| label.starts_with("/hull-team"))),
+            "outside click dismisses suggestions"
+        );
+        assert!(
+            harness.read(cx).outside.is_focused(window),
+            "outside control keeps its focus"
+        );
+        assert_eq!(view.read(cx).editor.read(cx).value(), "/hull-team");
+        assert!(!view.read(cx).composer_sending);
+    });
+    drop(view);
+    drop(data);
+    shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
 async fn escape_dismisses_suggestions_without_changing_the_draft(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::theme::init_test_app);

@@ -517,13 +517,35 @@ impl SeatView {
         let suggestions = show
             .then(|| self.render_command_suggestions(window, cx))
             .flatten();
+        let menu_bounds = std::rc::Rc::new(std::cell::Cell::new(None));
+        let positioned_bounds = menu_bounds.clone();
+        let showing = suggestions.is_some();
         gpui_kit::base::Popup::new("seat-command-popup", self.composer.clone())
             .anchor(gpui::Anchor::BottomLeft)
             .offset(px(spacing::XS))
             .constrain_height(true)
             .minimum_chrome_height(px(crate::theme::CONTROL_HEIGHT + spacing::XS))
             .fallback_active(self.command_fallback.1.clone())
+            .on_position(move |position, _| positioned_bounds.set(Some(position.bounds)))
             .w_full()
+            .when(showing, |popup| {
+                popup.on_mouse_down_out(cx.listener(
+                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        if menu_bounds
+                            .get()
+                            .is_some_and(|bounds: gpui::Bounds<gpui::Pixels>| {
+                                !bounds.contains(&event.position)
+                            })
+                        {
+                            this.handle_command_suggestion_action(
+                                CommandSuggestionKeyAction::Escape,
+                                window,
+                                cx,
+                            );
+                        }
+                    },
+                ))
+            })
             .when_some(suggestions, |popup, panel| popup.content(panel))
     }
 
