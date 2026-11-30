@@ -48,6 +48,12 @@ impl AppShell {
         if !self.destination_restore_finished {
             self.destination_restore_overridden = true;
         }
+        if self.destination.is_inbox()
+            && destination != self.destination
+            && let Some(inbox) = &self.inbox
+        {
+            inbox.update(cx, |inbox, _| inbox.cancel_initial_focus());
+        }
         if self.destination == AppDestination::Settings && destination != AppDestination::Settings {
             self.settings_return = None;
             if let Some(view) = &self.settings_view {
