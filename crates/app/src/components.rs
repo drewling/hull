@@ -144,11 +144,26 @@ pub(crate) fn reveal_focused(
     }
 }
 
+pub(crate) fn popup_fallback_scroll(
+    panel: gpui::Stateful<gpui::Div>,
+    fallback: &(gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
+) -> gpui::Stateful<gpui::Div> {
+    panel.when(fallback.1.get(), |panel| {
+        panel.overflow_y_scroll().track_scroll(&fallback.0)
+    })
+}
+
 pub(crate) fn wheel_moved_scroll(
     scroll: &gpui::ScrollHandle,
+    fallback: &(gpui::ScrollHandle, std::rc::Rc<std::cell::Cell<bool>>),
     event: &gpui::ScrollWheelEvent,
     window: &gpui::Window,
 ) -> bool {
+    let scroll = if fallback.1.get() {
+        &fallback.0
+    } else {
+        scroll
+    };
     let offset = scroll.offset().y;
     let max = scroll.max_offset().y;
     let delta = event.delta.pixel_delta(window.line_height());
