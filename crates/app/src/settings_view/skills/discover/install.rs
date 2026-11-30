@@ -2,8 +2,8 @@ use super::{CandidateInstallState, DiscoverSkillsView, safe_path_text, safe_text
 use crate::theme::ActiveHullTheme as _;
 use crate::theme::{BODY_SIZE, META_SIZE, spacing};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, WeakEntity, div,
-    prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, Styled, WeakEntity,
+    div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
     Disableable, Icon, IconName, Sizable, WindowExt,
@@ -236,7 +236,7 @@ fn render_install_content(
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(safe_text(&candidate.name)),
             )
-            .child(render_candidate_metadata(candidate, 12, theme, true))
+            .child(render_candidate_metadata(candidate, theme, true))
             .child(div().h(px(1.)).bg(theme.border))
             .child(div().child("Add to"))
             .child(render_destination_picker(
@@ -285,36 +285,49 @@ fn render_install_content(
 
 pub(super) fn render_candidate_metadata(
     candidate: &GitHubSkillCandidate,
-    commit_characters: usize,
     theme: crate::theme::Theme,
-    show_source_link: bool,
+    preview: bool,
 ) -> AnyElement {
-    let commit = candidate
-        .commit_sha
-        .chars()
-        .take(commit_characters)
-        .collect::<String>();
-    let metadata = format!(
-        "{}/{} · {} · {commit}",
+    let repository = format!(
+        "{}/{}",
         safe_text(&candidate.repository.owner),
         safe_text(&candidate.repository.repo),
-        safe_text(&candidate.skill_path),
     );
+    let mut metadata = div()
+        .flex_1()
+        .min_w_0()
+        .text_size(px(META_SIZE))
+        .text_color(theme.text_muted);
+    if preview {
+        let provenance = if valid_commit(&candidate.commit_sha) {
+            format!("{repository} · {}", candidate.commit_sha)
+        } else {
+            repository
+        };
+        let path = safe_path_text(std::path::Path::new(&candidate.skill_path));
+        metadata = metadata
+            .flex()
+            .flex_col()
+            .children([provenance, path].map(|value| {
+                div()
+                    .w_full()
+                    .role(gpui::Role::Label)
+                    .aria_label(value.clone())
+                    .child(value)
+            }));
+    } else {
+        let commit = candidate.commit_sha.chars().take(8).collect::<String>();
+        let path = safe_text(&candidate.skill_path);
+        metadata = metadata.child(format!("{repository} · {path} · {commit}"));
+    }
     div()
         .w_full()
         .flex()
         .items_center()
         .justify_between()
         .gap(px(spacing::SM))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(META_SIZE))
-                .text_color(theme.text_muted)
-                .child(metadata),
-        )
-        .when(show_source_link, |row| {
+        .child(metadata)
+        .when(preview, |row| {
             row.when_some(candidate_source_url(candidate), |row, url| {
                 row.child(
                     Button::new("github-skill-source")
@@ -326,6 +339,7 @@ pub(super) fn render_candidate_metadata(
                             )
                         })
                         .small()
+                        .flex_shrink_0()
                         .icon(Icon::new(IconName::ExternalLink))
                         .accessibility_label("View source on GitHub")
                         .tooltip("Open the skill source on GitHub")
@@ -336,15 +350,15 @@ pub(super) fn render_candidate_metadata(
         .into_any_element()
 }
 
+fn valid_commit(commit: &str) -> bool {
+    commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 pub(super) fn candidate_source_url(candidate: &GitHubSkillCandidate) -> Option<url::Url> {
     let path_parts = candidate.skill_path.split('/').collect::<Vec<_>>();
     if !safe_source_segment(&candidate.repository.owner)
         || !safe_source_segment(&candidate.repository.repo)
-        || candidate.commit_sha.len() != 40
-        || !candidate
-            .commit_sha
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit())
+        || !valid_commit(&candidate.commit_sha)
         || candidate.skill_path.len() > 1024
         || path_parts.len() > 32
         || path_parts.iter().any(|part| !safe_source_segment(part))
