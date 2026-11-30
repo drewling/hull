@@ -79,11 +79,7 @@ impl super::SeatView {
                     button.on_click(move |_, window, cx| {
                         // A retained toast can outlive the seat that created it.
                         drop(weak.update(cx, |view, cx| {
-                            if view.target == target
-                                && view.provider_toast_feedback(cx) == Some((&feedback, false))
-                            {
-                                view.run_recovery_action(0, true, window, cx);
-                            }
+                            view.retry_displayed_provider_recovery(target, &feedback, window, cx);
                         }));
                     })
                 });
@@ -113,14 +109,22 @@ impl super::SeatView {
             crate::theme::toast_retry("composer-provider-content-retry")
                 .label(feedback.action_label.clone())
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    if view.target == target
-                        && view.provider_toast_feedback(cx) == Some((&feedback, false))
-                    {
-                        view.run_recovery_action(0, true, window, cx);
-                    }
+                    view.retry_displayed_provider_recovery(target, &feedback, window, cx);
                 })),
             cx,
         ))
+    }
+
+    fn retry_displayed_provider_recovery(
+        &mut self,
+        target: super::SeatViewTarget,
+        feedback: &Feedback,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.target == target && self.provider_toast_feedback(cx) == Some((feedback, false)) {
+            self.run_recovery_action(0, true, window, cx);
+        }
     }
 
     pub(super) fn dismiss_provider_recovery_toast(&mut self, cx: &mut Context<Self>) {
