@@ -231,6 +231,13 @@ impl CompletedResults {
         let selected = state.is_some();
         let loading = state.is_some_and(|state| state.loading);
         let glyph_color = cx.hull_theme().text_muted;
+        let project_selection = self.selection;
+        let action_context = self.action_context.clone();
+        let selected_slot = self
+            .evidence_artifact
+            .as_ref()
+            .and_then(|state| state.selection);
+        let rendered_artifact = artifact.clone();
         let task_item = item.clone();
         let weak = cx.weak_entity();
         let button = Button::new(format!("completed-result-evidence-{}-{index}", item.task));
@@ -273,8 +280,38 @@ impl CompletedResults {
                     ),
             )
             .on_click(move |_, window, cx| {
-                let task_item = task_item.clone();
-                weak.update(cx, move |results, cx| {
+                weak.update(cx, |results, cx| {
+                    if action_context.is_cancelled()
+                        || results.task.is_some()
+                        || results.accepting.is_some()
+                        || !results.has_current_item(
+                            project_selection,
+                            task_item.task,
+                            task_item.task_revision,
+                            Some(outcome_revision),
+                        )
+                    {
+                        return;
+                    }
+                    let live_slot = results.evidence_artifact.as_ref();
+                    if live_slot.and_then(|state| state.selection) != selected_slot
+                        || live_slot.is_some_and(|state| {
+                            state.selection == Some(selection) && state.loading
+                        })
+                        || !results
+                            .details
+                            .get(&task_item.task)
+                            .and_then(|detail| detail.outcome.as_ref())
+                            .is_some_and(|outcome| {
+                                outcome.content == OutcomeContentState::Loaded
+                                    && usize::try_from(index)
+                                        .ok()
+                                        .and_then(|index| outcome.evidence.get(index))
+                                        == Some(&rendered_artifact)
+                            })
+                    {
+                        return;
+                    }
                     results.focus.focus(window, cx);
                     if results
                         .evidence_artifact
