@@ -275,14 +275,21 @@ fn render_scan_statuses(
             use crate::toast_stack::ToastWindowExt as _;
             let repository = scan.repository.id.clone();
             let key = format!("{}/{}", repository.owner, repository.repo);
-            let show_retry = !window.has_toast1::<super::scan_feedback::PartialSkillScan>(key.clone(), cx);
+            let show_retry =
+                !window.has_toast1::<super::scan_feedback::PartialSkillScan>(key.clone(), cx);
+            let message = format!(
+                "{} scan incomplete: {} Returned candidates are available; more skills may exist.",
+                repository_label(&scan.repository),
+                scan_issue_text(issue),
+            );
             div()
                 .text_color(theme.status_waiting)
-                .child(format!(
-                    "{} scan incomplete: {} Returned candidates are available; more skills may exist.",
-                    repository_label(&scan.repository),
-                    scan_issue_text(issue),
-                ))
+                .child(
+                    div()
+                        .role(gpui::Role::Status)
+                        .aria_label(message.clone())
+                        .child(message),
+                )
                 .when(show_retry, |row| {
                     row.child(
                         crate::components::action_button(
@@ -290,16 +297,23 @@ fn render_scan_statuses(
                             crate::components::ActionVariant::Outline,
                             crate::components::ActionSize::Small,
                         )
-                            .label("Retry")
-                            .disabled(busy)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                if !view.busy && view.scans.iter().any(|scan| {
-                                    scan.repository.id == repository
-                                        && matches!(scan.status, GitHubSkillScanStatus::Incomplete(_))
-                                }) {
+                        .label("Retry")
+                        .disabled(busy)
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                if !view.busy
+                                    && view.scans.iter().any(|scan| {
+                                        scan.repository.id == repository
+                                            && matches!(
+                                                scan.status,
+                                                GitHubSkillScanStatus::Incomplete(_)
+                                            )
+                                    })
+                                {
                                     view.scan_repository(repository.clone(), window, cx);
                                 }
-                            })),
+                            },
+                        )),
                     )
                 })
         }))
