@@ -529,7 +529,8 @@ async fn invalid_image_shows_the_file_error_and_retry(cx: &mut gpui::TestAppCont
             && item.role() == Some(gpui::Role::Status)
             && item.label() == Some("Couldn’t open this file.")));
         assert!(snapshots.iter().any(|item| item.visible()
-            && item.path().last() == Some(&gpui::ElementId::from("retry-file-image"))));
+            && item.role() == Some(gpui::Role::Button)
+            && item.label() == Some("Retry")));
     });
     let body = window
         .debug_bounds("file-viewer-content")
