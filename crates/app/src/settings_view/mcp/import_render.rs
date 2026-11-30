@@ -67,17 +67,8 @@ fn render_footer(
     (weak, context): Owner,
     app: &App,
 ) -> DialogFooter {
-    let mut footer = DialogFooter::new().child(gpui_component::dialog::DialogClose::new().trigger(
-        move |button| {
-            crate::components::style_action_button(
-                button.label("Cancel"),
-                ActionVariant::Outline,
-                ActionSize::Default,
-            )
-            .w(px(crate::components::DIALOG_SECONDARY_ACTION_WIDTH))
-            .disabled(busy)
-        },
-    ));
+    let mut footer =
+        DialogFooter::new().child(crate::components::dialog_close_action("Cancel", busy));
     if let Some(preview) = &draft.preview {
         let token = preview.token.clone();
         let rendered_decisions = draft.decisions(app);
