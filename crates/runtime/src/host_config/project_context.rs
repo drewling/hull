@@ -104,7 +104,6 @@ impl Runtime {
         let tools = self.project_tools(project, &root, data_dir)?;
 
         let sessions = Vec::new();
-        let mcp_startup_snapshot = crate::ProjectMcpStartupSnapshot::default();
 
         let context = crate::ProjectHostContext {
             root: root.clone(),
@@ -119,7 +118,6 @@ impl Runtime {
                 scope: crate::hooks::HookScope::Project { root },
             },
             mcp_sessions: sessions,
-            mcp_startup_snapshot,
         };
         let mut contexts =
             self.inner.project_host_contexts.write().map_err(|_| {
@@ -141,27 +139,6 @@ impl Runtime {
             .mcp_failures
             .read()
             .map(|failures| failures.get(&Some(project)).cloned().unwrap_or_default())
-            .map_err(|_| RuntimeError::StoreWorkerFailed)
-    }
-
-    /// Returns safe server metadata from the last successful project-context registration.
-    /// `None` means no successful project-open observation; an empty snapshot is a successful
-    /// observation with no configured entries. This is not live health.
-    ///
-    /// # Errors
-    /// Returns an error if Runtime cannot read its project-context registry.
-    pub fn project_mcp_startup_snapshot(
-        &self,
-        project: ProjectId,
-    ) -> Result<Option<crate::ProjectMcpStartupSnapshot>, RuntimeError> {
-        self.inner
-            .project_host_contexts
-            .read()
-            .map(|contexts| {
-                contexts
-                    .get(&project)
-                    .map(|context| context.mcp_startup_snapshot.clone())
-            })
             .map_err(|_| RuntimeError::StoreWorkerFailed)
     }
 

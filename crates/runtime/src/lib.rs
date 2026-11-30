@@ -192,9 +192,8 @@ use hull_store::{Store, StoreError};
 pub use manual_compaction::CompactContextInput;
 pub use tools::{
     McpServerFailure, McpServerRegistration, McpTransportConfig, NativeSearchContext,
-    ProcessLimits, ProjectMcpStartupOutcome, ProjectMcpStartupServer, ProjectMcpStartupSnapshot,
-    ProjectMcpTransportKind, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture,
-    ToolRegistration, ToolRegistrationError,
+    ProcessLimits, RuntimeTool, ToolExecutionContext, ToolFailure, ToolFuture, ToolRegistration,
+    ToolRegistrationError,
 };
 pub use wake_backoff::WakeRetryDecision;
 pub use wake_runtime::{
@@ -397,7 +396,6 @@ struct ProjectHostContext {
     tools: HashMap<String, ToolRegistration>,
     hooks: hooks::HookConfigPaths,
     mcp_sessions: Vec<Arc<McpSession>>,
-    mcp_startup_snapshot: ProjectMcpStartupSnapshot,
 }
 
 #[derive(Default)]
