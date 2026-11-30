@@ -33,7 +33,12 @@ pub(super) struct RouteManagement {
     preview_task: Option<Task<()>>,
     operation: RouteOperation,
     add_task: Option<Task<()>>,
-    retry_add: Option<(ProviderRouteDraftHandle, String, gpui::AnyWindowHandle)>,
+    retry_add: Option<(
+        ProviderRouteDraftHandle,
+        String,
+        gpui::AnyWindowHandle,
+        std::rc::Rc<()>,
+    )>,
     notice: Option<&'static str>,
 }
 
@@ -430,6 +435,7 @@ impl RouteManagement {
             draft.clone(),
             selected_model_id.clone(),
             window.window_handle(),
+            std::rc::Rc::new(()),
         ));
         self.operation = RouteOperation::Adding;
         window.remove_toast::<ProviderAddError>(cx);
@@ -449,25 +455,41 @@ impl RouteManagement {
     }
 
     pub(super) fn clear_add_retry(&mut self, cx: &mut Context<SettingsView>) {
-        if let Some((_, _, handle)) = self.retry_add.take() {
+        if let Some((_, _, handle, _)) = self.retry_add.take() {
+            let weak = cx.weak_entity();
             cx.defer(move |cx| {
-                cx.update_window(handle, |_, window, cx| {
-                    window.remove_toast::<ProviderAddError>(cx);
-                })
-                .ok();
+                if weak
+                    .read_with(cx, |view, _| {
+                        view.provider_profiles.route_management.retry_add.is_none()
+                    })
+                    .unwrap_or(false)
+                {
+                    cx.update_window(handle, |_, window, cx| {
+                        window.remove_toast::<ProviderAddError>(cx);
+                    })
+                    .ok();
+                }
             });
         }
     }
 
-    fn retry_add(&mut self, window: &mut Window, cx: &mut Context<SettingsView>) {
+    fn retry_add(
+        &mut self,
+        identity: &std::rc::Rc<()>,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) {
         if self.operation != RouteOperation::Idle {
             return;
         }
-        let (Some((draft, selected_model_id, _)), Some(data)) =
+        let (Some((draft, selected_model_id, _, current)), Some(data)) =
             (self.retry_add.clone(), self.data.clone())
         else {
             return;
         };
+        if !std::rc::Rc::ptr_eq(identity, &current) {
+            return;
+        }
         self.operation = RouteOperation::Adding;
         window.remove_toast::<ProviderAddError>(cx);
         self.notice = Some("Saving provider…");
@@ -516,6 +538,10 @@ impl RouteManagement {
                 cx.emit(SettingsEvent::ProviderChanged);
             }
             Err(_) if self.retry_add.is_some() => {
+                let identity = std::rc::Rc::new(());
+                if let Some((_, _, _, current)) = &mut self.retry_add {
+                    *current = identity.clone();
+                }
                 let weak = cx.weak_entity();
                 window.push_toast(
                     Notice::error()
@@ -523,6 +549,7 @@ impl RouteManagement {
                         .message("Couldn’t save provider.")
                         .action(move |_, _| {
                             let weak = weak.clone();
+                            let identity = identity.clone();
                             crate::theme::toast_retry("settings-provider-add-retry").on_click(
                                 move |_, window, cx| {
                                     weak.update(cx, |view, cx| {
@@ -531,7 +558,7 @@ impl RouteManagement {
                                         {
                                             view.provider_profiles
                                                 .route_management
-                                                .retry_add(window, cx);
+                                                .retry_add(&identity, window, cx);
                                         }
                                     })
                                     .ok();
