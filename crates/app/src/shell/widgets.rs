@@ -149,7 +149,7 @@ fn loading_main(
                                     })),
                             ),
                     )
-                    .child(loading_section_placeholder("Active work", 3, cx)),
+                    .child(loading_active_work(cx)),
             ),
         )
 }
@@ -177,11 +177,18 @@ pub(super) fn project_active_work_row_frame(
         )
 }
 
+pub(super) fn loading_active_work(cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
+    loading_section_placeholder("Active work", 3, cx)
+        .id("active-work-loading")
+        .role(gpui::Role::Status)
+        .aria_label("Loading active work…")
+}
+
 pub(super) fn loading_section_placeholder(
     title: &'static str,
     row_count: usize,
     cx: &gpui::App,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
     let theme = cx.hull_theme();
     let mut list = div().w_full().flex().flex_col();
     for index in 0..row_count {
