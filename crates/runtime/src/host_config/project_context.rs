@@ -103,8 +103,6 @@ impl Runtime {
 
         let tools = self.project_tools(project, &root, data_dir)?;
 
-        let sessions = Vec::new();
-
         let context = crate::ProjectHostContext {
             root: root.clone(),
             tools,
@@ -117,7 +115,6 @@ impl Runtime {
                     .and_then(|env| env.user_root.clone()),
                 scope: crate::hooks::HookScope::Project { root },
             },
-            mcp_sessions: sessions,
         };
         let mut contexts =
             self.inner.project_host_contexts.write().map_err(|_| {

@@ -395,7 +395,6 @@ struct ProjectHostContext {
     root: PathBuf,
     tools: HashMap<String, ToolRegistration>,
     hooks: hooks::HookConfigPaths,
-    mcp_sessions: Vec<Arc<McpSession>>,
 }
 
 #[derive(Default)]
