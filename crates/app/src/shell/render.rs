@@ -365,7 +365,15 @@ impl AppShell {
                         if shell
                             .destination_write_failed
                             .as_ref()
-                            .is_some_and(|current| std::rc::Rc::ptr_eq(current, &failure))
+                            .is_some_and(|current| std::sync::Arc::ptr_eq(current, &failure))
+                            && shell
+                                .destination_write_status
+                                .as_ref()
+                                .is_some_and(|status| {
+                                    status.borrow().as_ref().is_some_and(|current| {
+                                        std::sync::Arc::ptr_eq(current, &failure)
+                                    })
+                                })
                         {
                             shell.persist_current_destination();
                         }
