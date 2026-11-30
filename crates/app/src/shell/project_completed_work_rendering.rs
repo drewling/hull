@@ -351,27 +351,47 @@ fn render_outcome_action(
     model: &CompletedResults,
     shell: &gpui::WeakEntity<CompletedResults>,
 ) -> gpui::AnyElement {
-    let Some(label) = outcome_action_label(detail) else {
+    let Some(action) = outcome_action(detail) else {
         return div().into_any_element();
     };
     let task_item = item.clone();
-    let refresh = detail.is_some_and(|detail| detail.error == Some(ContinuationError::Changed));
+    let selection = model.selection;
+    let action_context = model.action_context.clone();
     let weak = shell.clone();
-    let loading = detail.is_some_and(|detail| detail.loading);
+    let loading = action == OutcomeAction::Loading;
     action_button(
         format!("completed-result-outcome-more-{}", item.task),
         ActionVariant::Ghost,
         ActionSize::Small,
     )
     .debug_selector(|| "completed-result-outcome-more".to_owned())
-    .label(label)
+    .label(action.label())
     .when(loading, |action| action.role(gpui::Role::Status))
     .disabled(model.task.is_some() || model.accepting.is_some() || loading)
     .on_click(move |_, window, cx| {
-        let task_item = task_item.clone();
-        weak.update(cx, move |results, cx| {
+        weak.update(cx, |results, cx| {
+            if action_context.is_cancelled()
+                || loading
+                || results.task.is_some()
+                || results.accepting.is_some()
+                || !results.has_current_item(
+                    selection,
+                    task_item.task,
+                    task_item.task_revision,
+                    task_item.outcome_revision,
+                )
+            {
+                return;
+            }
+            let current = results
+                .details
+                .get(&task_item.task)
+                .and_then(|detail| detail.outcome.as_ref());
+            if outcome_action(current).as_ref() != Some(&action) {
+                return;
+            }
             results.focus.focus(window, cx);
-            if refresh {
+            if action == OutcomeAction::Refresh {
                 results.refresh(cx);
             } else {
                 results.load_full_outcome(&task_item, cx);
@@ -382,19 +402,40 @@ fn render_outcome_action(
     .into_any_element()
 }
 
-fn outcome_action_label(detail: Option<&OutcomeContinuation>) -> Option<&'static str> {
-    match detail {
-        None => Some("Load full outcome"),
-        Some(detail) if detail.loading => Some("Loading outcome…"),
-        Some(detail) if detail.error == Some(ContinuationError::Changed) => {
-            Some("Refresh completed results")
+#[derive(PartialEq, Eq)]
+enum OutcomeAction {
+    Load,
+    Loading,
+    Next(hull_core::WorkOutcomeCursor),
+    Retry(Option<hull_core::WorkOutcomeCursor>),
+    Refresh,
+}
+
+impl OutcomeAction {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Load => "Load full outcome",
+            Self::Loading => "Loading outcome…",
+            Self::Next(_) => "Load next outcome page",
+            Self::Retry(_) => "Retry outcome page",
+            Self::Refresh => "Refresh completed results",
         }
-        Some(detail) if detail.error == Some(ContinuationError::Request) => {
-            Some("Retry outcome page")
-        }
-        Some(detail) if detail.next.is_some() => Some("Load next outcome page"),
-        Some(detail) if detail.content != OutcomeContentState::NotLoaded => None,
-        Some(_) => Some("Load full outcome"),
+    }
+}
+
+fn outcome_action(detail: Option<&OutcomeContinuation>) -> Option<OutcomeAction> {
+    let Some(detail) = detail else {
+        return Some(OutcomeAction::Load);
+    };
+    if detail.loading {
+        return Some(OutcomeAction::Loading);
+    }
+    match detail.error {
+        Some(ContinuationError::Changed) => Some(OutcomeAction::Refresh),
+        Some(ContinuationError::Request) => Some(OutcomeAction::Retry(detail.next.clone())),
+        None => detail.next.clone().map(OutcomeAction::Next).or_else(|| {
+            (detail.content == OutcomeContentState::NotLoaded).then_some(OutcomeAction::Load)
+        }),
     }
 }
 
@@ -565,7 +606,9 @@ mod tests {
             Some("Refresh completed results")
         );
         assert_eq!(
-            outcome_action_label(Some(&outcome)),
+            outcome_action(Some(&outcome))
+                .as_ref()
+                .map(OutcomeAction::label),
             Some("Refresh completed results")
         );
     }

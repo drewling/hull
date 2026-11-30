@@ -67,6 +67,7 @@ impl AppShell {
         }
         if let Some(previous) = self.completed_results.take() {
             previous.update(cx, |results, _| {
+                results.action_context.cancel();
                 drop(results.task.take());
                 results.refresh_pending = false;
                 // A last-painted Retry can still refer to the outgoing results entity.
