@@ -95,7 +95,6 @@ fn render_failed(
                         }
                         results.focus.focus(window, cx);
                         results.notice = None;
-                        results.error = None;
                         results.load_page(offset, cx);
                     })
                     .ok();
