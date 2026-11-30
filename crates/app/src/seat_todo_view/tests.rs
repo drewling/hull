@@ -341,9 +341,27 @@ async fn stale_work_plan_retry_does_not_reload_a_changed_target(
         project: target.project,
         seat: hull_core::SeatId::new(),
     };
-    window.update(|_, cx| view.update(cx, |view, _| view.target = other));
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
-    window.update(|_, cx| {
+    window.update(|window, cx| {
+        window.dispatch_event(
+            gpui::InputEvent::to_platform_input(gpui::MouseDownEvent {
+                position: retry.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        view.update(cx, |view, _| view.target = other);
+        window.dispatch_event(
+            gpui::InputEvent::to_platform_input(gpui::MouseUpEvent {
+                position: retry.center(),
+                button: gpui::MouseButton::Left,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
         assert_eq!(view.read(cx).target, other);
         assert!(matches!(view.read(cx).state, TodoPlanLoadState::Failed));
     });
