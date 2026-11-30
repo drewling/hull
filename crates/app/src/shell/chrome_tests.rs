@@ -2162,6 +2162,83 @@ async fn project_switcher_menu_fits_and_omits_appearance_choices(
 }
 
 #[gpui::test]
+async fn switcher_outside_dismiss_preserves_trigger_and_newer_focus(cx: &mut gpui::TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    cx.update(|cx| {
+        cx.bind_keys(crate::sidebar::switcher_bindings());
+        cx.set_global(KeymapState::default());
+    });
+    let (shell, window, _root) = mount_roster_shell(cx).await;
+    window.simulate_resize(size(px(1200.), px(800.)));
+    let open = |window: &mut gpui::VisualTestContext| {
+        let trigger = project_switcher_bounds(window)[0];
+        window.simulate_click(trigger.center(), Modifiers::default());
+        window.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            window.debug_bounds("project-switcher-menu").is_some(),
+            "menu opened"
+        );
+        trigger
+    };
+    let trigger = open(window);
+    window.simulate_click(trigger.center(), Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        window.debug_bounds("project-switcher-menu").is_none(),
+        "second trigger click closes rather than reopening"
+    );
+    open(window);
+    window.update(|window, cx| {
+        let focus = shell.read(cx).main_content_focus.clone();
+        focus.focus(window, cx);
+    });
+    window.simulate_mouse_down(
+        point(px(1180.), px(780.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    window.simulate_mouse_up(
+        point(px(1180.), px(780.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        assert!(
+            shell.read(cx).main_content_focus.is_focused(window),
+            "outside dismissal preserves newer focus"
+        );
+    });
+    assert!(
+        window.debug_bounds("project-switcher-menu").is_none(),
+        "outside click closes menu"
+    );
+    open(window);
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            shell.read(cx).sidebar_switcher_focus.is_focused(window),
+            "Escape returns to switcher"
+        );
+    });
+    assert!(
+        window.debug_bounds("project-switcher-menu").is_none(),
+        "Escape closes menu"
+    );
+}
+
+#[gpui::test]
 async fn settings_appearance_changes_apply_globally(test_cx: &mut gpui::TestAppContext) {
     test_cx.update(crate::theme::init_test_app);
     test_cx.update(|cx| cx.set_global(KeymapState::default()));
