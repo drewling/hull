@@ -235,7 +235,7 @@ impl RoutinesView {
                     button.tooltip(reason)
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.run_now(&routine_for_run, cx);
+                    this.run_now(&routine_for_run, delete_selection, cx);
                 })),
             )
             .child(

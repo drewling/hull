@@ -75,7 +75,21 @@ impl RoutinesView {
         self.submit_command(PendingCommand::Delete(input), cx);
     }
 
-    pub(super) fn run_now(&mut self, routine: &RoutineDefinition, cx: &mut Context<Self>) {
+    pub(super) fn run_now(
+        &mut self,
+        routine: &RoutineDefinition,
+        selection: ProjectSelection,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selection != selection
+            || !self
+                .state
+                .rows
+                .iter()
+                .any(|current| current.id == routine.id && current.revision == routine.revision)
+        {
+            return;
+        }
         let last_run = self.state.last_runs.get(&routine.id).copied().flatten();
         let queued = accepted_run_is_queued(
             self.accepted_runs.get(&routine.id).copied(),
