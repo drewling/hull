@@ -27,6 +27,7 @@ impl ModelMenu {
         cx: &Context<Self>,
     ) -> gpui_kit::base::Button {
         let model_choice = is_model(choice);
+        let target = choice.target.clone();
         gpui_kit::base::Button::new(("model-choice-action", index))
             .role(if model_choice {
                 gpui::Role::MenuItemRadio
@@ -44,7 +45,19 @@ impl ModelMenu {
             .focusable(false)
             .tab_stop(false)
             .w_full()
-            .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let Some(target) = target.as_ref() else {
+                    return;
+                };
+                let Some(index) = this.choices.iter().position(|choice| {
+                    enabled(choice)
+                        && choice.target.as_ref() == Some(target)
+                        && this.visible(choice, cx)
+                }) else {
+                    return;
+                };
+                this.activate(index, window, cx);
+            }))
     }
 
     /// Shows the safe provider-and-ordinal label when another listed model has the same name.
