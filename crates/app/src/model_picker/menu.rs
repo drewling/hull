@@ -108,7 +108,7 @@ impl ModelPicker {
 
     pub fn notice(&self, _seat_name: Option<&str>) -> Option<String> {
         if self.saving {
-            return self.status.clone();
+            return Some("Saving model for the next turn…".to_owned());
         }
         if self.saved_notice_pending {
             return Some(MODEL_SELECTION_SAVED_FOR_NEXT_TURN.to_owned());
