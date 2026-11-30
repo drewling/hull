@@ -215,15 +215,12 @@ impl SeatView {
                         panel = panel.child(
                             div()
                                 .id(("command-reveal", index))
-                                .on_prepaint(move |bounds, window, cx| {
-                                    if active.get()
-                                        && highlighted
-                                        && window.last_input_was_keyboard()
-                                        && pending.replace(false)
-                                    {
-                                        crate::components::reveal_bounds(scroll.into(), bounds, cx);
-                                    }
-                                })
+                                .on_prepaint(crate::components::reveal_keyboard_highlight(
+                                    scroll,
+                                    active,
+                                    highlighted,
+                                    pending,
+                                ))
                                 .child(Self::render_command_entry(index, entry, highlighted, cx)),
                         );
                     }
