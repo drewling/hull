@@ -126,8 +126,7 @@ async fn metadata_save_retry_persists_the_original_reference(test_cx: &mut TestA
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
 }
 
-#[gpui::test]
-async fn settings_model_initial_reveal_does_not_undo_newer_wheel(test_cx: &mut TestAppContext) {
+async fn settings_model_reveal_after_wheel(test_cx: &mut TestAppContext, horizontal: bool) {
     test_cx.executor().allow_parking();
     test_cx.update(crate::theme::init_test_app);
     let root = tempfile::tempdir().unwrap();
@@ -168,7 +167,11 @@ async fn settings_model_initial_reveal_does_not_undo_newer_wheel(test_cx: &mut T
     window.simulate_mouse_move(pos, None, gpui::Modifiers::default());
     window.simulate_event(gpui::ScrollWheelEvent {
         position: pos,
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-40.))),
+        delta: gpui::ScrollDelta::Pixels(if horizontal {
+            gpui::point(px(-40.), px(0.))
+        } else {
+            gpui::point(px(0.), px(-40.))
+        }),
         ..Default::default()
     });
     window.update(|window, cx| {
@@ -194,6 +197,16 @@ async fn settings_model_initial_reveal_does_not_undo_newer_wheel(test_cx: &mut T
         assert_eq!(final_top, after, "initial reveal must not undo newer wheel");
     });
     crate::runtime_data::test_support::shutdown_test_host(&mut host);
+}
+
+#[gpui::test]
+async fn settings_model_initial_reveal_preserves_vertical_wheel(test_cx: &mut TestAppContext) {
+    settings_model_reveal_after_wheel(test_cx, false).await;
+}
+
+#[gpui::test]
+async fn settings_model_initial_reveal_preserves_horizontal_wheel(test_cx: &mut TestAppContext) {
+    settings_model_reveal_after_wheel(test_cx, true).await;
 }
 
 #[gpui::test]
