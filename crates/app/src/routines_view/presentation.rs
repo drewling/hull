@@ -91,7 +91,7 @@ impl RoutinesView {
             result_last_run,
             expanded,
             run_now_blocked_reason,
-            command_busy,
+            (command_busy, self.selection),
             cx,
         )
         .into_any_element();
@@ -186,12 +186,11 @@ impl RoutinesView {
         last_run: Option<hull_core::RoutineLastRun>,
         expanded: bool,
         run_now_blocked_reason: Option<&'static str>,
-        command_busy: bool,
+        (command_busy, delete_selection): (bool, ProjectSelection),
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let routine_for_pause = routine.clone();
         let routine_for_delete = routine.clone();
-        let delete_selection = self.selection;
         let routine_for_edit = routine.clone();
         let routine_for_run = routine.clone();
         let routine_id = routine.id;
