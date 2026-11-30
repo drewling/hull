@@ -579,6 +579,10 @@ fn seat_row(
 
 fn tree_status(message: &str, cx: &gpui::App) -> impl IntoElement {
     div()
+        .id("sidebar-roster-status")
+        .role(gpui::Role::Status)
+        .aria_label(message.to_owned())
+        .test_support()
         .w_full()
         .h(px(SEAT_ROW_HEIGHT))
         .pl(px(SIDEBAR_TREE_PAD_LEFT + spacing::XXXS))
