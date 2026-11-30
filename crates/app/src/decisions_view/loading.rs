@@ -147,6 +147,7 @@ impl DecisionsView {
                         move |view, _, cx| {
                             if view.project_scope == scope
                                 && view.state.handling_next == Some(cursor)
+                                && view.state.handling_load.error
                             {
                                 view.load_more_handling(cx);
                             }
