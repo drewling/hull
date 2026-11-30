@@ -154,7 +154,7 @@ pub(crate) enum ComposerEvent {
     Stop,
     OpenFolder,
     AttachFile,
-    RemoveAttachment,
+    RemoveAttachment(std::sync::Arc<crate::runtime_data::PendingAttachment>),
     RoutineIntent(bool),
     Retry,
     ModelMenuOpen(bool),
@@ -203,6 +203,7 @@ pub(crate) struct ComposerStatus {
     /// Only the Hull chat composer has the gradient outline and glow; seat and lead composers keep a plain outline.
     pub glow: ComposerGlow,
     pub attachment_name: Option<String>,
+    pub attachment_identity: Option<std::sync::Arc<crate::runtime_data::PendingAttachment>>,
     pub attachment_disclosure: Option<&'static str>,
     pub attachment_busy: bool,
     pub routine_selected: bool,
