@@ -34,12 +34,12 @@ pub(crate) fn focus_ring(
     focus_ring_on(div(), focus, window, cx).child(child)
 }
 
-pub(crate) fn focus_ring_on(
-    element: gpui::Div,
+pub(crate) fn focus_ring_on<T: gpui::InteractiveElement + Styled>(
+    element: T,
     focus: &FocusHandle,
     window: &Window,
     cx: &gpui::App,
-) -> gpui::Div {
+) -> T {
     let theme = cx.hull_theme();
     element
         .track_focus(&focus.clone().tab_stop(true))
