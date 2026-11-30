@@ -143,7 +143,10 @@ impl SkillsView {
                     &self.folders_focus,
                     &self.folders_was_focused,
                 )
-                .child(super::folders::render_folder_dialog(cx)),
+                .child(super::folders::render_folder_dialog(
+                    self.library_context.clone(),
+                    cx,
+                )),
             )
             .child(
                 focus_reveal_region(
