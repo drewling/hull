@@ -28,6 +28,7 @@ impl Composer {
         let folder = crate::components::welcome_card(
             gpui_kit::base::Button::new("hull-open-folder")
                 .accessibility_label("Open folder")
+                .disabled(self.status.host_unavailable)
                 .track_focus(&self.focus.open_folder)
                 .tab_stop(true)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::OpenFolder))),

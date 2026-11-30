@@ -2,7 +2,7 @@ use super::chrome::{render_titlebar, sidebar_resize_handle};
 use super::project_home_rendering::{ProjectHomeViewInput, project_home_view, project_scope_view};
 use super::widgets::{detail_header, empty_state, main_region, sidebar_overlay};
 use super::*;
-use crate::components::{loading_state, loading_status, page_title};
+use crate::components::{loading_state, loading_status};
 use crate::settings_view::SettingsView;
 use crate::theme::ActiveHullTheme as _;
 use gpui_kit::TestSupportExt;
@@ -662,20 +662,6 @@ impl AppShell {
     ) -> gpui::AnyElement {
         self.prepare_no_project_open_folder_focus(window, cx);
         if self.destination == AppDestination::HullConversation {
-            if self.hull_conversation.is_none() && self.runtime_bootstrap_task.is_some() {
-                return div()
-                    .id("hull-runtime-starting")
-                    .role(gpui::Role::Status)
-                    .aria_label("Starting Hull")
-                    .flex_1()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(loading_state("Starting Hull…", cx))
-                    .test_support()
-                    .into_any_element();
-            }
             if let Some(view) = &self.hull_conversation {
                 let sidebar = self.sidebar.read(cx);
                 let no_projects = sidebar.has_no_projects();
@@ -684,17 +670,11 @@ impl AppShell {
                     view.set_open_folder_prompt(no_projects, project_count, cx)
                 });
             }
-            let content = self.hull_conversation.as_ref().map_or_else(
-                || {
-                    empty_state(
-                        "Hull conversation unavailable",
-                        "Connect Hull to open the conversation.",
-                        cx,
-                    )
-                    .into_any_element()
-                },
-                |view| view.clone().into_any_element(),
-            );
+            let content = if let Some(view) = &self.hull_conversation {
+                view.clone().into_any_element()
+            } else {
+                self.render_startup_welcome(window, cx)
+            };
             return div()
                 .flex_1()
                 .h_full()
@@ -775,6 +755,49 @@ impl AppShell {
         }
     }
 
+    fn render_startup_welcome(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        use crate::composer_pill::{Composer, ComposerGlow, ComposerStatus};
+        use crate::seat_view::welcome::{welcome_column, welcome_scroll};
+        let composer = self.startup_composer.get_or_insert_with(|| {
+            let editor = cx.new(|cx| {
+                gpui_component::input::TextareaState::new(window, cx).placeholder("Message Hull…")
+            });
+            cx.new(|cx| {
+                let mut composer =
+                    Composer::new(crate::seat_view::composer_config(false), editor, None, cx);
+                composer.set_status(
+                    ComposerStatus {
+                        input_label: "Message Hull".into(),
+                        show_open_folder: true,
+                        glow: ComposerGlow::Hull,
+                        editor_disabled: true,
+                        host_unavailable: true,
+                        send_disabled_reason: Some("Hull is not connected".into()),
+                        ..ComposerStatus::default()
+                    },
+                    cx,
+                );
+                composer
+            })
+        });
+        let content = welcome_column(true, false, cx)
+            .child(composer.clone())
+            .when(self.runtime_bootstrap_task.is_some(), |column| {
+                column.child(
+                    loading_state("Starting Hull…", cx)
+                        .id("hull-runtime-starting")
+                        .role(gpui::Role::Status)
+                        .aria_label("Starting Hull")
+                        .test_support(),
+                )
+            });
+        welcome_scroll(content, &self.startup_welcome_scroll).into_any_element()
+    }
+
     fn render_inbox_main_content(
         &self,
         window: &Window,
@@ -799,31 +822,39 @@ impl AppShell {
         }
         div()
             .flex_1()
-            .px(px(spacing::XL))
-            .pt(px(spacing::XL))
-            .child(page_title("Inbox"))
-            .when(failure.is_none(), |content| {
-                content.child(loading_status(
-                    "inbox-runtime-connecting",
-                    "Connecting to Hull…",
-                    cx,
-                ))
-            })
-            .when(failure.is_some(), |content| {
-                content.child("Inbox is unavailable until Hull connects.")
-            })
+            .min_h_0()
+            .id("inbox-runtime-shell")
+            .overflow_y_scroll()
+            .child(crate::decisions_view::presentation::unavailable_inbox_header(cx))
             .child(
-                div().flex().child(
-                    crate::components::action_button(
-                        "inbox-runtime-open-settings",
-                        crate::components::ActionVariant::Outline,
-                        crate::components::ActionSize::Small,
-                    )
-                    .label("Open Settings")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_settings(window, cx);
-                    })),
-                ),
+                div()
+                    .px(px(spacing::MD))
+                    .py(px(spacing::SM))
+                    .when(failure.is_none(), |content| {
+                        content.child(loading_status(
+                            "inbox-runtime-connecting",
+                            "Connecting to Hull…",
+                            cx,
+                        ))
+                    })
+                    .when(failure.is_some(), |content| {
+                        content.child("Inbox is unavailable until Hull connects.")
+                    })
+                    .child(
+                        div().flex().child(
+                            crate::components::action_button(
+                                "inbox-runtime-open-settings",
+                                crate::components::ActionVariant::Outline,
+                                crate::components::ActionSize::Small,
+                            )
+                            .label("Open Settings")
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.open_settings(window, cx);
+                                },
+                            )),
+                        ),
+                    ),
             )
             .when_some(failure, |content, error| {
                 content.child(self.render_runtime_startup_details(error, window, cx))
@@ -908,8 +939,9 @@ impl AppShell {
     ) -> gpui::AnyElement {
         use crate::toast_stack::ToastWindowExt as _;
 
-        let show_retry =
-            self.runtime_startup_toast_visible && !window.has_toast::<RuntimeStartupToast>(cx);
+        if !self.runtime_startup_toast_visible || window.has_toast::<RuntimeStartupToast>(cx) {
+            return div().into_any_element();
+        }
         let theme = cx.hull_theme();
         let details_expanded = self.runtime_startup_details_expanded;
         let details_shell = cx.entity().downgrade();
@@ -920,20 +952,17 @@ impl AppShell {
             .flex()
             .flex_col()
             .items_start()
-            .when(show_retry, |content| {
-                content.child(crate::components::error_state(
-                    "runtime-bootstrap-content-retry",
-                    "Couldn’t start agents.",
-                    false,
-                    cx.listener({
-                        let failure = error.clone();
-                        move |shell, _, window, cx| {
-                            shell.retry_startup_failure(&failure, window, cx)
-                        }
-                    }),
-                    cx,
-                ))
-            })
+            .flex_shrink_0()
+            .child(crate::components::error_state(
+                "runtime-bootstrap-content-retry",
+                "Couldn’t start agents.",
+                false,
+                cx.listener({
+                    let failure = error.clone();
+                    move |shell, _, window, cx| shell.retry_startup_failure(&failure, window, cx)
+                }),
+                cx,
+            ))
             .child(
                 crate::components::apply_action_variant(
                     Button::new((
