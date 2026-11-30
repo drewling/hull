@@ -576,7 +576,7 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
             view.request_older_run(cx);
             assert!(matches!(
                 view.older_run_load_state,
-                OlderRunLoadState::Retry(_)
+                OlderRunLoadState::Retry { .. }
             ));
             assert_eq!(
                 view.error, error,
@@ -610,7 +610,7 @@ async fn failing_to_load_an_older_run_keeps_initial_hull_history_resolved(
         );
         assert!(matches!(
             view.older_run_load_state,
-            OlderRunLoadState::Retry(_)
+            OlderRunLoadState::Retry { .. }
         ));
         assert!(
             view.rows.iter().any(|row| row.run == newer),
@@ -651,7 +651,7 @@ async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestApp
     });
     window
         .condition(&view, |view, _| {
-            matches!(view.older_run_load_state, OlderRunLoadState::Retry(_))
+            matches!(view.older_run_load_state, OlderRunLoadState::Retry { .. })
         })
         .await;
     let older_error = window.update(|_, cx| view.read(cx).error);
@@ -674,7 +674,7 @@ async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestApp
     window
         .condition(&view, |view, _| {
             view.history_load_state == TranscriptHistoryLoadState::Loaded
-                && matches!(view.older_run_load_state, OlderRunLoadState::Retry(_))
+                && matches!(view.older_run_load_state, OlderRunLoadState::Retry { .. })
                 && view.error == older_error
         })
         .await;

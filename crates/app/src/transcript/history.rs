@@ -110,14 +110,22 @@ impl TranscriptView {
 
     fn restore_older_retry(&mut self) {
         if self.error.is_none()
-            && self.history_load_state != TranscriptHistoryLoadState::Loading
+            && self.history_load_state == TranscriptHistoryLoadState::Loaded
             && !self
                 .loaded_runs
                 .iter()
                 .any(|run| run.page_load_state.is_loading())
-            && let OlderRunLoadState::Retry(error) = self.older_run_load_state
+            && let OlderRunLoadState::Retry { run, error } = self.older_run_load_state
         {
-            self.error = Some(error);
+            if self
+                .run_descriptors
+                .get(self.next_older_run_index)
+                .is_some_and(|item| item.run == run)
+            {
+                self.error = Some(error);
+            } else {
+                self.older_run_load_state = OlderRunLoadState::Idle;
+            }
         }
     }
 
@@ -396,7 +404,7 @@ impl TranscriptView {
             || self.error.is_some()
             || matches!(
                 self.older_run_load_state,
-                OlderRunLoadState::Loading(_) | OlderRunLoadState::Retry(_)
+                OlderRunLoadState::Loading(_) | OlderRunLoadState::Retry { .. }
             )
             || self.next_older_run_index >= self.run_descriptors.len()
         {
@@ -433,7 +441,7 @@ impl TranscriptView {
         }
         if self.is_loading_older_run(run) {
             self.remove_run(run);
-            self.older_run_load_state = OlderRunLoadState::Retry(error);
+            self.older_run_load_state = OlderRunLoadState::Retry { run, error };
         } else if let Some(loaded) = self
             .loaded_runs
             .iter_mut()
@@ -586,9 +594,12 @@ impl TranscriptView {
     pub(super) fn retry_load(&mut self, cx: &mut Context<Self>) {
         if self.history_load_state != TranscriptHistoryLoadState::Loaded {
             self.load_history(cx);
-        } else if matches!(self.older_run_load_state, OlderRunLoadState::Retry(_)) {
+        } else if let OlderRunLoadState::Retry { run, .. } = self.older_run_load_state {
             if self.history_lookup_allowed
-                && self.next_older_run_index < self.run_descriptors.len()
+                && self
+                    .run_descriptors
+                    .get(self.next_older_run_index)
+                    .is_some_and(|item| item.run == run)
                 && !self
                     .loaded_runs
                     .iter()
