@@ -293,7 +293,7 @@ impl RoutinesView {
         cx.notify();
     }
 
-    pub(super) fn load_more_declared_result(
+    fn load_more_declared_result(
         &mut self,
         routine: RoutineId,
         last_run: hull_core::RoutineLastRun,
@@ -367,13 +367,16 @@ impl RoutinesView {
         })
     }
 
-    pub(super) fn retry_declared_result(
+    pub(super) fn activate_declared_result_action(
         &mut self,
         routine: RoutineId,
         last_run: hull_core::RoutineLastRun,
+        rendered: &DeclaredResultAction,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.state.last_runs.get(&routine).copied().flatten() != Some(last_run) {
+        if self.declared_result_task.is_some()
+            || self.state.last_runs.get(&routine).copied().flatten() != Some(last_run)
+        {
             return false;
         }
         let action = self.declared_result.as_ref().and_then(|detail| {
@@ -384,19 +387,21 @@ impl RoutinesView {
                 return None;
             }
             match &detail.load {
-                DeclaredResultLoad::Loaded(Err(_)) => Some(DeclaredResultPageError::Changed),
-                DeclaredResultLoad::Loaded(Ok(pages)) => pages.error,
+                DeclaredResultLoad::Loaded(Err(_)) => Some(DeclaredResultAction::RetryFirstPage),
+                DeclaredResultLoad::Loaded(Ok(pages)) => pages.action(),
                 DeclaredResultLoad::Loading => None,
             }
         });
-        match action {
-            Some(DeclaredResultPageError::Request) => {
+        if action.as_ref() != Some(rendered) {
+            return false;
+        }
+        match rendered {
+            DeclaredResultAction::LoadNext(_) | DeclaredResultAction::RetryNext(_) => {
                 self.load_more_declared_result(routine, last_run, cx);
             }
-            Some(DeclaredResultPageError::Changed) => {
+            DeclaredResultAction::RetryFirstPage | DeclaredResultAction::Reload => {
                 self.load_declared_result(routine, last_run, cx);
             }
-            None => return false,
         }
         true
     }
