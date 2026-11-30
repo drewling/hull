@@ -114,17 +114,17 @@ fn open_install_dialog(
         let Some(view) = weak.upgrade() else {
             return dialog;
         };
+        let dialog = dialog
+            .title("Add skill")
+            .width(px(crate::components::DIALOG_WIDTH));
+        let footer = DialogFooter::new().child(crate::components::dialog_close_action("Cancel"));
         if context.is_cancelled() {
             return dialog
-                .title("Add skill")
-                .width(px(crate::components::DIALOG_WIDTH))
                 .child("Reopen this skill in the current project to check its destination.")
-                .footer(
-                    DialogFooter::new().child(crate::components::dialog_close_action("Cancel")),
-                );
+                .footer(footer);
         }
         let display = install_dialog_display(view.read(app), &candidate);
-        let footer = render_install_footer(&display, &candidate_key);
+        let footer = render_install_footer(footer, &display, &candidate_key);
         let action_destination = display.selected.clone();
         let action_ready = matches!(display.status, InstallDialogStatus::Ready);
         let content_weak = weak.clone();
@@ -136,8 +136,6 @@ fn open_install_dialog(
         let content_context = context.clone();
         let action_context = context.clone();
         dialog
-            .title("Add skill")
-            .width(px(crate::components::DIALOG_WIDTH))
             .content(move |content, _, app| {
                 render_install_content(
                     content,
@@ -428,7 +426,11 @@ pub(super) fn render_candidate_metadata(
         .into_any_element()
 }
 
-fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) -> DialogFooter {
+fn render_install_footer(
+    footer: DialogFooter,
+    display: &InstallDialogDisplay,
+    candidate_key: &str,
+) -> DialogFooter {
     let action_label = if matches!(display.status, InstallDialogStatus::Ready) {
         "Add skill"
     } else {
@@ -440,32 +442,30 @@ fn render_install_footer(display: &InstallDialogDisplay, candidate_key: &str) ->
             InstallDialogStatus::Installing | InstallDialogStatus::Installed
         )
         && !display.sources.is_empty();
-    DialogFooter::new()
-        .child(crate::components::dialog_close_action("Cancel"))
-        .child(
-            DialogAction::new().child(
-                Button::new(format!("confirm-add-github-skill-{candidate_key}"))
-                    .label(action_label)
-                    .map(|button| {
-                        if matches!(display.status, InstallDialogStatus::Ready) {
-                            crate::components::style_action_button(
-                                button,
-                                crate::components::ActionVariant::Primary,
-                                crate::components::ActionSize::Default,
-                            )
-                            .w(px(READY_INSTALL_ACTION_WIDTH))
-                        } else {
-                            crate::components::style_action_button(
-                                button,
-                                crate::components::ActionVariant::Outline,
-                                crate::components::ActionSize::Default,
-                            )
-                            .with_size(gpui_component::Size::Medium)
-                        }
-                    })
-                    .disabled(!action_enabled),
-            ),
-        )
+    footer.child(
+        DialogAction::new().child(
+            Button::new(format!("confirm-add-github-skill-{candidate_key}"))
+                .label(action_label)
+                .map(|button| {
+                    if matches!(display.status, InstallDialogStatus::Ready) {
+                        crate::components::style_action_button(
+                            button,
+                            crate::components::ActionVariant::Primary,
+                            crate::components::ActionSize::Default,
+                        )
+                        .w(px(READY_INSTALL_ACTION_WIDTH))
+                    } else {
+                        crate::components::style_action_button(
+                            button,
+                            crate::components::ActionVariant::Outline,
+                            crate::components::ActionSize::Default,
+                        )
+                        .with_size(gpui_component::Size::Medium)
+                    }
+                })
+                .disabled(!action_enabled),
+        ),
+    )
 }
 
 fn render_destination_picker(
