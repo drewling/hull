@@ -251,29 +251,28 @@ impl ModelMenu {
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.show_settings && index == self.choices.len() {
+        let target = self
+            .choices
+            .get(index)
+            .filter(|choice| enabled(choice))
+            .and_then(|choice| choice.target.as_ref());
+        if (self.show_settings && index == self.choices.len())
+            || matches!(target, Some(super::ModelChoiceTarget::OpenSettings))
+        {
             if let Some(focus) = &self.return_focus {
                 focus.focus(window, cx);
             }
             cx.emit(DismissEvent);
             window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
-        } else if let Some(choice) = self.choices.get(index).filter(|choice| enabled(choice))
-            && let Some(target) = &choice.target
+        } else if let Some(target) = target
+            && let Some(handler) = &self.handler
         {
-            if matches!(target, super::ModelChoiceTarget::OpenSettings) {
+            handler(target, window, cx);
+            if !matches!(target, super::ModelChoiceTarget::RefreshSelection) {
                 if let Some(focus) = &self.return_focus {
                     focus.focus(window, cx);
                 }
                 cx.emit(DismissEvent);
-                window.dispatch_action(Box::new(crate::keymap::OpenSettings), cx);
-            } else if let Some(handler) = &self.handler {
-                handler(target, window, cx);
-                if !matches!(target, super::ModelChoiceTarget::RefreshSelection) {
-                    if let Some(focus) = &self.return_focus {
-                        focus.focus(window, cx);
-                    }
-                    cx.emit(DismissEvent);
-                }
             }
         }
     }
