@@ -1086,6 +1086,111 @@ fn tiny_model_picker_reveals_footer_without_undoing_wheel(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn effort_dismiss_preserves_newer_focus_after_choice(cx: &mut TestAppContext) {
+    cx.update(crate::theme::init_test_app);
+    let (view, window) = cx.add_window_view(fixture);
+    window.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.props.effort = Some((hull_runtime::RouteId::from("fixture"), None));
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+    });
+    let trigger = window.update(|window, _| {
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("Effort: Default"))
+            .expect("effort trigger")
+            .bounds()
+    });
+    window.simulate_click(trigger.center(), gpui::Modifiers::default());
+    let high = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("High"))
+            .expect("High")
+            .bounds()
+    });
+    let editor_focus = window.update(|window, cx| {
+        let down = gpui::MouseDownEvent {
+            position: high.center(),
+            button: gpui::MouseButton::Left,
+            modifiers: gpui::Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = gpui::MouseUpEvent {
+            position: high.center(),
+            button: gpui::MouseButton::Left,
+            modifiers: gpui::Modifiers::default(),
+            click_count: 1,
+        };
+        window.dispatch_event(gpui::InputEvent::to_platform_input(down), cx);
+        window.dispatch_event(gpui::InputEvent::to_platform_input(up), cx);
+        let composer = view.read(cx).composer.clone();
+        let editor = composer.read(cx).editor.clone();
+        let focus = editor.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        focus
+    });
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(view.read(cx).effort_changes, 1, "choice was activated");
+        assert!(
+            editor_focus.is_focused(window),
+            "dismiss must not steal newer editor focus"
+        );
+    });
+    window.simulate_click(trigger.center(), gpui::Modifiers::default());
+    let high = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .into_iter()
+            .find(|item| item.label() == Some("High"))
+            .expect("High")
+            .bounds()
+    });
+    window.simulate_click(high.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(view.read(cx).effort_changes, 2);
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .effort
+                .is_focused(window),
+            "ordinary pointer choice returns focus to effort"
+        );
+    });
+    window.simulate_click(trigger.center(), gpui::Modifiers::default());
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
+    window.simulate_keystrokes("escape");
+    window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(
+            view.read(cx)
+                .composer
+                .read(cx)
+                .focus
+                .effort
+                .is_focused(window),
+            "Escape returns focus to effort"
+        );
+    });
+}
+
+#[gpui::test]
 fn effort_menu_reveals_keyboard_choice_in_short_window(cx: &mut TestAppContext) {
     cx.update(crate::theme::init_test_app);
     let (view, window) = cx.add_window_view(fixture);
