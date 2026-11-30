@@ -54,9 +54,13 @@ async fn add_disabled_server_without_a_selected_project(cx: &mut gpui::TestAppCo
     window.simulate_input("scratch-example");
     click(window, "Command");
     window.simulate_input("/bin/echo");
+    click(window, "Streamable HTTP");
+    click(window, "Endpoint URL");
+    window.simulate_input("https://example.invalid/mcp");
+    click(window, "Stdio");
     click(window, "Working directory (absolute path)");
     window.simulate_input(root.path().to_str().unwrap());
-    click(window, "Save");
+    click(window, "Confirm add server");
     window
         .real_condition(&view, "new disabled host server", |view, _| {
             view.servers.as_ref().is_some_and(|servers| {
