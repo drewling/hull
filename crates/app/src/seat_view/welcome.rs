@@ -394,10 +394,23 @@ impl Render for SeatView {
                         view.child(
                             div()
                                 .absolute()
-                                .right(px(width - crate::theme::FILE_DIVIDER_HIT_WIDTH / 2.))
+                                .right_0()
                                 .top_0()
+                                .w(px(
+                                    width * progress + crate::theme::FILE_DIVIDER_HIT_WIDTH / 2.
+                                ))
                                 .h_full()
-                                .child(self.file_resize_handle(divider, window, cx)),
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .right(
+                                            px(width - crate::theme::FILE_DIVIDER_HIT_WIDTH / 2.),
+                                        )
+                                        .top_0()
+                                        .h_full()
+                                        .child(self.file_resize_handle(divider, window, cx)),
+                                ),
                         )
                     })
                 })
