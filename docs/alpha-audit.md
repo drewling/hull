@@ -53,7 +53,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P8-01 · Runtime:** Voice model download, progress, installed and cancel states match page 12 (12).
   - **P8-02 · Flow audit:** Learned refresh and rebuild failures say what actually happened, with truthful recovery (09).
   - **P8-03 · Review:** File viewer opens, resizes and moves focus with the shared motion and focus system (02a).
-  - **P8-04 · Store:** Away briefing handles many Updates and long lists per page 01c (01c).
   - **P8-05 · App:** the Settings default model picker shows a trailing check on the saved model (06).
   - **P8-06 · Cleanup:** shared components match the page 00 component sheet (00).
   - **P8-07 · Design:** Composer and skill command states on pages 04 and 05 render as designed (04, 05).
@@ -67,7 +66,6 @@ This is the one list of work left before Hull's first version. `GOAL.md` defines
   - **P8-15 · Flow audit:** dictation distinguishes denied permission from a missing input device (12).
   - **P8-16 · App, QA:** Skill detail shows enabled, status and source separately; Tools load failure offers Retry (10, 10a).
   - **P8-17 · Cleanup:** the titlebar switcher keeps its name at 960 pt and wider with the sidebar collapsed (01).
-  - **P8-18 · Store:** Routines disables New routine while seat eligibility is unresolved or the roster is empty, shows the add-a-seat hint only for a confirmed empty roster, and validates the time inline (13a).
   - **P8-19 · Visual audit:** disconnected Anthropic shows Connect with the Claude Code login on its own line (06).
   - **P8-20 · Visual audit:** File viewer read and decode failures share one centered error with Retry (02a).
   - **P8-21 · Runtime:** File viewer source files are syntax-coloured within the shared size bound (02a).
