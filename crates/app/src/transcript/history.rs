@@ -109,22 +109,22 @@ impl TranscriptView {
     }
 
     fn restore_older_retry(&mut self) {
-        if self.error.is_none()
-            && self.history_load_state == TranscriptHistoryLoadState::Loaded
-            && !self
-                .loaded_runs
-                .iter()
-                .any(|run| run.page_load_state.is_loading())
+        if self.history_load_state == TranscriptHistoryLoadState::Loaded
             && let OlderRunLoadState::Retry { run, error } = self.older_run_load_state
         {
-            if self
+            if !self
                 .run_descriptors
                 .get(self.next_older_run_index)
                 .is_some_and(|item| item.run == run)
             {
-                self.error = Some(error);
-            } else {
                 self.older_run_load_state = OlderRunLoadState::Idle;
+            } else if self.error.is_none()
+                && !self
+                    .loaded_runs
+                    .iter()
+                    .any(|run| run.page_load_state.is_loading())
+            {
+                self.error = Some(error);
             }
         }
     }

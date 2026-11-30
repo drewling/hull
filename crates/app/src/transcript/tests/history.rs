@@ -655,22 +655,17 @@ async fn older_transcript_retry_loads_the_failed_run(test_cx: &mut gpui::TestApp
         })
         .await;
     let older_error = window.update(|_, cx| view.read(cx).error);
-    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
-    window
-        .condition(&view, |view, _| {
-            view.history_load_state == TranscriptHistoryLoadState::NotLoaded && view.error.is_some()
-        })
-        .await;
     drop(guards);
-    window.update(|window, cx| window.draw(cx).clear(cx));
-    let retry = window.update(|window, _| {
-        gpui_kit::base::test_support::snapshots(window)
-            .into_iter()
-            .find(|item| item.visible() && item.label() == Some("Retry"))
-            .expect("descriptor Retry")
-            .bounds()
+    let (observed, release) = super::hold_descriptor_read((None, target.seat));
+    window.update(|_, cx| view.update(cx, |view, cx| view.refresh_from_durable_event(cx)));
+    observed.await.unwrap();
+    window.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).history_load_state,
+            TranscriptHistoryLoadState::Loading
+        )
     });
-    window.simulate_click(retry.center(), gpui::Modifiers::default());
+    release.send(()).unwrap();
     window
         .condition(&view, |view, _| {
             view.history_load_state == TranscriptHistoryLoadState::Loaded
