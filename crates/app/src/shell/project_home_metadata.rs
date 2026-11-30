@@ -22,13 +22,8 @@ pub(super) fn project_home_metadata(
         match &model.metadata {
             ProjectHomeSection::Ready(_) => match model.project_root() {
                 Some(root) => {
-                    let path = root.display().to_string();
-                    let folder_name = root
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or(&path)
-                        .to_owned();
-                    let tooltip_path = path.clone();
+                    let folder_name = super::project_root_recovery::project_root_folder_name(root);
+                    let tooltip_path = root.display().to_string();
                     properties = properties.child(
                         h_flex()
                             .id("project-home-path")
