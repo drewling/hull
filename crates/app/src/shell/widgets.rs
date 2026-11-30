@@ -236,6 +236,7 @@ pub(super) fn main_region(
     snapshot: &SeatRoster,
     loading_scroll_handle: &gpui::ScrollHandle,
     project_notice: Option<&str>,
+    project: Option<hull_core::ProjectId>,
     cx: &mut Context<AppShell>,
 ) -> gpui::Div {
     let theme = cx.hull_theme();
@@ -281,7 +282,16 @@ pub(super) fn main_region(
                     crate::components::ActionSize::Default,
                 )
                 .label("Retry")
-                .on_click(cx.listener(|this, _, _, cx| this.request_project_load(cx))),
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.runtime_data.as_ref().map(|data| data.project()) == project
+                        && this.snapshot.project_name.is_some()
+                        && this.snapshot.availability
+                            == crate::view_model::RosterAvailability::Unavailable
+                        && !this.load_in_flight
+                    {
+                        this.request_project_load(cx);
+                    }
+                })),
             )
     } else if snapshot.seats.is_empty() {
         empty_state(

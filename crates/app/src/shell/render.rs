@@ -720,6 +720,7 @@ impl AppShell {
                 self.project_notice
                     .as_deref()
                     .filter(|_| self.rename_project.is_none()),
+                self.runtime_data.as_ref().map(|data| data.project()),
                 cx,
             )
             .into_any_element()
@@ -938,6 +939,7 @@ impl AppShell {
                 self.project_notice
                     .as_deref()
                     .filter(|_| self.rename_project.is_none()),
+                self.runtime_data.as_ref().map(|data| data.project()),
                 cx,
             )
             .into_any_element()
