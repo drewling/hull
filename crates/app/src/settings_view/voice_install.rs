@@ -6,7 +6,7 @@ use gpui::{
 use gpui_component::{Icon, h_flex};
 use gpui_kit::TestSupportExt as _;
 use hull_voice::{InstallPhase, MODEL_DOWNLOAD_BYTES, VoiceError};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use tokio::{runtime::Handle, sync::watch};
 use tokio_util::sync::CancellationToken;
 
@@ -33,7 +33,7 @@ pub(super) enum InstallState {
     Installing(InstallPhase),
     /// A stop was requested; the install only counts as stopped once it has actually returned.
     Cancelling,
-    Failed,
+    Failed(Arc<()>),
     FolderKept(PathBuf),
     Incomplete,
     /// The model location is a link, a plain file or a folder whose ownership Hull cannot confirm: left untouched.
@@ -85,7 +85,7 @@ impl VoiceInstall {
     fn start(&mut self, cx: &mut Context<Self>) {
         if !matches!(
             self.state,
-            InstallState::NotInstalled | InstallState::Incomplete | InstallState::Failed
+            InstallState::NotInstalled | InstallState::Incomplete | InstallState::Failed(_)
         ) {
             return;
         }
@@ -140,7 +140,13 @@ impl VoiceInstall {
             {
                 self.cancel(token, keyboard, window, cx);
             }
-        } else if &self.state == rendered_state {
+        } else if match (rendered_state, &self.state) {
+            (InstallState::Failed(rendered), InstallState::Failed(current)) => {
+                Arc::ptr_eq(rendered, current)
+            }
+            (InstallState::Failed(_), _) | (_, InstallState::Failed(_)) => false,
+            (rendered, current) => rendered == current,
+        } {
             self.start(cx);
         }
     }
@@ -186,14 +192,14 @@ impl VoiceInstall {
             // Error values can carry local paths or request URLs, so do not log them.
             Ok(Err(_)) => {
                 tracing::warn!("voice model install failed");
-                InstallState::Failed
+                InstallState::Failed(Arc::new(()))
             }
             Err(error) => {
                 tracing::warn!(
                     panicked = error.is_panic(),
                     "voice model installer task ended abnormally"
                 );
-                InstallState::Failed
+                InstallState::Failed(Arc::new(()))
             }
         };
         cx.notify();
@@ -222,7 +228,7 @@ impl VoiceInstall {
                 Some("Cancel"),
             ),
             InstallState::Cancelling => ("Cancelling…", "Stopping safely…".into(), None),
-            InstallState::Failed => (
+            InstallState::Failed(_) => (
                 "Couldn’t install voice model.",
                 String::new(),
                 Some("Retry"),
