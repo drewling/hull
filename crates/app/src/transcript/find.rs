@@ -1,4 +1,7 @@
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 use gpui::{
     Context, Entity, FocusHandle, Focusable, HighlightStyle, Subscription, Window, prelude::*,
@@ -27,6 +30,7 @@ pub(super) struct FindResults {
     segments: HashMap<SegmentKey, FindSegment>,
     matches: Vec<FindMatch>,
     selected: usize,
+    pending_query_reveal: HashSet<gpui::EntityId>,
 }
 
 #[derive(Clone)]
@@ -51,7 +55,7 @@ impl TranscriptView {
             let input =
                 cx.new(|cx| InputState::new(window, cx).placeholder("Find in loaded messages"));
             let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
-                InputEvent::Change => this.refresh_find_matches(cx),
+                InputEvent::Change => this.refresh_find_matches(true, false, None, cx),
                 InputEvent::PressEnter { shift, .. } => this.move_find_match(*shift, cx),
                 _ => {}
             });
@@ -120,8 +124,9 @@ impl TranscriptView {
                 };
                 let rich = markdown.then(|| cx.new(|cx| TextViewState::markdown(&text, cx)));
                 if let Some(rich) = &rich {
-                    subscriptions
-                        .push(cx.observe(rich, |this, _, cx| this.refresh_find_matches(cx)));
+                    subscriptions.push(cx.observe(rich, |this, rich, cx| {
+                        this.refresh_find_matches(false, false, Some(rich.entity_id()), cx)
+                    }));
                 }
                 segments.insert(
                     (key, index),
@@ -137,12 +142,18 @@ impl TranscriptView {
         if let Some(find) = &mut self.find {
             find._text_subscriptions = subscriptions;
             find.results.segments = segments;
-            find.results.matches.clear();
+            find.results.pending_query_reveal.clear();
         }
-        self.refresh_find_matches(cx);
+        self.refresh_find_matches(false, true, None, cx);
     }
 
-    fn refresh_find_matches(&mut self, cx: &mut Context<Self>) {
+    fn refresh_find_matches(
+        &mut self,
+        query_changed: bool,
+        rebuilt: bool,
+        changed_rich: Option<gpui::EntityId>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(find) = &mut self.find else { return };
         let query = find.input.read(cx).value();
         let needle: Vec<_> = if query.trim().is_empty() {
@@ -169,18 +180,71 @@ impl TranscriptView {
             }
         }
         matches.sort_by_key(|item| (item.row, item.segment.1, item.range.start));
-        if matches == find.results.matches {
+        if query_changed {
+            find.results.pending_query_reveal.clear();
+            if !needle.is_empty() && matches.is_empty() {
+                find.results.pending_query_reveal.extend(
+                    find.results.segments.values().filter_map(|segment| {
+                        let rich = segment.rich.as_ref()?;
+                        rich.read(cx).is_parsing().then(|| rich.entity_id())
+                    }),
+                );
+            }
+        }
+        let pending_match = changed_rich
+            .filter(|id| find.results.pending_query_reveal.contains(id))
+            .and_then(|id| {
+                matches.iter().position(|item| {
+                    find.results
+                        .segments
+                        .get(&item.segment)
+                        .and_then(|segment| segment.rich.as_ref())
+                        .is_some_and(|rich| rich.entity_id() == id)
+                })
+            });
+        if let Some(id) = changed_rich
+            && find
+                .results
+                .segments
+                .values()
+                .filter_map(|segment| segment.rich.as_ref())
+                .any(|rich| rich.entity_id() == id && !rich.read(cx).is_parsing())
+        {
+            find.results.pending_query_reveal.remove(&id);
+        }
+        if matches == find.results.matches && !rebuilt && pending_match.is_none() {
             return;
         }
+        let selected = find.results.matches.get(find.results.selected);
+        let selected = if query_changed {
+            0
+        } else if let Some(index) = pending_match {
+            index
+        } else {
+            selected
+                .and_then(|selected| {
+                    matches.iter().position(|item| {
+                        item.segment == selected.segment && item.range == selected.range
+                    })
+                })
+                .unwrap_or(0)
+        };
+        let reveal = query_changed || pending_match.is_some();
+        if reveal && !matches.is_empty() {
+            find.results.pending_query_reveal.clear();
+        }
         find.results.matches = matches;
-        find.results.selected = 0;
+        find.results.selected = selected;
         self.apply_find_highlights(cx);
-        self.reveal_find_match(cx);
+        if reveal {
+            self.reveal_find_match(cx);
+        }
         cx.notify();
     }
 
     fn move_find_match(&mut self, previous: bool, cx: &mut Context<Self>) {
         let Some(find) = &mut self.find else { return };
+        find.results.pending_query_reveal.clear();
         let count = find.results.matches.len();
         if count == 0 {
             return;
@@ -463,6 +527,133 @@ mod tests {
     }
 
     #[gpui::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Exercises pending, canceled and no-hit parse paths."
+    )]
+    async fn pending_markdown_find_reveals_only_the_live_query(test_cx: &mut gpui::TestAppContext) {
+        test_cx.executor().allow_parking();
+        test_cx.update(|cx| {
+            crate::theme::init_test_app(cx);
+            cx.set_reduce_motion(true);
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let host = crate::runtime_data::test_support::start_test_host(directory.path().to_owned())
+            .unwrap();
+        for (text, cancel, expected_match) in [
+            ("unique-target", false, true),
+            ("unique-target", true, true),
+            ("different-text", false, false),
+        ] {
+            let data = host.data();
+            let target = SeatViewTarget {
+                project: None,
+                seat: data.hull_seat_id(),
+            };
+            let run = RunId::new();
+            let body = format!("{} {text}", "ordinary words ".repeat(600));
+            let (view, window) = test_cx.add_window_view(move |window, cx| {
+                let mut view = TranscriptView::new(data, target, "Hull".into(), None, window, cx);
+                view.load_task = None;
+                view.error = None;
+                view.run = Some(run);
+                view.rows = (0..30)
+                    .map(|sequence| TranscriptRow {
+                        run,
+                        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                            sequence,
+                            message: Message::new(
+                                MessageId::new(),
+                                Role::Assistant,
+                                vec![ContentBlock::Text {
+                                    text: if sequence == 0 {
+                                        body.clone()
+                                    } else {
+                                        format!("Message {sequence}")
+                                    },
+                                }],
+                            ),
+                            committed_at: None,
+                        }),
+                    })
+                    .collect();
+                view.list.reset(view.rows.len());
+                view
+            });
+            let before = window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let before = view.read(cx).list.logical_scroll_top().item_ix;
+                view.update(cx, |view, cx| {
+                    view.open_find(window, cx);
+                    let find = view.find.as_ref().unwrap();
+                    assert!(
+                        find.results
+                            .segments
+                            .values()
+                            .filter_map(|segment| segment.rich.as_ref())
+                            .any(|rich| rich.read(cx).is_parsing())
+                    );
+                    let input = find.input.clone();
+                    input.update(cx, |input, cx| {
+                        input.set_value("unique-target", window, cx);
+                        cx.emit(InputEvent::Change);
+                    });
+                    assert!(view.find.as_ref().unwrap().results.matches.is_empty());
+                });
+                before
+            });
+            if cancel {
+                window.update(|_, cx| {
+                    view.update(cx, |view, cx| {
+                        assert!(
+                            !view
+                                .find
+                                .as_ref()
+                                .unwrap()
+                                .results
+                                .pending_query_reveal
+                                .is_empty()
+                        );
+                        view.move_find_match(false, cx);
+                    });
+                });
+            }
+            assert!(before > 0, "matching row starts outside the viewport");
+            let rich_segments: Vec<_> = window.update(|_, cx| {
+                view.read(cx)
+                    .find
+                    .as_ref()
+                    .unwrap()
+                    .results
+                    .segments
+                    .values()
+                    .filter_map(|segment| segment.rich.clone())
+                    .collect()
+            });
+            for rich in rich_segments {
+                window
+                    .condition(&rich, |state, _| !state.is_parsing())
+                    .await;
+            }
+            window.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+                let view = view.read(cx);
+                let results = &view.find.as_ref().unwrap().results;
+                assert_eq!(!results.matches.is_empty(), expected_match);
+                let after = view.list.logical_scroll_top().item_ix;
+                if expected_match && !cancel {
+                    assert_eq!(results.matches[results.selected].row, 0);
+                    assert!(after < before, "explicit query reveals its parsed match");
+                } else {
+                    assert_eq!(after, before, "no hit or newer navigation must not scroll");
+                }
+            });
+        }
+    }
+
+    #[gpui::test]
     fn find_searches_rendered_markdown_and_code_and_wraps(test_cx: &mut gpui::TestAppContext) {
         use gpui::InputEvent as _;
 
@@ -582,6 +773,31 @@ mod tests {
         window.update(|window, cx| {
             view.update(cx, |view, cx| {
                 assert_eq!(view.find.as_ref().unwrap().results.selected, 2);
+                let selected = view.find.as_ref().unwrap().results.matches[2].clone();
+                view.rows.insert(
+                    0,
+                    TranscriptRow {
+                        run,
+                        kind: TranscriptRowKind::Block(TranscriptMessageBlock {
+                            sequence: 0,
+                            message: Message::new(
+                                MessageId::new(),
+                                Role::User,
+                                vec![ContentBlock::Text {
+                                    text: "écho older".into(),
+                                }],
+                            ),
+                            committed_at: None,
+                        }),
+                    },
+                );
+                view.list.splice(0..0, 1);
+                view.rebuild_find(cx);
+                let results = &view.find.as_ref().unwrap().results;
+                let current = &results.matches[results.selected];
+                assert_eq!(current.segment, selected.segment);
+                assert_eq!(current.range, selected.range);
+                assert_eq!(current.row, selected.row + 1);
                 let input = view.find.as_ref().unwrap().input.clone();
                 input.update(cx, |input, cx| {
                     input.set_value(" ", window, cx);
