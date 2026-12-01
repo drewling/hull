@@ -1724,10 +1724,39 @@ async fn tab_reveals_provider_preview_models_in_a_short_window(test_cx: &mut Tes
     }
     assert!(saw_first, "Tab reaches the first preview model");
     assert!(saw_last, "Tab reveals the last preview model");
-    window.simulate_keystrokes("enter");
-    window.simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    let row_position = window.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.label() == Some("Model 9"))
+            .expect("last model")
+            .bounds()
+            .center()
     });
+    window.simulate_click(row_position, gpui::Modifiers::default());
+    window.update(|_, cx| {
+        settings.update(cx, |view, _| {
+            let flow = view
+                .provider_profiles
+                .route_management
+                .flow
+                .as_mut()
+                .unwrap();
+            assert_eq!(
+                flow.selected_model_id.as_deref(),
+                Some("model-9"),
+                "pointer selection reaches the callback"
+            );
+            flow.selected_model_id = None;
+        });
+    });
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    window.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    window.simulate_event(gpui::KeyUpEvent { keystroke: enter });
     wait_for_route_management_state(
         &mut window,
         &settings,
