@@ -314,6 +314,9 @@ impl DecisionsView {
         content = content
             .child(
                 div()
+                    .id("inbox-detail-question")
+                    .role(gpui::Role::Label)
+                    .aria_label(request.question.clone())
                     .w_full()
                     .when(!self.inline, |question| question.mt(px(spacing::XXS)))
                     .text_size(px(if self.inline {
@@ -322,7 +325,7 @@ impl DecisionsView {
                         INBOX_QUESTION_SIZE
                     }))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(request.question.clone()),
+                    .child(join_question_punctuation(request.question.clone())),
             )
             .child(
                 div()

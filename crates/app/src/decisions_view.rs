@@ -93,6 +93,15 @@ const INBOX_SKELETON_ROW_HEIGHT: f32 = 45.0;
 const INBOX_SKELETON_LINE_HEIGHT: f32 = 10.0;
 const INBOX_ANSWER_INPUT_HEIGHT: f32 = 56.0;
 
+fn join_question_punctuation(mut question: String) -> String {
+    if question.ends_with(['?', '!', '.', ':', ';']) {
+        let punctuation = question.pop();
+        question.push('\u{2060}');
+        question.extend(punctuation);
+    }
+    question
+}
+
 fn retry_toast(
     window: &mut Window,
     cx: &mut gpui::App,
