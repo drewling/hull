@@ -164,7 +164,7 @@ impl RoutinesView {
         cx: &mut Context<Self>,
     ) {
         use gpui_component::WindowExt as _;
-        let mounted = Rc::new(std::cell::RefCell::new(None));
+        let mounted = Rc::new(std::cell::RefCell::new(None::<FocusHandle>));
         let slot = mounted.clone();
         let rendered_intent = intent.clone();
         let view = cx.weak_entity();
