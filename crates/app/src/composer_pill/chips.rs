@@ -406,7 +406,6 @@ impl Composer {
                 interactions_disabled: false,
                 focus_handles: Some(&self.focus),
                 action_focus: None,
-                stop_focus: None,
                 cx,
                 window: Some(window),
             },
